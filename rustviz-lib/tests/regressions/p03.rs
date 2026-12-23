@@ -199,7 +199,7 @@ pub const PROGRAMS: &[Program] = &[
     // called, and for an FnOnce that uses up the closure.
     Program {
         id: "approx_closure_body_133",
-        says: &[("s@L14:dot", Ends("s", Shared)), ("t>eat@L17:arrow", Moves("t", ""))],
+        says: &[("s@L14:dot", Ends("s", Shared)), ("t>eat@L17:arrow", Moves("t", "eat"))],
         denies: &[("o@L14:dot", Moves("o", "")), ("eat@L20:dot", Drops("eat"))],
         lines: &[ReadOnly("s", 10, 14), Unusable("t", 17, 21), Unusable("eat", 18, 21), Usable("o", 13, 20), Usable("f", 10, 20), NoNotch("t", 17)],
         ..PROGRAM
@@ -219,7 +219,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "approx_loop_nested_853",
         note: "total had a value before; and L11 always runs, whatever the while tested",
-        says: &[("cell@L12:dot", Gets("cell")), ("s@L20:dot", Drops("s"))],
+        says: &[("grid>row@L11:arrow", Gets("row")), ("cell@L12:dot", Gets("cell")), ("s@L20:dot", Drops("s"))],
         denies: &[("cell@L14:dot", Drops("cell")), ("grid@L11:dot", On("(total < 100) is false", &Borrows("grid", Shared)))],
         lines: &[ReadOnly("grid", 11, 15), Usable("grid", 15, 27), Notch("s", 20), Usable("stack", 16, 27)],
         ..PROGRAM
@@ -308,7 +308,6 @@ pub const PROGRAMS: &[Program] = &[
             ("value@L23:dot", MayDrop("value")),
             ("input@L53:dot", Scope("input")),
             ("input>saved@L80:arrow", Moves("input", "saved")),
-            ("input>saved@L80:arrow", Moves("input", "")),
         ],
         denies: &[("input@L53:dot", Drops("input")), ("value@L18:dot", Drops("value"))],
         lines: &[Usable("value", 15, 17), Unusable("trace", 63, 65), Notch("_guard", 15), Notch("_guard", 80), Notch("_guard", 43), Unusable("value", 22, 23), NoNotch("input", 53), NoNotch("value", 23)],
@@ -406,7 +405,6 @@ pub const PROGRAMS: &[Program] = &[
             ("s@L9:dot", Sometimes(&Drops("s"))),
             ("s2@L22:dot", Sometimes(&Drops("s2"))),
             ("s>t@L10:arrow", Moves("s", "t")),
-            ("s>t@L10:arrow", Moves("s", "")),
             ("s4@L45:dot", Sometimes(&Drops("s4"))),
             ("s@L15:dot", MayDrop("s")),
         ],
@@ -432,9 +430,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "nothing is assigned: 2 and 3 stand in the source",
         says: &[
             ("s>a@L12:arrow", Moves("s", "a")),
-            ("s>a@L12:arrow", Moves("s", "")),
             ("t>a@L12:arrow", Moves("t", "a")),
-            ("t>a@L12:arrow", Moves("t", "")),
             ("x>nums@L14:arrow", Copies("x", "")),
             ("p@L17:dot", NoUse("p")),
         ],
@@ -486,10 +482,8 @@ pub const PROGRAMS: &[Program] = &[
         note: "nothing is assigned: 1 stands in the source",
         says: &[
             ("s>Box::new@L11:arrow", Moves("s", "Box::new")),
-            ("s>Box::new@L11:arrow", Moves("s", "")),
             ("o@L29:dot", NoDrop("o")),
             ("a>w@L34:arrow", Sometimes(&Moves("a", "w"))),
-            ("a>w@L34:arrow", Sometimes(&Moves("a", ""))),
             ("(temporary)@L40:dot", Drops("(temporary)")),
         ],
         denies: &[("s@L11:dot", Drops("s")), ("d@L25:dot", Drops("d"))],
@@ -513,7 +507,6 @@ pub const PROGRAMS: &[Program] = &[
         id: "arrow_tail_off_source_dot",
         says: &[
             ("s>t@L11:arrow", Moves("s", "t")),
-            ("s>t@L11:arrow", Moves("s", "")),
             ("a>b@L13:arrow", Gets("b")),
             ("a>c@L13:arrow", Gets("c")),
             ("a@L13-14:line", Lent("a", Shared)),
@@ -732,7 +725,6 @@ pub const PROGRAMS: &[Program] = &[
             ("p@L15:dot", Anything),
             ("x@L27:dot", Anything),
             ("a>x@L26:arrow", Moves("a", "x")),
-            ("a>x@L26:arrow", Moves("a", "")),
         ],
         denies: &[("x@L28:dot", Drops("x")), ("f@L7:dot", MayBeGone("f"))],
         lines: &[Unusable("f", 7, 8), Unusable("g", 7, 8), Unusable("p", 17, 18), Unusable("q", 17, 18), Unusable("a", 30, 31), Unusable("b", 30, 31), NoNotch("f", 9), NoNotch("a", 32), Usable("v", 7, 8), Unusable("x", 27, 32)],
@@ -785,9 +777,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "assign_unmodelled_place",
         says: &[
             ("a>self.name@L13:arrow", Moves("a", "self.name")),
-            ("a>self.name@L13:arrow", Moves("a", "")),
             ("b>r.name@L24:arrow", Moves("b", "r.name")),
-            ("b>r.name@L24:arrow", Moves("b", "")),
             ("self.visits@L14:dot", Gets("self.visits")),
         ],
         denies: &[("a@L15:dot", Drops("a")), ("b@L30:dot", Drops("b")), ("c@L30:dot", Drops("c"))],
@@ -800,7 +790,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "assigned_again_mut_join_841",
         says: &[
             ("s@L9:dot", NoUse("s")),
-            ("s>takes_ownership@L9:arrow", Moves("s", "")),
+            ("s>takes_ownership@L9:arrow", Moves("s", "takes_ownership")),
             ("s@L11:dot", MayDrop("s")),
             ("s@L10-11:line", MayBeGone("s")),
         ],
@@ -811,7 +801,7 @@ pub const PROGRAMS: &[Program] = &[
     // s isn't mut, so nothing may promise it a new value after the move.
     Program {
         id: "assigned_again_nonmut_join_841",
-        says: &[("s@L9:dot", NoUse("s")), ("s>takes_ownership@L9:arrow", Moves("s", "")), ("s@L11:dot", MayDrop("s"))],
+        says: &[("s@L9:dot", NoUse("s")), ("s>takes_ownership@L9:arrow", Moves("s", "takes_ownership")), ("s@L11:dot", MayDrop("s"))],
         denies: &[("s@L9:dot", Drops("s"))],
         lines: &[Unusable("s", 10, 11), OtherLane("s", 7, 9), NoNotch("s", 11), Notch("some_string", 15)],
         ..PROGRAM
@@ -819,14 +809,7 @@ pub const PROGRAMS: &[Program] = &[
     // p isn't mut and stays moved; m is, and could be given a new value.
     Program {
         id: "assigned_again_value_841",
-        says: &[
-            ("p>q@L9:arrow", Moves("p", "q")),
-            ("p>q@L9:arrow", Moves("p", "")),
-            ("p@L9:dot", NoUse("p")),
-            ("m>n@L11:arrow", Moves("m", "n")),
-            ("m>n@L11:arrow", Moves("m", "")),
-            ("m@L11:dot", NoUse("m")),
-        ],
+        says: &[("p>q@L9:arrow", Moves("p", "q")), ("p@L9:dot", NoUse("p")), ("m>n@L11:arrow", Moves("m", "n")), ("m@L11:dot", NoUse("m"))],
         denies: &[("p@L13:dot", Drops("p")), ("q@L13:dot", Drops("q")), ("n@L13:dot", Drops("n"))],
         lines: &[Unusable("p", 9, 13), Unusable("m", 11, 13), Usable("q", 9, 13), Usable("n", 11, 13), NoNotch("q", 13)],
         ..PROGRAM
@@ -857,7 +840,6 @@ pub const PROGRAMS: &[Program] = &[
             ("boxed_array>first@L46:arrow", Anything),
             ("pair.right@L57:dot", Drops("pair.right")),
             ("ticket>drop@L71:arrow", Moves("ticket", "drop")),
-            ("ticket>drop@L71:arrow", Moves("ticket", "")),
         ],
         denies: &[("b@L14:dot", Drops("b")), ("original@L68:dot", Drops("original")), ("c@L16:dot", Drops("c")), ("next@L59:dot", Drops("next"))],
         owed: &[("a@L14:dot", Drops("a"))],

@@ -1064,11 +1064,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_any_early_return",
-        says: &[
-            ("scores@L2:dot", Ends("scores", Shared)),
-            ("scores>caller@L5:arrow", Moves("scores", "caller")),
-            ("scores>caller@L5:arrow", Moves("scores", "")),
-        ],
+        says: &[("scores@L2:dot", Ends("scores", Shared)), ("scores>caller@L5:arrow", Moves("scores", "caller"))],
         lines: &[Usable("scores", 2, 3), Notch("scores", 3)],
         ..PROGRAM
     },
@@ -1190,11 +1186,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "iter_fold_string_in_loop",
-        says: &[
-            ("text>caller@L6:arrow", Moves("text", "caller")),
-            ("text>caller@L6:arrow", Moves("text", "")),
-            ("lines@L3-9:line", NoChange("lines")),
-        ],
+        says: &[("text>caller@L6:arrow", Moves("text", "caller")), ("lines@L3-9:line", NoChange("lines"))],
         lines: &[Notch("joined", 9), Usable("lines", 3, 4)],
         ..PROGRAM
     },
@@ -2806,11 +2798,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "methods_builder_by_value",
-        says: &[
-            ("query@L19:dot", Moves("query", "limit")),
-            ("self>caller@L12:arrow", Moves("self", "caller")),
-            ("self>caller@L12:arrow", Moves("self", "")),
-        ],
+        says: &[("query@L19:dot", Moves("query", "limit")), ("self>caller@L12:arrow", Moves("self", "caller"))],
         lines: &[NoNotch("self", 13), Notch("query₂", 21)],
         ..PROGRAM
     },
@@ -2865,7 +2853,7 @@ const LEARNER: &[Program] = &[
     Program {
         id: "methods_finish_takes_self",
         note: "one scope end, told twice",
-        says: &[("self.title@L12:dot", Moves("self.title", "text")), ("self.title@L12:dot", Moves("self.title", ""))],
+        says: &[("self.title@L12:dot", Moves("self.title", "text"))],
         denies: &[("self@L18:dot", Scope("self"))],
         // Right: told once.
         lines: &[Usable("text", 12, 17), NoNotch("self", 18)],
@@ -3697,7 +3685,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "question_from_on_two_errors",
-        says: &[("error>caller@L9:arrow", Moves("error", "")), ("n>caller@L18:arrow", Copies("n", ""))],
+        says: &[("n>caller@L18:arrow", Copies("n", ""))],
         lines: &[Usable("n", 14, 17), Unusable("error", 9, 10)],
         ..PROGRAM
     },
@@ -3786,17 +3774,13 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "question_ok_or_field",
-        says: &[
-            ("user.email>ok_or@L6:arrow", Moves("user.email", "ok_or")),
-            ("user.email>ok_or@L6:arrow", Moves("user.email", "")),
-            ("email>caller@L10:arrow", Moves("email", "")),
-        ],
+        says: &[("user.email>ok_or@L6:arrow", Moves("user.email", "ok_or"))],
         lines: &[Unusable("user", 6, 7), Unusable("email", 10, 11)],
         ..PROGRAM
     },
     Program {
         id: "question_ok_or_in_loop",
-        says: &[("letters>caller@L7:arrow", Moves("letters", "")), ("letter@L4:dot", Anything)],
+        says: &[("letter@L4:dot", Anything)],
         lines: &[Usable("letters", 5, 6), Unusable("letters", 7, 8)],
         ..PROGRAM
     },
@@ -3930,7 +3914,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "queues_pop_front_or_return",
-        says: &[("name>caller@L10:arrow", Moves("name", "caller")), ("name>caller@L10:arrow", Moves("name", ""))],
+        says: &[("name>caller@L10:arrow", Moves("name", "caller"))],
         lines: &[Usable("line", 14, 16), Notch("line", 17)],
         ..PROGRAM
     },
@@ -4081,7 +4065,7 @@ const LEARNER: &[Program] = &[
     },
     Program {
         id: "results_order_paid_or_short",
-        says: &[("order.item@L16:dot", Moves("order.item", "")), ("order@L17:dot", NoDrop("order"))],
+        says: &[("order@L17:dot", NoDrop("order"))],
         lines: &[Notch("order", 13), Usable("wallet", 20, 30)],
         ..PROGRAM
     },
@@ -4297,8 +4281,7 @@ const LEARNER: &[Program] = &[
         note: "the pattern borrows both elements, but only `first` gets an arrow",
         says: &[("names@L3-4:line", Lent("names", Mutable))],
         // Right: an arrow like that of `first`.
-        lines: &[Unusable("names", 3, 4), Usable("names", 4, 6)],
-        known_wrong_lines: &[Arrow("names", "last", 3)],
+        lines: &[Unusable("names", 3, 4), Usable("names", 4, 6), Arrow("names", "last", 3)],
         ..PROGRAM
     },
     Program {
@@ -4306,8 +4289,7 @@ const LEARNER: &[Program] = &[
         note: "the pattern borrows both elements, but only `first` gets an arrow; learners don't know the \"temporary reference\"",
         says: &[("c@L13:dot", Moves("c", "drop"))],
         // Right: "last now holds a mutable reference", with an arrow like that of `first`.
-        lines: &[Unusable("names", 8, 10), Unusable("names", 11, 14)],
-        known_wrong_lines: &[Arrow("names", "last", 8)],
+        lines: &[Unusable("names", 8, 10), Unusable("names", 11, 14), Arrow("names", "last", 8)],
         ..PROGRAM
     },
     Program {

@@ -99,7 +99,8 @@ fn names<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
 /// said of `the value inside s` is said of a part of `s`.
 fn is(name: &str, place: &str) -> bool {
     let bare = |n: &str| {
-        let n = n.split(" from L").next().unwrap_or(n);
+        // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
+        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
         n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
     };
@@ -185,6 +186,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == false,
             "GoesAlong" => (s.has("what", x) || s.has("from", x)) && (to.is_empty() || s.has("whole", to)) && s.of["copied"] == false,
             "GoesWithIt" => s.has("what", x),
+            "ClosureDoes" => s.has("what", x) && to.is_empty() && matches!(s.variant("does"), "Moves" | "Returns"),
             "Arrives" => s.of["copied"] == false && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "NextMoves" => x.is_empty() && s.goes(to),
             _ => false,
@@ -192,6 +194,7 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Copies(x, to) => match s.kind {
             "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => s.has("what", x) && s.goes(to),
             "Reads" => s.has("what", x),
+            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
             "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == true,
             "Arrives" => s.of["copied"] == true && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
             "CopiedFromInside" => s.has("of", x) && s.goes(to),
@@ -200,6 +203,8 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
         Gets(x) => match s.kind {
             "ComesFromOneOf" | "Gets" | "GetsNew" | "GetsNext" | "GetsResult" | "GetsFromResult" | "GetsValueOf" | "GetsAsPart" | "HoldsNow" | "HoldsClosure" | "PointsTo" | "NewReference" | "NextElement" | "OneMore"
                 | "Completed" | "ClosureAt" | "Changes" | "ChangesInside" | "ChangesThrough" => s.has("what", x),
+            // (What the body of a closure does, told on the variable around it.)
+            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "Changes" | "CanChange"),
             "OwnsNow" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
             "BorrowMade" => s.has("by", x) || s.has("then", x),
             "ChangesBehind" => s.has("through", x),
@@ -251,3 +256,6 @@ fn any(all: &[&Said], fact: &Fact) -> bool {
 impl Said<'_> {
     fn variant_of(&self, name: &str) -> bool { self.of.get(name).is_some() }
 }
+
+/// The kinds of all sentences of a mark.
+pub fn kinds(sentences: &Value) -> Vec<String> { said(sentences).iter().map(|s| s.kind.to_owned()).collect() }

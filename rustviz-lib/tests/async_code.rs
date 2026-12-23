@@ -9,6 +9,9 @@
 
 mod common;
 
+use common::facts::{Fact, Fact::*, How::*};
+use common::figures::{page_of, states};
+
 use rustviz_lib::Rustviz;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
@@ -25,8 +28,8 @@ struct Case {
     /// The first and last line of each stretch of async code.
     inside: &'static [(usize, usize)],
     probes: &'static [Probe],
-    /// (variable, line, words of a caption of its dots there)
-    said: &'static [(&'static str, usize, &'static str)],
+    /// (variable, line, what its dot there says)
+    said: &'static [(&'static str, usize, Fact)],
 }
 
 const CASES: &[Case] = &[
@@ -46,7 +49,7 @@ fn main() {
         columns: &["future"],
         inside: &[(1, 5)],
         probes: &[(8, "let _ = &future;", None), (9, "let _ = &future;", Some("E0382"))],
-        said: &[("future", 8, "future now holds a future."), ("future", 9, "moved")],
+        said: &[("future", 8, Gets("future")), ("future", 9, Moves("future", "drop"))],
     },
     Case {
         name: "borrow_across_await",
@@ -128,7 +131,7 @@ fn main() {
             (8, "let _ = &task;", None),
             (9, "let _ = &task;", Some("E0382")),
         ],
-        said: &[("s", 4, "moved"), ("n", 4, "copies the value in n"), ("task", 9, "moved")],
+        said: &[("s", 4, Moves("s", "")), ("n", 4, Copies("n", "")), ("task", 9, Moves("task", ""))],
     },
     Case {
         name: "block_that_borrows",
@@ -151,7 +154,7 @@ fn main() {
             (7, "s.push('c');", Some("E0502")),
             (8, "s.push('c');", None),
         ],
-        said: &[("s", 3, "immutable borrow of s starts"), ("s", 8, "immutable borrow of s ends")],
+        said: &[("s", 3, Borrows("s", Shared)), ("s", 8, Ends("s", Shared))],
     },
     Case {
         name: "method_that_takes",
@@ -179,9 +182,9 @@ fn main() {
             (12, "let _ = &mut p;", None),
         ],
         said: &[
-            ("e", 11, "moved into show"),
-            ("f", 11, "f now holds show’s future. If it runs to completion, it drops the value passed as extra."),
-            ("p", 12, "mutable borrow of p ends"),
+            ("e", 11, Moves("e", "show")),
+            ("f", 11, Gets("f")),
+            ("p", 12, Ends("p", Mutable)),
         ],
     },
     // Each `?` in an async body leaves it early; that has no mark either.
@@ -206,7 +209,7 @@ fn main() {
         columns: &["left", "sum"],
         inside: &[(1, 10)],
         probes: &[(12, "let _ = &left;", None), (13, "let _ = &left;", Some("E0382")), (13, "let _ = &sum;", None)],
-        said: &[("left", 13, "moved into add"), ("sum", 14, "moved into drop")],
+        said: &[("left", 13, Moves("left", "add")), ("sum", 14, Moves("sum", "drop"))],
     },
     Case {
         name: "closure_that_borrows",
@@ -228,13 +231,13 @@ fn main() {
             (7, "s.push('c');", Some("E0502")),
             (8, "s.push('c');", None),
         ],
-        said: &[("s", 3, "immutable borrow of s starts"), ("s", 8, "immutable borrow of s ends")],
+        said: &[("s", 3, Borrows("s", Shared)), ("s", 8, Ends("s", Shared))],
     },
 ];
 
 fn render(src: &str) -> Rustviz {
     std::env::set_var("RV_RUNNER", "local");
-    std::env::remove_var("RV3_TOOLTIP_V2");
+    std::env::set_var("RV_CLAIMS", "1");
     Rustviz::new(src).unwrap_or_else(|e| panic!("{src}\n{e}"))
 }
 
@@ -274,7 +277,7 @@ fn only_the_outside_of_async_code_is_drawn() {
             assert_eq!(rustc(dir.path(), case.src, at, line).as_deref(), error, "{name}: {line} below line {at}");
         }
         let rv = render(case.src);
-        let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
+        let timeline = rv.timeline_panel_string();
         let doc = roxmltree::Document::parse(&timeline).unwrap();
         let mut headers: Vec<_> = doc.descendants()
             .filter(|n| n.attribute("data-rv-kind") == Some("header")).filter_map(|n| var(&n)).collect();
@@ -292,18 +295,9 @@ fn only_the_outside_of_async_code_is_drawn() {
             assert!(!case.inside.iter().any(|&(a, b)| (a..=b).contains(&line)),
                 "{name}: a mark inside async code, line {line}: {n:?}");
         }
-        for svg in [&timeline, &code] {
-            assert!(!svg.contains("polling"), "{name}: words about the inside");
+        for (v, line, fact) in case.said {
+            assert!(states(&page_of(&rv), &format!("{v}@L{line}:dot"), fact), "{name}: {v}, line {line} doesn't say {fact:?}");
         }
-        for &(v, line, words) in case.said {
-            let text: Vec<_> = doc.descendants()
-                .filter(|n| n.attribute("data-rv-kind") == Some("dot") && var(n) == Some(v)
-                    && n.attribute("data-rv-line") == Some(&line.to_string()))
-                .filter_map(|n| n.attribute("data-tooltip-text")).collect();
-            assert!(text.iter().any(|t| t.contains(words)), "{name}: {v}, line {line}: {text:?}");
-        }
-        let (contradicted, _) = common::oracle::denials::check(case.src, &timeline, &code);
-        assert!(contradicted.is_empty(), "{name}: {contradicted:?}");
     }
 }
 

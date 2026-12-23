@@ -1,0 +1,312 @@
+# What is wrong on the finished pages today: check, program, mark, cause. See pages.rs.
+# Written 2026-12-23 at the merge of the lines (cd833437) and FREEZE 4 of the texts.
+# A finding that is gone must be taken off; PAGES_FINDINGS=<file> writes the list anew.
+drop	edition2024/if_let_chain_no_else_move	a@L12:dot:owner_go_out_of_scope	the value is dropped where a later test of the chain fails; the text misses it
+drop	learner/lets_chain_drops_payload	w@L7:dot:owner_go_out_of_scope	the value is dropped where a later test of the chain fails; the text misses it
+drop	learner/lets_chain_moves_payload	task@L13:dot:owner_go_out_of_scope	the value is dropped where a later test of the chain fails; the text misses it
+gap	adapter_loops_on_mut_1066		a mark without a text (most: temporaries in a match)
+gap	aggregate_hold_end_1941		a mark without a text (most: temporaries in a match)
+gap	alias_d_slot_capture		a mark without a text (most: temporaries in a match)
+gap	arm_local_lender_outer_holder_1498		a mark without a text (most: temporaries in a match)
+gap	arm_local_ref_caller_end_1502		a mark without a text (most: temporaries in a match)
+gap	arm_value_after_early_exit_1501		a mark without a text (most: temporaries in a match)
+gap	borrow_into_element		a mark without a text (most: temporaries in a match)
+gap	borrow_stored_by_call		a mark without a text (most: temporaries in a match)
+gap	branch_extended_temp_1397		a mark without a text (most: temporaries in a match)
+gap	closure_field_capture_through_ref_1093		a mark without a text (most: temporaries in a match)
+gap	d2_projected_drop_outcomes		a mark without a text (most: temporaries in a match)
+gap	drop_exit_sites_1904		a mark without a text (most: temporaries in a match)
+gap	edition2024/dead_else_review_1873		a mark without a text (most: temporaries in a match)
+gap	edition2024/progen_1906_1127_54_oracle_usable		a mark without a text (most: temporaries in a match)
+gap	edition2024/progen_1906_2711_remaining_03		a mark without a text (most: temporaries in a match)
+gap	edition2024/progen_1906_completed_cleanup		a mark without a text (most: temporaries in a match)
+gap	edition2024/progen_1906_review_iterator_same_row		a mark without a text (most: temporaries in a match)
+gap	edition2024/scrutinee_temp_taken_chain_1367		a mark without a text (most: temporaries in a match)
+gap	edition2024/temporary_let_chain_partly_moved		a mark without a text (most: temporaries in a match)
+gap	field_moves_with_struct_1283		a mark without a text (most: temporaries in a match)
+gap	for_break_drops		a mark without a text (most: temporaries in a match)
+gap	for_element_move_forms		a mark without a text (most: temporaries in a match)
+gap	guard_stores_borrow_1769		a mark without a text (most: temporaries in a match)
+gap	identity_static_columns		a mark without a text (most: temporaries in a match)
+gap	iter_on_mut_ref_1059		a mark without a text (most: temporaries in a match)
+gap	known_bugs/1626_repoint_return_let_else		a mark without a text (most: temporaries in a match)
+gap	known_bugs/1677_drop_holder_rhs		a mark without a text (most: temporaries in a match)
+gap	learner/generics_stack_limit		a mark without a text (most: temporaries in a match)
+gap	learner/iter_filter_map_keeps_bad		a mark without a text (most: temporaries in a match)
+gap	learner/iter_held_while_pushing		a mark without a text (most: temporaries in a match)
+gap	learner/iter_peekable_runs		a mark without a text (most: temporaries in a match)
+gap	learner/iter_zip_scores_best		a mark without a text (most: temporaries in a match)
+gap	learner/jumps_loop_gives_reference		a mark without a text (most: temporaries in a match)
+gap	learner/jumps_match_guard_break		a mark without a text (most: temporaries in a match)
+gap	learner/lets_else_owned_field		a mark without a text (most: temporaries in a match)
+gap	learner/maps_index_of_names		a mark without a text (most: temporaries in a match)
+gap	learner/match_guard_then_break_moves		a mark without a text (most: temporaries in a match)
+gap	learner/methods_hit_current_player		a mark without a text (most: temporaries in a match)
+gap	learner/option_take_guest_in_loop		a mark without a text (most: temporaries in a match)
+gap	learner/results_store_or_return		a mark without a text (most: temporaries in a match)
+gap	learner/slices_chunks_rows		a mark without a text (most: temporaries in a match)
+gap	learner/strings_rest_after_comma		a mark without a text (most: temporaries in a match)
+gap	learner/threads_arc_mutex		a mark without a text (most: temporaries in a match)
+gap	learner/threads_join_all		a mark without a text (most: temporaries in a match)
+gap	learner/threads_join_results		a mark without a text (most: temporaries in a match)
+gap	learner/y28		a mark without a text (most: temporaries in a match)
+gap	learner/y29		a mark without a text (most: temporaries in a match)
+gap	learner/y31		a mark without a text (most: temporaries in a match)
+gap	learner/y32		a mark without a text (most: temporaries in a match)
+gap	let_else_nested_exit_1500		a mark without a text (most: temporaries in a match)
+gap	let_else_nested_part_899		a mark without a text (most: temporaries in a match)
+gap	let_else_temp_fork_1481		a mark without a text (most: temporaries in a match)
+gap	let_tuple_branch_value_1007		a mark without a text (most: temporaries in a match)
+gap	let_tuple_wild_branch_1011		a mark without a text (most: temporaries in a match)
+gap	loop_break_call_arg		a mark without a text (most: temporaries in a match)
+gap	loop_break_ref_lender		a mark without a text (most: temporaries in a match)
+gap	loop_break_several_values		a mark without a text (most: temporaries in a match)
+gap	match_guard_assigns_call_ref_1068		a mark without a text (most: temporaries in a match)
+gap	match_guard_assigns_ref_603		a mark without a text (most: temporaries in a match)
+gap	n2_note_lanes		a mark without a text (most: temporaries in a match)
+gap	never_fn_call_1553		a mark without a text (most: temporaries in a match)
+gap	one_line_arm_events_1200_1223		a mark without a text (most: temporaries in a match)
+gap	or_pattern_let_shadowed_name		a mark without a text (most: temporaries in a match)
+gap	or_pattern_ref_last_use		a mark without a text (most: temporaries in a match)
+gap	or_pattern_ref_mut_different_places		a mark without a text (most: temporaries in a match)
+gap	or_pattern_shadowed_name		a mark without a text (most: temporaries in a match)
+gap	or_pattern_struct_different_places		a mark without a text (most: temporaries in a match)
+gap	p4_indexed_review		a mark without a text (most: temporaries in a match)
+gap	p4_note_review		a mark without a text (most: temporaries in a match)
+gap	p4_scope_and_private_field		a mark without a text (most: temporaries in a match)
+gap	plain_struct_fields_move_1284		a mark without a text (most: temporaries in a match)
+gap	push_mut_refs		a mark without a text (most: temporaries in a match)
+gap	reference_loan_holders_1862		a mark without a text (most: temporaries in a match)
+gap	rv3_facts_review_1850		a mark without a text (most: temporaries in a match)
+gap	rv3_facts_review_1851		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1626_let_else_repoint_return		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1640_for_collect_copied_head_borrow		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1727_for_in_mut_iter		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1786_guard_stores_borrow_false		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1804_rest_needs_no_drop_on_exits		a mark without a text (most: temporaries in a match)
+gap	rv3_issues/1816_letelse_receiver_temp		a mark without a text (most: temporaries in a match)
+gap	rv3_iterator_item_1972		a mark without a text (most: temporaries in a match)
+gap	rv3_owner_lines_1852		a mark without a text (most: temporaries in a match)
+gap	rv3_part_loan_titles		a mark without a text (most: temporaries in a match)
+gap	rv3_projection_identity		a mark without a text (most: temporaries in a match)
+gap	rv3_temporary_review		a mark without a text (most: temporaries in a match)
+gap	same_dot_reborrow_1888		a mark without a text (most: temporaries in a match)
+gap	scrutinee_literal_temps_954		a mark without a text (most: temporaries in a match)
+gap	scrutinee_temp_split_1386		a mark without a text (most: temporaries in a match)
+gap	scrutinee_temp_taken_1367		a mark without a text (most: temporaries in a match)
+gap	shapes/v13_s36_loop_break_ref		a mark without a text (most: temporaries in a match)
+gap	stored_borrow_end_in_arms_997		a mark without a text (most: temporaries in a match)
+gap	stored_inputs_1888		a mark without a text (most: temporaries in a match)
+gap	stored_ref_var_push_973		a mark without a text (most: temporaries in a match)
+gap	straight_display_windows_1966		a mark without a text (most: temporaries in a match)
+gap	struct_parts_follow_moves_1154_1168		a mark without a text (most: temporaries in a match)
+gap	tuple_scrutinee_call_field_1350		a mark without a text (most: temporaries in a match)
+gap	tuple_scrutinee_call_temp_942		a mark without a text (most: temporaries in a match)
+gap	tuple_scrutinee_field_bind_976		a mark without a text (most: temporaries in a match)
+gap	tuple_scrutinee_ref_1363		a mark without a text (most: temporaries in a match)
+gap	unwind_paths_1884		a mark without a text (most: temporaries in a match)
+gap	wt1_destructuring_lets		a mark without a text (most: temporaries in a match)
+line	arm_local_lender_outer_holder_1498	vr@b3_p0@L10-12:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	arm_local_lender_outer_holder_1498	vr@b4_p1@L21-24:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	arm_local_lender_outer_holder_1498	vr@b6_p3@L45-46:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	arm_local_lender_outer_holder_1498	vr@b8_p5@L68-71:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	arm_local_lender_outer_holder_1498	vr@b9_p6@L79-80:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	break_join_boundaries_1966	text@b10_p1@L32-35:line:full_privilege	drawn usable, the text says it can't be used
+line	break_join_boundaries_1966	text@b9_p0@L16-17:branch_line:revoked_privilege	drawn lent out, the text says it is free
+line	closure_in_arm_nested_if_1528	s@b5_p1@L21-22:line:partial_privilege	drawn read-only, the text says it is free
+line	dead_else_1873	a@L5-8:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/chain_assigns_call_ref_1068	t@L9-10:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_call_ref_1068	u@b5_p0@L22-23:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_call_ref_1068	u@b6_p1@L33-34:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_mut_ref_603	t@L5-6:line:revoked_privilege	drawn lent out, the text says it is free
+line	edition2024/chain_assigns_ref_603	t@L5-6:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_ref_after_603	t@L5-6:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_ref_lenders_1068	a@L10-11:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_ref_lenders_1068	b@L10-11:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_ref_lenders_1068	t@L23-24:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/chain_assigns_ref_no_else_603	t@L9-10:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/dead_else_987	a@L31-35:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_987	b@L42-45:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_987	f@L10-13:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_987	s1@L31-35:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_987	s2@L31-35:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	a@b25_p1@L134-138:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	input@L103-105:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	input@L99-103:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	m@L89-91:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	marker@b19_p5@L111-114:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	marker@b3_p0@L8-12:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	marker@b4_p1@L19-22:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	marker@b5_p2@L29-32:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/dead_else_review_1873	marker@b6_p3@L43-46:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/fubatch2_chain_copies_ref_1068	t@L6-7:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/fubatch2_chain_ref_else_lane	t@L5-6:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/irrefutable_iflet_inline_995	f@L12-14:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/irrefutable_iflet_inline_995	p@L31-34:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/let_chain_join_before_if_1460	e@L96-97:line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/let_chain_join_before_if_1460	o@L25-26:line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/let_chain_join_before_if_1460	p@L81-82:line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/loop_always_breaks_1467	f@L80-81:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/loop_always_breaks_1467	p.name@L189-190:line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/loop_always_breaks_1467	p@L189-190:line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/progen_1906_1127_46_invalid_state	s3@L15-16:line:revoked_privilege	drawn lent out, the text says it is free
+line	edition2024/progen_1906_1127_53_oracle_usable	v@L9-10:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/progen_1906_1127_54_oracle_usable	v@L10-11:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	edition2024/progen_1906_2711_09_borrow_kind_mismatch	v@L3-4:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/progen_1906_2711_remaining_03	v@L4-5:branch_line:revoked_privilege	drawn lent out, the text says it is free
+line	edition2024/progen_1906_review_iterator_same_row	xs@L4-5:line:partial_privilege	drawn read-only, the text says it is free
+line	edition2024/rv3_1955_05	tp@L9-12:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	edition2024/rv3_1969_00016	s2@L47-48:line:full_privilege	drawn usable, the text says it can't be used
+line	else_if_chain_in_left_arm_1539	s@b3_p0@L12-16:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	else_if_chain_in_left_arm_1539	s@b5_p2@L38-42:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	else_if_chain_in_left_arm_1539	s@b7_p4@L56-60:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	geometry_1907/rv3_1907_1127_55_outside_figure	v@L9-10:line:partial_privilege	drawn read-only, the text says it is free
+line	geometry_1907/rv3_1907_2711_18_arrow_along_leg	v@L12-13:line:partial_privilege	drawn read-only, the text says it is free
+line	geometry_1907/rv3_1907_2711_19_arrow_along_leg	v@L19-20:line:partial_privilege	drawn read-only, the text says it is free
+line	geometry_1907/rv3_1907_2711_33_arrow_along_leg	s@L6-7:line:partial_privilege	drawn read-only, the text says it is free
+line	geometry_1907/rv3_1907_2711_33_arrow_along_leg	v@L6-7:line:partial_privilege	drawn read-only, the text says it is free
+line	inline_exit_1004	f@L9-11:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	inline_exit_nested_1013	f@L11-13:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	inline_exit_nested_body	input@L5-8:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	known_bugs/1582_maybe_held_assign_move_join	q@L133-134:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1582_maybe_held_assign_move_join	z@L105-106:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1587_loop_two_conditionals	s@L13-15:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1587_maybe_held_reassign_after_loop	s@L22-24:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1587_maybe_held_reassign_after_loop	w@L63-65:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	known_bugs/1595_struct_arm_parts_moved	de@L263-264:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	known_bugs/1626_repoint_return_let_else	a@L6-7:line:revoked_privilege	drawn lent out, the text says it is free
+line	known_bugs/1637_drop_holder_return	n@L11-12:line:revoked_privilege	drawn lent out, the text says it is free
+line	known_bugs/1653_or_pattern_unreachable	else_pair.1@L36-37:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	pending.0@L42-43:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	pending.1@L42-43:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	u.1@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	v.0@L13-14:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	v.1@L13-14:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1653_or_pattern_unreachable	w.1@L23-24:line:full_privilege	drawn usable, the text says it can't be used
+line	known_bugs/1738_drop_after_later_conditional	x@L22-23:line:full_privilege	drawn usable, the text says it can't be used
+line	learner/arrays_copy_each_round	cells@L5-6:line:revoked_privilege	drawn lent out, the text says it is free
+line	learner/enums_order_states	self@L11-13:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	learner/iter_held_while_pushing	done@L14-15:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	learner/iter_zip_scores_best	scores@L10-11:line:partial_privilege	drawn read-only, the text says it can't be used
+line	learner/jumps_continue_outer	row@L5-6:line:partial_privilege	drawn read-only, the text says it is free
+line	learner/maps_index_of_names	places@L11-12:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	learner/maps_index_of_names	places@L13-14:branch_line:full_privilege_uninit	drawn not usable, the text says it is free
+line	learner/maps_index_of_names	places@L14-15:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	learner/match_assigns_keep_arm	best@L6-8:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	learner/match_best_so_far	best@L7-9:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	learner/match_guard_struct_partly_moved	order.item@L8-9:line:full_privilege	drawn usable, the text says it can't be used
+line	learner/match_guard_struct_partly_moved	order.item@L9-11:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	learner/match_mut_self_field_guard_refill	self.water@L8-11:line:full_privilege_gray	drawn usable, the text says it is lent out
+line	learner/match_mut_self_field_guard_refill	self@L8-11:line:full_privilege_gray	drawn usable, the text says it is lent out
+line	learner/match_ref_mut_guard	slot@L4-5:line:full_privilege	drawn usable, the text says it is lent out
+line	learner/mem_swap_rows_each_pass	current@L6-7:line:partial_privilege	drawn read-only, the text says it is free
+line	learner/methods_borrow_through_self_held	self.cells@L9-11:line:revoked_privilege	drawn lent out, the text says it is free
+line	learner/option_take_guest_in_loop	seats@b6_p0@L15-16:branch_line:partial_privilege	drawn read-only, the text says it can't be used
+line	learner/question_error_returns_input	name@b3_p0@L8-9:line:full_privilege	drawn usable, the text says it can't be used
+line	learner/rc_refcell_account	partner@L10-11:line:partial_privilege	drawn read-only, the text says it is free
+line	learner/refcell_guard_in_while_let	queue@L6-7:line:partial_privilege	drawn read-only, the text says it is free
+line	learner/y23	p@b11_p0.l@L11-13:line:revoked_privilege	drawn lent out, the text says it is free
+line	learner/y32	s@L10-12:line:partial_privilege	drawn read-only, the text says it can't be used
+line	learner/y35	self.name@L9-11:line:revoked_privilege	drawn lent out, the text says it is free
+line	learner/y59	u@b6_p0.nick@L7-9:line:revoked_privilege	drawn lent out, the text says it is free
+line	let_else_borrow_ends_in_else_1573	o@b6_p2@L35-36:line:revoked_privilege	drawn lent out, the text says it is free
+line	let_else_borrow_ends_in_else_1573	o@b6_p2@L38-41:line:full_privilege_gray	drawn usable, the text says it is lent out
+line	loop_break_join_1296	s@L47-49:line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_join_1296	s@L49-51:line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_reassign_drop	a@b5_p2@L38-39:line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_reassign_drop	b@L38-39:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_several_receivers	a@L16-17:line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_several_receivers	b@L16-17:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_several_values	a@L12-13:line:full_privilege	drawn usable, the text says it can't be used
+line	loop_break_several_values	b@L12-13:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	match_guard_assigns_call_ref_1068	t@L11-15:branch_line:partial_privilege_gray	drawn read-only, the text says it is free
+line	match_guard_assigns_moved_603	z@L6-7:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	match_guard_assigns_moved_603	z@L7-9:branch_line:full_privilege_gray	drawn usable, the text says it can't be used
+line	match_guard_assigns_ref_603	t@L7-11:branch_line:partial_privilege_gray	drawn read-only, the text says it is free
+line	match_guard_moves_247	s@b4_p1@L8-9:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	match_ref_mut_guard_last_use	o@L4-5:line:full_privilege	drawn usable, the text says it is lent out
+line	maybe_moved_into_loop_1012	y@L104-105:line:full_privilege	drawn usable, the text says it can't be used
+line	one_line_arms_review_1871	a@b7_p1@L48-53:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	or_pattern_different_fields	p.a@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_different_fields	p.b@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_different_places	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_different_places	t.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_if_let_different_values_else	t.0@L5-7:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_if_let_different_values_else	t.1@L5-7:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_if_let_different_values_else	t@L5-7:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_let_different_fields_reassign	p.b@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_let_different_fields_reassign	p@L6-7:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_let_different_fields_reassign	p@L7-8:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_let_different_places	u.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_let_reassign_holds	p.b@L6-7:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_let_reassign_holds	p@L8-9:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_let_reassign_holds	p@L9-10:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	or_pattern_let_shadowed_name	t.1@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_let_struct_different_places	t.1.n@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_let_struct_different_places	t.1@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_fields	t.0@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_fields	t.1.a@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_fields	t.1.b@L4-5:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_let	t.1.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_match	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_match	t.1.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_match	t.1.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_two	t.0.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_nested_two	t.0.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_ref_last_use	t.1@L4-5:branch_line:partial_privilege	drawn read-only, the text says it is free
+line	or_pattern_ref_mut_different_places	t.1@L4-5:branch_line:revoked_privilege	drawn lent out, the text says it is free
+line	or_pattern_shadowed_name	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_shadowed_name	t.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_shadowed_name	u.0@L7-8:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_shadowed_name	u.1@L7-8:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.0.k@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.0.n@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.0@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.1.k@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.1.n@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	t.1@L5-6:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	u.0.k@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	u.0@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	u.1.k@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_struct_different_places	u.1@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_three_places	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_three_places	t.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_three_places	t.2@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.0.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.0.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.1.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.1.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_tuple_different_places	t.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	or_pattern_while_let_different_places	u.0@L3-5:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	push_mut_refs	slots@L9-10:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	reassign_partly_moved	t.0@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	reassign_partly_moved	t.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	reassign_partly_moved	u.1@L12-13:line:full_privilege	drawn usable, the text says it can't be used
+line	reassign_partly_moved	v.1.0@L20-21:line:full_privilege	drawn usable, the text says it can't be used
+line	reassign_partly_moved	v.1.1@L20-21:line:full_privilege	drawn usable, the text says it can't be used
+line	ref_end_on_other_path_1425	s5@L69-70:line:partial_privilege	drawn read-only, the text says it is free
+line	rtfix1_rt06_match_or_pattern_move_and_ref	pair.0@L4-6:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	rtfix1_rt06_match_or_pattern_move_and_ref	pair.1@L4-6:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	rtfix1_rt06_match_or_pattern_move_and_ref	pair@L4-6:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	rv3_1935_17	v@L5-6:line:partial_privilege	drawn read-only, the text says it is free
+line	rv3_issues/1587_loop_then_two_ifs	s@L11-13:line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_issues/1626_let_else_repoint_return	a@L4-5:line:revoked_privilege	drawn lent out, the text says it is free
+line	rv3_issues/1637_drop_holder_return	n@L9-10:line:revoked_privilege	drawn lent out, the text says it is free
+line	rv3_issues/1653_or_pattern_unreachable_alt	u.1@L3-4:line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_issues/1727_for_in_mut_iter	iter@L3-5:line:revoked_privilege	drawn lent out, the text says it is free
+line	rv3_issues/1738_join_drop_timing_b	z@L7-8:line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_issues/1755_labeled_both_arms_break	either@L7-9:branch_line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_issues/1804_or_pattern_irrefutable_first	t.0@L2-3:line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_issues/1804_or_pattern_irrefutable_first	t.1@L2-3:line:full_privilege	drawn usable, the text says it can't be used
+line	rv3_part_loan_titles	p@b20_p2.0@L27-28:line:partial_privilege	drawn read-only, the text says it is free
+line	rv3_part_loan_titles	p@b20_p2@L27-28:line:partial_privilege	drawn read-only, the text says it is free
+line	rv3_segment_qualifiers	a@L28-31:line:full_privilege_gray	drawn usable, the text says it can't be used
+line	rv3_segment_qualifiers	pair@b7_p1.1@L14-15:line:full_privilege	drawn usable, the text says it can't be used
+line	shapes/v13_s41_guard_moves_then_fallback	data.0@L9-10:line:full_privilege	drawn usable, the text says it can't be used
+line	shapes/v13b_f20_ref_mut_binding_enum	msg@L10-11:line:full_privilege	drawn usable, the text says it is lent out
+line	shapes/v13b_f20_ref_mut_binding_enum	msg@L9-10:line:full_privilege	drawn usable, the text says it is lent out
+line	stored_borrow_end_in_arms_997	v@L36-37:line:full_privilege_uninit	drawn not usable, the text says it is free
+line	struct_update_after_return_1530	s@b13_p2@L32-33:line:partial_privilege	drawn read-only, the text says it is free
+line	unassigned_or_moved_1902	s@L13-14:line:full_privilege	drawn usable, the text says it can't be used

@@ -135,6 +135,34 @@ pub const PROGRAM: Program = Program {
     crashes: None,
 };
 
+/// The page of a program, with what its marks say.
+pub fn page(src: &str) -> Page {
+    env::set_var("RV_RUNNER", "local");
+    env::set_var("RV_CLAIMS", "1");
+    super::use_render_cache();
+    page_of(&Rustviz::new(src).unwrap_or_else(|e| panic!("{src}\n{e}")))
+}
+
+/// (Rendered with `RV_CLAIMS=1`.)
+pub fn page_of(rv: &Rustviz) -> Page {
+    Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims: rv.claims().cloned().unwrap_or_default() }
+}
+
+/// Whether a mark's text states the fact. (`mark`: as in the tables; empty:
+/// any mark of the page.)
+pub fn states(page: &Page, mark: &str, fact: &Fact) -> bool {
+    if mark.is_empty() { return page.claims.as_object().is_some_and(|all| all.values().any(|c| super::facts::holds(c, fact))); }
+    marks::legacy(&page.timeline, mark).unwrap_or_default().iter().any(|m| page.claims.get(&m.id).is_some_and(|c| super::facts::holds(c, fact)))
+}
+
+/// `states`, or a failure with what is told there.
+pub fn assert_says(page: &Page, says: &[Stated]) {
+    for (mark, fact) in says {
+        let told: Vec<String> = marks::legacy(&page.timeline, mark).unwrap_or_default().into_iter().map(|m| m.tip).collect();
+        assert!(states(page, mark, fact), "{mark} must say {fact:?}, it says {told:?}");
+    }
+}
+
 /// The programs of one test target.
 pub struct Corpus {
     /// The environment variables' stem, as in `RV_LEARNER_ONLY`.
@@ -165,7 +193,7 @@ impl Corpus {
         let path = self.path(id);
         let src = fs::read_to_string(&path).map_err(|e| format!("read {path:?}: {e}"))?;
         let rv = Rustviz::new(&src).map_err(|e| e.to_string())?;
-        Ok(Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims: rv.claims().cloned().unwrap_or_default() })
+        Ok(page_of(&rv))
     }
 
     /// What is wrong with the table itself: an entry listed twice, without
@@ -186,7 +214,7 @@ impl Corpus {
             }
             let named = p.must_contain.iter().chain(p.must_not_contain).chain(p.known_wrong).map(|t| t.0);
             for mark in named.chain(p.must_qualify.iter().map(|t| t.0)).chain(p.says.iter().chain(p.denies).chain(p.owed).map(|t| t.0)) {
-                if marks::legacy("<svg/>", mark).is_none() {
+                if !mark.is_empty() && marks::legacy("<svg/>", mark).is_none() {
                     problems.push(format!("{}: `{mark}` is not a mark", p.id));
                 }
             }
@@ -406,7 +434,7 @@ fn dump(dir: &str, id: &str, outcome: &Result<Page, String>) {
 
 fn check(p: &Program, outcome: &Result<Page, String>, failures: &mut Vec<String>) {
     let mut fail = |what: String| failures.push(format!("{}: {what}", p.id));
-    let Page { code, timeline, claims } = match (outcome, p.crashes) {
+    let page @ Page { code, timeline, .. } = match (outcome, p.crashes) {
         (Err(e), Some(known)) if e.contains(known) => return,
         (Err(e), _) => return fail(format!("does not render: {}", e.chars().take(600).collect::<String>())),
         (Ok(_), Some(_)) => return fail("renders now. Drop `crashes`, and state what its figure must show.".into()),
@@ -460,7 +488,7 @@ fn check(p: &Program, outcome: &Result<Page, String>, failures: &mut Vec<String>
         }
     }
 
-    let states = |(mark, fact): &Stated| at(mark).iter().any(|m| claims.get(&m.id).is_some_and(|c| super::facts::holds(c, fact)));
+    let states = |(mark, fact): &Stated| states(page, mark, fact);
     let tips = |mark: &str| at(mark).into_iter().map(|m| m.tip).collect::<Vec<_>>();
     for t in p.says.iter().filter(|t| !states(t)) {
         fail(format!("{} must say {:?}, it says {:?}", t.0, t.1, tips(t.0)));

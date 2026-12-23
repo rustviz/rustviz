@@ -1,0 +1,55 @@
+//! What the plugin and the library hand over with nothing set, and what they
+//! add on request. (The other front ends have the same test:
+//! `rustviz-cli/tests`, mdbook-rustviz's preprocessor and the playground's
+//! `/submit-code`.)
+use rustviz_lib::Rustviz;
+use std::{fs, path::Path, process::Command};
+
+const SRC: &str = "fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    println!(\"{t}\");\n}\n";
+/// The text of the arrow from `s` to `t`.
+const MOVED: &str = "s moves to t. You can’t use s after this.";
+
+/// The plugin's output for `SRC` in a file of this name, with one more
+/// variable in its environment.
+fn plugin(file: &str, set: Option<&str>) -> serde_json::Value {
+    let temp = tempfile::tempdir().unwrap();
+    let dir: &Path = temp.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src").join(file), SRC).unwrap();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname='user-code'\nversion='0.1.0'\nedition='2024'\n").unwrap();
+    fs::write(dir.join("rust-toolchain.toml"), rustviz_lib::TOOLCHAIN).unwrap();
+    let mut cmd = Command::new("cargo");
+    cmd.arg("rv-plugin").current_dir(dir).env_remove("CARGO_TARGET_DIR").env_remove("RV_CLAIMS").env_remove("RV3_FACTS");
+    if let Some(name) = set { cmd.env(name, "1"); }
+    let out = cmd.output().expect("run cargo rv-plugin");
+    assert!(out.status.success(), "{file} {set:?} {}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn arrow_text(timeline: &str) -> String {
+    let doc = roxmltree::Document::parse(timeline).unwrap();
+    let arrow = doc.descendants().find(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("s>t@L3:arrow"))).expect("the arrow from s to t");
+    arrow.attribute("data-tooltip-text").unwrap_or("").to_owned()
+}
+
+#[test]
+fn a_page_is_the_same_from_a_library_and_a_binary_and_whatever_is_added() {
+    let page = plugin("lib.rs", None);
+    assert_eq!(arrow_text(page["timeline_panel"].as_str().unwrap()), MOVED);
+    assert!(page["claims"].is_null() && page["facts"].is_null(), "only on request");
+    for (file, set) in [("main.rs", None), ("lib.rs", Some("RV_CLAIMS")), ("lib.rs", Some("RV3_FACTS"))] {
+        let other = plugin(file, set);
+        assert!(other["timeline_panel"] == page["timeline_panel"] && other["code_panel"] == page["code_panel"], "{file} {set:?}: another page");
+        assert_eq!(other["claims"].is_object(), set == Some("RV_CLAIMS"));
+        assert_eq!(other["facts"].is_object(), set == Some("RV3_FACTS"));
+    }
+}
+
+#[test]
+fn the_library_hands_over_the_same_page() {
+    std::env::remove_var("RV_CLAIMS");
+    std::env::set_var("RV_RUNNER", "local");
+    let rv = Rustviz::new(SRC).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(arrow_text(&rv.timeline_panel_string()), MOVED);
+    assert!(rv.claims().is_none() && rv.notes().is_empty() && rv.warnings().is_empty());
+}

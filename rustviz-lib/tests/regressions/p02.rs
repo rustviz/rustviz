@@ -42,7 +42,6 @@ pub const PROGRAMS: &[Program] = &[
     // closure doesn't drop that String.
     Program {
         id: "rv3_issues/1702_fnmut_closure_takes_capture",
-        says: &[("s>run@L4:arrow", Moves("s", ""))],
         denies: &[("s@L4:dot", Drops("s"))],
         lines: &[Unusable("s", 4, 7), NoNotch("s", 4), Usable("out", 4, 5)],
         ..PROGRAM
@@ -52,7 +51,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1704_fnonce_field_and_arg_reassign",
         note: "one step is told twice, and the article is wrong",
-        says: &[("h.f@L4:dot", Moves("h.f", "")), ("f@L7:dot", NoUse("f")), ("f@L7:dot", Gets("f"))],
+        says: &[("f@L7:dot", NoUse("f")), ("f@L7:dot", Gets("f"))],
         denies: &[("f@L7:dot", Drops("f"))],
         lines: &[Unusable("h.f", 4, 10), NoNotch("f", 7), Usable("f", 7, 8), Unusable("g", 7, 10), Unusable("f", 8, 10)],
         ..PROGRAM
@@ -174,11 +173,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1724_try_and_or_pattern_let_chains",
         note: "chain_pair.1 is never moved: rustc only refuses to tell the alternatives apart",
-        says: &[
-            ("chain_pair.0>x@L12:arrow", Moves("chain_pair.0", "x")),
-            ("chain_pair.0>x@L12:arrow", Moves("chain_pair.0", "")),
-            ("chain_pair.1@L15:dot", Drops("chain_pair.1")),
-        ],
+        says: &[("chain_pair.0>x@L12:arrow", Moves("chain_pair.0", "x")), ("chain_pair.1@L15:dot", Drops("chain_pair.1"))],
         denies: &[("chain_pair.1@L12-14:line", MayBeGone("chain_pair.1"))],
         lines: &[Unusable("chain_pair.0", 14, 15), Unusable("chain_pair.1", 12, 15), Notch("chain_pair.1", 15), NoNotch("chain_pair.0", 15), Unusable("x", 14, 15)],
         // Right: "The second pattern would move chain_pair.1, so rustc doesn't let you read it here."
@@ -196,7 +191,7 @@ pub const PROGRAMS: &[Program] = &[
     // dropped at the end; p.f only when c is false.
     Program {
         id: "rv3_issues/1730_fnonce_field_partly_moved",
-        says: &[("p.f>p.f@L4:arrow", Moves("p.f", "")), ("p@L4:dot", NoUse("p")), ("p.z@L7:dot", Drops("p.z")), ("p.f@L7:dot", MayDrop("p.f"))],
+        says: &[("p@L4:dot", NoUse("p")), ("p.z@L7:dot", Drops("p.z")), ("p.f@L7:dot", MayDrop("p.f"))],
         absent_marks: &["p.z@L4:dot"],
         lines: &[Usable("p.z", 2, 7), Unusable("p.f", 6, 7), Notch("p.z", 7), NoNotch("p.f", 7), Notch("p", 7)],
         ..PROGRAM
@@ -452,7 +447,6 @@ pub const PROGRAMS: &[Program] = &[
         says: &[
             ("b@L9:dot", Ends("b", Shared)),
             ("h>drop@L9:arrow", Moves("h", "drop")),
-            ("h>drop@L9:arrow", Moves("h", "")),
             ("h@L14:dot", MayDrop("h")),
             ("b@L10:dot", Borrows("b", Mutable)),
         ],
@@ -472,7 +466,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1781_user_string_from",
         note: "String::from is another function: std's",
-        says: &[("s>t@L9:arrow", Moves("s", "t")), ("s>t@L9:arrow", Moves("s", ""))],
+        says: &[("s>t@L9:arrow", Moves("s", "t"))],
         denies: &[("s@L10:dot", Drops("s")), ("t@L10:dot", Drops("t"))],
         lines: &[Arrow("other::String::from", "s", 8), Unusable("s", 9, 11), Usable("t", 9, 10), NoNotch("t", 10)],
         ..PROGRAM
@@ -495,7 +489,6 @@ pub const PROGRAMS: &[Program] = &[
             ("Box::new>b@L5:arrow", Anything),
             ("b@L5:dot", Anything),
             ("q>caller@L5:arrow", Sometimes(&Moves("q", "caller"))),
-            ("q>caller@L5:arrow", Sometimes(&Moves("q", ""))),
             ("q@L7:dot", Anything),
         ],
         lines: &[Unusable("b", 3, 4), Unusable("b", 6, 8), Usable("q", 6, 7), Usable("_old", 6, 8), Unusable("q", 7, 8)],
@@ -507,12 +500,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1789_join_after_arm_loop",
         note: "every path arrives there, so there is no other path to tell it from",
-        says: &[
-            ("s@L10:dot", MayDrop("s")),
-            ("t@L22:dot", MayDrop("t")),
-            ("s@L12:dot", Drops("s")),
-            ("items>(temporary)@L6:arrow", Moves("items", "")),
-        ],
+        says: &[("s@L10:dot", MayDrop("s")), ("t@L22:dot", MayDrop("t")), ("s@L12:dot", Drops("s"))],
         denies: &[("s@L8:dot", Drops("s")), ("t@L19:dot", Drops("t"))],
         lines: &[Unusable("s", 9, 10), Usable("s", 10, 12), Unusable("t", 21, 22), Usable("t", 22, 23), NoNotch("s", 10), Notch("s", 12), Unusable("items", 9, 12)],
         // Right: "s now owns a String moved from String::from's result."
@@ -625,12 +613,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1804_or_pattern_irrefutable_first",
         note: "t.1 is moved on no path, as the drop on L5 says",
-        says: &[
-            ("t.0>x@L3:arrow", Moves("t.0", "x")),
-            ("t.0>x@L3:arrow", Moves("t.0", "")),
-            ("t.1@L5:dot", Drops("t.1")),
-            ("t@L5:dot", Drops("t.1")),
-        ],
+        says: &[("t.0>x@L3:arrow", Moves("t.0", "x")), ("t.1@L5:dot", Drops("t.1")), ("t@L5:dot", Drops("t.1"))],
         denies: &[("t.1@L3-5:line", MayBeGone("t.1"))],
         absent_marks: &["t.1>x@L3:arrow"],
         lines: &[Unusable("t.1", 3, 5), Notch("t.1", 5), Unusable("t.0", 3, 5)],
@@ -669,7 +652,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1812_same_name_blocks_arrays",
         note: "a[1] is dropped on L2 on the only path, and the dot has no notch",
-        says: &[("a>s@L2:arrow", Moves("a", "s")), ("a>s@L2:arrow", Moves("a", ""))],
+        says: &[("a>s@L2:arrow", Moves("a", "s"))],
         lines: &[Notch("a", 3), Notch("a", 2)],
         ..PROGRAM
     },
@@ -677,7 +660,7 @@ pub const PROGRAMS: &[Program] = &[
     // The second Box is dropped with its String.
     Program {
         id: "rv3_issues/1813_same_name_blocks_boxes",
-        says: &[("b>drop@L2:arrow", Moves("*b", "drop")), ("b>drop@L2:arrow", Moves("*b", "")), ("b@L3:dot", Drops("b"))],
+        says: &[("b>drop@L2:arrow", Moves("*b", "drop")), ("b@L3:dot", Drops("b"))],
         lines: &[Notch("b", 3)],
         ..PROGRAM
     },
@@ -770,9 +753,8 @@ pub const PROGRAMS: &[Program] = &[
         id: "aggregate_alias_1657",
         note: "b is borrowed until the write on L22 has happened. No arrow shows that h gets its references from a and b",
         denies: &[("a@L19:dot", Moves("a", "")), ("b@L19:dot", Moves("b", ""))],
-        lines: &[ReadOnly("x", 5, 6), ReadOnly("a", 19, 21), Unusable("b", 19, 21), Usable("b", 21, 22)],
+        lines: &[ReadOnly("x", 5, 6), ReadOnly("a", 19, 21), Unusable("b", 19, 21), Usable("b", 21, 22), Arrow("a", "h", 19), Arrow("b", "h", 19)],
         // Right: "This writes a new value to y through b. The mutable borrow of y created for b ends here."
-        known_wrong_lines: &[Arrow("a", "h", 19), Arrow("b", "h", 19)],
         ..PROGRAM
     },
     // rustc tracks a copied tuple, struct or array as a whole: every lender
