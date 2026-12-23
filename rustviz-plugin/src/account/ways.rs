@@ -23,6 +23,8 @@ impl Case {
     pub fn on_line(line: usize, more: Option<&Case>) -> Self { Case(format!("On L{line}, {}", more.filter(|w| !w.0.starts_with("In this arm")).map_or(String::new(), |w| format!("{}, ", w.clause())))) }
     #[cfg(test)]
     pub fn of_a_test(words: &str) -> Self { Case(words.to_owned()) }
+    /// The way of a `?` that leaves the function.
+    pub fn early() -> Self { Case("When ? returns early, ".into()) }
     /// Once the loop asks for no more: what ends there ends for good.
     pub fn after_a_loop(&self) -> bool { self.0.starts_with("After the l") }
     /// For the middle of a sentence.
@@ -498,7 +500,7 @@ impl Account<'_, '_> {
             b.statements.iter().enumerate().any(|(i, s)| matches!(&s.kind, StatementKind::Assign(a) if a.0.local == RETURN_PLACE) && on(Location { block: bb, statement_index: i }))
                 || matches!(&b.terminator().kind, TerminatorKind::Call { destination, .. } if destination.local == RETURN_PLACE) && on(self.body.terminator_loc(bb)) && !b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark)
         });
-        (self.tries_on(row) && !own).then(|| Case("When ? returns early, ".into()))
+        (self.tries_on(row) && !own).then(Case::early)
     }
     fn tcx_end_row(&self, at: Location) -> usize { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.source_info(at).span.source_callsite()).0 }
 }

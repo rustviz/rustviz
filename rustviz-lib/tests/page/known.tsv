@@ -75,8 +75,6 @@ sign-covered	rv3_temporary_review	payload>(temporary)@b23_p3@L30:fn:move	1	anoth
 sign-covered	scrutinee_temp_taken_1367	make>(temporary)@b13_p4@L46:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	shapes/str8_loop_repoint_bottom_read_top	first>w@L28:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	temporary_drop_early_exit	make>(temporary)@b6_p2@L36:fn:move	1	another way's line runs over the call sign
-texts-withheld	branch_extended_temp_1397	L158; (temporary).name	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
-texts-withheld	straight_display_windows_1966	L145; (temporary 2).0, (temporary 2).0.1, (temporary 2).1, (temporary).0, (temporary).0.1 and 1 more	1	a part of a temporary, or a dot where ways part, has no text (the texts' side)
 tick-in-the-way	holder_tuple_literal_1459	r	1	the tick stands on the side where an arrow leaves on the same row
 tick-in-the-way	inline_exit_nested_body	input	1	the function inside the function is drawn on the columns of the outer one
 triangle-missing	*	a temporary	6	an unnamed value is dropped, mostly at the end of an `if let`, `while let` or `assert_eq!`, and its dot has no triangle

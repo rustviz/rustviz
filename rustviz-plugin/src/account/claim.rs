@@ -20,7 +20,7 @@ pub(crate) struct Name {
 impl Name {
     pub fn of(place: &PlaceId, text: impl Into<String>) -> Self { Name { text: text.into(), place: Some(place.clone()) } }
     /// As code has it: `s`, not `s from L4`.
-    pub fn bare(&self) -> &str { self.text.split(" from L").next().unwrap_or(&self.text).trim_start_matches("the first ").trim_start_matches("the second ") }
+    pub fn bare(&self) -> &str { self.text.split(" from L").next().unwrap_or(&self.text).trim_start_matches("the first ").trim_start_matches("the second ").trim_start_matches("the third ").trim_start_matches("the fourth ").trim_start_matches("the last ") }
     /// A name for a second variable.
     pub fn another(&self) -> &'static str { if self.bare() == "other" { "another" } else { "other" } }
     /// `*r`: what is borrowed through `r`, told by the name of `r`.

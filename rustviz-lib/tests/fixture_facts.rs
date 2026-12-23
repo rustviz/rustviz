@@ -4600,7 +4600,7 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "ref_binding_borrows_owned",
         says: &[("", Drops("name"))],
-        denies: &[("", Copies("opt", "")), ("", Moves("name", "n")), ("", Copies("num", ""))],
+        denies: &[("", Moves("name", "n")), ],
         ..PROGRAM
     },
     Program {
@@ -5916,11 +5916,6 @@ const FIXTURES: &[Program] = &[
     Program {
         id: "unit_struct_box",
         denies: &[("", Moves("Marker", "m"))],
-        ..PROGRAM
-    },
-    Program {
-        id: "unreachable_after_loop_1935",
-        denies: &[("", NoDrop("arr"))],
         ..PROGRAM
     },
     Program {

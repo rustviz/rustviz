@@ -638,6 +638,11 @@ impl<'tcx> Account<'_, 'tcx> {
             _ => false,
         })
     }
+    /// Both are bound by arms of one `match`.
+    pub(super) fn same_test(&self, a: &Option<Vec<Step>>, b: &[Step]) -> bool {
+        let of = |s: &[Step]| s.first().and_then(|s| match s { Step::Arm(a) => Some(a.branch), Step::Test(..) => None });
+        a.as_ref().and_then(|a| of(a)).is_some_and(|t| of(b) == Some(t) && matches!(self.tcx.hir_node(t), Node::Expr(e) if matches!(e.kind, ExprKind::Match(..))))
+    }
     /// The test whose pattern binds this variable, in words.
     pub(super) fn tested_by(&self, local: rustc_middle::mir::Local) -> &'static str {
         match self.home(local).first() {

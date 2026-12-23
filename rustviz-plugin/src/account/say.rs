@@ -147,6 +147,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         Some((name?, mutable))
     }
+    /// How many fields of this variable's struct can hold a borrow.
+    fn fields_with_lifetime(&self, v: rustc_middle::mir::Local) -> usize {
+        let has = |t: rustc_middle::ty::Ty<'tcx>| t.walk().any(|a| matches!(a.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)));
+        match self.body.local_decls[v].ty.peel_refs().kind() {
+            TyKind::Adt(d, args) if d.is_struct() => d.all_fields().filter(|f| has(self.tcx.type_of(f.did).instantiate(self.tcx, args).skip_norm_wip())).count(),
+            TyKind::Tuple(f) => f.iter().filter(|t| has(*t)).count(),
+            _ => 1,
+        }
+    }
     /// There is a mutable reference in a value of this type.
     fn has_mut(&self, t: rustc_middle::ty::Ty<'tcx>, deep: usize) -> bool {
         match t.kind() {
@@ -267,6 +276,24 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if self.is_ref(&v) { Name { text: format!("what {root} points to"), place: Some(PlaceId { local: p.local, projection: vec![EndProjection::Deref] }) } }
             else if self.has_lifetime(&v) { Name { text: format!("what {root} borrows"), place: Some(v) } } else { root.clone() }
     }
+    /// What stays borrowed when this reference goes to the caller: all behind the variable only if the
+    /// result has the variable's own lifetime (`fn first(&self) -> &str`); else what the field points to
+    /// (`fn first(&self) -> &'a str`, the struct's).
+    pub(super) fn goes_out_from(&self, p: &PlaceId, at: Location) -> Name {
+        let v = PlaceId::local(p.local);
+        if p.projection.is_empty() || !self.is_ref(p) || !self.is_ref(&v) || self.gives_own_lifetime(p.local) { return self.behind_it(&self.root(p), p); }
+        Name { text: format!("what {} points to", self.place(Some(p), "", at)), place: Some(PlaceId { local: p.local, projection: p.projection.iter().cloned().chain([EndProjection::Deref]).collect() }) }
+    }
+    /// The function's result has the lifetime of this parameter's reference, or one that it must outlive.
+    fn gives_own_lifetime(&self, v: rustc_middle::mir::Local) -> bool {
+        use rustc_middle::ty::GenericArgKind;
+        if !(1..=self.body.arg_count).contains(&v.as_usize()) || self.facts.kind == crate::facts::BodyKind::Closure { return true; }
+        let sig = self.tcx.fn_sig(self.facts.def_id).instantiate_identity().skip_norm_wip().skip_binder();
+        let Some(TyKind::Ref(own, ..)) = sig.inputs().get(v.as_usize() - 1).map(|t| t.kind()) else { return true };
+        let has = |r: &str| sig.output().walk().any(|a| matches!(a.kind(), GenericArgKind::Lifetime(o) if format!("{o:?}") == r));
+        let own = format!("{own:?}");
+        has(&own) || self.tcx.predicates_of(self.facts.def_id).instantiate_identity(self.tcx).predicates.iter().any(|p| matches!(p.skip_normalization().kind().skip_binder(), rustc_middle::ty::ClauseKind::RegionOutlives(o) if format!("{:?}", o.0) == own && has(&format!("{:?}", o.1))))
+    }
     /// Where a reference points: "to a or b", "into v". Nothing if some way
     /// here gave it a value nobody can name.
     pub(super) fn aims(&self, p: &PlaceId, spot: Spot, row: usize, lenders: &[(PlaceId, Name)]) -> Option<(Vec<(PlaceId, Name)>, bool)> {
@@ -352,6 +379,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             let q = self.exact(q);
             if self.facts.column(&q).is_none() || out.iter().any(|(o, _)| *o == q) { continue; }
             if let Some(t) = &sets { if !t.any().into_iter().flatten().flatten().any(|t| match t { To::At(o) | To::In(o) => o.contains(&q) || q.contains(o), _ => true }) { continue; } }
+            // (Of several fields with a lifetime, which one has it, only a write into it says.)
+            if !p.projection.is_empty() && self.fields_with_lifetime(p.local) > 1 && !sets.as_ref().is_some_and(|t| t.any().into_iter().flatten().flatten().any(|t| matches!(t, To::At(o) | To::In(o) | To::Via(o) if o.contains(&q) || q.contains(o)))) { continue; }
             if let (Some(t), Some(w)) = (&sets, &whole) {
                 let hits = |s: &BTreeSet<To>| s.iter().all(|t| matches!(t, To::At(o) | To::In(o) if o.contains(&q) || q.contains(o))) && !s.is_empty();
                 let own = t.any().into_iter().flatten().any(|s| s.iter().any(|t| matches!(t, To::At(o) | To::In(o) | To::Via(o) if o.contains(&q) || q.contains(o))));
@@ -663,6 +692,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => None,
         });
         let new = Goal::New { noun: None };
+        // (`n as u64`: what goes on is another value.)
+        if self.is_cast(e.ev.occurrence.at) { return new; }
         if to == "<return>" { return match into { Some((true, _)) => Goal::Into("the closure".into()), Some(_) => new, None if self.wrapped(e.ev.occurrence.at) => new, None => Goal::Place(self.caller().to_string().into()) }; }
         let target = self.target(e, to);
         match (&e.ev.dest, target) {
@@ -675,6 +706,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (_, Some(t)) => Goal::Place(t),
             _ => new,
         }
+    }
+    /// This statement, or the next one that uses what it copies, makes a value of another type of it.
+    pub(super) fn is_cast(&self, at: Location) -> bool {
+        use rustc_middle::mir::{CastKind, Rvalue, StatementKind};
+        let block = &self.body[at.block].statements;
+        let cast = |r: &Rvalue<'_>| matches!(r, Rvalue::Cast(k, ..) if !matches!(k, CastKind::PointerCoercion(..)));
+        let Some(StatementKind::Assign(a)) = block.get(at.statement_index).map(|s| &s.kind) else { return false };
+        cast(&a.1) || a.0.as_local().filter(|l| !self.facts.bindings.locals.contains_key(l)).is_some_and(|l| block.iter().skip(at.statement_index + 1).any(|s| matches!(&s.kind, StatementKind::Assign(b) if cast(&b.1) && matches!(&b.1, Rvalue::Cast(_, o, _) if o.place().and_then(|p| p.as_local()) == Some(l)))))
     }
     /// The value is an argument of a call the source names, on its way to
     /// where the call's result goes.
@@ -823,7 +862,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         // (One lifetime can tie several to it: rather one that has room for it.)
         let fits = |v: &rustc_middle::mir::Local| l.lender_place.as_ref().and_then(|p| self.ty(p)).is_some_and(|of| self.ty(&PlaceId::local(*v)).is_some_and(|t| self.can_point_at(t, of)));
         let Some(v) = named.map(|p| p.local).filter(|v| first.contains(v)).or(first.iter().copied().find(fits)).or(first.first().copied()) else { return self.given_to(l) };
-        named.into_iter().chain(&l.direct_holders).chain(&l.via_call).find(|p| p.local == v).cloned().or(Some(PlaceId::local(v)))
+        // (A field only if the borrow is written into it. By its lifetime any field with that one can have it: then the whole variable.)
+        named.filter(|p| p.local == v).cloned().or(Some(PlaceId::local(v)))
     }
     /// The variable that the borrow is assigned to and that nobody reads later.
     /// (Read later without the loan, it got only what lies behind it.)
@@ -1018,7 +1058,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let keeper = part.map(|v| self.root(&PlaceId::local(v))).or(keeper);
         if let Some(r) = self.copied(l) {
             if (1..=self.body.arg_count).contains(&r.local.as_usize()) && self.handed_back(at, r.local) && self.has_lifetime(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)) {
-                return Some(self.goes_back(self.behind_it(&self.root(&r), &r), how(l.kind)));
+                return Some(self.goes_back(self.goes_out_from(&r, at), how(l.kind)));
             }
             // (rustc copies the reference itself here: no new borrow.)
             let real = self.body[at.block].statements.get(at.statement_index).is_some_and(|s| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Ref(..))));
@@ -1026,7 +1066,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let what = self.place(Some(&r), "", at);
                 return Some(vec![match (by, keeper) { (Some(f), _) => Claim::CopiedTo { what, to: f.into(), into: true }, (_, Some(to)) => Claim::CopiedTo { what, to, into: false }, _ => Claim::Reads { what } }]);
             }
-            if returned { return Some(self.goes_back(self.behind_it(&self.root(&r), &r), how(l.kind))); }
+            if returned { return Some(self.goes_back(self.goes_out_from(&r, at), how(l.kind))); }
             if let (Some(f), true) = (&by, self.handed_over(l)) { return Some(vec![Claim::CopiedTo { what: self.copied_ref(&r), to: f.as_str().into(), into: true }]); }
             // (A variable gets the same reference once more: nothing new is borrowed.)
             if let (None, Some(k)) = (&by, self.keeper(l)) {
@@ -1114,7 +1154,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 vec![made(By::Holder(h[0].clone()), Then::Made)],
             // (The test borrows. One pattern gets it, or each arm has its own: then its arrow says so.)
             (f, Some(h)) if part.is_some() => {
-                let arms: BTreeSet<_> = first.iter().filter(|v| !self.exists_at(**v, e.ev)).map(|v| self.declared_on(*v)).collect();
+                // (All arms that get it, not only the first one: then nobody is named.)
+                let test = part.map(|v| self.home(v));
+                let arms: BTreeSet<_> = self.points.values().flatten().flat_map(|p| self.named_keepers(l.loan, (*p, None))).chain(first.iter().copied())
+                    .filter(|v| !self.exists_at(*v, e.ev) && self.same_test(&test, &self.home(*v))).map(|v| self.declared_on(v)).collect();
                 let both: Vec<Name> = part.map(|v| self.with_it(l, v)).into_iter().flatten().map(|v| self.var(v)).collect();
                 let who = if both.len() > 1 { both } else { vec![h[0].clone()] };
                 vec![made(By::Call(f.unwrap_or_else(|| part.map_or("this line", |v| self.tested_by(v)).to_owned())), if arms.len() > 1 { Then::Made } else { Then::For(who) })]
@@ -1146,7 +1189,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     fn goes_back(&self, root: Name, how: How) -> Vec<Claim> {
         vec![if self.caller() == Caller::OfFunction { Claim::ResultBorrows { what: root.clone(), how, root } } else { self.caller_gets() }]
     }
-    fn caller_gets(&self) -> Claim { Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).filter(|n| n != "value") } }
+    pub(super) fn caller_gets(&self) -> Claim { Claim::CallerGetsThis { caller: self.caller(), noun: self.noun(&PlaceId::local(rustc_middle::mir::RETURN_PLACE)).filter(|n| n != "value") } }
 
     /// The place that is lent: what lies behind a reference, where the statement borrows
     /// through it (`child.insert(x)` with a `child: &mut Box<Tree>`), though its column is the reference's.
@@ -1303,7 +1346,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let reference = self.is_ref(p);
         let strong: Vec<_> = lent.iter().filter(|l| l.1.is_exclusive()).copied().collect();
         let mut use_ = if strong.is_empty() { lent } else { strong.clone() };
-        if use_.is_empty() || reference && strong.is_empty() { return Some(None); }
+        // (Through a reference one can still read; but where the line shows that a part is lent, it says which.)
+        if use_.is_empty() || reference && strong.is_empty() && !matches!(seen.shows, Some(Shows::ReadOnly | Shows::Lent)) { return Some(None); }
         // The borrow checker says which variables keep it alive; where their
         // values point says whether it is their own borrow.
         let ids: Vec<usize> = use_.iter().map(|l| l.0).collect();

@@ -31,6 +31,8 @@ pub(super) fn keep(texts: &mut [Text]) {
     }
 }
 fn said(text: &mut Text) {
+    // (Two results on one line, the last value's and an early one: both.)
+    if text.iter().all(|s| matches!(s.claim, Claim::CallerGetsThis { .. })) { return; }
     if !text.iter().any(|s| !beside_the_point(&s.claim)) { text.truncate(1); return; }
     // (What a later "it" stands for stays.)
     let stays: Vec<bool> = (0..text.len()).map(|n| !beside_the_point(&text[n].claim) || text.get(n + 1).is_some_and(|s| says_it(&s.claim))).collect();

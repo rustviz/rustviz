@@ -45,6 +45,19 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         }
         if texts[n].is_empty() || below.iter().any(|&i| shows(&marks[i]) == Some(Shows::CountedGone)) { texts[n] = said; }
     }
+    // An arrow back shows a result; and a `?` on its row that has no arrow of its own can leave the function there too:
+    // `first()?.trim()` as the last value, or beside a closure's code.
+    let back = |m: &Mark| m.kind == MarkKind::Arrow && (m.to == Some(crate::facts::marks::End::Caller) || m.on == Some(crate::facts::marks::End::Returned));
+    for (n, m) in marks.iter().enumerate().filter(|(_, m)| back(m)) {
+        let (Some(a), Some((row, _))) = (m.body.and_then(|b| accounts.get(&b)), m.rows) else { continue };
+        let closure = |a: &Account<'_, '_>| a.facts.kind == crate::facts::BodyKind::Closure;
+        for out in accounts.values().filter(|o| (std::ptr::eq(*o, a) || closure(a) && !closure(o)) && o.tries_on(row.0)) {
+            let said = |t: &Text| t.iter().any(|s| s.when.as_ref().is_some_and(|w| w.words().starts_with("When ? returns early")));
+            let own = marks.iter().zip(&*texts).any(|(o, t)| back(o) && o.rows == m.rows && o.body.and_then(|b| accounts.get(&b)).is_some_and(|b| std::ptr::eq(b, out)) && said(t));
+            if own || texts[n].is_empty() { continue; }
+            texts[n].push(super::claim::Sentence { when: Some(super::ways::Case::early()), claim: out.caller_gets() });
+        }
+    }
     // An arrow that names no event of rustc's: what the dot at one of its ends says of it.
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Arrow && texts[n].is_empty()).collect::<Vec<_>>() {
         let m = &marks[n];

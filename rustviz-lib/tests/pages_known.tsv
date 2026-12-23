@@ -1,12 +1,7 @@
 # What is wrong on the finished pages today: check, program, mark, cause. See pages.rs.
 # A finding that is gone must be taken off; PAGES_FINDINGS=<file> writes the list anew.
-drop	edition2024/rv3_1969_00108	o@L24:dot:move+owner_go_out_of_scope+test	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
-drop	inline/tooltip_same_cleanup_has_distinct_variant_tests_on_two_returns	o@L5:dot:move+owner_go_out_of_scope+test	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
 drop	known_bugs/1582_maybe_held_assign_move_join	t@L49:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
 drop	p4_join_review	local@b16_p0@L103:dot:move+owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
 drop	rv3_issues/1601_box_contents_leg	bt@L11:dot:owner_go_out_of_scope	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
-drop	rv3_issues/1714_while_chain_overwrite_order	o@L3:dot:acquire+borrow+owner_go_out_of_scope+test+use	the text isn't made from the dot's triangle yet (sentences 22 to 24 are)
-gap	branch_extended_temp_1397		a part of a temporary has no text (the texts' side)
-gap	straight_display_windows_1966		a part of a temporary has no text (the texts' side)
 page	inline/corpus_let_chain_assigning_a_reference_variable_is_still_refused_1068		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
 page	inline/corpus_or_pattern_binding_from_different_places_refusals		refused on purpose: rustviz-lib/tests/errors.rs says what a reader is told
