@@ -70,7 +70,18 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         assigned: vec![vec![]; size], ..Default::default() };
     let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
     if loans.is_empty() { return rel; }
-    let full = crate::portable::full_polonius(raw.body.source.def_id(), input);
+    // Add labels only for reference values outside rustc's conflict set.
+    // They identify where those values live, never a missing restriction.
+    let labels: Vec<_> = loans.iter().filter(|l| !l.tracked).map(|l| {
+        let point = match l.source {
+            Source::Parameter => table.start_index(l.made),
+            _ => table.mid_index(l.made),
+        };
+        (Origin::from_usize(l.region), rustc_borrowck::consumers::BorrowIndex::from_usize(l.id), point)
+    }).collect();
+    let full = if labels.is_empty() {
+        crate::portable::full_polonius(raw.body.source.def_id(), input)
+    } else { Rc::new(crate::loan_flow::with_labels(input, &labels)) };
     for &(point, id) in &input.loan_invalidated_at {
         if let Some(n) = g.id(table.to_location(point)) { rel.invalidates[n].push(id.index()); }
     }
@@ -98,7 +109,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                     if let Some(ids) = contents.get(region) {
                         for id in ids {
                             let loan = id.index();
-                            if loans[loan].how.is_some() && flow.borrows[n].iter().any(|b| b.id == loan) {
+                            if loans[loan].how.is_some() && (!loans[loan].tracked || flow.borrows[n].iter().any(|b| b.id == loan)) {
                                 kept.insert((loan, local.index()), for_drop);
                             }
                         }
@@ -119,6 +130,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                     if var.ty.regions.iter().any(|r| reaches.contains(r)) { incoming.insert(k.loan); }
                 }
             }
+            incoming.extend(step.constant);
             incoming.extend(step.loan.filter(|&l| loans[l].how.is_some()));
             rel.assigned[n] = incoming.into_iter().collect();
         }
@@ -128,10 +140,17 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     }
     for (n, node) in g.nodes.iter().enumerate() {
         let mut here: BTreeSet<_> = flow.borrows[n].iter().map(|b| b.id).collect();
+        here.extend(rel.kept[n].iter().map(|k| k.loan));
         here.extend(steps[n].loan);
+        here.extend(steps[n].constant);
+        if n == 0 { here.extend(loans.iter().filter(|l| l.source == Source::Parameter).map(|l| l.id)); }
         for id in here {
             if loans[id].how.is_none() { continue; }
-            let over = |&e: &Way| !flow.along[e].iter().any(|b| b.id == id);
+            let over = |&e: &Way| if loans[id].tracked {
+                !flow.along[e].iter().any(|b| b.id == id)
+            } else {
+                !rel.kept[g.edges[e].to].iter().any(|k| k.loan == id)
+            };
             let certain = node.after.iter().all(over);
             let last: Vec<_> = rel.holders(n, id).collect();
             let mut record = |edge| rel.ends.push(Release { loan: id, at: n, edge, certain, last: last.clone() });

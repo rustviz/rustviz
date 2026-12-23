@@ -9,3 +9,6 @@
 2026-12-23T22:35:04Z c867d270eb9ccedbb0ec594c36063fbba0a354d9 Index MIR points, normal ways and typed places once per body
 2026-12-23T22:41:34Z Reproduced rustc assertion 'Tracking borrow behind shared reference' twice in three direct core tests. My query passed untracked MIR reborrows to places_conflict. Only members of the actual borrow set belong there. Corrected.
 2026-12-23T22:44:34Z Read instructions, values, loans and elaborated drops by point and normal edge
+2026-12-23T22:44:34Z 9c46b974e9d6dbaa26664da521b11df92f4aaaf2 Read instructions, values, loans and elaborated drops by point and normal edge
+2026-12-23T22:48:44Z 05 and 07 received. Implementing the settled 30 fact kinds, first on the debate programs and then Book. Exact MIR references and constraints have separate relations. Resolving the endpoints of a transfer across single-use storage on its entry before any mark, then four whole-entry removals as in section 8. I will publish the entry inventory and page links so the independent checks can also address them.
+2026-12-23T22:49:36Z Separate reaching references from live loans and moved paths

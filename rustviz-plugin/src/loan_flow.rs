@@ -290,6 +290,13 @@ fn bits(w: usize, mut word: u64) -> impl Iterator<Item = usize> {
 }
 
 pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
+  with_labels(input, &[])
+}
+
+/// Follow additional origin labels through exactly the same constraints.
+/// A label can't change liveness, introduce an invalidation, or enter
+/// borrowck's conflict set.
+pub(crate) fn with_labels(input: &PoloniusInput, labels: &[(Origin, BorrowIndex, Point)]) -> LoanFlow {
   let n = points(input);
   let next = Index::new(n, input.cfg_edge.iter().map(|e| (e.0.index(), e.1.index() as u32)));
   let before = Index::new(n, input.cfg_edge.iter().map(|e| (e.1.index(), e.0.index() as u32)));
@@ -368,7 +375,7 @@ pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
   });
 
   // The loans go where the lifetimes that contain them go.
-  let issued = Index::new(n, input.loan_issued_at.iter().map(|&(o, l, p)| (p.index(), (o, l))));
+  let issued = Index::new(n, input.loan_issued_at.iter().chain(labels).map(|&(o, l, p)| (p.index(), (o, l))));
   let killed = Index::new(n, input.loan_killed_at.iter().map(|&(l, p)| (p.index(), l)));
   let mut held: Vec<Option<Rc<Held>>> = vec![None; n];
   order.settle(false, &next, |p| {

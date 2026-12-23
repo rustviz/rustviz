@@ -30,6 +30,11 @@ pub(crate) struct Step {
     pub loan: Option<usize>,
     pub call: Option<Call>,
     pub closure: Option<u32>,
+    /// Source operands of an aggregate keep their actual positions, even
+    /// when there are constants between them.
+    pub components: Vec<Vec<Part>>,
+    /// A reference written by a constant (no MIR Borrow operand).
+    pub constant: Option<usize>,
 }
 impl Step {
     pub fn dest(&self) -> Option<Slot> {
@@ -83,9 +88,13 @@ fn call<'tcx>(tcx: TyCtxt<'tcx>, f: &mir::Operand<'tcx>, span: Span, operator: b
            generated: span.from_expansion(), operator }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Source { Reference, Parameter, Constant }
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Borrow {
     pub id: usize,
+    pub source: Source,
     pub place: Slot,
     pub into: Slot,
     #[serde(serialize_with = "location")] pub made: Location,
@@ -107,7 +116,7 @@ impl Borrow {
     }
 
     pub fn words(&self, name: Name) -> Option<rustviz_words::Loan> {
-        Some(rustviz_words::Loan::record(name, self.how?, Some(self.id)))
+        Some(rustviz_words::Loan::record(name, self.how?, self.tracked.then_some(self.id)))
     }
 }
 
@@ -130,9 +139,18 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
             TwoPhaseActivation::NotActivated => (true, None),
             TwoPhaseActivation::ActivatedAt(a) => (true, Some(a)),
         };
-        loans.push(Borrow { id, made, how: how(data.kind()), place: p.intern(data.borrowed_place()),
+        loans.push(Borrow { id, source: Source::Reference, made, how: how(data.kind()), place: p.intern(data.borrowed_place()),
             into: p.intern(data.assigned_place()), region: data.region().index(), tracked: true,
             two_phase, activation });
+    }
+    let label = |loans: &mut Vec<Borrow>, into: Slot, var: &Variable, source, made| {
+        let id = loans.len();
+        loans.push(Borrow { id, source, made, into, place: into, how: Some(var.ty.reference?),
+            region: var.ty.outer?, tracked: false, two_phase: false, activation: None });
+        Some(id)
+    };
+    for arg in b.args_iter() {
+        label(&mut loans, arg.index(), &p.vars[arg.index()], Source::Parameter, g.at(0));
     }
     let mut steps = Vec::with_capacity(g.nodes.len());
     for node in &g.nodes {
@@ -152,14 +170,29 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                         if step.loan.is_none() {
                             if let ty::ReVar(v) = region.kind() {
                                 let id = loans.len();
-                                loans.push(Borrow { id, made: at, how: how(*kind), place: p.intern(*q),
+                                loans.push(Borrow { id, source: Source::Reference, made: at, how: how(*kind), place: p.intern(*q),
                                     into: p.intern(a.0), region: v.index(), tracked: false, two_phase: false, activation: None });
                                 step.loan = Some(id);
                             }
                         }
                     }
+                    Rvalue::Use(mir::Operand::Constant(_)) => {
+                        step.form = Form::Assign;
+                        let dst = p.intern(a.0);
+                        step.constant = label(&mut loans, dst, &p.vars[dst], Source::Constant, at);
+                    }
                     Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::CopyForDeref(_) | Rvalue::WrapUnsafeBinder(..) => step.form = Form::Assign,
-                    Rvalue::Aggregate(kind, _) => {
+                    Rvalue::Aggregate(kind, ops) => {
+                        for (i, op) in ops.iter_enumerated() {
+                            if op.place().is_none() { continue; }
+                            step.components.push(match **kind {
+                                mir::AggregateKind::Adt(def, v, _, _, _) if tcx.adt_def(def).is_enum() =>
+                                    vec![Part::Downcast(v.index()), Part::Field(i.index())],
+                                mir::AggregateKind::Array(_) =>
+                                    vec![Part::ConstantIndex { offset: i.index() as u64, min_length: ops.len() as u64, from_end: false }],
+                                _ => vec![Part::Field(i.index())],
+                            });
+                        }
                         step.form = Form::Aggregate;
                         if let mir::AggregateKind::Closure(d, _) | mir::AggregateKind::Coroutine(d, _) |
                                mir::AggregateKind::CoroutineClosure(d, _) = **kind { step.closure = Some(d.index.as_u32()); }

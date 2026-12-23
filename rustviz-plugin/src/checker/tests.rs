@@ -157,3 +157,44 @@ fn a_closure_keeps_its_capture_until_the_call() {
         assert_eq!(t.graph.nodes[end.at].row,7);
     });
 }
+
+#[test]
+fn the_ref_in_a_field_can_change_without_shortening_the_old_lifetime() {
+    with("borrow_field_overwrite_direct", |t| {
+        let (s,t2,field,h) = (var(t,"s"),var(t,"t"),var(t,"hold.r"),var(t,"hold"));
+        let update = stores(t,field).next().unwrap();
+        let next = t.graph.edges[t.graph.nodes[update].after[0]].to;
+        let target = |n| t.reaching.get(&t.graph,At::Before(n)).target(&t.vars[field].key);
+        assert_eq!(target(update), Some(s));
+        assert_eq!(target(next), Some(t2));
+        for x in [s,t2] {
+            let l = t.borrows.iter().find(|l| l.place == x).unwrap();
+            assert!(t.flow.borrows[next].iter().any(|b| b.id == l.id));
+            assert!(t.relations.holders(next,l.id).any(|v| v == h));
+        }
+    });
+}
+
+#[test]
+fn shared_type_lifetimes_dont_conflate_the_addresses_of_fields() {
+    with("two_holders_one_lifetime", |t| {
+        for (field,src) in [("t.left","x"),("t.right","y"),("u.0","x"),("u.1","y")] {
+            let key = &t.vars[var(t,field)].key;
+            let stored = stores(t,key.local.index()).next().unwrap();
+            let after = t.graph.nodes[stored].after[0];
+            assert_eq!(t.reaching.get(&t.graph,At::Along(after)).target(key),Some(var(t,src)),"{field}");
+        }
+    });
+}
+
+#[test]
+fn reaching_moves_are_killed_by_the_next_store() {
+    with("book/c4_12_move_then_reassign", |t| {
+        let s = var(t,"s");
+        let assign = stores(t,s).nth(1).unwrap();
+        let before = t.reaching.get(&t.graph,At::Before(assign));
+        let after = t.reaching.get(&t.graph,At::Along(t.graph.nodes[assign].after[0]));
+        assert_eq!(before.moves(&t.vars,&t.vars[s].key).count(),1);
+        assert_eq!(after.moves(&t.vars,&t.vars[s].key).count(),0);
+    });
+}

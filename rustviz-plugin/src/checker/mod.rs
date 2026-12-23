@@ -22,6 +22,8 @@ mod dataflow;
 pub(crate) use dataflow::*;
 mod destruction;
 pub(crate) use destruction::*;
+mod history;
+pub(crate) use history::*;
 mod loans;
 pub(crate) use loans::*;
 
@@ -35,6 +37,7 @@ pub(crate) struct Table {
     pub steps: Vec<Step>,
     pub borrows: Vec<Borrow>,
     pub flow: Flow,
+    pub reaching: Reaching,
     pub relations: Relations,
     pub destruction: BTreeMap<Point, Destruction>,
 }
@@ -50,7 +53,8 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let destruction = destruction::read(tcx, b, &graph, &mut p);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
-    Table { def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+    let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
+    Table { reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
 }
 
 #[cfg(test)]

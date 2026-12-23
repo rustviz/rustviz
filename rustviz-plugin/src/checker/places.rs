@@ -30,6 +30,7 @@ pub(crate) struct Type {
     pub noun: Option<String>,
     pub copy: bool,
     pub reference: Option<How>,
+    pub outer: Option<usize>,
     pub mutable_inside: bool,
     pub needs_drop: bool,
     pub generic: bool,
@@ -67,6 +68,7 @@ pub(super) struct Places<'tcx> {
     pub raw: Vec<Place<'tcx>>,
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
+    paths: BTreeMap<PlaceId, Slot>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
 
@@ -76,9 +78,11 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
         if let ty::ReVar(v) = r.kind() { regions.insert(v.index()); }
     });
     let mut reference = None;
+    let mut outer = None;
     let mut has_destructor = false;
     let noun = match *ty.kind() {
-        ty::Ref(_, _, m) => {
+        ty::Ref(r, _, m) => {
+            if let ty::ReVar(v) = r.kind() { outer = Some(v.index()); }
             let how = if m.is_mut() { How::Mutable } else { How::Shared };
             reference = Some(how);
             Some(format!("{} reference", how.adjective()))
@@ -104,7 +108,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let env = body.typing_env(tcx);
     let traits = tcx.lang_items().copy_trait().is_some() && !t.has_escaping_bound_vars();
     Type {
-        noun, reference, has_destructor,
+        noun, reference, outer, has_destructor,
         copy: traits && tcx.type_is_copy_modulo_regions(env, t),
         mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !t.is_freeze(tcx, env),
         needs_drop: traits && t.needs_drop(tcx, env),
@@ -117,7 +121,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>) -> Self {
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         for info in &body.var_debug_info {
             if let VarDebugInfoContents::Place(q) = info.value {
@@ -157,7 +161,22 @@ impl<'tcx> Places<'tcx> {
         self.types.entry(t).or_insert_with(|| Rc::new(describe(self.tcx, self.body, t))).clone()
     }
     fn add(&mut self, place: Place<'tcx>, var: Variable) -> Slot {
+        // Field projections embed an inferred type. Different occurrences
+        // of the same field can have different region variables. They all
+        // refer to the same storage and the same move path.
+        if let Some(&id) = self.paths.get(&var.key) {
+            self.slots.insert(place,id);
+            let old = &mut self.vars[id].ty;
+            if old.regions != var.ty.regions {
+                let ty = Rc::make_mut(old);
+                ty.regions.extend(&var.ty.regions);
+                ty.regions.sort_unstable();
+                ty.regions.dedup();
+            }
+            return id;
+        }
         let id = self.vars.len();
+        self.paths.insert(var.key.clone(),id);
         self.slots.insert(place, id);
         self.raw.push(place);
         self.vars.push(var);
