@@ -227,7 +227,7 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
         .filter(|e| { let (f, t) = e.1.endpoints(); end(e, f).zip(end(e, t)).is_some_and(|(tail, head)| head.1 < tail.1) }).map(|e| e.1.id()).collect();
     // A dot has one arrow to the caller.
     let mut up: BTreeSet<(u64, i64, i64)> = BTreeSet::new();
-    let out: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1.endpoints().1, ResourceTy::Caller)).filter(|e| {
+    let out: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1.endpoints().1, ResourceTy::Caller) && ![&twice, &again, &over].iter().any(|s| s.contains(&e.1.id()))).filter(|e| {
         let from = e.1.endpoints().0;
         from.extract_rap().filter(|r| !r.is_fn()).zip(end(e, from)).is_some_and(|(r, (x, y))| !up.insert((*r.hash(), x, y)))
     }).map(|e| e.1.id()).collect();

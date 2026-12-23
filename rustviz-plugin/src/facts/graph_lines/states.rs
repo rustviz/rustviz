@@ -5,12 +5,13 @@
 use super::barred::Barred;
 use crate::facts::left::{is_part, type_of, walk, Left, Parts, ToDrop, GONE, OTHER, THERE};
 use crate::facts::graph::View;
+use crate::facts::marks::Gone;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Operand, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
-use rustc_mir_dataflow::move_paths::MoveData;
+use rustc_mir_dataflow::move_paths::{InitLocation, MoveData};
 use rustc_mir_dataflow::Analysis;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -221,6 +222,8 @@ pub(super) struct States<'a, 'tcx> {
     drops: Vec<(Local, Location)>,
     /// Per variable, the points a use of its present value may still follow.
     used: RefCell<BTreeMap<(Local, bool), BTreeSet<Location>>>,
+    /// Each move, with the points it reaches.
+    moved: Vec<(Gone, BTreeSet<Location>)>,
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
@@ -265,6 +268,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 })).collect(),
             loans: loans(tcx, bwf, points),
             used: RefCell::default(),
+            moved: moved(tcx, body, moves),
         }
     }
 
@@ -316,6 +320,13 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         self.lent(place, edge).map(|l| (l.0, l.2, None)).collect()
     }
 
+    /// The moves out of a place, a part of it or what it is a part of that
+    /// reach a point: nothing on some way there gives it a new value.
+    pub(super) fn taken(&self, place: &PlaceId, point: Point) -> Vec<Gone> {
+        let here = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
+        self.moved.iter().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(&here)).map(|(g, _)| g.clone()).collect()
+    }
+
     /// What a drop of the place finds at an edge.
     pub(super) fn to_drop(&self, place: &PlaceId, edge: usize) -> ToDrop { self.walk.to_drop(place, self.left.get(edge).unwrap_or(&self.first)) }
 
@@ -361,6 +372,29 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
         s
     }
+}
+
+/// Every move out of a place, with the points it reaches before the place gets
+/// a value again. (A scope's end and a drop are none.)
+fn moved<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, moves: &MoveData<'tcx>) -> Vec<(Gone, BTreeSet<Location>)> {
+    let mut again: BTreeMap<Location, Vec<PlaceId>> = BTreeMap::new();
+    for i in &moves.inits { if let InitLocation::Statement(l) = i.location { again.entry(l).or_default().push(PlaceId::new(tcx, moves.move_paths[i.path].place)); } }
+    let next = |l: Location| -> Vec<Location> {
+        if l.statement_index < body[l.block].statements.len() { vec![l.successor_within_block()] }
+        else { View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
+    };
+    moves.moves.iter().filter(|m| match body[m.source.block].statements.get(m.source.statement_index) {
+        Some(s) => !matches!(s.kind, StatementKind::StorageDead(_)),
+        None => !matches!(body[m.source.block].terminator().kind, TerminatorKind::Drop { .. }),
+    }).map(|m| {
+        let place = PlaceId::new(tcx, moves.move_paths[m.path].place);
+        let (mut reach, mut work) = (BTreeSet::new(), next(m.source));
+        while let Some(l) = work.pop() {
+            if !reach.insert(l) || again.get(&l).is_some_and(|all| all.iter().any(|p| is_part(&place, p))) { continue; }
+            work.extend(next(l));
+        }
+        (Gone { place, at: m.source }, reach)
+    }).collect()
 }
 
 /// The points from which one of these uses may come, before a new value.

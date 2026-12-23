@@ -195,9 +195,11 @@ impl Table<'_> {
             if (a.1 - b.1).abs() < 1.0 { continue; }
             let line = ((a.0, self.at(a.1)), (b.0, self.at(b.1)));
             // (At its own dot: it leaves or arrives at less than 30 degrees
-            // off. Beside an upright one only its head hides something.)
+            // off. Beside an upright one its head hides something, and a shaft
+            // that goes down with it over rows.)
             let upright = (a.0 - b.0).abs() < 1.0;
-            let (ends, near) = if upright { (&[(head, route[route.len() - 2])][..], 0.35) } else { (&[(tail, route[1]), (head, route[route.len() - 2])][..], 0.5) };
+            let long = dist(tail, route[1]) > 1.5 * ROW;
+            let (ends, near) = if upright { (&[(head, route[route.len() - 2]), (tail, route[1])][..if long { 2 } else { 1 }], 0.35) } else { (&[(tail, route[1]), (head, route[route.len() - 2])][..], 0.5) };
             let beside = ends.iter().any(|&(at, next)| {
                 let Some((from, to)) = [line, (line.1, line.0)].into_iter().find(|l| dist(l.0, at) < 8.0) else { return false };
                 let ((x, y), (u, v)) = ((next.0 - at.0, next.1 - at.1), (to.0 - from.0, to.1 - from.1));
