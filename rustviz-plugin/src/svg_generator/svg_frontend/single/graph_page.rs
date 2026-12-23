@@ -81,11 +81,11 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
 /// Draws the columns of every body and says where their dots are.
 pub(super) fn draw(rs: &mut RenderState<'_>) {
     for body in rs.bodies {
-        for c in &body.graph.columns { column(rs, body, &body.graph, c); }
+        for (n, c) in body.graph.columns.iter().enumerate() { column(rs, body, &body.graph, n, c); }
     }
 }
 
-fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown) {
+fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, n: usize, c: &Shown) {
     let d = &c.drawn;
     let Some(data) = rs.layout.get(&d.hash) else { return };
     if d.pieces.is_empty() && d.dots.is_empty() { return; }
@@ -132,8 +132,9 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
     let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
-    for (dot, Dot { mark, does, gets, back, .. }) in d.dots.iter().zip(&c.dots) {
+    for (k, (dot, Dot { mark, does, gets, back, .. })) in d.dots.iter().zip(&c.dots).enumerate() {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
+        rs.tips.insert((index, n, k), (place(dot.row), cx, cy));
         rs.bottom = rs.bottom.max(cy + 5);
         if let Some(p) = model { rs.col_dots.entry((index, DotColumn(p.place_ix, hash), cy)).or_default().push((cx, cy)); }
         if let Some(p) = model { rs.doers.entry((index, DotColumn(p.place_ix, hash))).or_default()
@@ -166,99 +167,6 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, lines: &Lines, c: &Shown)
     }
 }
 
-/// An arrow is on the row its ends stand on, whatever row its event has.
-/// Only a call's ƒ is on the row of its call, wherever its value goes.
-/// (`called`: the page's row of the call among some instructions.)
-pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id::DefIndex, &BTreeSet<Location>) -> Option<usize>) {
-    // (Two of one kind between the same two dots, one of them with no event of
-    // its own: that says again what the other says.)
-    let ends = |(row, e): &(usize, GivenArrow)| arrows.ends.range((e.id(), 0)..=(e.id(), u64::MAX)).map(|(k, x)| (k.1, *x, arrows.end_ys.get(k).copied().unwrap_or(get_y_axis_pos(*row)))).collect::<Vec<_>>();
-    let same = |a: &(usize, GivenArrow), b: &(usize, GivenArrow)| {
-        let name = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::given_arrow_event_name(e), rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
-        name(&a.1) == name(&b.1) && !ends(a).is_empty() && ends(a) == ends(b)
-    };
-    let bare = |e: &GivenArrow| arrows.identities.get(&e.id()).is_none_or(|i| i.effect_tokens().is_empty());
-    let twice: BTreeSet<usize> = arrows.events.iter().filter(|a| bare(&a.1) && arrows.events.iter().any(|b| a.1.id() != b.1.id() && same(a, b) && (!bare(&b.1) || b.1.id() < a.1.id()))).map(|a| a.1.id()).collect();
-    // One lending is one arrow. A pattern can borrow twice for one name: the
-    // value it tests, and in the arm the part it names. The second says it;
-    // and what a part says at its end, its whole needn't.
-    let kind = |e: &GivenArrow| rv_attrs::given_arrow_event_name(e);
-    let names = |e: &GivenArrow| { let (f, t) = e.endpoints(); (rv_attrs::party_name(f).to_string(), rv_attrs::party_name(t).to_string()) };
-    let end = |e: &(usize, GivenArrow), of: &ResourceTy| of.extract_rap().and_then(|r| ends(e).into_iter().find(|x| x.0 == *r.hash())).map(|x| (x.1, x.2));
-    let part = |part: &str, whole: &str| part.strip_prefix(whole).is_some_and(|r| r.starts_with('.'));
-    let again: BTreeSet<usize> = arrows.events.iter().filter(|a| {
-        let (from, to) = a.1.endpoints();
-        let ((f, t), (tail, head)) = (names(&a.1), (end(a, from), end(a, to)));
-        if tail.is_none() || head.is_none() { return false; }
-        arrows.events.iter().filter(|b| b.1.id() != a.1.id() && kind(&b.1) == kind(&a.1)).any(|b| {
-            let (from, to) = b.1.endpoints();
-            let ((g, u), (tail2, head2)) = (names(&b.1), (end(b, from), end(b, to)));
-            match a.1 {
-                GivenArrow::StaticBorrow { .. } | GivenArrow::MutableBorrow { .. } => t == u && head == head2 && (f == g || part(&g, &f)) && tail2.zip(tail).is_some_and(|(x, y)| x.1 > y.1),
-                GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => f == g && tail == tail2 && part(&u, &t) && head2.zip(head).is_some_and(|(x, y)| x.1 == y.1),
-                _ => false,
-            }
-        })
-    }).map(|a| a.1.id()).collect();
-    // Two ends of loans from one dot to one dot are one, and a reference that
-    // is copied is no borrow besides.
-    let over: BTreeSet<usize> = arrows.events.iter().filter(|a| {
-        let ends_a = ends(a);
-        !ends_a.is_empty() && arrows.events.iter().filter(|b| b.1.id() != a.1.id() && !twice.contains(&b.1.id()) && !again.contains(&b.1.id())).any(|b| names(&a.1) == names(&b.1) && match a.1 {
-            GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. } => kind(&a.1) == kind(&b.1) && b.1.id() < a.1.id(),
-            GivenArrow::StaticBorrow { .. } => matches!(b.1, GivenArrow::Copy { .. } | GivenArrow::Move { .. }),
-            _ => false,
-        } && ends_a == ends(b))
-    }).map(|a| a.1.id()).collect();
-    // A variable lent to one call has the call's ƒ once, where it is lent, and
-    // so does a part of it: not again further down, where the call is done.
-    let lent: Vec<(String, (rustc_hir::def_id::DefIndex, Location), i64, usize)> = arrows.events.iter().filter_map(|(row, e)| {
-        if !matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { return None; }
-        let from = e.endpoints().0.extract_rap()?;
-        let call = arrows.logos.iter().find(|l| l.2 == e.id()).and_then(|l| Some((l.0, l.3.endpoint?)))?;
-        Some((from.name().clone(), call, arrows.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row)), e.id()))
-    }).collect();
-    let more: BTreeSet<usize> = lent.iter().filter(|a| lent.iter().any(|b| a.1 == b.1 && b.2 < a.2 && (a.0 == b.0 || part(&b.0, &a.0)))).map(|a| a.3).collect();
-    // (`r = r`: from a dot to the very same.)
-    let stays: BTreeSet<usize> = arrows.events.iter().filter(|e| { let (f, t) = e.1.endpoints(); f.extract_rap().zip(t.extract_rap()).is_some_and(|(f, t)| f.hash() == t.hash()) }).map(|e| e.1.id()).collect();
-    // (No loan ends before its holder's dot: a reference that gets another
-    // value in some arms lets go where the arms part. The lender's dot says it.)
-    let back: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }))
-        .filter(|e| { let (f, t) = e.1.endpoints(); end(e, f).zip(end(e, t)).is_some_and(|(tail, head)| head.1 < tail.1) }).map(|e| e.1.id()).collect();
-    // A dot has one arrow to the caller.
-    let mut up: BTreeSet<(u64, i64, i64)> = BTreeSet::new();
-    let out: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1.endpoints().1, ResourceTy::Caller) && ![&twice, &again, &over].iter().any(|s| s.contains(&e.1.id()))).filter(|e| {
-        let from = e.1.endpoints().0;
-        from.extract_rap().filter(|r| !r.is_fn()).zip(end(e, from)).is_some_and(|(r, (x, y))| !up.insert((*r.hash(), x, y)))
-    }).map(|e| e.1.id()).collect();
-    arrows.events.retain(|e| ![&twice, &again, &over, &more, &stays, &back, &out].iter().any(|s| s.contains(&e.1.id())));
-    let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
-    let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();
-    for (row, ev) in &mut arrows.events {
-        let id = ev.id();
-        let gives = matches!(ev.endpoints(), (ResourceTy::Value(f), ResourceTy::Value(to)) if f.is_fn() && !to.is_fn());
-        if let (true, Some(&call), Some((&end, _))) = (gives, signs.get(&id), arrows.ends.range((id, 0)..=(id, u64::MAX)).next()) {
-            let y = arrows.end_ys.get(&end).copied().unwrap_or(get_y_axis_pos(*row));
-            if get_y_axis_pos(call) < y {
-                arrows.end_ys.insert(end, y);
-                *row = call;
-                moved.insert(id, call);
-                continue;
-            }
-        }
-        let own = get_y_axis_pos(*row);
-        let ys: BTreeSet<i64> = arrows.ends.range((id, 0)..=(id, u64::MAX)).map(|(k, _)| arrows.end_ys.get(k).copied().unwrap_or(own)).collect();
-        let (Some(&y), 1) = (ys.first(), ys.len()) else { continue };
-        // (An end can stand between rows only where a lane leans.)
-        if y == own || (y - own) % LINE_SPACE != 0 { continue; }
-        *row = (*row as i64 + (y - own) / LINE_SPACE) as usize;
-        arrows.end_ys.retain(|k, _| k.0 != id);
-        moved.insert(id, *row);
-    }
-    for (_, row, id, _) in &mut arrows.logos { if let Some(&r) = moved.get(id) { *row = r; } }
-    for (_, row, id, ..) in &mut arrows.caller_arrows { if let Some(&r) = moved.get(id) { *row = r; } }
-}
-
 /// The ways out that no column shows: a value no column ever holds, or what a
 /// failing `?` hands on, goes to the caller. One sign at the edge of a row,
 /// unless an arrow of the row goes there. (A call that touches no variable has
@@ -277,7 +185,7 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
         // one line of a function gives nothing at the function's edge.)
         let within = |b: &SingleBody| b.function.body != body.function.body && b.fn_line <= body.fn_line && body.closing_line <= b.closing_line;
         let aside = body.fn_line == body.closing_line && rs.bodies.iter().any(within);
-        for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.caller_arrows.iter().any(|(b, .., of, _)| *b == ix && of.contains(at))) {
+        for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.to_caller.contains(&(ix, **at))) {
             if let Some(&row) = body.graph.rows.get(at) { out.entry(row).or_default(); }
         }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
@@ -287,8 +195,7 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
         }
         for (model_row, (identity, fails)) in out {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
-            let there = |id: &usize| arrows.events.iter().any(|(r, e)| e.id() == *id && *r == row);
-            if arrows.caller_arrows.iter().any(|(b, _, id, ..)| *b == ix && there(id)) || arrows.logos.iter().any(|(b, _, id, _)| *b == ix && arrows.returns.contains(id) && there(id)) { continue; }
+            if arrows.caller_rows.contains(&(ix, row)) { continue; }
             // (A closure's way out on the row of its function's: one sign.)
             if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, _, m, _)| m.row == row) { have.extend(&identity); continue; }
             let id = OWN_MARK_BASE + rs.own_marks.len();

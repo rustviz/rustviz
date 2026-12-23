@@ -22,7 +22,7 @@ use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A body's columns, ready to be drawn.
-pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, called: super::arrows::Called<'_>, name: &dyn Fn(Location) -> String, drawing: &DrawingColumns) -> super::marks::Lines {
     let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, loan_ends, unheld, drawing);
     meaning.arms = meaning.points.iter().map(|p| match *p {
         SegmentPoint::Edge { from, to } => { let mut all = arms(from.block); for a in arms(to.block) { if !all.contains(&a) { all.push(a); } } all }
@@ -43,6 +43,14 @@ pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>
     lines.ways = meaning.ways;
     lines.back = meaning.back;
     lines.onward = meaning.onward;
+    lines.arrows = super::arrows::arrows(&lines, meaning.columns.iter().map(|c| &c.places[..]).collect(), &meaning.flows, &meaning.held, &lines.back, called, &|l| meaning.loans.get(&l).copied(), &meaning.given);
+    let id = BodyId::new(facts.def_id, facts.func.clone());
+    let events: Vec<(EffectId, Option<PlaceId>)> = facts.rows.iter().flat_map(|r| &r.facts).filter(|e| e.drop_route != crate::facts::DropRoute::Unwind).map(|e| (EffectId::of(tcx, &bwf.body, facts, e, &id), e.place.clone())).collect();
+    super::arrows::events(&mut lines.arrows, &meaning.columns.iter().map(|c| &c.places[..]).collect::<Vec<_>>(), &events);
+    if let Some(dir) = std::env::var_os("RV3_GRAPH_LINES_OUT").map(std::path::PathBuf::from) {
+        let func: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+        if let Err(e) = std::fs::write(dir.join(format!("{func}.b{}.arrows", graph.body)), super::arrows::to_text(&lines, &lines.arrows, name)) { eprintln!("rustviz: {e}"); }
+    }
     lines
 }
 
@@ -277,14 +285,18 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
 
     let guards = Guards::new(body);
     let accesses = accesses(tcx, body, &guards);
-    let drawn = |p: &PlaceId| shown.contains(p) || drawing.synthetic_places.values().any(|s| s == p);
+    // (Those of this body: the page's list has every body's.)
+    let all: BTreeSet<PlaceId> = shown.iter().copied().chain(hashes.iter().filter_map(|h| drawing.synthetic_places.get(h))).cloned().collect();
+    let drawn = |p: &PlaceId| all.contains(p);
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
-    let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
+    let flows = super::through::flows(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn, &all);
+    let ways = super::through::ways(body, &flows);
     // A loan that a column holds as a part of its value ends with that value.
     let column_of = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(&drawn);
     let loans = super::carried::Loans::new(tcx, bwf);
+    let held = super::ends::held(bwf.borrow_set.location_map().len(), &loans, &column_of);
     let back: Vec<End> = super::ends::ends(tcx, bwf, &loans, &onward, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
         .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
             .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
@@ -431,5 +443,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     }
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
-    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways, back, onward })
+    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways, flows, held, back, onward,
+        loans: bwf.borrow_set.location_map().values().enumerate().map(|(i, b)| (b.reserve_location(), i)).collect(),
+        given: body.args_iter().map(PlaceId::local).filter(|p| type_of(tcx, body, p).is_some_and(|t| !t.is_ref())).collect() })
 }

@@ -6,6 +6,7 @@ use crate::facts::graph::View;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use super::barred::{flows, reached};
+use super::ends::Held;
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, BorrowData};
 use rustc_middle::mir::visit::Visitor;
 use rustc_index::IndexVec;
@@ -118,8 +119,8 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
     }
 
     /// The places a reference goes into from the one it is stored in first. (It
-    /// goes on only from where it is by then.)
-    fn from(&self, first: PlaceId, at: Location, into: &BTreeSet<usize>) -> Places {
+    /// goes on only from where it is by then. `not`: not back into that one.)
+    fn from(&self, first: PlaceId, at: Location, into: &BTreeSet<usize>, not: Option<&PlaceId>) -> Places {
         let mut met: Places = BTreeMap::from([(cut(first), BTreeSet::from([at]))]);
         let mut has: BTreeMap<PlaceId, Vec<bool>> = BTreeMap::new();
         loop {
@@ -130,7 +131,10 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
                     let to = if is_part(&s.from, p) || s.whole && is_part(p, &s.from) { s.to.clone() }
                         else if is_part(p, &s.from) { below(&s.to, &p.projection[s.from.projection.len()..]) } else { continue };
                     if s.at.is_some_and(|l| !has[p][self.point(l)]) { continue; }
-                    let puts = s.at.map_or_else(|| came.clone(), |at| BTreeSet::from([at]));
+                    // (Two names of one place: not news where it is there already.)
+                    let there = |l: &Location| met.keys().any(|m| (is_part(&to, m) || is_part(m, &to)) && has[m][self.point(*l)]);
+                    let puts: BTreeSet<Location> = s.at.map_or_else(|| came.iter().filter(|l| !there(l)).copied().collect(), |at| BTreeSet::from([at]));
+                    if puts.is_empty() || not.is_some_and(|n| is_part(&to, n) || is_part(n, &to)) { continue; }
                     if to.projection.len() < 12 && !met.iter().any(|(m, have)| is_part(&to, m) && puts.is_subset(have)) && self.can_hold(&to, into) { new.push((to, puts)); }
                 }
             }
@@ -185,7 +189,7 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
         if let Some(goes) = self.met.borrow().get(&loan) { return Rc::clone(goes); }
         let borrow = self.data(loan);
         let into = reached(&self.flows, borrow.region().as_usize());
-        let places = self.carried.from(PlaceId::new(self.carried.tcx, borrow.assigned_place()), borrow.reserve_location(), &into);
+        let places = self.carried.from(PlaceId::new(self.carried.tcx, borrow.assigned_place()), borrow.reserve_location(), &into, None);
         let goes = Rc::new(Goes { into, places });
         self.met.borrow_mut().insert(loan, Rc::clone(&goes));
         goes
@@ -194,7 +198,10 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
     /// The part of a place that holds the loan: it or what it is in.
     /// (`timer.left` is a number: what is borrowed, `timer` holds.)
     pub(super) fn holder(&self, loan: usize, place: &PlaceId) -> Option<PlaceId> {
-        let goes = self.goes(loan);
+        self.part(&self.goes(loan), place)
+    }
+
+    fn part(&self, goes: &Goes, place: &PlaceId) -> Option<PlaceId> {
         (0..=place.projection.len()).rev().map(|n| PlaceId { local: place.local, projection: place.projection[..n].to_vec() })
             .find(|p| touches(&goes.places, p) && self.carried.can_hold(p, &goes.into))
     }
@@ -214,8 +221,40 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
 
     /// The columns that hold the loan: the parts, not the whole as well.
     pub(super) fn holders(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> BTreeSet<PlaceId> {
-        let lent = self.lent(loan);
-        let all: BTreeSet<PlaceId> = self.goes(loan).places.keys().filter_map(|p| column(&self.holder(loan, p)?)).filter(|h| !is_part(h, &lent) && !is_part(&lent, h)).collect();
+        self.of(&self.goes(loan), &self.lent(loan), column)
+    }
+
+    /// Where each of them gets it.
+    pub(super) fn puts(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> { self.into(&self.goes(loan), &self.holders(loan, column), column) }
+
+    fn into(&self, goes: &Goes, by: &BTreeSet<PlaceId>, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<(PlaceId, Location)> {
+        goes.places.iter().filter_map(|(p, l)| Some((column(&self.part(goes, p)?).filter(|c| by.contains(c))?, l))).flat_map(|(c, l)| l.iter().map(move |&l| (c.clone(), l))).collect()
+    }
+
+    /// What is borrowed that is no loan, being behind a `&` already, and the
+    /// columns it goes to: each `&` that a column has and passes on, and each
+    /// part of what one is to.
+    pub(super) fn passed(&self, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> Vec<Held> {
+        let (tcx, body) = (self.carried.tcx, self.carried.body);
+        self.carried.steps.iter().filter_map(|s| {
+            let made = s.at?;
+            let lender = column(&s.from)?;
+            let new = body[made.block].statements.get(made.statement_index).and_then(|x| match &x.kind { StatementKind::Assign(a) => match a.1 { Rvalue::Ref(r, BorrowKind::Shared, _) => Some(r), _ => None }, _ => None });
+            let region = match type_of(tcx, body, &lender)?.kind() {
+                TyKind::Ref(r, _, rustc_middle::ty::Mutability::Not) => *r,
+                _ => new.filter(|_| !self.bwf.borrow_set.location_map().contains_key(&made))?,
+            };
+            let into = reached(&self.flows, region.is_var().then(|| region.as_var().as_usize())?);
+            if !self.carried.can_hold(&s.to, &into) { return None; }
+            let goes = Goes { places: self.carried.from(s.to.clone(), made, &into, Some(&lender)), into };
+            let by = self.of(&goes, &lender, column);
+            Some(Held { loan: None, made, mutable: false, puts: self.into(&goes, &by, column), by, lender })
+        }).collect()
+    }
+
+    fn of(&self, goes: &Goes, lent: &PlaceId, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> BTreeSet<PlaceId> {
+        let holder = |p: &PlaceId| self.part(goes, p);
+        let all: BTreeSet<PlaceId> = goes.places.keys().filter_map(|p| column(&holder(p)?)).filter(|h| !is_part(h, lent) && !is_part(lent, h)).collect();
         all.iter().filter(|h| !all.iter().any(|p| p != *h && is_part(p, h))).cloned().collect()
     }
 }
