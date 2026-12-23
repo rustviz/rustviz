@@ -16,7 +16,11 @@ const MACRO_NOTE: &str = "RustViz doesn't draw variables that a macro makes.";
 const ASYNC_NOTE: &str = "RustViz doesn't draw what happens inside async code.";
 
 /// The fixtures whose page says that something is left out.
-const NOTED: &[(&str, &str)] = &[("macro_made_variable", MACRO_NOTE)];
+const NOTED: &[(&str, &str)] = &[
+    ("macro_made_closure", "RustViz doesn't draw what the closure or `async` block that `later!` makes on line 18 does with `s`."),
+    ("macro_made_closure", "RustViz doesn't draw what the closure or `async` block that `hand_over!` makes on line 20 does with `t`."),
+    ("macro_made_variable", MACRO_NOTE),
+];
 
 fn fixtures() -> BTreeMap<String, String> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rustviz-plugin/tests/no_crash");

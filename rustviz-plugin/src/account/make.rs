@@ -258,7 +258,7 @@ impl<'a> Account<'a, '_> {
                 let what = self.place(Some(p), path, at);
                 let caller = self.caller();
                 vec![match self.where_to(e, to, &what) {
-                    into @ (Goal::Closure(_) | Goal::ClosureFor(_) | Goal::ClosureForCaller(_)) => Claim::CopiedIntoClosure { what, to: into },
+                    into @ (Goal::Closure(_) | Goal::ClosureFor(_) | Goal::MacroClosure(..) | Goal::ClosureForCaller(_)) => Claim::CopiedIntoClosure { what, to: into },
                     Goal::Place(t) => Claim::CopiedTo { what, to: t, into: false },
                     Goal::Call(f) if f == "the indexing" => Claim::Reads { what, only: false, also: false },
                     Goal::Call(f) => Claim::CopiedTo { what, to: f.into(), into: true },

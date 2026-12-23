@@ -2293,31 +2293,45 @@ fn expr_is_drawn_temp<'tcx>(
     }
 }
 
+/// The macro of the program's own that wrote this code.
+pub(crate) fn own_macro(mut span: rustc_span::Span) -> Option<String> {
+    use rustc_span::hygiene::{ExpnKind, MacroKind};
+    while span.from_expansion() {
+        let data = span.ctxt().outer_expn_data();
+        if let (ExpnKind::Macro(MacroKind::Bang, name), true) = (data.kind, data.macro_def_id.is_some_and(|id| id.is_local())) { return Some(format!("{name}!")); }
+        span = data.call_site;
+    }
+    None
+}
+
+/// A closure or `async` block that a macro of the program's own makes, with
+/// variables of the reader's in it: what it takes is told on the line of the
+/// call, but its body has no line on the page. The page says so for each:
+/// the macro, the line of the call and the variables.
+pub(crate) fn closures_of_macros<'tcx>(tcx: TyCtxt<'tcx>, def_id: LocalDefId) -> Vec<(String, usize, Vec<String>)> {
+    struct Find<'tcx> { tcx: TyCtxt<'tcx>, out: Vec<(String, usize, Vec<String>)> }
+    impl<'tcx> Visitor<'tcx> for Find<'tcx> {
+        fn visit_expr(&mut self, e: &'tcx Expr<'tcx>) {
+            let ExprKind::Closure(closure) = e.kind else { return intravisit::walk_expr(self, e) };
+            let Some(name) = own_macro(e.span) else { return };
+            let mut of: Vec<String> = self.tcx.upvars_mentioned(closure.def_id).into_iter().flatten().map(|(id, _)| *id)
+                .filter(|id| !self.tcx.hir_span(*id).from_expansion()).map(|id| self.tcx.hir_name(id).to_string()).collect();
+            of.dedup();
+            if !of.is_empty() { self.out.push((name, span_to_line(&e.span.source_callsite(), &self.tcx), of)); }
+        }
+    }
+    let mut find = Find { tcx, out: vec![] };
+    find.visit_expr(tcx.hir_body_owned_by(def_id).value);
+    find.out
+}
+
 /// Refuse the small set of language constructs RustViz explicitly declines to
-/// visualize (user-defined `macro_rules!` using a local variable, unsupported
+/// visualize (unsupported
 /// multi-place or-patterns, and match guards / `if let` chains that reassign an
 /// outer reference variable in unsupported positions).
 /// Each refusal goes through `crate::refuse`, which words it as a known
 /// limitation, not as a crash (walkthrough item 7).
 pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx>) {
-    use rustc_span::hygiene::{ExpnKind, MacroKind};
-
-    fn user_macro_name(span: rustc_span::Span) -> Option<String> {
-        let mut s = span;
-        while s.from_expansion() {
-            let d = s.ctxt().outer_expn_data();
-            if matches!(d.kind, ExpnKind::Macro(MacroKind::Bang, _))
-                && d.macro_def_id.is_some_and(|id| id.is_local())
-            {
-                if let ExpnKind::Macro(MacroKind::Bang, sym) = d.kind {
-                    return Some(format!("{}!", sym.as_str()));
-                }
-            }
-            s = d.call_site;
-        }
-        None
-    }
-
     /// Check `PatKind::Or` bindings in a `match` / `if let` arm.
     fn check_or_arm<'tcx>(tcx: TyCtxt<'tcx>, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Or(alts) = pat.kind {
@@ -2500,22 +2514,7 @@ pub fn check_unsupported<'tcx>(tcx: TyCtxt<'tcx>, hir_body: &'tcx hir::Body<'tcx
         }
 
         fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-            if let ExprKind::Closure(closure) = expr.kind {
-                // V2 draws a user macro's uses of a variable, but a closure or
-                // `async` block the macro itself makes has no line of its own,
-                // so what its body does with the variable would go unsaid.
-                if let Some(name) = user_macro_name(expr.span) {
-                    let captured = self.tcx.upvars_mentioned(closure.def_id).into_iter().flatten()
-                        .map(|(id, _)| *id).find(|id| !self.tcx.hir_span(*id).from_expansion());
-                    if let Some(id) = captured {
-                        crate::refuse(format!(
-                            "a closure or `async` block made by a user-defined macro that uses a variable (`{}`, line {}) isn't supported yet (the use inside `{}` isn't visualized)",
-                            self.tcx.hir_name(id), span_to_line(&expr.span.source_callsite(), &self.tcx), name
-                        ));
-                    }
-                }
-                return;
-            }
+            if let ExprKind::Closure(..) = expr.kind { return; }
             match expr.kind {
                 ExprKind::Loop(..) => {
                     self.loop_depth += 1;

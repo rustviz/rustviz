@@ -399,6 +399,15 @@ pub(crate) fn render_crate(
     if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
       reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
     }
+    // (What the closure takes is on the page; what it does isn't.)
+    let mut inside: Vec<(String, usize, Vec<String>)> = owners.iter().filter(|&&d| drawn.contains(&d) && shown(d))
+      .flat_map(|&d| crate::body_columns::closures_of_macros(tcx, d)).collect();
+    inside.sort_by(|a, b| (a.1, &a.0, &a.2).cmp(&(b.1, &b.0, &b.2)));
+    inside.dedup();
+    for (name, line, of) in inside {
+      let of = of.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ");
+      reader_notes.push(format!("RustViz doesn't draw what the closure or `async` block that `{name}` makes on line {line} does with {of}."));
+    }
     for note in &reader_notes {
       rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note.clone()).emit();
     }

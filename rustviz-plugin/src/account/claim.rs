@@ -176,6 +176,8 @@ pub(crate) enum To {
     Closure(Option<Name>),
     /// Into the closure that this call gets.
     ClosureFor(String),
+    /// Into the closure or `async` block that this macro of the program makes.
+    MacroClosure(&'static str, String),
     Match,
     Building,
     /// Into a struct, tuple or variant that is made here, by its name in the source.
@@ -498,6 +500,7 @@ impl Claim {
                 To::DropHere => format!("{what} moves into drop and is dropped here"),
                 To::Closure(Some(f)) => format!("{what} moves into the closure {f}"),
                 To::Closure(None) => format!("{what} moves into the closure"),
+                To::MacroClosure(kind, m) => format!("{what} moves into the {kind} that {m} makes"),
                 To::ClosureFor(f) => format!("{what} moves into the closure, and {f} gets the closure"),
                 To::Match => format!("{what} moves into the match"),
                 To::Building | To::New(None) => format!("{what} moves here"),
@@ -512,6 +515,7 @@ impl Claim {
             Claim::CopiedToCaller { what, into: true, .. } => format!("{what} is copied"),
             Claim::CopiedIntoClosure { what, to } => match to {
                 To::Closure(Some(f)) => format!("{what} is copied into the closure {f}"),
+                To::MacroClosure(kind, m) => format!("{what} is copied into the {kind} that {m} makes"),
                 To::ClosureFor(f) => format!("{what} is copied into the closure that {f} gets"),
                 To::ClosureForCaller(c) => format!("{what} is copied into the closure that {c} gets"),
                 _ => format!("{what} is copied into the closure"),

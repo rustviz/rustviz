@@ -772,6 +772,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (Some(FactDest::ClosurePlace(_)), Some(t)) => Goal::Closure(Some(t)),
             (Some(FactDest::ClosureCall(_)), _) => Goal::Closure(None),
             (Some(FactDest::Scrutinee(_)), _) => Goal::Match,
+            (Some(FactDest::Call(_) | FactDest::Temporary(_) | FactDest::Operand(_)) | None, _) if self.of_a_macro(e.ev.occurrence.at).is_some() => self.of_a_macro(e.ev.occurrence.at).unwrap(),
             (Some(FactDest::Call(_)), Some(t)) if into.is_some_and(|i| i.0) => Goal::ClosureFor(t.text),
             (Some(FactDest::Call(_)), Some(t)) if self.wrapped(e.ev.occurrence.at) => Goal::ArgumentFor(t.text),
             (Some(FactDest::Call(c)), Some(t)) => {
@@ -827,6 +828,15 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             (b, i) = (next, 0);
         }
         None
+    }
+    /// The closure or `async` block a macro of the program's makes here.
+    fn of_a_macro(&self, at: Location) -> Option<Goal> {
+        use rustc_middle::mir::{AggregateKind, Rvalue, StatementKind};
+        let s = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(a) = &s.kind else { return None };
+        let Rvalue::Aggregate(kind, _) = &a.1 else { return None };
+        let kind = match **kind { AggregateKind::Closure(..) => "closure", AggregateKind::Coroutine(..) => "`async` block", _ => return None };
+        crate::body_columns::own_macro(s.source_info.span).map(|m| Goal::MacroClosure(kind, m))
     }
     /// The value goes into a tuple, struct or variant before the call.
     fn wrapped(&self, at: Location) -> bool {
