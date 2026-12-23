@@ -51,11 +51,6 @@ goes-unsaid	inline/review_guards_a_renamed_binding_keeps_the_stored_value	a@L3	1
 lines-on-one-another	inline_exit_nested_body	flag@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	flag@L9-10:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
 lines-on-one-another	inline_exit_nested_body	s@L3-9:line:full_privilege	1	the function inside the function is drawn on the columns of the outer one
-mark-without-text	edition2024/d462_runtime_store_control	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
-mark-without-text	edition2024/rv3_1955_03	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
-mark-without-text	edition2024/rv3_1955_04	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
-mark-without-text	if_let_copy_and_move_out_of_scrutinee	dot of acquire+owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
-mark-without-text	unreachable_let_else_1935	dot of owner_go_out_of_scope	1	something is dropped there, and the text leaves it out
 move-unsaid	*	into a call	9	no arrow or call sign where a call takes the value
 move-unsaid	*	into a variable	18	no arrow to the variable that gets the value (mostly the value of a branch: decided, an arrow; not built yet)
 partly-wrong	known_bugs/1595_struct_arm_parts_moved	de@L262-263:line:full_privilege_uninit	1	the part has a value again, and the whole still looks as if one were missing
@@ -69,8 +64,6 @@ sign-covered	edition2024/chain_assigns_call_ref_1068	first>r@L10:fn:copy	1	the b
 sign-covered	edition2024/chain_assigns_ref_lenders_1068	longest>q@L24:fn:copy	1	a call sign beside a lane or a bracket: there is no free place on the row
 sign-covered	match_guard_assigns_call_ref_1068	first>r@L11:fn:copy	1	the bracket of the reference runs over the call sign
 sign-covered	shapes/str8_loop_repoint_bottom_read_top	first>w@L28:fn:move	1	a call sign beside a lane or a bracket: there is no free place on the row
-sign-covered	temporary_drop_early_exit	make>(temporary)@b6_p2@L36:fn:move	1	another way's line runs over the call sign
-tick-in-the-way	holder_tuple_literal_1459	r	1	the tick stands on the side where an arrow leaves on the same row
 tick-in-the-way	inline_exit_nested_body	input	1	the function inside the function is drawn on the columns of the outer one
 triangle-missing	*	a temporary	6	an unnamed value is dropped, mostly at the end of an `if let`, `while let` or `assert_eq!`, and its dot has no triangle
 triangle-missing	box_payload_reassign_893	bp@L34	1	the Box was written through before, and its end has no triangle
