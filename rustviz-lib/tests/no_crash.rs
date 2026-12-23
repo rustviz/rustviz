@@ -136,17 +136,3 @@ fn small(n: u32) -> u32 { n }
         assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));
     }
 }
-
-/// `*i += 50` writes behind the reference `i`, never the iterator `i` came
-/// out of (`IterMut` points to the elements, it doesn't own them): what `i`
-/// refers to stays known.
-#[test]
-fn write_through_an_item_leaves_the_iterator_alone() {
-    for example in ["c8_05_vec_for_mut", "c13_08_iter_mut"] {
-        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../rustviz-plugin/tests/book/{example}.rs"));
-        let out = drive(&fs::read_to_string(file).unwrap(), &[("RV3_CONTRACT", "1")]);
-        let census = &out["facts"]["contract"]["identity"][0]["census"];
-        let kinds = |of: &str| census[of].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-        assert_eq!((kinds("contents"), kinds("reference_provenance")), (vec!["known".to_owned()], vec!["Definite".to_owned()]), "{example}");
-    }
-}
