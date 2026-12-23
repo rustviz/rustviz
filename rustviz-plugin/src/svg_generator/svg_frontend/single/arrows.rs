@@ -1023,7 +1023,7 @@ fn aggregate_receipt(
     let at_receipt = |endpoint: Endpoint, receipt| {
         let column = bctx.dot_key_ep(st.vd, st.body_cols, &endpoint)?;
         let dots = st.site_dots.get(&(body.function.body.index, column))?;
-        let mut sites = dots.iter().filter_map(|(&site, points)| {
+        let mut sites = dots.acting(model).filter_map(|(site, points)| {
             let SiteOrigin::Effect { effect, .. } = model.sites.get(site).origin else { return None };
             let id = &model.effect_ids[effect.0 as usize].0;
             (id.role == Fx::Init && id.occurrence.at == receipt
@@ -1074,7 +1074,7 @@ fn aggregate_receipt(
         // arms may take different fields on a later row.
         let binding = bctx.dot_key_ep(st.vd, st.body_cols, to)?;
         let receives = st.site_dots.get(&(body.function.body.index, binding))?;
-        if !receives.iter().any(|(&site, points)| {
+        if !receives.acting(model).any(|(site, points)| {
             let SiteOrigin::Effect { effect, .. } = model.sites.get(site).origin else { return false };
             let id = &model.effect_ids[effect.0 as usize].0;
             id.role == Fx::Init && id.occurrence.at == store
@@ -1898,9 +1898,9 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                 // (What the end's records name, and what the column's dots on the row stand for.)
                 let rec_ids: Vec<String> = recs.iter().map(|r| format!("{}|at={:?}|loan={:?}|place={:?}",
                     r.effect.as_ref().map_or("-".to_owned(), effect_token), r.at, r.loan, r.place)).collect();
-                let row_dots: BTreeSet<String> = site_dots.get(&(body.function.body.index, n.clone())).into_iter().flatten()
+                let row_dots: BTreeSet<String> = site_dots.get(&(body.function.body.index, n.clone())).into_iter().flat_map(|d| d.acting(&body.model))
                     .filter(|(_, at)| at.iter().any(|p| p.2 == y && p.3 == 0))
-                    .flat_map(|(s, _)| body.model.sites.get(*s).effects.iter().map(|e| effect_token(&body.model.effect_ids[e.0 as usize].0))).collect();
+                    .flat_map(|(s, _)| body.model.sites.get(s).effects.iter().map(|e| effect_token(&body.model.effect_ids[e.0 as usize].0))).collect();
                 let on_row = col_dots.get(&(body.function.body.index, n.clone(), y)).map_or(0, Vec::len);
                 unbound.push(format!("{}\t{from_name}>{to_name}@{row}\t{side}\t{why}\t{}\trow_dots={}\tdots_on_row={on_row}", body.model.function, rec_ids.join(" "), row_dots.into_iter().collect::<Vec<_>>().join(" ")))
             }
