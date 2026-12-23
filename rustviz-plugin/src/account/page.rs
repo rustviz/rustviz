@@ -132,6 +132,8 @@ impl Account<'_, '_> {
         // (Of another variable, and not kept by this one.)
         let foreign = |c: &Claim| { let c = if let Claim::May(c) = c { &**c } else { c }; match c {
             Claim::BorrowMade { by, what, then, .. } => !mine(what) && !matches!(by, By::Holder(h) | By::Closure(h) if mine(h)) && !matches!(then, Then::Keeps { who, .. } | Then::For(who) if some(who)) && !matches!(then, Then::Into(h) if mine(h)),
+            // (What another variable hands to a call.)
+            Claim::CopiedTo { what, to, into: true } => !mine(what) && !is(to),
             _ => false,
         } };
         let goes_on = |c: &Claim| matches!(c, Claim::IfMatches { .. } | Claim::CanKeep { .. } | Claim::MayComeFrom { .. } | Claim::BorrowLasts(_));

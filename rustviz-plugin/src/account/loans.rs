@@ -55,6 +55,22 @@ impl<'tcx> Account<'_, 'tcx> {
         (out, None)
     }
 
+    /// The reference itself is an argument of a call, as the source writes it
+    /// (`entry(word)`, not `word.len()`): a copy of it goes in.
+    pub(super) fn handed_over(&self, l: &LoanInfo) -> bool {
+        use rustc_hir::{ExprKind, Node};
+        let Some((from, _)) = self.issue_point(l) else { return false };
+        let Some(StatementKind::Assign(made)) = self.body[from.block].statements.get(from.statement_index).map(|s| &s.kind) else { return false };
+        // (Of the same type: `&Box<T>` for a `&T` is made anew.)
+        let same = l.lender_place.as_ref().and_then(|p| p.projection.split_last().map(|(_, q)| PlaceId { local: p.local, projection: q.to_vec() })).and_then(|r| self.ty(&r))
+            .is_some_and(|t| self.tcx.erase_and_anonymize_regions(t) == self.tcx.erase_and_anonymize_regions(self.body.local_decls[made.0.local].ty));
+        let Some(&(at, _)) = self.passes_through(l).0.first() else { return false };
+        // (`step()` calls through the reference: nothing is handed over.)
+        let TerminatorKind::Call { args, call_source: rustc_middle::mir::CallSource::Normal, .. } = &self.body[at.block].terminator().kind else { return false };
+        let Some(n) = args.iter().position(|a| a.node.place().is_some_and(|p| p.local == made.0.local)) else { return false };
+        let Node::Expr(call) = self.tcx.hir_node(rustc_utils::BodyExt::location_to_hir_id(self.body, at)) else { return false };
+        same && match call.kind { ExprKind::MethodCall(..) => n > 0, ExprKind::Call(..) => !call.span.from_expansion(), _ => false }
+    }
     /// By the function's signature its result can come from this argument: they
     /// share a lifetime, or a type that can hold one.
     fn hands_on(&self, at: Location, arg: usize) -> bool {

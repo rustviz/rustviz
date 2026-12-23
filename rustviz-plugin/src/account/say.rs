@@ -1458,6 +1458,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             }
             if returned && self.wrapped(at) { return Some(vec![Claim::CopiedToCaller { caller: self.caller(), what: self.place(Some(&r), "", at), into: true }]); }
             if returned { return Some(vec![Claim::CallerGetsRef { caller: self.caller(), to: self.place(l.lender_place.as_ref(), &l.lender, at) }]); }
+            if let (Some(f), true) = (&by, self.handed_over(l)) { return Some(vec![Claim::CopiedTo { what: self.in_code(&r), to: f.as_str().into(), into: true }]); }
             // (A variable gets the same reference once more: nothing new is borrowed.)
             if let (None, Some(k)) = (&by, self.keeper(l)) {
                 let who = self.keeper_name(&k, at);
@@ -1512,6 +1513,8 @@ let mut longer: Vec<Name> = self.after_the_loop(l).into_iter().map(|v| self.var(
             if self.in_the_caller(l.loan) { longer.push("the function’s result".into()); }
             let longer = (!longer.is_empty()).then(|| Claim::CanKeep { who: Names::One(longer) });
             return Some(std::iter::once(match by {
+                // (Through a reference rustc follows no borrow: nobody knows until when.)
+                Some(by) if by != "the for loop" && !self.is_tracked(l.loan) => made(By::Call(by), Then::For(Names::All(vec!["the for loop".into()]))),
                 Some(by) if by != "the for loop" => Claim::LoopKeeps { by, what: x, how },
                 _ => made(By::ForLoop, Then::ForLoop),
             }).chain(longer).collect());
