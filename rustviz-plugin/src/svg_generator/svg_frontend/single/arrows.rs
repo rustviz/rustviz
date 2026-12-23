@@ -180,6 +180,11 @@ impl<'a> ArrowEmitState<'a> {
     }
 }
 
+/// Where an arrow arrives, and the dots it leaves and arrives at. (None: it
+/// comes from a call's ƒ.)
+#[derive(Clone, Copy)]
+struct OnItsWay { into: Location, tail: Option<(i64, i64)>, head: (i64, i64) }
+
 /// Per-body state and lookup tables used while emitting model arrows for one `SingleBody`.
 struct BodyArrowCtx<'b> {
     body: &'b SingleBody,
@@ -196,9 +201,9 @@ struct BodyArrowCtx<'b> {
     synth: Vec<(Arrow, String)>,
     synth_parts: Vec<(Arrow, String)>,
     part_arrows: Vec<(Arrow, PlaceId)>,
-    /// The instructions the arrow at hand leaves and arrives at, where no
-    /// record of the model has them (`values_on_their_way`).
-    way: Option<(Location, Location, Option<Location>)>,
+    /// The way of the arrow at hand, where no record of the model has it
+    /// (`values_on_their_way`).
+    way: Option<OnItsWay>,
 }
 
 impl<'b> BodyArrowCtx<'b> {
@@ -398,7 +403,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
             How::Shared => Arrow::Borrow { lender: from, holder: to, kind: "shared", row },
             How::Mut => Arrow::Borrow { lender: from, holder: to, kind: "mut", row },
         };
-        bctx.way = Some((w.out, w.into, w.lent));
+        bctx.way = Some(OnItsWay { into: w.into, tail: Some(tail.1), head: head.1 });
         process_arrow_instance(bctx, st, &arrow, &[], false, None);
         bctx.way = None;
     }
@@ -412,7 +417,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         let Some(call) = body.model.calls.get(&w.out).filter(|c| c.protocol.is_none() && !c.is_macro) else { continue };
         let (Some(head), Some(&row)) = (end(bctx, st, &to, w.into, super::Does::Gets), body.graph.rows.get(&w.out)) else { continue };
         if call.name.is_empty() || body.model.macro_sites.contains_key(&w.out) || signs.contains(&(w.out, head.0)) || !have.insert((0, (w.out.block.as_u32().into(), w.out.statement_index as i64), head.0, head.1)) { continue; }
-        bctx.way = Some((w.out, w.into, None));
+        bctx.way = Some(OnItsWay { into: w.into, tail: None, head: head.1 });
         process_arrow_instance(bctx, st, &Arrow::Move { from: body.model.call_endpoint(w.out), to, row }, &[], false, None);
         bctx.way = None;
     }
@@ -434,7 +439,7 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         let Some((from, tail)) = used.and_then(|(ix, tail)| Some((place(body.model.sites.places[ix.0 as usize].typed.first()?), tail))) else { continue };
         let Some(&row) = body.graph.rows.get(at) else { continue };
         if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
-        bctx.way = Some((*by, *at, None));
+        bctx.way = Some(OnItsWay { into: *at, tail: Some(tail.1), head: head.1 });
         process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
         bctx.way = None;
     }
@@ -487,10 +492,10 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
                     let does = || st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == h).flat_map(|(_, all)| all);
                     // (Not one that got it together with it.)
                     if !does().any(|d| d.3 == super::Does::Gets && d.2 < into.2 && leads(&body.graph.onward, d.0, into.0)) { return None; }
-                    does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && leads(&body.graph.onward, d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.0, p))
+                    does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && leads(&body.graph.onward, d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.1, p))
                 }).max();
-                let (made, lender) = before.map_or((e.made, &e.lender), |(_, at, p)| (at, p));
-                bctx.way = Some((made, into.0, None));
+                let (out, lender) = before.map_or((tail.1, &e.lender), |(y, x, p)| ((x, y), p));
+                bctx.way = Some(OnItsWay { into: into.0, tail: Some(out), head: (into.1, into.2) });
                 process_arrow_instance(bctx, st, &Arrow::Borrow { lender: place(lender), holder: place(holder), kind: if e.mutable { "mut" } else { "shared" }, row }, &[], false, None);
                 bctx.way = None;
             }
@@ -1553,7 +1558,7 @@ fn resolve_arrow_dots_and_types<'b>(
     // (A loan goes back to a lender whose line goes on. Where that has ended
     // there is nothing to go back to.)
     if matches!(arrow, Arrow::Release { .. }) {
-        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).chain(bctx.way.map(|w| w.1)).collect();
+        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).chain(bctx.way.map(|w| w.into)).collect();
         let goes_on = bctx.dot_key_ep(st.vd, st.body_cols, &to_ep).and_then(|n| st.doers.get(&(body.function.body.index, n)))
             .is_some_and(|all| all.iter().any(|d| at.contains(&d.0) && d.3 == super::Does::GetsBack));
         if !goes_on { bctx.skip(arrow, "lender_ended"); return None; }
@@ -1933,19 +1938,22 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
         // (With the lines from rustc's graph a dot knows its instructions:
         // the value goes where the one that stores it is.)
-        if (way.is_some() || !matches!(arrow, Arrow::Borrow { .. })) {
+        if let Some(w) = way {
+            let Some((x, dy)) = (if side == "from" { w.tail } else { Some(w.head) }) else { continue };
+            ends.insert((id, *rap.hash()), x);
+            if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+            continue;
+        }
+        if !matches!(arrow, Arrow::Borrow { .. }) {
             use super::Does;
             let does = |at: &BTreeSet<Location>, what: Does| -> Option<(i64, i64)> {
                 let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0) && d.3 == what).map(|d| (d.1, d.2)).collect();
                 match found.into_iter().collect::<Vec<_>>()[..] { [one] => Some(one), _ => None }
             };
             let set = |f: &dyn Fn(&crate::facts::draw_model::ArrowRecord) -> Vec<Location>| -> BTreeSet<Location> { recs.iter().flat_map(|r| f(r)).collect() };
-            let found = match (way, side) {
-                (Some(w), "from") => does(&BTreeSet::from([w.0]), Does::Something),
-                (Some(w), _) if matches!(arrow, Arrow::Release { .. }) => does(&BTreeSet::from([w.1]), Does::GetsBack),
-                (Some(w), _) => does(&BTreeSet::from([w.1]), Does::Gets).or_else(|| does(&w.2.into_iter().collect(), Does::Something)),
-                (None, "to") if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
-                (None, "to") => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)
+            let found = match side {
+                "to" if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
+                "to" => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)
                     .or_else(|| does(&set(&|r| r.destination_stores.iter().copied().chain(r.result_store).collect()), Does::Gets))
                     .or_else(|| {
                         // (Through what has no column: where the arms meet.)

@@ -9,9 +9,9 @@ that one root cause is one bucket (#1218).
 
 It adds no checking code of its own. The checks are the ones every
 fixture already goes through on the pages users get:
-`rustviz-lib/tests/drawing.rs`, i.e. the ownership invariants in
-`rustviz-lib/tests/common/invariants.rs`, the drawing checks in
-`geometry.rs`, `well_formed.rs` and `lone_dots.rs`, and
+`rustviz-lib/tests/drawing.rs`, i.e. the rules of the drawing in
+`rustviz-lib/tests/common/invariants.rs`, `geometry.rs` and
+`well_formed.rs`, and
 `rustviz-lib/tests/pages.rs` (a mark without a text, a line or a drop its
 text contradicts; buckets `text-…`), pointed at the generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
 A plugin panic comes back from that test as a failed snippet and is
