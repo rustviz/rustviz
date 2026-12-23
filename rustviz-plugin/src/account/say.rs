@@ -743,8 +743,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 // (Through a reference rustc keeps no borrow: nothing to say of a way without it.)
                 if when != When::Every && !self.is_tracked(l.loan) { return None; }
                 if when == When::Some && self.others_left(l, e) { return why.map(|w| Claim::Happens(w).into()); }
-                // (On another way through here it goes on.)
-                let goes_on = || self.facts.loans.iter().filter(|o| o.lender_place.is_some() && o.lender_place == l.lender_place).any(|o| self.next_of(self.point(e.ev)).into_iter().any(|n| self.in_force(o.loan, (n, None))));
+                // (On another way through here it goes on: right behind this point, or into a loop's next pass.)
+                let goes_on = || {
+                    let row: Vec<Location> = self.points.get(&e.row).into_iter().flatten().copied().collect();
+                    let mut behind: Vec<Spot> = self.next_of(self.point(e.ev)).into_iter().map(|n| (n, None)).collect();
+                    behind.extend(self.backs().iter().filter(|(b, _)| row.iter().any(|q| self.slips(*q, self.body.terminator_loc(*b), &[]))).map(|(_, head)| (head.start_location(), None)));
+                    self.facts.loans.iter().filter(|o| o.lender_place.is_some() && o.lender_place == l.lender_place).any(|o| behind.iter().any(|s| self.in_force(o.loan, *s)))
+                };
                 if when == When::Some && goes_on() { return Some(Claim::MayEnd { how: how(l.kind), of: vec![x] }.into()); }
                 return Some(Said::End { why, how: how(l.kind), of: vec![x], still: if when == When::Some { vec![] } else { self.still(e, l) }, when, line: self.decided_above(e.ev, e.row).and_then(|r| self.line(r)) });
             }
