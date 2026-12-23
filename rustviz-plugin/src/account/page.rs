@@ -65,11 +65,13 @@ impl Account<'_, '_> {
                 }
             }
             // Loans that end for one reason end in one sentence.
-            if let Said::End { why, how, of, still, when } = &s {
-                if let Some((h, Said::End { why: b, how: k, of: o, still: t, when: u })) = told.last_mut() {
-                    if *h == head && b == why && k == how && u == when { o.extend(of.clone()); t.extend(still.clone()); continue; }
+            if let Said::End { why, how, of, still, when, line: at } = &s {
+                if let Some((h, Said::End { why: b, how: k, of: o, still: t, when: u, line: v })) = told.last_mut() {
+                    if *h == head && at == v && b == why && k == how && u == when { for n in of { if !o.contains(n) { o.push(n.clone()); } } for c in still { if !t.contains(c) { t.push(c.clone()); } } continue; }
                 }
             }
+            // ("After the last pass" says the reason already.)
+            if let Said::End { why, .. } = &mut s { if head.starts_with("After the ") && *why == Some(super::claim::Why::LoopOver) { *why = None; } }
             told.push((head, s));
         }
         // (Two borrows of one place that end together: the reason says it for both.)
@@ -449,8 +451,9 @@ impl Account<'_, '_> {
             });
             if !same { return text(self.plainly(p)); }
         }
-        // Further down the same line a part of the value can point elsewhere.
-        let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::HoldsBorrowing { .. }));
+        // Further down the same line a part of the value can point elsewhere,
+        // or be gone.
+        let points = |c: &[Claim]| c.iter().any(|c| matches!(c, Claim::IsBorrowing { .. } | Claim::HoldsBorrowing { .. } | Claim::PartsMovedOut { .. }));
         let mut last = claims.clone();
         let mut out = text(Some(claims));
         if m.kind == MarkKind::Bracket || !points(&last) { return out; }

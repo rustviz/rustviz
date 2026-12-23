@@ -150,17 +150,25 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         if !self.keepers(loan, spot, false).is_empty() { return BTreeSet::new(); }
         self.keepers(loan, spot, true).into_iter().filter(|l| self.facts.bindings.locals.contains_key(l) && !self.hidden(*l)).collect()
     }
-    /// The variable's value is read again, on some way from here.
-    pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
-        let from = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
+    /// The variable is read on this row of the source.
+    pub(super) fn read_on(&self, v: Local, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.touches(v, |reads, _| reads.iter().any(|r| { let s = self.body.source_info(*r).span.source_callsite(); (self.tcx.row_of(s).0..=self.tcx.end_row_of(s).0).contains(&row) }))
+    }
+    pub(super) fn touches<R>(&self, v: Local, ask: impl FnOnce(&[Location], &[Point]) -> R) -> R {
         let mut touched = self.touched.borrow_mut();
         let (reads, writes) = &*touched.entry(v).or_insert_with(|| {
             let mut t = Touches { of: v, reads: vec![], writes: vec![] };
             for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { rustc_middle::mir::visit::Visitor::visit_basic_block_data(&mut t, b, d); }
             (t.reads, t.writes)
         });
+        ask(reads, writes)
+    }
+    /// The variable's value is read again, on some way from here.
+    pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
+        let from = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
         // (`v = f(v)` reads it first.)
-        reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>()))
+        self.touches(v, |reads, writes| reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>())))
     }
     /// The variables that keep the loan when it ends at this event.
     pub(super) fn last_keepers(&self, e: &Event<'_>, loan: usize, span: &Span) -> Option<BTreeSet<Local>> {
@@ -212,7 +220,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The loan is alive somewhere on a later row.
     pub(super) fn alive_below(&self, span: &Span, row: usize) -> bool {
-        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l|
-            self.lent(std::slice::from_ref(span), (*l, None), row).is_some_and(|t| t.any().into_iter().any(|x| *x)))
+        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l| self.somewhere(std::slice::from_ref(span), (*l, None)))
     }
 }

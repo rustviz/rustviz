@@ -219,6 +219,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         Some(Told::Mixed(all))
     }
 
+    /// One place comes behind another within one pass of every loop.
+    pub(super) fn before_next_pass(&self, from: Location, to: Location) -> bool {
+        let backs: Vec<Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        self.slips(from, to, &backs)
+    }
     /// The jumps back to a loop's head.
     pub(super) fn backs(&self) -> &[(BasicBlock, BasicBlock)] { self.memo.backs.get_or_init(|| self.jumps_back()) }
     fn jumps_back(&self) -> Vec<(BasicBlock, BasicBlock)> {
@@ -339,6 +344,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             && gone.iter().any(|g| self.goes_on(*g, e.ev.occurrence.at, &[])) && self.can_reach(e.ev.occurrence.at, spot.0));
         let to = spot.1.map_or(spot.0, |b| b.start_location());
         back && self.passed(to, &gone)
+    }
+    /// Is one of these loans there on some path?
+    pub(super) fn somewhere(&self, of: &[Span], spot: Spot) -> bool {
+        of.iter().any(|s| if s.made == spot { false } else { match spot {
+            (l, None) => self.goes_on(s.made, l, &s.ends),
+            // (On the way out of a block: behind its last instruction.)
+            (l, Some(_)) => (s.made == (l, None) || self.goes_on(s.made, l, &s.ends)) && !s.ends.contains(&(l, None)) && !s.ends.contains(&spot),
+        } } || s.made == spot && spot.1.is_some())
     }
     /// Is one of these loans there?
     pub(super) fn lent(&self, of: &[Span], spot: Spot, row: usize) -> Option<Told<bool>> {
