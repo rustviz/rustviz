@@ -151,7 +151,9 @@ impl Account<'_, '_> {
         let [(_, now)] = below else { return None };
         if above.is_empty() { return Some(plain(now)); }
         if above.iter().all(|(_, t)| t == now) { return None; }
-        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
+        // (Where a borrow is over, that is what changes, not that paths meet.)
+        let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
+        if above.len() > 1 && !back { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         let line = self.line(row)?;
         let mut claims = plain(now).into_iter();
         let first = claims.next()?;

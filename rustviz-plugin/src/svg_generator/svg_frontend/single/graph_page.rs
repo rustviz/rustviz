@@ -273,6 +273,13 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
             let (identity, _) = out.entry(t.row).or_default();
             for e in &t.proof.effects { identity.effect(e.clone()); }
         }
+        // (`Ok(x + y)`: built here, from what no variable holds. A closure on
+        // one line of a function gives nothing at the function's edge.)
+        let within = |b: &SingleBody| b.function.body != body.function.body && b.fn_line <= body.fn_line && body.closing_line <= b.closing_line;
+        let aside = body.fn_line == body.closing_line && rs.bodies.iter().any(within);
+        for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.caller_arrows.iter().any(|(b, .., of, _)| *b == ix && of.contains(at))) {
+            if let Some(&row) = body.graph.rows.get(at) { out.entry(row).or_default(); }
+        }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
             // (On the row of the `?`, not on the first one of what it looks at.)
             let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);

@@ -15,7 +15,12 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let Some((row, last)) = m.rows else { continue };
         let owner = m.body.and_then(|b| accounts.get(&b)).or_else(|| accounts.values().filter(|a| (a.facts.first_line..=a.facts.last_line).contains(&row.0)).min_by_key(|a| a.facts.last_line - a.facts.first_line));
         let Some(a) = owner else { continue };
-        if let Some(claim) = a.result(m) { texts[n] = vec![claim.into()]; continue; }
+        if let Some(claim) = a.result(m) {
+            // (A `?` hands on what went wrong, and only then.)
+            let when = (m.on == Some(End::Returned) && a.only_fails(row.0)).then(|| super::ways::Case("When ? returns early, ".into()));
+            texts[n] = vec![super::claim::Sentence { when, claim }];
+            continue;
+        }
         // The dot at one end speaks of the other end.
         let ends = [m.on.as_ref(), m.to.as_ref()].map(|e| e.and_then(End::column));
         let to = ends[1].and_then(|c| Some(a.column_as(c.places.first()?, a.told(c)).text));
@@ -50,6 +55,18 @@ fn names(v: &serde_json::Value, name: &str) -> bool {
 }
 
 impl Account<'_, '_> {
+    /// What this row gives the caller, a `?` gives: no other statement of it does.
+    fn only_fails(&self, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        let on_row = |at: Location| self.tcx.row_of(self.body.source_info(at).span.source_callsite()).0 == row;
+        self.body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup).all(|(bb, b)| {
+            let built = b.statements.iter().enumerate().any(|(i, s)| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(RETURN_PLACE)) && on_row(Location { block: bb, statement_index: i }));
+            let called = matches!(&b.terminator().kind, rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.as_local() == Some(RETURN_PLACE)) && on_row(self.body.terminator_loc(bb))
+                && !b.terminator().source_info.span.is_desugaring(rustc_span::DesugaringKind::QuestionMark);
+            !built && !called
+        })
+    }
+
     /// A value that goes from one column to another, without a word on when.
     fn passes_on(&self, m: &Mark) -> Option<Claim> {
         let from = m.on.as_ref()?.column()?;

@@ -8,7 +8,10 @@ use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{End, Mark, MarkKind, Shows, Without};
 use crate::facts::{Fact, FactBorrowKind};
 
-pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
+/// Returns the marks whose text said something else than they show, and was
+/// read anew: for the tests, since each is a mistake further up.
+pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) -> Vec<usize> {
+    let mut repaired = vec![];
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && !m.events.is_empty() && matches!(m.kind, MarkKind::Dot | MarkKind::Arrow | MarkKind::Call)) {
         let (Some(a), Some((row, _))) = (m.body.and_then(|b| accounts.get(&b)), m.rows) else { continue };
         *text = a.in_short(m, row.0);
@@ -31,8 +34,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     }
     // The piece is drawn in one state. A text that says another one was read at
     // the wrong point (behind the dot the piece ends at, or in another arm).
-    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| line(m)) {
+    for (n, (m, text)) in marks.iter().zip(&mut *texts).enumerate().filter(|(_, (m, _))| line(m)) {
         let (Some(a), Some(c), Some(state), Some((row, end))) = (m.body.and_then(|b| accounts.get(&b)), m.column(), m.state, m.rows) else { continue };
+        if !text.is_empty() && contradicts(text, state.shows) { repaired.push(n); }
         if !state.runs && !text.is_empty() && contradicts(text, state.shows) { *text = vec![Claim::WayNeverRuns.into()]; continue; }
         if !text.is_empty() && !contradicts(text, state.shows) { continue; }
         let Some(p) = c.places.first() else { continue };
@@ -54,6 +58,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let below = lines(&|o| o.rows.is_some_and(|r| r.0 == row));
         texts[n] = arrow.map(|(_, t)| t.clone()).unwrap_or_else(|| a.of_a_silent_dot(m, &above, &below).into_iter().map(Sentence::from).collect());
     }
+    repaired
 }
 
 fn has(text: &Text, is: fn(&Claim) -> bool) -> bool { text.iter().any(|s| is(&s.claim)) }
