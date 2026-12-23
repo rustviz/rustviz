@@ -217,7 +217,9 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
         Some((from.name().clone(), call, arrows.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row)), e.id()))
     }).collect();
     let more: BTreeSet<usize> = lent.iter().filter(|a| lent.iter().any(|b| a.1 == b.1 && b.2 < a.2 && (a.0 == b.0 || part(&b.0, &a.0)))).map(|a| a.3).collect();
-    arrows.events.retain(|e| ![&twice, &again, &over, &more].iter().any(|s| s.contains(&e.1.id())));
+    // (`r = r`: from a dot to the very same.)
+    let stays: BTreeSet<usize> = arrows.events.iter().filter(|e| { let (f, t) = e.1.endpoints(); f.extract_rap().zip(t.extract_rap()).is_some_and(|(f, t)| f.hash() == t.hash()) }).map(|e| e.1.id()).collect();
+    arrows.events.retain(|e| ![&twice, &again, &over, &more, &stays].iter().any(|s| s.contains(&e.1.id())));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();
     for (row, ev) in &mut arrows.events {

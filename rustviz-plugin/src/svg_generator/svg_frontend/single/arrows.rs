@@ -398,10 +398,36 @@ fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>)
         process_arrow_instance(bctx, st, &arrow, &[], false, None);
         bctx.way = None;
     }
-    // Their loans end where the value that holds them is used last.
+    // A call's result that goes into a value being built: from the call's ƒ.
+    let signs: BTreeSet<(Location, u64)> = st.logos.iter().filter(|l| l.0 == ix).flat_map(|l| {
+        let to: Vec<u64> = st.out.iter().filter(|e| e.1.id() == l.2).filter_map(|e| Some(*e.1.endpoints().1.extract_rap()?.hash())).collect();
+        l.3.endpoint.iter().chain(&l.3.records).flat_map(|at| to.iter().map(|h| (*at, *h))).collect::<Vec<_>>()
+    }).collect();
+    for w in body.graph.ways.iter().filter(|w| w.from == Source::Call && w.lent.is_none()) {
+        let to = Endpoint::Place(w.to.clone());
+        let Some(call) = body.model.calls.get(&w.out).filter(|c| c.protocol.is_none() && !c.is_macro) else { continue };
+        let (Some(head), Some(&row)) = (end(bctx, st, &to, w.into, super::Does::Gets), body.graph.rows.get(&w.out)) else { continue };
+        if call.name.is_empty() || body.model.macro_sites.contains_key(&w.out) || signs.contains(&(w.out, head.0)) || !have.insert((0, (w.out.block.as_u32().into(), w.out.statement_index as i64), head.0, head.1)) { continue; }
+        bctx.way = Some((w.out, w.into, None));
+        process_arrow_instance(bctx, st, &Arrow::Move { from: body.model.call_endpoint(w.out), to, row }, &[], false, None);
+        bctx.way = None;
+    }
+    // Their loans end where the value that holds them is used last: the one
+    // it went into first, or one it was handed on to.
+    let handed: Vec<(u64, u64)> = st.out.iter().filter_map(|(_, e)| { let (f, t) = e.endpoints(); (!matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. })).then_some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect();
     for (at, holder, lender, loan) in &body.graph.back {
         let (from, to) = (Endpoint::Place(holder.clone()), Endpoint::Place(lender.clone()));
-        let (Some(tail), Some(head)) = (end(bctx, st, &from, *at, super::Does::Something), end(bctx, st, &to, *at, super::Does::GetsBack)) else { continue };
+        let Some(head) = end(bctx, st, &to, *at, super::Does::GetsBack) else { continue };
+        let mut holds: Vec<u64> = bctx.dot_key_ep(st.vd, st.body_cols, &from).map(|n| n.1).into_iter().collect();
+        let mut i = 0;
+        while i < holds.len() {
+            let on = holds[i];
+            for &(_, t) in handed.iter().filter(|x| x.0 == on) { if t != head.0 && !holds.contains(&t) { holds.push(t); } }
+            i += 1;
+        }
+        let used = holds.iter().find_map(|h| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == *h)
+            .find_map(|(k, all)| all.iter().find(|d| d.0 == *at && d.3 == super::Does::Something).map(|d| (k.1.0, (*h, (d.1, d.2))))));
+        let Some((from, tail)) = used.and_then(|(ix, tail)| Some((Endpoint::Place(body.model.sites.places[ix.0 as usize].typed.first()?.clone()), tail))) else { continue };
         let Some(&row) = body.graph.rows.get(at) else { continue };
         if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
         bctx.way = Some((*at, *at, None));
@@ -1870,7 +1896,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
                         // (Through what has no column: where the arms meet.)
                         let made = set(&|r| r.producer_at().copied().into_iter().collect());
                         let to = res.to_ep.place()?;
-                        does(&body.graph.ways.iter().filter(|w| w.from == crate::facts::graph_lines::through::Source::Call && made.contains(&w.out) && w.to == *to).map(|w| w.into).collect(), Does::Gets)
+                        does(&body.graph.ways.iter().filter(|w| !matches!(w.from, crate::facts::graph_lines::through::Source::Column(_)) && made.contains(&w.out) && w.to == *to).map(|w| w.into).collect(), Does::Gets)
                     }),
                 _ => None,
             };

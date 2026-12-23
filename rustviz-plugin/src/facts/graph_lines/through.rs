@@ -15,9 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Way { pub from: Source, pub out: Location, pub to: PlaceId, pub into: Location, pub lent: Option<Location>, pub how: How }
 
-/// A column, or the call that made the value.
+/// A column, or the call that made the value. (`Listed`: a call that makes one
+/// element of a list.)
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Source { Column(PlaceId), Call }
+pub(crate) enum Source { Column(PlaceId), Call, Listed }
 
 /// What goes on the way: the value, a copy, or a reference to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,13 +33,13 @@ impl How {
 
 /// Where a part of a new value comes from. (`here`: a reference to that very
 /// place. What a place without a column is made of isn't lent with it.
-/// `within`: the part of the new value it becomes.)
-struct Taken { place: PlaceId, how: How, here: bool, within: Vec<EndProjection> }
+/// `within`: the part of the new value it becomes. `listed`: one of many alike.)
+struct Taken { place: PlaceId, how: How, here: bool, within: Vec<EndProjection>, listed: bool }
 
 fn taken<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>) -> Option<Taken> {
     match o {
-        Operand::Move(p) => Some(Taken { place: PlaceId::new(tcx, *p), how: How::Move, here: false, within: Vec::new() }),
-        Operand::Copy(p) => Some(Taken { place: PlaceId::new(tcx, *p), how: How::Copy, here: false, within: Vec::new() }),
+        Operand::Move(p) => Some(Taken { place: PlaceId::new(tcx, *p), how: How::Move, here: false, within: Vec::new(), listed: false }),
+        Operand::Copy(p) => Some(Taken { place: PlaceId::new(tcx, *p), how: How::Copy, here: false, within: Vec::new(), listed: false }),
         _ => None,
     }
 }
@@ -63,7 +64,7 @@ fn puts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, part: &[EndPro
             return body.basic_blocks.iter().flat_map(|b| &b.statements).filter(|s| s.source_info.span.source_callsite() == of).filter_map(|s| match &s.kind {
                 StatementKind::Assign(a) => if let Rvalue::Aggregate(kind, operands) = &a.1 { matches!(**kind, AggregateKind::Array(_)).then_some(operands) } else { None },
                 _ => None,
-            }).flat_map(|operands| operands.iter().filter_map(|o| taken(tcx, o)).filter(|t| t.how == How::Move)).collect();
+            }).flat_map(|operands| operands.iter().filter_map(|o| taken(tcx, o)).filter(|t| t.how == How::Move)).map(|t| Taken { listed: true, ..t }).collect();
         }
         // (`?` looks into the value it gets: its good part is a part of that.)
         let branch = func.const_fn_def().is_some_and(|(d, _)| items.branch_fn() == Some(d));
@@ -80,7 +81,7 @@ fn puts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, part: &[EndPro
             let place = PlaceId::new(tcx, *of);
             // (Of what a reference without a name points to: that goes on.)
             let of_reference = place.projection.first() == Some(&EndProjection::Deref) && !body.local_decls[place.local].is_user_variable() && place.local.index() > body.arg_count && body.local_decls[place.local].ty.is_ref();
-            vec![if of_reference { Taken { place: PlaceId::local(place.local), how, here: false, within: Vec::new() } } else { Taken { place, how, here: true, within: Vec::new() } }]
+            vec![if of_reference { Taken { place: PlaceId::local(place.local), how, here: false, within: Vec::new(), listed: false } } else { Taken { place, how, here: true, within: Vec::new(), listed: false } }]
         }
         Rvalue::Aggregate(kind, operands) => {
             let (variant, part) = match part { [EndProjection::Downcast(v), rest @ ..] => (Some(*v), rest), all => (None, all) };
@@ -92,7 +93,7 @@ fn puts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, part: &[EndPro
                         AggregateKind::Adt(..) | AggregateKind::Tuple | AggregateKind::Closure(..) => vec![EndProjection::Field(i)],
                         _ => Vec::new(),
                     };
-                    Some(Taken { within, ..taken(tcx, o)? })
+                    Some(Taken { within, listed: matches!(**kind, AggregateKind::Array(_)), ..taken(tcx, o)? })
                 }).collect(),
                 [EndProjection::Field(i), rest @ ..] => operands.iter().nth(*i).and_then(|o| taken(tcx, o)).map(|t| deeper(t, rest)).into_iter().collect(),
                 _ => Vec::new(),
@@ -164,7 +165,7 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
             let made_of = |l: Location, part: &[EndProjection]| part.is_empty() && body[l.block].statements.get(l.statement_index).is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a) if matches!(a.1, Rvalue::Aggregate(..))));
             let mut open: Vec<(Taken, bool, Location)> = puts(tcx, body, into, &[]).into_iter().map(|t| (t, made_of(into, &[]), into)).collect();
             let mut met = BTreeSet::new();
-            while let Some((Taken { place, how, here, within }, one_of, read)) = open.pop() {
+            while let Some((Taken { place, how, here, within, listed }, one_of, read)) = open.pop() {
                 let to = goes_to(&within);
                 if let Some(from) = column(&place) {
                     // (A copied number that a value is made of: its text says so.)
@@ -177,10 +178,10 @@ pub(super) fn ways<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet
                 let mut back = before(read);
                 while let Some(l) = back.pop() {
                     if !met.insert((l, place.clone(), within.clone())) { continue; }
-                    let more = |part: &[EndProjection], of: &[EndProjection], one_of: bool| puts(tcx, body, l, part).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), ..t }, one_of, l)).collect::<Vec<_>>();
+                    let more = |part: &[EndProjection], of: &[EndProjection], one_of: bool| puts(tcx, body, l, part).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), listed: listed || t.listed, ..t }, one_of, l)).collect::<Vec<_>>();
                     match writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place)) {
                         Some(w) if is_part(&place, &w) => {
-                            if l.statement_index == body[l.block].statements.len() { out.insert(Way { from: Source::Call, out: l, to: to.clone(), into, lent, how: How::Move }); }
+                            if l.statement_index == body[l.block].statements.len() { out.insert(Way { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: How::Move }); }
                             let part = &place.projection[w.projection.len()..];
                             open.extend(more(part, &[], one_of || made_of(l, part)));
                         }
