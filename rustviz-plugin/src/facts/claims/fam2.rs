@@ -1,93 +1,11 @@
 //! Stated transfers. Keep the displayed endpoints separate from the MIR
 //! operands used to check them. In particular an aggregate containing a
 //! reference isn't itself a reference argument.
-use super::{
-    stated::{Registry, Request, Template},
-    *,
-};
+use super::*;
 use rustc_middle::{mir::*, ty::TyCtxt};
-use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub type Point = [usize; 2];
-pub fn point(at: Location) -> Point {
-    [at.block.index(), at.statement_index]
-}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum P {
-    #[serde(skip)]
-    SourceMove(TransferId),
-    UnusableAfterCall,
-    Moved {
-        from: PlaceId,
-        to: Option<usize>,
-        part: bool,
-        callee: Option<Point>,
-    },
-    Copied {
-        from: PlaceId,
-        to: Option<usize>,
-        callee: Option<Point>,
-    },
-    ClosureInit {
-        local: usize,
-    },
-    Prepared {
-        mutable: bool,
-        call: Point,
-    },
-    Replaced {
-        call: Point,
-    },
-    Derived {
-        producer: Option<Point>,
-        to: usize,
-        relation: Relation,
-    },
-    PassedByRef {
-        mutable: bool,
-        callee: Point,
-        arg: Option<usize>,
-    },
-    ReturnedRef {
-        lender: usize,
-    },
-    IteratorInput {
-        call: Point,
-    },
-    Returned {
-        producer: Option<Point>,
-        to: usize,
-    },
-    StoredInto {
-        from: PlaceId,
-        place: PlaceId,
-        copy: bool,
-        reborrow: bool,
-    },
-    WrittenThrough {
-        place: usize,
-        through: Option<usize>,
-        indexed: bool,
-    },
-    Captured {
-        by: Point,
-        mutable: bool,
-        call: Option<Point>,
-    },
-    Called {
-        callee: Point,
-    },
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum Relation {
-    Reborrow(bool),
-    Through,
-    Wrapped,
-    Success,
-    ShortCircuit(bool),
-}
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 enum Kind {
@@ -319,63 +237,6 @@ pub(crate) fn freeze<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Operands {
     out.places(tcx, b);
     out.references = out.references_in_calls(tcx, b);
     out
-}
-
-impl Registry {
-    pub(crate) fn flow(
-        &self,
-        m: &BodyModel,
-        p: P,
-        marks: impl IntoIterator<Item = Location>,
-        slot: String,
-        leg: &Leg,
-    ) -> String {
-        let mut flows = self.flows.borrow_mut();
-        let i = flows.len();
-        flows.push(p);
-        let marks = marks
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .map(MarkRef::Operand)
-            .collect();
-        self.record(
-            m,
-            Request {
-                template: Template::Flow(i),
-                marks,
-                leg: leg.clone(),
-                slot,
-            },
-        )
-    }
-    pub(crate) fn format_use(&self, anchor: Location, src: &PlaceId) -> Option<Location> {
-        let pack = *self.transfers.format_pack.get(&anchor)?;
-        let [at] = self
-            .transfers
-            .format_uses
-            .get(&(pack, src.clone()))?
-            .as_slice()
-        else {
-            return None;
-        };
-        Some(*at)
-    }
-    pub(crate) fn single_argument(&self, call: Location) -> Option<usize> {
-        (self.transfers.get(&call)?.arity == 1).then_some(0)
-    }
-    pub(crate) fn stores(&self, l: Local) -> impl Iterator<Item = Location> + '_ {
-        self.transfers.defs(l)
-    }
-    pub(crate) fn closure_at(&self, issue: Location) -> Option<Location> {
-        let tmp = self.transfers.get(&issue)?.dest.as_ref()?;
-        let mut defs = self
-            .transfers
-            .iter()
-            .filter(|(_, e)| e.closure && e.inputs.iter().any(|(_, p, ..)| p == tmp));
-        let at = *defs.next()?.0;
-        defs.next().is_none().then_some(at)
-    }
 }
 
 /// Returns `true` iff a local callee's MIR body has a value-flow path from any

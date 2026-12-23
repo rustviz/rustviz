@@ -4721,7 +4721,7 @@ struct ExitPlan {
 
 /// Stage 11: builds `ExecOrder`, computes exit points and sample routes, annotates
 /// end occurrences with unblocked exits and bypassed chain-edge paths, and places
-/// drawn rows (emitting `RV3_ROUTE_DUMP` if enabled).
+/// drawn rows.
 fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     bctx: &BuildCtx<'a, 'tcx>,
     st: &mut BuildState<'a, 'tcx>,
@@ -4741,8 +4741,7 @@ fn resolve_exit_points_and_end_bypasses<'a, 'tcx>(
     let end_occurrences = &mut st.end_occurrences;
     // geo6 (b): the body's exit points and the routes its samples run on;
     // (a): the order its code runs in for drawing and the row plan read
-    // from it. (Step A1: computed and dumped, `RV3_ROUTE_DUMP`; nothing
-    // is drawn from them yet.)
+    // from it.
     let exec_order = exec::ExecOrder::build(body, &routes.loops);
     let diverging_at: Vec<(rustc_middle::mir::Location, usize)> = routes.diverging.iter().map(|(row, _, at, _)| (*at, *row)).collect();
     let exit_inputs = exits::ExitInputs { tcx, body, legs: &facts.legs, decided: &decided, exits: &exits, loops: &routes.loops,
@@ -4949,7 +4948,7 @@ fn build_place_models<'a, 'tcx>(
     // Per place: boundaries, intervals per leg, forks, holes.
     // (Task A: every observation is a site of the body's arena.)
     let mut arena = SiteArena::default();
-    arena.proof = cfg!(test) || crate::facts::enabled() || crate::facts::claims::export() || debug().site_dump;
+    arena.proof = cfg!(test) || crate::facts::enabled() || debug().site_dump;
     arena.exits.clone_from(&st.param_exits);
     for s in &bctx.facts.switches {
         if let (Some(branch), Some(arm)) = (s.branch, s.arm) {
@@ -5766,7 +5765,7 @@ fn finalize_arrows_and_records<'a, 'tcx>(
 }
 
 /// Stage 14a: assigns canonical legs to `end_occurrences`, links ends to place
-/// boundaries and arrow records, dumps `RV3_ARROW_DUMP` if enabled, emits boundary
+/// boundaries and arrow records, emits boundary
 /// effects, attaches arrow edges, and counts unresolved endpoints.
 fn attach_ends_and_boundary_effects<'a, 'tcx>(
     bctx: &BuildCtx<'a, 'tcx>,
@@ -6128,20 +6127,6 @@ fn attach_ends_and_boundary_effects<'a, 'tcx>(
     }).count();
 }
 
-// Restrict a definite future store to a unique normal continuation.
-// A branch, early return or cycle leaves the store conditional.
-fn straight_to_store(body: &Body<'_>, issue: Option<Location>, store: Location) -> bool {
-    let Some(mut pos) = issue else { return false };
-    let mut visited = BTreeSet::new();
-    while pos.block != store.block {
-        if !visited.insert(pos.block) { return false; }
-        let next = super::exec::real_successors(body, pos.block);
-        let [block] = next.as_slice() else { return false };
-        pos = Location { block: *block, statement_index: 0 };
-    }
-    pos.statement_index <= store.statement_index
-}
-
 /// Stage 14b: computes per-site reaching definitions, source/destination store chains,
 /// arrow instances, transfer inventory, and place wording, then assembles the final `BodyModel`.
 #[allow(clippy::too_many_arguments)]
@@ -6381,8 +6366,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
         
-        body_id: BodyId::new(facts.def_id, facts.func.clone()),
-        
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,
         place_phrases,
@@ -6394,12 +6377,11 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(),   function: tcx.def_path_str(function.body),
         
         
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec,  release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
-        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,    temporaries, synthetic_types, identity,
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec,    branch_rows, arm_rows: routes.arm_rows.clone(),  
+        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths,    temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
         
-        transfers,  constructions, transfer_exemptions, transfer_inventory, reborrow_kills,   union_reads: transfer_census::union_reads(tcx, body), 
-        running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
+        transfers,  constructions, transfer_inventory,
         payload_holders: facts.payload_holders.clone(),
         shared_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
             let rustc_middle::ty::Adt(adt, args) = decl.ty.kind() else { return None };
@@ -6424,30 +6406,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 _ => None,
             }
         }).collect(),
-        
-        stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
-                let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
-                let callee = callee_name(tcx, func, *fn_span)?;
-                Some((call.location, callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
-            })
-            .flat_map(|(at, callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
-                .map(move |operand| {
-                    let loan = facts.loans.iter().find(|l| l.loan == operand.loan);
-                    let issue = loan.and_then(|l| l.issue);
-                    let shared_downgrade = operand.operand == crate::facts::StoredOperand::SharedReference
-                        && loan.is_some_and(|l| l.kind == crate::facts::FactBorrowKind::Mut);
-                    (operand.loan, ReceiverStore {
-                        at, callee: callee.clone(), place: receiver.place.id(), receiver: receiver.place.name.clone(),
-                        exact: receiver.stored_exact.contains(&operand.argument),
-                        straight: straight_to_store(body, issue, at),
-                        shared_downgrade,
-                    })
-                }))
-            .fold(BTreeMap::new(), |mut acc: BTreeMap<usize, Vec<ReceiverStore>>, (loan, store)| {
-                let stores = acc.entry(loan).or_default();
-                if !stores.contains(&store) { stores.push(store); }
-                acc
-            }),
         
         tied_only,
         places_by_locals, loop_heads,

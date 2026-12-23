@@ -68,8 +68,7 @@ The timeline panel is drawn by the single-source renderer
 (`src/svg_generator/svg_frontend/single.rs`) from the fact layer's per-place
 model (`src/facts/draw_model.rs`); the walk in `visitor.rs` still registers
 the columns and supplies the wording annotations. The 2.x drawing path and its
-`RV3_SINGLE` switch are gone. `RV3_CONTRACT=1` adds the teaching-contract
-coverage records the corpus tests read.
+`RV3_SINGLE` switch are gone.
 
 ## RustViz 3 facts (`RV3_FACTS`)
 

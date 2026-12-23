@@ -9,13 +9,5 @@
 use super::*;
 
 impl LineMeta {
-    // The primary lend/end clause precedes its explanatory clauses.
-    pub(super) fn loan_token(&mut self, token: String) {
-        if let Some(main) = self.clauses.first_mut() {
-            main.tokens.0.push(token);
-        } else {
-            self.tokens.push(token);
-        }
-    }
 }
 

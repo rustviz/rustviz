@@ -209,7 +209,7 @@ On a `bracket`, the state where the reference's borrow starts:
 
 The single-source renderer also writes, on every mark it paints, the
 compiler identities the mark stands for, so a checker binds a mark to an
-exact MIR observation, effect or loan instead of a `(column, line)`. The
+exact MIR observation or effect instead of a `(column, line)`. The
 default renderer writes none of them. Each value is a space-separated
 list; an empty one is omitted.
 
@@ -218,12 +218,10 @@ list; an empty one is omitted.
 | `data-rv-site` | `dot`, `line`, `branch_line`, `bracket`, `stop_bar`, `note` | The sites (observations) the mark is drawn from, as `{body}:{site}`: `body` is the function's `DefIndex`, `site` an index into that body's site arena (`RV3_SITE_DUMP=1` prints it). A stroke lists the observations its run passes through. |
 | `data-rv-from-site`, `data-rv-to-site` | strokes, `arrow`, `fn`, `call` | A stroke's first and last site; an arrow's source and destination sites (the column's own site of the arrow's effect). |
 | `data-rv-effect` | `dot`, `arrow`, `fn`, `call`, `note` | The fact effects stated there, as `{role}@{location}[~{successor}][^{exit}]/{slot}`: `Move@bb9[0]/_4.0` (a move out of `_4.0` at `bb9[0]`), `BorrowEnd@bb4[2]~bb6[0]/loan0` (loan 0 ends on the edge from `bb4[2]` to `bb6[0]`), `Drop@bb13[0]^bb2[0]/_3` (the drop at `bb13[0]` run for the exit at `bb2[0]`; another exit through the same cleanup is another effect). The slot is a MIR place (`_2`, `(*_3).1`, `(_1@1).0` for a variant's field), `opN` / `result` for a call's operand or result, or `loanN`. |
-| `data-rv-loan` | marks that issue or end a loan | Borrowck loan indices. |
 | `data-rv-origin` | marks with no fact effect of their own, or one the renderer refuses to choose | Why: `argument` (a parameter's value on entry: no MIR statement), `fn_exit`, `scope_end_without_effect`, `scope_end_exit_ambiguous` (two exits share the instruction and the scope end's inputs don't say which), `value_transfer_without_effect_id`, `unbound_stroke:{rule}` (a stroke no observation bounds), `teaching:…` (e.g. `teaching:tied_param_note`, a signature note with no observation of the place at its return statement), `arrow_without_effect`, `unreachable_region` / `checked_join` (a margin note about code that never runs), … |
 | `data-rv-fold` | `arrow`, `fn` | The decision that folds distinct transfers into this one arrow: `D10` (alternatives on exclusive paths, one arrow for whichever runs; `ArrowInstance::folded`). Every other arrow draws one transfer (D50): distinct effects with the same ends are parallel arrows. |
-| `data-rv-mark` | `dot`, `line`, `branch_line`, `bracket`, `stop_bar`, `arrow` (`RV3_CONTRACT=1` only) | The mark's teaching-contract handle (S5d, `contract::MarkHandle`), one space-separated token per mark it stands for: `;`-separated `key=value` fields (percent-encoded) naming model identities only (body, column hash, leg, model rows, the boundaries a dot draws and their MIR locations, a stroke's permission, an arrow's model arrow and record). The contract check builds each mark's requirements from these after serialization. Never written outside contract mode. |
+| `data-rv-mark` | `arrow`, `fn`, `call` | What the arrow draws, as `;`-separated `key=value` fields: `k=arrow`, its body `b`, its model arrow `a` (or `move` / `copy` for one the arrow pass derives), its record `rec`, its ends `f` and `t` (percent-encoded), and `c=1` for a copy. |
 | `data-rv-body` | `arrow` of a closure drawn inline (clos1) | The `DefIndex` of the closure's body: its `data-rv-effect` tokens are that body's, not the enclosing function's, though both are drawn on the same rows. |
-| `data-rv-rule` | strokes | The value-flow edges the stroke is drawn from (task B2, `lane_plan`): `observed` (two observations of one route), `over` (one route's observations across a branch nested in it), `entry` (an arm's switch edge), `exit` (an arm's edge into its join), `break` (a `break`'s edge to where its path goes on), `latch` (a pass's back edge), `receipt` (a value's arrival), `merge`, `loan_end`, `checked` (the checked path on rows that never run), `jump` (D15: the path that runs, beside rows that never run); and the renderer's `inactive_arm`, `fork_cell`. |
 
 `RV3_SITE_CENSUS=1` prints the handoff census on stderr: every effect a
 drawn column's boundaries carry and whether a mark painted it

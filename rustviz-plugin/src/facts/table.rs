@@ -291,7 +291,6 @@ impl RowCells {
 struct BodyTable {
     first_line: usize,
     last_line: usize,
-    function_body_start: Option<(usize, usize)>,
     rows: BTreeMap<usize, RowCells>,
     segment_points: BTreeMap<SegmentPoint, Cells>,
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
@@ -674,12 +673,6 @@ impl StateTable {
             .map_or(Vec::new(), |r| r.arms.iter().map(|(a, _)| a.clone()).collect())
     }
 
-    /// Source rows the borrow checker sees but the function body cannot execute.
-    pub fn unreachable_rows(&self) -> impl Iterator<Item = ((usize, usize), usize)> + '_ {
-        self.bodies.values().filter_map(|b| Some((b.function_body_start?, &b.dead_lines)))
-            .flat_map(|(body, rows)| rows.iter().map(move |&row| (body, row)))
-    }
-
     /// A segment that reads the checked path leaving an unreachable row.
     /// Whether a row's code never runs (`BodyFacts::dead_lines`).
     pub fn dead_line(&self, function: FunctionStart, row: usize) -> bool {
@@ -1012,7 +1005,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         synthetic_cleanup,
         synthetic_joins,  
          branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
-        last_line: b.last_line, function_body_start: b.function_body_start, rows,
+        last_line: b.last_line, rows,
         columns, parents, moved_places,
          column_types,   constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
@@ -1111,7 +1104,6 @@ pub(super) mod tests {
             parent: None,
             first_line: first,
             last_line: first + 9,
-            function_body_start: Some((first, 0)),
             vars: Vec::new(),
             columns: cols.iter().enumerate().map(|(index, c)| {
                 let mut column = col(c);
@@ -1192,7 +1184,6 @@ pub(super) mod tests {
             branch_entries: Default::default(),
             arm_boundaries: Default::default(),
             dead_lines: BTreeSet::new(),
-            dead_regions: Vec::new(),
             
             run_lines: BTreeSet::new(),
             

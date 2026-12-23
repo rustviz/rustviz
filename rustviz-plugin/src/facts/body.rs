@@ -2040,7 +2040,6 @@ pub fn body_facts<'tcx>(
         parent: tcx.is_closure_like(def_id).then(|| tcx.def_path_str(tcx.parent(def_id))),
         first_line,
         last_line,
-        function_body_start: extras.function_body_start,
         vars,
         columns: cols.column_info,
         uniform_option_refs,
@@ -2054,7 +2053,6 @@ pub fn body_facts<'tcx>(
         temps: events_data.temps,
         notes,
         dead_lines: rows_dead.dead_lines,
-        dead_regions: rows_dead.dead_regions,
         
         run_lines: rows_dead.run_lines,
         dead_blocks: rows_dead.dead_blocks,

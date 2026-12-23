@@ -477,13 +477,15 @@ pub(crate) fn render_crate(
   }
 
   let facts = crate::facts::dump(&crate_facts);
-  let facts = facts.or_else(|| Some(serde_json::json!({})));
+  let mut facts = facts.or_else(|| Some(serde_json::json!({})));
+  if let Some(facts) = facts.as_mut().filter(|_| crate::facts::enabled()) {
+    facts["identity"] = single_bodies.iter().map(|b| serde_json::json!({"fn_line": b.fn_line, "body": b.model.function, "census": b.model.identity})).collect();
+  }
 
   // Pass information to svg-generator via explicit RenderCtx
   drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
-  ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
@@ -505,7 +507,7 @@ pub(crate) fn render_crate(
         }
         crate::facts::write_dump(facts);
       }
-      if !crate::facts::enabled() && !crate::facts::claims::export() { rv.facts = None; }
+      if !crate::facts::enabled() { rv.facts = None; }
       Some((testing_helper, rv))
     }
     Err(e) => {

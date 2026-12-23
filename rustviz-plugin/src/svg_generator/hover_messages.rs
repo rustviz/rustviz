@@ -1355,14 +1355,6 @@ pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &
     }
 }
 
-/// D19: the borrower an operator's call is, in the student's words: the
-/// expression as written (`a == b`, `v[i]`, `*r`), never the trait's
-/// method (`eq`, `index`, `deref`). With no expression written (a deref
-/// coercion), the operation alone.
-pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
-    operator_borrower_phrase(method, expression).to_plain()
-}
-
 pub(crate) fn operator_borrower_phrase(method: &str, expression: Option<&str>) -> crate::facts::place_wording::PlacePhrase {
     use crate::facts::place_wording::PlacePhrase;
     match (method, expression) {

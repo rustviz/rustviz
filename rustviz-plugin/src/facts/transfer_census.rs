@@ -223,17 +223,3 @@ pub(crate) fn written_macro(span: rustc_span::Span) -> Option<String> {
     written
 }
 
-pub(crate) fn union_reads<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<Location> {
-    let through_union = |place: Place<'tcx>| place.iter_projections().any(|(base, elem)|
-        matches!(elem, ProjectionElem::Field(..)) && base.ty(body, tcx).ty.is_union());
-    let mut out = BTreeSet::new();
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        for (statement_index, stmt) in data.statements.iter().enumerate() {
-            let StatementKind::Assign(assign) = &stmt.kind else { continue };
-            if let Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) = &assign.1 {
-                if through_union(*p) { out.insert(Location { block, statement_index }); }
-            }
-        }
-    }
-    out
-}

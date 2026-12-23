@@ -83,7 +83,6 @@ enum Destination {
 #[derive(Clone, Debug)]
 pub(crate) struct Read {
     pub site: Site,
-    pub exact: bool,
     pub effect: OperandEffect,
 }
 
@@ -667,7 +666,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             Operand::Move(_) => OperandEffect::Move(src),
             _ => return None,
         };
-        Some(Read { site: self.site(at, operand), exact: true, effect })
+        Some(Read { site: self.site(at, operand), effect })
     }
 
     /// Stage 3 of `value_flow::collect`: scans statements and call terminators in
@@ -730,7 +729,7 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                             let of_ref_slot = source.is_ref && source.through.is_none();
                             let mutable = matches!(kind, BorrowKind::Mut { .. });
                             let effect = OperandEffect::Borrow { source, mutable, of_ref_slot };
-                            staged.push((Read { site: self.site(at, 0), exact: true, effect }, vec![target]));
+                            staged.push((Read { site: self.site(at, 0), effect }, vec![target]));
                         }
                     }
                     Rvalue::Aggregate(kind, ops) => {

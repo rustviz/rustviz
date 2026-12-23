@@ -92,7 +92,7 @@ fn leaving_arm(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg, row: usize
 }
 
 /// Stage 1 of `lane_plan`: assigns each dividing branch its parent lane (outer
-/// branches first) from `branches` and emits optional `RV3_LANE_DEBUG` traces.
+/// branches first) from `branches`.
 fn assign_branch_lanes(
     branches: &mut BTreeMap<BranchId, PlaceBranch>,
 ) -> Vec<(BranchId, Leg)> {

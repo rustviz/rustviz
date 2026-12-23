@@ -129,9 +129,6 @@ pub(crate) struct CallStore {
     pub iterator: bool,
     pub through_source: bool,
     pub reference_value: bool,
-    /// The value written is the argument's own (`call_stores::Store::exact`).
-    #[serde(skip)]
-    pub exact: bool,
     /// A single incoming loan proved by the reaching definition.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_loan: Option<usize>,
@@ -175,11 +172,6 @@ pub(crate) struct ReceiverHolds {
     /// Inputs whose values the normal-return effect can establish are stored.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub stored_arguments: BTreeSet<usize>,
-    /// Of `stored_arguments`, those whose own value is what the receiver
-    /// gets (txfix27 C077): `push(x)`, not `push(&*x)` made from `x: &mut
-    /// String` inside the callee.
-    #[serde(skip)]
-    pub stored_exact: BTreeSet<usize>,
     #[serde(skip)]
     pub extends_vec: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -351,14 +343,6 @@ pub enum DropHow {
 }
 
 impl DropHow {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Drops => "drops",
-            Self::DropsIfInit => "drops_if_init",
-            Self::DropsRest => "drops_rest",
-            Self::NothingToDrop => "nothing_to_drop",
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -480,9 +464,6 @@ pub struct BodyFacts {
     pub parent: Option<String>,
     pub first_line: usize,
     pub last_line: usize,
-    /// Source position of a function body's opening brace (line, zero-based column).
-    #[serde(skip)]
-    pub function_body_start: Option<(usize, usize)>,
     pub vars: Vec<VarInfo>,
     /// The places that get a state of their own: variables, their field
     /// paths (`p.a`, `t.0`) and Box payloads (`*b`, `b.a`).
@@ -492,7 +473,7 @@ pub struct BodyFacts {
     #[serde(skip)]
     pub uniform_option_refs: BTreeMap<String, bool>,
     pub switches: Vec<SwitchExit>,
-    pub loans: super::claims::LoanTable,
+    pub loans: Vec<LoanInfo>,
     /// Storage and item transfers of compiler-lowered for loops.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub iterators: Vec<IteratorStorage>,
@@ -511,9 +492,6 @@ pub struct BodyFacts {
     /// Their rows' states are those of the checked path.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub dead_lines: BTreeSet<usize>,
-    /// Those lines as regions, each with why it never runs (`notes`).
-    #[serde(skip)]
-    pub(crate) dead_regions: Vec<super::notes::DeadRegion>,
     /// The rows with code that runs (`notes`: a region another body's
     /// rows share is named by its body).
     #[serde(skip)]
@@ -798,8 +776,6 @@ pub struct Join {
     /// Moves on executable arms with no normal CFG route to this join.
     /// Kept apart from incoming edges: these paths contribute no join state.
     pub diverging: Vec<JoinDiverging>,
-    #[serde(skip)]
-    pub checked_only: bool,
     /// Effects within the conditional on paths that reach its join.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub changes: BTreeMap<String, JoinChange>,
@@ -1037,10 +1013,20 @@ fn place_words<S: serde::Serializer>(words: &BTreeMap<PlaceId, String>, s: S) ->
     words.iter().collect::<Vec<_>>().serialize(s)
 }
 
+/// What the borrow checker knows of a loan. A location in `live` is an
+/// entry point: along an edge P -> Q the test for "live after" samples Q.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Trace {
+    pub place: Option<PlaceId>,
+    pub parents: BTreeSet<usize>,
+    pub live: BTreeSet<Location>,
+    pub uses: BTreeMap<Location, BTreeSet<rustc_middle::mir::Local>>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
     #[serde(skip)]
-    pub(crate) trace: super::claims::loans::Trace,
+    pub(crate) trace: Trace,
     /// Display-only cache, made by `place_wording` while MIR types are available.
     /// Never used to resolve or compare holders.
     #[serde(serialize_with = "place_words")]

@@ -97,8 +97,8 @@ pub struct Rv {
 /// sites, the source of a clause with no site, a stroke's planner rules,
 /// and the decision that folds an arrow's transfers. The default renderer
 /// writes none.
-pub const IDENTITY_ATTRS: [&str; 24] =
-    ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold", "stmt", "mark", "body", "claim", "jump", "v2", "shape", "v2-local", "v2-capture", "v2-temp", "v2-call", "v2-return", "v2-static", "v2-stem", "v2-exit-spur", "v2-exit-junction"];
+pub const IDENTITY_ATTRS: [&str; 8] =
+    ["site", "effect", "from-site", "to-site", "origin", "fold", "mark", "body"];
 
 /// Where a clause with no site of its own comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,23 +161,6 @@ impl Identity {
         self.effects.iter().map(effect_token).collect::<Vec<_>>().join(" ")
     }
 
-    fn has(&self, name: &str) -> bool { self.also.iter().any(|(n, _)| *n == name) }
-
-    /// The segments of its text (`text_claims`).
-    pub(crate) fn claims(&mut self, segs: &[super::statement::Seg]) {
-        if !segs.is_empty() { self.push("claim", super::text_claims::entries(segs)); }
-    }
-
-    /// S5 (`RV3_CONTRACT=1` only): adds statement segments
-    /// (`statement::Seg`) to an element's `data-rv-stmt`.
-    pub(crate) fn stmts(&mut self, segs: &[super::statement::Seg], contract_enabled: bool) {
-        self.claims(segs);
-        let add = super::statement::stmt_attr(segs);
-        if add.is_empty() || !contract_enabled { return; }
-        let have: Vec<String> = self.also.iter().find(|(n, _)| *n == "stmt").map(|(_, t)| t.clone()).unwrap_or_default();
-        self.push("stmt", add.split(' ').map(escape).filter(|t| !have.contains(t)).collect());
-    }
-
     /// Task A: one mark's identity from several marks' (a call icon
     /// standing for every call that passes the column there, a joint
     /// between two segments): each part once, in order.
@@ -208,13 +191,10 @@ impl Identity {
             "from-site" => sites(&self.from),
             "to-site" => sites(&self.to),
             "effect" => escape(&self.effect_tokens()),
-            "loan" => self.loans.iter().map(usize::to_string).collect::<Vec<_>>().join(" "),
             "origin" => self.origins.iter().map(|o| match o {
                 Origin::Named(o) => (*o).to_owned(),
                 Origin::UnboundStroke(rules) => format!("unbound_stroke:{}", rules.join("+")),
             }).collect::<Vec<_>>().join(" "),
-            "rule" => self.rules.join(" "),
-            "jump" => if self.jump { "true".to_owned() } else { String::new() },
             _ => self.also.iter().find(|(n, _)| *n == name).map(|(_, t)| t.join(" ")).unwrap_or_default(),
         }
     }
@@ -222,6 +202,19 @@ impl Identity {
     fn attrs(&self, names: &[&str]) -> String {
         names.iter().map(|n| (n, self.value(n))).filter(|(_, v)| !v.is_empty()).map(|(n, v)| format!(" data-rv-{n}=\"{v}\"")).collect()
     }
+}
+
+/// An arrow's `data-rv-mark`: its body, its model arrow (or, for one the
+/// arrow pass derives, its kind), its record, its ends and whether it draws
+/// a copy. The names are
+/// percent-encoded, so that they hold no separator.
+pub(crate) fn arrow_handle(body: u32, arrow: &str, record: Option<usize>, from: &str, to: &str, copied: bool) -> String {
+    let enc = |s: &str| s.chars().map(|c| match c {
+        '%' | ' ' | ';' | '=' | ',' | '&' | '<' | '>' | '"' | '\'' => format!("%{:02X}", c as u32),
+        c => c.to_string(),
+    }).collect::<String>();
+    let record = record.map_or_else(String::new, |r| format!(";rec={r}"));
+    format!("k=arrow;b={body};a={arrow}{record};f={};t={}{}", enc(from), enc(to), if copied { ";c=1" } else { "" })
 }
 
 impl Rv {
@@ -304,14 +297,6 @@ impl Rv {
     /// What it stands for.
     pub(crate) fn identity(mut self, identity: &Identity) -> Self {
         self.identity = identity.clone();
-        self
-    }
-
-    /// S5 (`RV3_CONTRACT=1` only): what each serialized tooltip line states
-    /// (`statement::stmt_attr`), as `data-rv-stmt`, for the contract check.
-    /// Nothing without contract recording, so the drawing is unchanged.
-    pub fn stmts(mut self, segs: &[super::statement::Seg], contract_enabled: bool) -> Self {
-        if self.identity.has("stmt") { self.identity.claims(segs); } else { self.identity.stmts(segs, contract_enabled); }
         self
     }
 
