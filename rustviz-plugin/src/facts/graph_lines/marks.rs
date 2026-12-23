@@ -104,7 +104,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
                 // does, with what came down to it.
                 let above = all.iter().map(|c| c.row).filter(|r| *r <= top).max();
                 let (from, on) = all.iter().filter(|c| c.row < end || c.row == top).partition(|c| Some(c.row) == above);
-                let state = LineState { shows: shows(&p.state), waits: waits(&d, p.from, top, end) };
+                let state = LineState { shows: shows(&p.state), waits: waits(&d, p.from, top, end), runs: !p.state.starts_with(super::lines::UNRUN) };
                 mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new())
             }).collect()
         };

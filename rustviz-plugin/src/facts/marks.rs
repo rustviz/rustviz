@@ -134,6 +134,9 @@ pub(crate) struct LineState {
     pub shows: Shows,
     /// The rows beside it run another path's code: this path waits.
     pub waits: bool,
+    /// Whether any path that runs goes along it. (One that never runs is
+    /// drawn pale.)
+    pub runs: bool,
 }
 
 /// What a dot shows that no statement of the MIR does.

@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(warning(&marks, &texts(["", "a", "b"])), None);
         let said = warning(&marks, &texts(["", "a", ""])).unwrap();
         // A dot between two pieces of a line that show the same is no gap; if they differ, it is.
-        let line = |a: usize, b: usize, shows| Mark { rows: Some((ModelRow(a), ModelRow(b))), state: Some(LineState { shows, waits: false }), ..mark(MarkKind::Line { beside: false }, a) };
+        let line = |a: usize, b: usize, shows| Mark { rows: Some((ModelRow(a), ModelRow(b))), state: Some(LineState { shows, waits: false, runs: true }), ..mark(MarkKind::Line { beside: false }, a) };
         let with = |below| Marks { list: vec![mark(MarkKind::Dot, 2), line(1, 2, Shows::All), line(2, 3, below)], elements: vec![] };
         assert_eq!(warning(&with(Shows::All), &texts(["", "a", "a"])), None);
         assert!(warning(&with(Shows::Lent), &texts(["", "a", "a"])).is_some());

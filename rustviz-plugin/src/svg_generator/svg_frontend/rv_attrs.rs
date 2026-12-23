@@ -453,7 +453,7 @@ fn shown(s: &State) -> Shown {
         State::ManuallyTaken { wrapper } => (Shows::TakenOut {
             lent: matches!(**wrapper, State::RevokedPrivilege), read: matches!(**wrapper, State::PartialPrivilege { .. }) }, false),
     };
-    Shown { shows, waits }
+    Shown { shows, waits, runs: true }
 }
 
 /// The page's columns (each one's body and places) and its bodies' models,
