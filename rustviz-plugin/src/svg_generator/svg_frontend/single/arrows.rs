@@ -173,8 +173,8 @@ impl<'a> ArrowEmitState<'a> {
             returns: self.returns,
             caller_arrows: self.caller_arrows,
             logo_notes: self.logo_notes,
-            unhomed: self.unhomed,
-            handoffs: self.handoffs,
+            
+            
             census: self.census,
         }
     }
@@ -4180,8 +4180,8 @@ fn finalize_arrow_event_and_notes<'b>(
         return;
     }
     instances.insert(id, InstanceKey { body: body.function.body.index, exec,
-        records: indices.iter().copied().collect(),
-        apart: indices.iter().filter_map(|&i| body.model.record_apart.get(i)).flatten().copied().collect() });
+        
+        });
     if to_ep.is_caller() && !from_fn {
         // (d46r1: a column's arrow to the caller, by the MIR locations of
         // its stores into the return place: that return's own mark.)
@@ -4299,9 +4299,8 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
             at = next.clone();
         }
         if !homed {
-            let row = arrow_row(arrow);
-            unhomed.push(UnhomedResult { body: body.function.body.index, row,   
-                producers: ats.clone(), receivers: consumers.clone() });
+            unhomed.push(UnhomedResult {     
+                 });
         }
     }
     for (id, mut entries) in staged_logo_notes {
