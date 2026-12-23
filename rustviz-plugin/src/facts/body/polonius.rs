@@ -327,12 +327,20 @@ pub(super) fn collect_origins_and_untracked<'tcx>(
         }
     }
     let spol = pfacts.filter(|_| !untracked.is_empty()).zip(table).map(|(f, t)| {
-        let mut g = f.clone();
-        g.loan_issued_at.clear();
-        g.loan_killed_at.clear();
-        g.loan_invalidated_at.clear();
-        g.placeholder.clear();
-        g.known_placeholder_subset.clear();
+        // (No loan of rustc's own, and nothing of the caller's.)
+        let mut g = rustc_borrowck::consumers::PoloniusInput {
+            cfg_edge: f.cfg_edge.clone(),
+            var_used_at: f.var_used_at.clone(),
+            var_defined_at: f.var_defined_at.clone(),
+            var_dropped_at: f.var_dropped_at.clone(),
+            use_of_var_derefs_origin: f.use_of_var_derefs_origin.clone(),
+            drop_of_var_derefs_origin: f.drop_of_var_derefs_origin.clone(),
+            child_path: f.child_path.clone(),
+            path_is_var: f.path_is_var.clone(),
+            path_assigned_at_base: f.path_assigned_at_base.clone(),
+            path_moved_at_base: f.path_moved_at_base.clone(),
+            ..Default::default()
+        };
         // The regions inside what a reference parameter points to (`'a` of
         // `h: &mut Hold<'a>` or `v: &mut Vec<&'a T>`) are the caller's: a
         // loan stored there (`h.r = t`, `v.push(r)`) goes back with the
@@ -347,6 +355,7 @@ pub(super) fn collect_origins_and_untracked<'tcx>(
             .collect();
         // (rustc emits a location-independent constraint at every point.)
         let n = t.all_points().count();
+        g.subset_base = crate::loan_flow::everywhere(&f.subset_base, n).1;
         let mut count: BTreeMap<(Origin, Origin), usize> = BTreeMap::new();
         for (a, b, _) in &g.subset_base {
             *count.entry((*a, *b)).or_default() += 1;

@@ -8,7 +8,10 @@
 //! takes four times the time and memory. Here each relation is what it is, a
 //! dataflow: a table goes from point to point along the control-flow graph
 //! and is a new one only where something changes it. Most points share the
-//! table of the point before.
+//! table of the point before. And what holds at every point (rustc repeats
+//! such a constraint for each: a hundred `println!` in a function make some
+//! hundred of them at every one of its thousands of points) is worked out
+//! once for the function; only what is added somewhere goes along the graph.
 //!
 //! The rules are those of polonius-engine 0.13 (`initialization.rs`,
 //! `liveness.rs`, `naive.rs`); the test below compares the answers.
@@ -125,38 +128,84 @@ fn same<T: PartialEq>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
   match (a, b) { (None, None) => true, (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b, _ => false }
 }
 
-/// Which lifetimes have to outlive which, at one point: closed, so `a`'s row
-/// lists all it reaches, through others too.
-#[derive(Default, PartialEq)]
+type Pair = (Origin, Origin);
+
+/// The pairs that are there at every one of the `n` points, and the others.
+/// (rustc writes a constraint that holds everywhere down for one point after
+/// the other. One written differently counts as local: slower, not wrong.)
+pub(crate) fn everywhere(base: &[(Origin, Origin, Point)], n: usize) -> (BTreeSet<Pair>, Vec<(Origin, Origin, Point)>) {
+  let (mut all, mut rest) = (BTreeSet::new(), vec![]);
+  for run in base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
+    if n > 1 && run.len() == n && run.windows(2).all(|w| w[0].2 < w[1].2) { all.insert((run[0].0, run[0].1)); } else { rest.extend_from_slice(run); }
+  }
+  rest.retain(|(a, b, _)| !all.contains(&(*a, *b)));
+  (all, rest)
+}
+
+/// Which lifetimes have to outlive which in the whole function: closed, so
+/// `a`'s row has all it reaches, through others too.
 struct Outlives { of: Vec<Origin>, words: usize, rows: Vec<u64> }
 impl Outlives {
-  fn place(&self, o: Origin) -> Option<usize> { self.of.binary_search(&o).ok() }
-  fn has(&self, a: usize, b: usize) -> bool { self.rows[a * self.words + b / 64] >> (b % 64) & 1 != 0 }
-  fn reached(&self, a: usize) -> impl Iterator<Item = Origin> + '_ {
-    self.rows[a * self.words..(a + 1) * self.words].iter().enumerate().flat_map(|(w, bits)| {
-      let mut bits = *bits;
-      std::iter::from_fn(move || { if bits == 0 { return None; } let i = bits.trailing_zeros(); bits &= bits - 1; Some(w * 64 + i as usize) })
-    }).map(|i| self.of[i])
-  }
-  /// The same among these lifetimes alone. (It stays closed.)
-  fn only(&self, of: Vec<Origin>) -> Self {
+  fn new(pairs: &BTreeSet<Pair>) -> Self {
+    let of: Vec<Origin> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect::<BTreeSet<_>>().into_iter().collect();
     let words = of.len().div_ceil(64);
-    let mut out = Outlives { words, rows: vec![0; words * of.len()], of };
-    let old: Vec<Option<usize>> = out.of.iter().map(|o| self.place(*o)).collect();
-    for (a, i) in old.iter().enumerate() {
-      let Some(i) = *i else { continue };
-      for (b, j) in old.iter().enumerate() { if j.is_some_and(|j| self.has(i, j)) { out.rows[a * words + b / 64] |= 1 << (b % 64); } }
-    }
-    out
+    let mut m = Outlives { words, rows: vec![0; words * of.len()], of };
+    for (a, b) in pairs { let (a, b) = (m.place(*a).unwrap(), m.place(*b).unwrap()); m.add(a, b); }
+    m
   }
+  fn place(&self, o: Origin) -> Option<usize> { self.of.binary_search(&o).ok() }
+  fn row(&self, a: usize) -> &[u64] { &self.rows[a * self.words..(a + 1) * self.words] }
+  fn has(&self, a: usize, b: usize) -> bool { self.row(a)[b / 64] >> (b % 64) & 1 != 0 }
   /// `a` has to outlive `b`, and with it all that reaches `a` all that `b` reaches.
   fn add(&mut self, a: usize, b: usize) {
     if a == b || self.has(a, b) { return; }
-    let mut more = self.rows[b * self.words..(b + 1) * self.words].to_vec();
+    let mut more = self.row(b).to_vec();
     more[b / 64] |= 1 << (b % 64);
     for i in 0..self.of.len() {
       if i == a || self.has(i, a) { for (w, m) in more.iter().enumerate() { self.rows[i * self.words + w] |= m; } }
     }
+  }
+  /// The same lifetime, or one that has to outlive the other everywhere.
+  fn reaches(&self, a: Origin, b: Origin) -> bool { a == b || self.place(a).zip(self.place(b)).is_some_and(|(a, b)| self.has(a, b)) }
+  fn reached(&self, a: Origin) -> impl Iterator<Item = Origin> + '_ {
+    self.place(a).into_iter().flat_map(|a| self.row(a).iter().enumerate()).flat_map(|(w, bits)| {
+      let mut bits = *bits;
+      std::iter::from_fn(move || { if bits == 0 { return None; } let i = bits.trailing_zeros(); bits &= bits - 1; Some(w * 64 + i as usize) })
+    }).map(|i| self.of[i])
+  }
+}
+
+/// The pairs at one point beside those of the whole function, and which of
+/// them lead on to which.
+struct Added<'a> { whole: &'a Outlives, pairs: Vec<Pair>, on: Vec<Vec<usize>> }
+impl<'a> Added<'a> {
+  fn new(whole: &'a Outlives, pairs: Vec<Pair>) -> Self {
+    let direct: Vec<Vec<usize>> = pairs.iter().map(|x| (0..pairs.len()).filter(|&j| whole.reaches(x.1, pairs[j].0)).collect()).collect();
+    let on = (0..pairs.len()).map(|i| {
+      let mut seen = vec![false; pairs.len()];
+      let mut work = vec![i];
+      seen[i] = true;
+      while let Some(i) = work.pop() { for &j in &direct[i] { if !std::mem::replace(&mut seen[j], true) { work.push(j); } } }
+      (0..pairs.len()).filter(|j| seen[*j]).collect()
+    }).collect();
+    Added { whole, pairs, on }
+  }
+  /// The pairs that lie on a way from this lifetime.
+  fn from(&self, a: Origin) -> BTreeSet<usize> { (0..self.pairs.len()).filter(|&i| self.whole.reaches(a, self.pairs[i].0)).flat_map(|i| self.on[i].iter().copied()).collect() }
+  /// All that this lifetime has to outlive here.
+  fn reached(&self, a: Origin) -> BTreeSet<Origin> {
+    self.whole.reached(a).chain(self.from(a).into_iter().flat_map(|i| std::iter::once(self.pairs[i].1).chain(self.whole.reached(self.pairs[i].1)))).collect()
+  }
+  /// The pairs that go on to a point where these lifetimes are live, but for
+  /// those that are there anyway.
+  fn among(&self, alive: &[Origin]) -> Vec<Pair> {
+    let mut out = vec![];
+    for &a in alive {
+      let ways = self.from(a);
+      if ways.is_empty() { continue; }
+      for &b in alive { if a != b && !self.whole.reaches(a, b) && ways.iter().any(|&i| self.whole.reaches(self.pairs[i].1, b)) { out.push((a, b)); } }
+    }
+    out
   }
 }
 
@@ -217,40 +266,29 @@ pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
   }
   let is_alive = |p: usize, o: &Origin| alive[p].binary_search(o).is_ok();
 
-  // Which lifetime has to outlive which: said at the point, or before it and
-  // both are live since.
-  let said = Index::new(n, input.subset_base.iter().filter(|s| s.0 != s.1).map(|&(a, b, p)| (p.index(), (a, b))));
-  let mut outlives: Vec<Option<Rc<Outlives>>> = vec![None; n];
+  // Which lifetime has to outlive which: said for the whole function, at the
+  // point, or before it and both are live since. Kept of the last: pairs
+  // that, with the first, lead to all the others.
+  let (always, sometimes) = everywhere(&input.subset_base, n);
+  let whole = Outlives::new(&always);
+  let said = Index::new(n, sometimes.iter().filter(|s| !whole.reaches(s.0, s.1)).map(|&(a, b, p)| (p.index(), (a, b))));
+  let mut kept: Vec<Option<Rc<Vec<Pair>>>> = vec![None; n];
+  let here = |kept: &Option<Rc<Vec<Pair>>>, p: usize| {
+    let mut all: Vec<Pair> = kept.iter().flat_map(|k| k.iter().copied()).chain(said.of(p).iter().copied()).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+  };
   order.settle(false, &next, |p| {
-    let on: Vec<Rc<Outlives>> = before.of(p).iter().filter_map(|&q| {
-      let from = outlives[q as usize].as_ref()?;
-      if from.of.iter().all(|o| is_alive(p, o)) { return Some(Rc::clone(from)); }
-      let left: Vec<Origin> = from.of.iter().copied().filter(|o| is_alive(p, o)).collect();
-      (left.len() > 1).then(|| Rc::new(from.only(left)))
+    let on: Vec<Rc<Vec<Pair>>> = before.of(p).iter().filter_map(|&q| {
+      let q = q as usize;
+      if said.of(q).is_empty() && kept[q].as_ref()?.iter().all(|(a, b)| is_alive(p, a) && is_alive(p, b)) { return kept[q].clone(); }
+      let on = Added::new(&whole, here(&kept[q], q)).among(&alive[p]);
+      (!on.is_empty()).then(|| Rc::new(on))
     }).collect();
-    let here = said.of(p);
-    let has_all = |m: &Outlives| here.iter().all(|(a, b)| m.place(*a).zip(m.place(*b)).is_some_and(|(a, b)| m.has(a, b)));
-    let new = match &on[..] {
-      [] if here.is_empty() => None,
-      [first, rest @ ..] if rest.iter().all(|r| Rc::ptr_eq(r, first) || r == first) && has_all(first) => Some(Rc::clone(first)),
-      _ => {
-        let mut of: Vec<Origin> = on.iter().flat_map(|m| m.of.iter().copied()).chain(here.iter().flat_map(|(a, b)| [*a, *b])).collect();
-        of.sort_unstable();
-        of.dedup();
-        let most = on.iter().max_by_key(|m| m.of.len());
-        let mut m = most.map_or_else(|| Outlives { of: vec![], words: 0, rows: vec![] }, |m| Outlives { of: m.of.clone(), words: m.words, rows: m.rows.clone() }).only(of);
-        for other in on.iter().filter(|o| !most.is_some_and(|m| Rc::ptr_eq(m, o))) {
-          for (i, a) in other.of.iter().enumerate() {
-            let a = m.of.binary_search(a).unwrap();
-            for b in other.reached(i) { let b = m.of.binary_search(&b).unwrap(); m.add(a, b); }
-          }
-        }
-        for (a, b) in here { let (a, b) = (m.of.binary_search(a).unwrap(), m.of.binary_search(b).unwrap()); m.add(a, b); }
-        Some(Rc::new(m))
-      }
-    };
-    let changed = !same(&outlives[p], &new);
-    if changed { outlives[p] = new; }
+    let new = merge(&on.iter().collect::<Vec<_>>(), &[]);
+    let changed = !same(&kept[p], &new);
+    if changed { kept[p] = new; }
     changed
   });
 
@@ -259,41 +297,30 @@ pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
   let killed = Index::new(n, input.loan_killed_at.iter().map(|&(l, p)| (p.index(), l)));
   let mut held: Vec<Option<Rc<Held>>> = vec![None; n];
   order.settle(false, &next, |p| {
-    let on: Vec<(Rc<Held>, bool)> = before.of(p).iter().filter_map(|&q| {
-      let from = held[q as usize].as_ref()?;
-      let gone = killed.of(q as usize);
-      let closed = same(&outlives[q as usize], &outlives[p]);
-      let touched = !gone.is_empty() && from.values().any(|ls| gone.iter().any(|l| ls.contains(l)));
-      if !touched && from.keys().all(|o| is_alive(p, o)) { return Some((Rc::clone(from), closed)); }
-      let left: Held = from.iter().filter(|(o, _)| is_alive(p, o)).filter_map(|(o, ls)| {
-        let ls: BTreeSet<BorrowIndex> = if touched { ls.iter().filter(|l| gone.binary_search(l).is_err()).copied().collect() } else { ls.clone() };
-        (!ls.is_empty()).then_some((*o, ls))
-      }).collect();
-      // (A lifetime that isn't live here can still get its loans here.)
-      (!left.is_empty()).then(|| (Rc::new(left), false))
-    }).collect();
-    let here = issued.of(p);
-    let has_all = |m: &Held| here.iter().all(|(o, l)| m.get(o).is_some_and(|ls| ls.contains(l)));
-    let m = outlives[p].as_deref();
-    let closed = |t: &Held| m.is_none_or(|m| t.iter().all(|(o, ls)| m.place(*o).is_none_or(|a| m.reached(a).all(|b| t.get(&b).is_some_and(|x| ls.is_subset(x))))));
-    let new = match &on[..] {
-      [] if here.is_empty() => None,
-      [(first, done), rest @ ..] if rest.iter().all(|r| Rc::ptr_eq(&r.0, first) || r.0 == *first) && has_all(first) && (*done || closed(first)) => Some(Rc::clone(first)),
-      _ => {
-        let mut own: Held = match &on[..] { [] => Held::new(), [(first, _), rest @ ..] => {
-          let mut all = (**first).clone();
-          for (r, _) in rest { for (o, ls) in &**r { all.entry(*o).or_default().extend(ls.iter().copied()); } }
-          all
-        } };
-        for (o, l) in here { own.entry(*o).or_default().insert(*l); }
-        if let Some(m) = m {
-          let mut all = own.clone();
-          for (o, ls) in &own { if let Some(a) = m.place(*o) { for b in m.reached(a) { all.entry(b).or_default().extend(ls.iter().copied()); } } }
-          own = all;
-        }
-        Some(Rc::new(own))
-      }
+    let quiet = said.of(p).is_empty() && issued.of(p).is_empty();
+    let on: Vec<(&Rc<Held>, usize)> = before.of(p).iter().filter_map(|&q| Some((held[q as usize].as_ref()?, q as usize))).collect();
+    let shared = match on[..] {
+      [(from, q)] if quiet && said.of(q).is_empty() && issued.of(q).is_empty() && killed.of(q).is_empty()
+        && Rc::ptr_eq(&alive[p], &alive[q]) && same(&kept[p], &kept[q]) => Some(Rc::clone(from)),
+      _ => None,
     };
+    let new = shared.or_else(|| {
+      let mut own = Held::new();
+      for (from, q) in &on {
+        let gone = killed.of(*q);
+        for (o, ls) in from.iter().filter(|(o, _)| is_alive(p, o)) {
+          let mut left = ls.iter().filter(|l| gone.binary_search(l).is_err()).peekable();
+          if left.peek().is_some() { own.entry(*o).or_default().extend(left); }
+        }
+      }
+      for (o, l) in issued.of(p) { own.entry(*o).or_default().insert(*l); }
+      let mut all = own.clone();
+      if !own.is_empty() {
+        let added = Added::new(&whole, here(&kept[p], p));
+        for (o, ls) in &own { for b in added.reached(*o) { if b != *o { all.entry(b).or_default().extend(ls.iter().copied()); } } }
+      }
+      match on.first() { Some((from, _)) if ***from == all => Some(Rc::clone(from)), _ => (!all.is_empty()).then(|| Rc::new(all)) }
+    });
     let changed = !same(&held[p], &new);
     if changed { held[p] = new; }
     changed
@@ -401,6 +428,7 @@ mod tests {
       for _ in 0..below(4) { input.cfg_edge.push((Point::from_usize(below(points)), Point::from_usize(below(points)))); }
       if input.cfg_edge.is_empty() { input.cfg_edge.push((Point::from_usize(0), Point::from_usize(1))); }
       macro_rules! some { ($most:expr, $to:ident, $make:expr) => { for _ in 0..below($most) { let x = $make; input.$to.push(x); } } }
+      if below(2) == 0 { for _ in 0..1 + below(4) { let (a, b) = (Origin::from_usize(below(origins)), Origin::from_usize(below(origins))); let n = below(4); input.subset_base.extend((0..points - n % 2).map(|p| (a, b, Point::from_usize(p)))); } }
       some!(12, subset_base, (Origin::from_usize(below(origins)), Origin::from_usize(below(origins)), Point::from_usize(below(points))));
       some!(5, loan_issued_at, (Origin::from_usize(below(origins)), BorrowIndex::from_usize(below(loans)), Point::from_usize(below(points))));
       some!(3, loan_killed_at, (BorrowIndex::from_usize(below(loans)), Point::from_usize(below(points))));
