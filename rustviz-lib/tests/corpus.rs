@@ -44993,6 +44993,21 @@ fn code_panel_names_from_utf8_1631() {
     assert_eq!(code.matches(">String::from</tspan>(").count(), 1, "{code}");
 }
 
+/// A user-defined associated function is not the standard String constructor (#1781).
+#[test]
+fn user_string_from_keeps_its_module_1781() {
+    let panels = run_with_local_backend("distinct_string_from_1781");
+    let code = panels.code_panel_string();
+    assert!(code.contains(">other::String::from</tspan>("),
+        "the code panel must preserve the qualified call: {code}");
+
+    let timeline = panels.timeline_panel_string();
+    let tips = timeline_tooltips(&timeline);
+    assert!(tips.iter().any(|tip| tip == "Move from String::from to standard"), "{tips:?}");
+    assert!(tips.iter().any(|tip| tip == "Move from other::String::from to s"), "{tips:?}");
+    assert!(!tips.iter().any(|tip| tip == "Move from String::from to s"), "{tips:?}");
+}
+
 /// #1612, #1615: a reference whose arms leave it in different states
 /// (assigned in some, re-pointed in one) had no dot where its legs meet.
 /// Each such join has a dot. The copied-reference case also has a
