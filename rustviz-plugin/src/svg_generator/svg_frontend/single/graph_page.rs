@@ -223,7 +223,13 @@ pub(super) fn settle(arrows: &mut ModelArrows, called: &dyn Fn(rustc_hir::def_id
     // value in some arms lets go where the arms part. The lender's dot says it.)
     let back: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }))
         .filter(|e| { let (f, t) = e.1.endpoints(); end(e, f).zip(end(e, t)).is_some_and(|(tail, head)| head.1 < tail.1) }).map(|e| e.1.id()).collect();
-    arrows.events.retain(|e| ![&twice, &again, &over, &more, &stays, &back].iter().any(|s| s.contains(&e.1.id())));
+    // A dot has one arrow to the caller.
+    let mut up: BTreeSet<(u64, i64, i64)> = BTreeSet::new();
+    let out: BTreeSet<usize> = arrows.events.iter().filter(|e| matches!(e.1.endpoints().1, ResourceTy::Caller)).filter(|e| {
+        let from = e.1.endpoints().0;
+        from.extract_rap().filter(|r| !r.is_fn()).zip(end(e, from)).is_some_and(|(r, (x, y))| !up.insert((*r.hash(), x, y)))
+    }).map(|e| e.1.id()).collect();
+    arrows.events.retain(|e| ![&twice, &again, &over, &more, &stays, &back, &out].iter().any(|s| s.contains(&e.1.id())));
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
     let signs: BTreeMap<usize, usize> = arrows.logos.iter().filter_map(|(b, _, id, at)| Some((*id, called(*b, &at.endpoint.map_or_else(|| at.records.clone(), |l| BTreeSet::from([l])))?))).collect();
     for (row, ev) in &mut arrows.events {
@@ -266,7 +272,9 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
             for e in &t.proof.effects { identity.effect(e.clone()); }
         }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
-            out.entry(e.written.0).or_insert_with(|| (MarkIdentity::default(), true));
+            // (On the row of the `?`, not on the first one of what it looks at.)
+            let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);
+            out.entry(row).or_insert_with(|| (MarkIdentity::default(), true));
         }
         for (model_row, (identity, fails)) in out {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };

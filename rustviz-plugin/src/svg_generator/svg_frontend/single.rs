@@ -319,17 +319,10 @@ pub(crate) struct SingleBody {
     pub vec_elements: BTreeSet<usize>,
     pub constant_returns: BTreeSet<usize>,
     pub static_references: BTreeSet<usize>,
-    /// home1: the locals each local's whole value is moved into, by MIR,
-    /// with the row of the move (`moved_into`): `_1 = Some(move _2)` gives
-    /// `_2` → (`_1`, its row).
-    pub moved_into: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>>,
     /// txfix14: the whole locals each local is moved into as an operand of
     /// an aggregate MIR builds (`_18 = Team { names: move _19, .. }` gives
     /// `_19` → `_18`): there the value becomes a part of another.
     pub aggregated_into: BTreeMap<rustc_middle::mir::Local, Vec<rustc_middle::mir::Local>>,
-    /// home1: each call's destination local, by the call's location
-    /// (`_2 = make()` gives `_2`): where a call's result first lands.
-    pub call_destinations: BTreeMap<rustc_middle::mir::Location, rustc_middle::mir::Local>,
     /// D58.4: the words naming the paths each temporary's normal drop
     /// drops something on, by the drop's location (`temp_drop_paths`).
     pub temp_drop_paths: BTreeMap<rustc_middle::mir::Location, Option<String>>,
@@ -2350,14 +2343,10 @@ pub(crate) fn single_body<'tcx>(
         constant_returns: BTreeSet::new(),
         static_references: BTreeSet::new(),
         
-        moved_into: moved_into(tcx, body),
+        
         
         aggregated_into: aggregated_into(body),
-        call_destinations: body.basic_blocks.iter_enumerated().filter_map(|(bb, data)| match &data.terminator().kind {
-            rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.projection.is_empty() =>
-                Some((body.terminator_loc(bb), destination.local)),
-            _ => None,
-        }).collect(),
+        
         temp_drop_paths: BTreeMap::new(),
         operator_moves: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| match &ev.fact {
             crate::facts::Fact::Move { to, .. } => crate::facts::draw_model::operator_consumer_at(tcx, body, ev.occurrence.at, to)
@@ -3282,13 +3271,6 @@ struct ModelArrows {
     /// into it, by arrow id (set for the arrow pass once D46 has added
     /// its statements).
     logo_notes: BTreeMap<usize, Vec<crate::svg_generator::svg_frontend::statement::LogoNote>>,
-    /// D43/D46: the call-to-call results whose receiving call has no mark
-    /// on their row, for D46's homes.
-    unhomed: Vec<UnhomedResult>,
-    /// D46.4: every call-to-call result by body, as its producing and its
-    /// receiving calls' MIR locations: the chain a statement's producing
-    /// call is followed back along to the first call with a mark.
-    handoffs: Vec<(rustc_hir::def_id::DefIndex, BTreeSet<Location>, BTreeSet<Location>)>,
     /// RV3_CONTRACT: each body's drawn model arrows and why each other one
     /// isn't, for the censuses, which run once every statement has its
     /// home.
@@ -3358,7 +3340,7 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
                 destination: destination.clone(), destination_phrase: PlacePhrase::plain(destination.clone()),
                 how: if copy { "copy" } else { "move" }, reference: false, returned: to.is_none_or(Endpoint::is_caller),
                 source_side: false, alternative: false, staged: false, occurrence: None, copied_reference: None,
-                element_target: None, shared_ref_of: None, input: None, input_column: None, made_by: None, pattern_alternative: false,
+                element_target: None, shared_ref_of: None, input: None, input_column: None,  pattern_alternative: false,
             });
         }
         out.push((ai, tries));
@@ -3369,11 +3351,6 @@ fn try_transports_by_arrow(body: &SingleBody) -> Vec<(usize, Vec<crate::facts::d
 /// D43/D46: a call's result passed straight into another call whose mark
 /// isn't on the transfer's row: its statement, for a home on that row.
 struct UnhomedResult {
-    body: rustc_hir::def_id::DefIndex,
-    row: usize,
-    /// The producing and the receiving calls' MIR locations.
-    producers: BTreeSet<Location>,
-    receivers: BTreeSet<Location>,
 }
 
 /// Task E: each painted dot's position under every site it stands for,
@@ -5989,34 +5966,6 @@ fn aggregated_into(body: &rustc_middle::mir::Body<'_>) -> BTreeMap<rustc_middle:
             let Some(l) = p.as_local() else { continue };
             let into = out.entry(l).or_default();
             if !into.contains(&dest) { into.push(dest); }
-        }
-    }
-    out
-}
-
-/// home1: where each local's whole value is moved into another local
-/// (`SingleBody::moved_into`), by MIR: an assignment to a whole local whose
-/// operand (of a use or an aggregate) moves the whole of another, with the
-/// row it is on. `match Some(make())`: `_2 = make()`, `_1 = Some(move _2)`.
-fn moved_into<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>) -> BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> {
-    use rustc_middle::mir::{Operand, Rvalue, StatementKind};
-    let mut out: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_middle::mir::Local, usize)>> = BTreeMap::new();
-    for data in body.basic_blocks.iter() {
-        for st in &data.statements {
-            let StatementKind::Assign(a) = &st.kind else { continue };
-            if !a.0.projection.is_empty() { continue; }
-            let ops: Vec<&Operand<'_>> = match &a.1 {
-                Rvalue::Aggregate(_, ops) => ops.iter().collect(),
-                Rvalue::Use(op) => vec![op],
-                _ => Vec::new(),
-            };
-            let row = tcx.row_of(st.source_info.span.source_callsite()).0;
-            for op in ops {
-                let Operand::Move(p) = op else { continue };
-                if !p.projection.is_empty() || p.local == a.0.local { continue; }
-                let into = out.entry(p.local).or_default();
-                if !into.contains(&(a.0.local, row)) { into.push((a.0.local, row)); }
-            }
         }
     }
     out

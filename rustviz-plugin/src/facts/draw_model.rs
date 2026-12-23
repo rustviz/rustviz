@@ -1354,46 +1354,6 @@ fn arrow_instances(
     out
 }
 
-/// R9 (lfU): `BodyModel::record_apart`. Two records of one row run on
-/// exclusive paths where neither MIR location reaches the other in the
-/// control-flow graph: no execution runs both (the two arms of a one-line
-/// conditional). Records in one block, or in a loop that runs both,
-/// reach each other; a record with no location is apart from none.
-fn records_apart(body: &Body<'_>, records: &[ArrowRecord]) -> Vec<BTreeSet<usize>> {
-    let row = |r: &ArrowRecord| match &r.arrow {
-        Arrow::Move { row, .. } | Arrow::Copy { row, .. } | Arrow::Borrow { row, .. } | Arrow::Release { row, .. } | Arrow::Return { row, .. } => *row,
-    };
-    let at = |r: &ArrowRecord| r.at;
-    let mut by_row: BTreeMap<usize, Vec<(usize, rustc_middle::mir::Location)>> = BTreeMap::new();
-    for (i, r) in records.iter().enumerate() {
-        if let Some(l) = at(r) { by_row.entry(row(r)).or_default().push((i, l)); }
-    }
-    // (The blocks each block reaches, computed for the blocks asked about.)
-    let mut reach: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<rustc_middle::mir::BasicBlock>> = BTreeMap::new();
-    let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| -> bool {
-        reach.entry(from).or_insert_with(|| {
-            let mut seen = BTreeSet::new();
-            let mut stack: Vec<rustc_middle::mir::BasicBlock> = crate::facts::graph::borrow_edges(body.basic_blocks[from].terminator()).collect();
-            while let Some(b) = stack.pop() {
-                if seen.insert(b) { stack.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
-            }
-            seen
-        }).contains(&to)
-    };
-    let mut out = vec![BTreeSet::new(); records.len()];
-    for recs in by_row.values().filter(|v| v.len() > 1) {
-        for (k, &(i, a)) in recs.iter().enumerate() {
-            for &(j, b) in &recs[k + 1..] {
-                if a.block != b.block && !reaches(a.block, b.block) && !reaches(b.block, a.block) {
-                    out[i].insert(j);
-                    out[j].insert(i);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// The kind of the loan a release arrow ends, from its end occurrence.
 fn release_kind(records: &[ArrowRecord], ends: &[EndOccurrence], arrow: &Arrow) -> Option<super::semantics::LoanKind> {
     if !matches!(arrow, Arrow::Release { .. }) { return None; }
@@ -5116,11 +5076,6 @@ pub(crate) struct BodyModel {
     /// Each arrow record's place in execution order (`ArrowInstance::exec`),
     /// by its index in `arrow_records`.
     pub record_exec: Vec<Option<(usize, usize)>>,
-    /// R9 (lfU): each arrow record's records of the same row that run on a
-    /// path exclusive of its own (`records_apart`), by index in
-    /// `arrow_records`: the arms of a one-line conditional, `if c { a = f }
-    /// else { b = h }`.
-    pub record_apart: Vec<BTreeSet<usize>>,
     /// Ends on a different path from the holder's drawn continuation (D10/D12).
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
@@ -6841,7 +6796,7 @@ impl BodyModel {
         if let Some(place) = synthetic {
             // (A part of a temporary has no model of its own: its whole's.)
             let own = self.places.get(std::slice::from_ref(place));
-            let whole = || self.places.get(std::slice::from_ref(&PlaceId::local(place.local))).filter(|_| crate::facts::graph_lines::enabled());
+            let whole = || self.places.get(std::slice::from_ref(&PlaceId::local(place.local)));
             return own.or_else(whole).map(|p| (p, Binding::Synthetic));
         }
         if places.is_empty() { return None; }

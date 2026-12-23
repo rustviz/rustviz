@@ -6354,7 +6354,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &rpo);
     let record_exec = arrow_records.iter().map(|r| r.at
         .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
-    let record_apart = records_apart(body, &arrow_records);
     if debug().instance_dump {
         for i in &arrow_instances {
             let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
@@ -6479,7 +6478,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
         drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(),   function: tcx.def_path_str(function.body),
         
         
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec,  release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
         return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,    temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
         

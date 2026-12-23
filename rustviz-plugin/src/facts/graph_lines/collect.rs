@@ -92,6 +92,25 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
     out
 }
 
+/// The edges that lead back to a block the path came through: each loop's way
+/// round. (A `#[loop_match]` can go from any arm to any other. Such a loop has
+/// no one start that all ways in lead through.)
+fn rounds(blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> BTreeSet<(BasicBlock, BasicBlock)> {
+    let mut back = BTreeSet::new();
+    let mut met = BTreeSet::new();
+    for &from in blocks {
+        if !met.insert(from) { continue; }
+        // The path, and what each block on it has still to go to.
+        let mut path = vec![(from, next(from))];
+        while let Some((at, left)) = path.last_mut() {
+            let at = *at;
+            let Some(to) = left.pop() else { path.pop(); continue };
+            if path.iter().any(|p| p.0 == to) { back.insert((at, to)); } else if met.insert(to) { path.push((to, next(to))); }
+        }
+    }
+    back
+}
+
 fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
@@ -112,6 +131,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     };
     let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
+    let round = rounds(&seen, &next);
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);
@@ -125,8 +145,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let mut begin: BTreeMap<Location, usize> = BTreeMap::new();
     for &bb in &seen {
         let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
-        if incoming.len() > 1 || incoming.iter().any(|&p| doms.dominates(bb, p)) {
-            let from = |back: bool| incoming.iter().copied().filter(move |&p| doms.dominates(bb, p) == back);
+        if incoming.len() > 1 || incoming.iter().any(|&p| round.contains(&(p, bb))) {
+            let from = |back: bool| { let round = &round; incoming.iter().copied().filter(move |&p| round.contains(&(p, bb)) == back) };
             entry.insert(bb, g.nodes.len());
             g.nodes.push(Node { row: places.meet(from(false)).min(last), loop_end: places.round(from(true)).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
         }
@@ -162,7 +182,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             continue;
         }
         for bb in next(loc.block) {
-            edge(&mut g, n, start(bb), doms.dominates(bb, loc.block), SegmentPoint::Edge { from: loc, to: bb.start_location() }, None);
+            edge(&mut g, n, start(bb), round.contains(&(loc.block, bb)), SegmentPoint::Edge { from: loc, to: bb.start_location() }, None);
         }
     }
     for (&bb, &n) in &entry { edge(&mut g, n, into(bb.start_location()), false, SegmentPoint::Before(bb.start_location()), None); }
@@ -170,6 +190,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     // A jump is where the source has it; MIR may have no code for it.
     for exit in jumps.iter().filter(|e| e.target != ExitTarget::Diverge) {
         for (from, to) in &exit.departure {
+            // (`break if stop { return x; } else { 1 }`: no way out starts on another.)
+            if jumps.iter().any(|o| !std::ptr::eq(o, exit) && o.tail.contains(from) && o.tail.contains(to) && !o.departure.contains(&(*from, *to))) { continue; }
             let (Some(&from), Some(to)) = (at.get(from), at.get(to).map(|_| into(*to))) else { continue };
             let Some(e) = (0..g.edges.len()).find(|&e| g.edges[e].0 == from
                 && (g.edges[e].1 == to || g.nodes[g.edges[e].1].kind == Kind::Meet && g.edges.iter().any(|x| x.0 == g.edges[e].1 && x.1 == to))) else { continue };
@@ -360,7 +382,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
             let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
                 .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
-            if asserts { continue; }
+            if asserts { let n = at[&body.terminator_loc(bb)]; if !g.fails.contains(&n) { g.fails.push(n); } continue; }
             let l = body.terminator_loc(bb);
             let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
             mark("never");

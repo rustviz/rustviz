@@ -18,10 +18,6 @@
 //! `NAME.svg` per body.
 mod barred;
 mod collect;
-/// (The newest commits on the lines still ask. Goes when their two branches
-/// are one.)
-pub(crate) const fn enabled() -> bool { true }
-
 pub(crate) mod marks;
 pub(crate) mod states;
 pub(crate) mod lines;
