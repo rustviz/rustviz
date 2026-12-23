@@ -2,7 +2,9 @@
 use super::Occurrence;
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use rustc_data_structures::fx::FxHashMap;
 
 #[cfg(test)]
 mod tests;
@@ -65,6 +67,10 @@ enum Edge {
     Through,
 }
 
+/// What reaches each location. (One value for all the locations of straight
+/// code that leaves the slot alone.)
+type Definitions = FxHashMap<Location, Rc<Incoming>>;
+
 pub(super) struct IncomingStores<'a, 'tcx> {
     pub tcx: TyCtxt<'tcx>,
     pub body: &'a Body<'tcx>,
@@ -82,7 +88,7 @@ pub(super) struct IncomingStores<'a, 'tcx> {
     /// per row and column (`DirectHolders::occupancy`).
     /// (Only `get`/`insert`: never iterated, so its order can't reach the
     /// output.)
-    pub memo: std::cell::RefCell<std::collections::HashMap<Place<'tcx>, std::rc::Rc<HashMap<Location, Incoming>>>>,
+    pub memo: std::cell::RefCell<FxHashMap<Place<'tcx>, Rc<Definitions>>>,
 }
 
 impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
@@ -187,11 +193,11 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
         }
         let known = self.memo.borrow().get(&slot).cloned();
         let table = known.unwrap_or_else(|| {
-            let table = std::rc::Rc::new(self.definition_table(slot));
+            let table = Rc::new(self.definition_table(slot));
             self.memo.borrow_mut().insert(slot, table.clone());
             table
         });
-        table.get(&point).cloned().unwrap_or_else(|| self.entry_definitions(slot))
+        table.get(&point).map_or_else(|| self.entry_definitions(slot), |i| (**i).clone())
     }
 
     /// What reaches a location with no predecessor: the argument, or no value.
@@ -206,7 +212,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
     /// there, a flag that stops that path, or whatever reaches the edge's
     /// source. That is a union over the edges, so it's the least fixpoint
     /// of that equation over the CFG (which has loops).
-    fn definition_table(&self, slot: Place<'tcx>) -> HashMap<Location, Incoming> {
+    fn definition_table(&self, slot: Place<'tcx>) -> Definitions {
         let mut base: BTreeMap<Location, (Incoming, Vec<Location>)> = BTreeMap::new();
         for (&next, incoming) in &self.preds {
             let mut own = Incoming::default();
@@ -221,13 +227,24 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             }
             base.insert(next, (own, through));
         }
-        let entry = self.entry_definitions(slot);
-        let mut out: HashMap<Location, Incoming> = base.iter().map(|(l, (own, _))| (*l, own.clone())).collect();
+        let entry = Rc::new(self.entry_definitions(slot));
+        let nothing = Rc::new(Incoming::default());
+        let passes = |own: &Incoming| own.sites.is_empty() && !own.uninitialized && !own.argument && !own.unknown;
+        let mut out: Definitions = base.iter().map(|(l, (own, _))| (*l, if passes(own) { nothing.clone() } else { Rc::new(own.clone()) })).collect();
         let mut changed = true;
         while changed {
             changed = false;
-            for (next, (_, through)) in &base {
-                let mut acc = out[next].clone();
+            for (next, (own, through)) in &base {
+                let same = |a: &Incoming, b: &Incoming| a.sites.len() == b.sites.len() && a.uninitialized == b.uninitialized
+                    && a.argument == b.argument && a.unknown == b.unknown;
+                // (Nothing happens to the slot on the only way here.)
+                if let ([at], true) = (through.as_slice(), passes(own)) {
+                    let from = out.get(at).unwrap_or(&entry).clone();
+                    let old = &out[next];
+                    if !Rc::ptr_eq(&from, old) && !same(&from, old) { out.insert(*next, from); changed = true; }
+                    continue;
+                }
+                let mut acc = (*out[next]).clone();
                 for at in through {
                     let from = out.get(at).unwrap_or(&entry);
                     acc.sites.extend(from.sites.iter().copied());
@@ -235,10 +252,8 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                     acc.argument |= from.argument;
                     acc.unknown |= from.unknown;
                 }
-                let old = &out[next];
-                if acc.sites.len() != old.sites.len() || acc.uninitialized != old.uninitialized
-                    || acc.argument != old.argument || acc.unknown != old.unknown {
-                    out.insert(*next, acc);
+                if !same(&acc, &out[next]) {
+                    out.insert(*next, Rc::new(acc));
                     changed = true;
                 }
             }
