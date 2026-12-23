@@ -272,7 +272,9 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows, notes: &m
             for e in &t.proof.effects { identity.effect(e.clone()); }
         }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
-            out.entry(e.written.0).or_insert_with(|| (MarkIdentity::default(), true));
+            // (On the row of the `?`, not on the first one of what it looks at.)
+            let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);
+            out.entry(row).or_insert_with(|| (MarkIdentity::default(), true));
         }
         for (model_row, (identity, fails)) in out {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };

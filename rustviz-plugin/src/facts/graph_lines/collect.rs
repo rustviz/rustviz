@@ -190,6 +190,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     // A jump is where the source has it; MIR may have no code for it.
     for exit in jumps.iter().filter(|e| e.target != ExitTarget::Diverge) {
         for (from, to) in &exit.departure {
+            // (`break if stop { return x; } else { 1 }`: no way out starts on another.)
+            if jumps.iter().any(|o| !std::ptr::eq(o, exit) && o.tail.contains(from) && o.tail.contains(to) && !o.departure.contains(&(*from, *to))) { continue; }
             let (Some(&from), Some(to)) = (at.get(from), at.get(to).map(|_| into(*to))) else { continue };
             let Some(e) = (0..g.edges.len()).find(|&e| g.edges[e].0 == from
                 && (g.edges[e].1 == to || g.nodes[g.edges[e].1].kind == Kind::Meet && g.edges.iter().any(|x| x.0 == g.edges[e].1 && x.1 == to))) else { continue };

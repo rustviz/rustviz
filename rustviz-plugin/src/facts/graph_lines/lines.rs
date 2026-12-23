@@ -392,6 +392,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     // Marks by row node; one mark per kind.
     let mut marks: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     let mut spurs: BTreeSet<usize> = BTreeSet::new();
+    let mut leaves_by: BTreeSet<usize> = BTreeSet::new();
     let known: BTreeSet<usize> = u.nodes.iter().map(|n| n.0).collect();
     // (An empty slot's end is no event: a scope's end after a move. What
     // comes and goes within a row still is one.)
@@ -424,7 +425,7 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
                 if here(s) { goes_on = true; } else if group[x.1] == group[n] && seen.insert(x.1) { work.push(x.1); }
             }
         }
-        if !goes_on { spurs.insert(group[n]); }
+        if !goes_on { spurs.insert(group[n]); if jump.is_some() { leaves_by.insert(group[n]); } }
     }
     for &n in &spurs { marks.entry(n).or_default().insert("end".to_owned()); }
     share(&mut pieces, start, &at);
@@ -448,8 +449,10 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
         if !structure && (scope_only || what.is_empty()) { continue; }
         let lane = on_line.unwrap_or(0);
         // (Its own lane goes on past the row on which that path ends.)
-        // (And no line of its own waits for it.)
-        let spur = spurs.contains(&n) && !kept.iter().any(|p| p.from == n && !value(&p.state)) && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
+        // (And no line of its own waits for it: a value that moved away has its
+        // arrow. One that a way out ends with has only this.)
+        let waits = !leaves_by.contains(&n) && kept.iter().any(|p| p.from == n && !value(&p.state));
+        let spur = spurs.contains(&n) && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !run.contains(&n);
         let (falls, tick_falls) = falls(g, u, group, &states, c, n, spur);
