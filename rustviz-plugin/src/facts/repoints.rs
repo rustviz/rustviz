@@ -180,16 +180,16 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
 
     /// Stop each normal incoming path independently. An uninitialized arm
     /// contributes no loan, but its sibling's definition still reaches the join.
-    pub fn definitions(&self, point: Location, slot: Place<'tcx>) -> Incoming {
+    pub fn definitions(&self, point: Location, slot: Place<'tcx>) -> Rc<Incoming> {
         let mut result = Incoming::default();
         let Some(slot) = self.slot_before(point, slot) else {
             result.unknown = true;
-            return result;
+            return Rc::new(result);
         };
         let (tcx, body) = (self.tcx, self.body);
         if slot.iter_projections().any(|(base, _)| base.ty(&body.local_decls, tcx).ty.is_union()) {
             result.unknown = true;
-            return result;
+            return Rc::new(result);
         }
         let known = self.memo.borrow().get(&slot).cloned();
         let table = known.unwrap_or_else(|| {
@@ -197,7 +197,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             self.memo.borrow_mut().insert(slot, table.clone());
             table
         });
-        table.get(&point).map_or_else(|| self.entry_definitions(slot), |i| (**i).clone())
+        table.get(&point).cloned().unwrap_or_else(|| Rc::new(self.entry_definitions(slot)))
     }
 
     /// What reaches a location with no predecessor: the argument, or no value.
@@ -371,7 +371,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
         let mut seen = BTreeSet::new();
         while let Some((at, local)) = work.pop() {
             if !seen.insert((at, local)) { continue; }
-            for site in self.definitions(at, local.into()).sites {
+            for &site in &self.definitions(at, local.into()).sites {
                 let Some(statement) = self.body[site.at.block].statements.get(site.at.statement_index) else { continue; };
                 let StatementKind::Assign(write) = &statement.kind else { continue; };
                 match &write.1 {

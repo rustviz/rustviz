@@ -5,12 +5,14 @@
 use super::body::decl_place_ty;
 use super::holder_path::HolderPath;
 use super::places::place_under;
-use super::repoints::IncomingStores;
+use super::repoints::{Incoming, IncomingStores};
 use super::schema::{EndPlace, HolderEndProof, Occurrence};
 use rustc_abi::FieldIdx;
 use rustc_middle::mir::{AggregateKind, Body, Location, Place, ProjectionElem, Rvalue, StatementKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
+use rustc_data_structures::fx::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The installed value and the occurrence that installed it. Two writes
 /// of the same reference have different occurrences.
@@ -72,6 +74,9 @@ impl<'tcx> Origins<'tcx> {
     }
 }
 
+/// `before`, by the slot and the definitions that reach the point.
+type Known<'tcx> = FxHashMap<(Place<'tcx>, *const Incoming), (Rc<Incoming>, Rc<Origins<'tcx>>)>;
+
 pub(super) struct DirectHolders<'a, 'tcx> {
     pub stores: &'a IncomingStores<'a, 'tcx>,
     pub paths: &'a HolderPath<'a, 'tcx>,
@@ -80,7 +85,8 @@ pub(super) struct DirectHolders<'a, 'tcx> {
     /// An aggregate can issue several constant loans at one instruction.
     pub issues: BTreeMap<Option<Location>, Vec<(Place<'tcx>, usize)>>,
     /// Per place, `shape`: every row asks for the same.
-    pub shapes: std::cell::RefCell<rustc_data_structures::fx::FxHashMap<Place<'tcx>, std::rc::Rc<(Vec<Place<'tcx>>, bool)>>>,
+    pub shapes: std::cell::RefCell<FxHashMap<Place<'tcx>, Rc<(Vec<Place<'tcx>>, bool)>>>,
+    pub known: std::cell::RefCell<Known<'tcx>>,
 }
 
 pub(super) fn element<'tcx>(tcx: TyCtxt<'tcx>, place: Place<'tcx>, offset: u64, len: u64) -> Place<'tcx> {
@@ -229,8 +235,20 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
     /// Read the reference immediately before an instruction. Follow
     /// each reaching value through copies/moves, including operands of
     /// whole-aggregate stores. Stop at calls and indirect writes.
-    pub fn before(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
-        self.resolve(vec![(at, place, None, Path::Value)])
+    pub fn before(&self, at: Location, place: Place<'tcx>) -> Rc<Origins<'tcx>> {
+        let resolve = || Rc::new(self.resolve(vec![(at, place, None, Path::Value)]));
+        let Some(slot) = self.stores.slot_before(at, place) else { return resolve() };
+        // It is the same wherever the same definitions reach. (Those are one
+        // value then, kept here so that no other takes its address.)
+        let definitions = self.stores.definitions(at, slot);
+        let known = self.known.borrow().get(&(slot, Rc::as_ptr(&definitions))).map(|k| k.1.clone());
+        known.unwrap_or_else(|| {
+            let origins = resolve();
+            // (One made for this answer has no neighbours.)
+            if Rc::strong_count(&definitions) == 1 { return origins; }
+            self.known.borrow_mut().insert((slot, Rc::as_ptr(&definitions)), (definitions, origins.clone()));
+            origins
+        })
     }
 
     pub fn installed(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
@@ -303,7 +321,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         use super::semantics::Occupancy;
         let known = self.shapes.borrow().get(&place).cloned();
         let shape = known.unwrap_or_else(|| {
-            let shape = std::rc::Rc::new(self.shape(place, offsets));
+            let shape = Rc::new(self.shape(place, offsets));
             self.shapes.borrow_mut().insert(place, shape.clone());
             shape
         });
@@ -326,7 +344,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                 let one = origins.definite_loan();
                 definite &= one.is_some() && same.is_none_or(|old| Some(old) == one);
                 same = one;
-                loans.extend(origins.loans);
+                loans.extend(origins.loans.iter().copied());
             }
         }
         if complete && !place.ty(self.stores.body, self.stores.tcx).ty.is_ref() {
@@ -361,7 +379,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         if definitions.argument && self.issue(None, slot) == Some(loan) {
             proofs.insert(HolderEndProof { slot: place.clone(), input, definition: None, retains: false });
         }
-        for definition in definitions.sites {
+        for &definition in &definitions.sites {
             let origin = self.reaching(&[definition], slot);
             let holds = origin.definite_loan() == Some(loan);
             let retains = origin.retained.contains_key(&loan);
@@ -395,7 +413,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                         out.unknown |= value_path;
                     }
                 }
-                work.extend(incoming.sites.into_iter().map(|site| (site.at, slot, Some(site), path)));
+                work.extend(incoming.sites.iter().map(|&site| (site.at, slot, Some(site), path)));
                 continue;
             };
             if let Some(next) = site.successor {

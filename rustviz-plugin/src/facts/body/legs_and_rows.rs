@@ -2229,7 +2229,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             let Some(slot) = stores.slot_before(loc, write.0) else { continue; };
             let incoming = stores.definitions(loc, slot);
             *maybe_uninitialized = incoming.uninitialized;
-            definitions.extend(incoming.sites);
+            definitions.extend(incoming.sites.iter().copied());
             if incoming.unknown || incoming.argument { continue; }
             if !executes_at(loc.block) { continue; }
             let origins = direct.reaching(definitions, slot);
