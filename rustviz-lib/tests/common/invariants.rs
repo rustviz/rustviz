@@ -40,7 +40,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::geometry::{branch_group_lines, is_branch_group, off_piece};
+use super::geometry::{legs, branch_group_lines, is_branch_group, off_piece};
 
 /// Violations main has today: (snippet, invariant, issue). Snippet names
 /// are file stems, with `edition2024/`, `book/` or `known_bugs/` before
@@ -433,6 +433,11 @@ pub fn parse(svg: &str) -> Fig {
                     drop: n.attribute("data-rv-drop") == Some("true"),
                     tip: plain(&a("data-tooltip-text")),
                 });
+            }
+            kind @ ("line" | "branch_line") if legs(n).is_some() => {
+                let lines = legs(n).into_iter().flatten().map(|((a, b), (c, d))| (a, b, c, d)).collect();
+                let label = n.attribute("data-rv-label").unwrap_or(&var).to_owned();
+                fig.segs.push(Seg { id, var, label, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines, exit_stub: false });
             }
             kind @ ("line" | "branch_line") => {
                 let (hash, strokes) = if is_branch_group(n) {
