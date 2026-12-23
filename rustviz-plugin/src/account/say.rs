@@ -763,6 +763,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 let out = |rest: Claim| vec![ends(Drops::Nothing), rest];
                 let told = self.to_drop(p, at, e.ev.occurrence.exit, e.row);
                 let any: Vec<(ToDrop, bool)> = told.as_ref().map(|t| t.any().into_iter().copied().collect()).unwrap_or_default();
+                // (Too many ways to follow them all: then nothing is said for certain.)
+                if told.is_none() && *how == DropHow::DropsRest { return Some(out(Claim::LeftDroppedIfAny).into()); }
                 let how = match told {
                     _ if *how == DropHow::NothingToDrop => &DropHow::NothingToDrop,
                     // (Nothing of it moved: a variant without content is dropped like any other.)

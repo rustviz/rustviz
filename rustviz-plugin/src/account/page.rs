@@ -361,6 +361,17 @@ impl Account<'_, '_> {
         Some(name.map(super::ways::Case))
     }
 
+    /// The text of a line beside rows that only another path runs: it holds on
+    /// the path that skips them.
+    fn passing(&self, text: Text, line: usize, end: usize) -> Text {
+        let rows: Vec<usize> = (line + 1..end).filter_map(|r| self.line(r)).collect();
+        let (Some(a), Some(b)) = (rows.first(), rows.last()) else { return text };
+        // (One that names its way already, or isn't about a state.)
+        if text.is_empty() || text.iter().any(|s| s.when.is_some() || matches!(s.claim, Claim::Skips { .. } | Claim::When { .. } | Claim::LacksWhen { .. } | Claim::WayNeverRuns | Claim::NeverRuns | Claim::NotInScope { .. } | Claim::FromLine { .. })) { return text; }
+        let case = Case(if a == b { format!("On the path that skips L{a}, ") } else { format!("On the path that skips L{a} to L{b}, ") });
+        text.into_iter().map(|s| Sentence { when: Some(case.clone()), ..s }).collect()
+    }
+
     /// A line that goes on beside another arm's code: which rows it skips.
     fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<Claim> {
         let own = m.path.arms.last()?;
@@ -496,7 +507,15 @@ pub(crate) fn texts<'tcx>(
         let gave_up = a.gave_up.get();
         texts[n] = match (m.kind, m.column()) {
             (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
-            (MarkKind::Line { .. } | MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
+            (MarkKind::Line { .. }, Some(c)) => {
+                let text = a.stretch(m, c, line, end);
+                // (Another piece of it stands beside this one and shows something else, on the rows
+                // this one only passes.)
+                let beside = m.state.is_some_and(|s| s.waits) && marks.list.iter().any(|o| matches!(o.kind, MarkKind::Line { .. }) && o.body == m.body && o.column() == m.column() && o.state.is_some_and(|s| !s.waits && (Some(s.shows) != m.state.map(|s| s.shows) || o.because != m.because))
+                    && o.rows.is_some_and(|(x, y)| x.0 < end && y.0 > line && (x.0 > line || y.0 < end)));
+                if beside { a.passing(text, line, end) } else { text }
+            }
+            (MarkKind::Bracket, Some(c)) => a.stretch(m, c, line, end),
             (MarkKind::Arrow | MarkKind::Call | MarkKind::Function, _) => a.arrow(m, line),
             _ => vec![],
         };
