@@ -1,251 +1,375 @@
-"""The sentences of the page as claims, and what decides each.
+"""The claims of a page, as the page gives them: values, no English.
 
-Kinds: `until` (who keeps a borrow alive, and to where: see `until.py`),
-`holder` (who holds a borrow, what a reference points to), `state` (what may be
-done with a variable on a stretch of line), `move` (what moves or is copied
-where, what a variable gets), `drop` (what is dropped, or not) and `reason`
-(why, and what a line does). A sentence with "When …", "In the … arm", "On each
-pass" keeps that as its head: see `fork.py`. Nothing here knows how a sentence
-came to be: it is read as a student reads it. One sentence may hold several
-claims ("s moves to t; you can’t use s after this")."""
+Beside each mark's text the page lists what it says (`claims:`), one value for
+each claim, with its places, lines, holders and condition. `read` turns them
+into the questions this check can decide. Of the texts' own code nothing is used
+but the names of the kinds: what a kind means is what its sentence says to a
+reader, and that is written down here a second time.
+
+Kinds of question: `until` (who keeps a borrow alive, and to where), `holder`
+(who holds a borrow, what a reference points to), `state` (what may be done with
+a variable on a stretch of line), `move`, `drop`, `reason` (why, and what a line
+does), `path` (where ways part and meet, what comes next on one of them) and
+`closure` (what a closure's body does to the variables around it)."""
+import json
 import re
 from .source import blank
 
-NAME = r"(?:\*|&)*\(?[*&]*[A-Za-z_][\w₀-₉]*!?\)?(?:\.\*?\w+|\[[^\]\s]*\])*"
-WITHIN = r"(?:the (?:rest|value|values|field \w+) (?:inside|of) |an element of |one of the values inside |a value inside |a part of |the (?:temporary )?[\w:]+ inside )"
-SUBJ = rf"(?:{WITHIN})*(?:{NAME}|\(parameter \d+\))(?: from L\d+)?"
-LIST = rf"{SUBJ}(?:, {SUBJ})*(?:,? (?:and|or) {SUBJ})?"
-CODE = r"the (?:for )?loop|the match|the (?:if|while) let|the let else|the closure passed to [\w:.!]+|the closure|this call|the caller"
-HOLD = rf"(?:(?:{CODE})(?: or (?:{SUBJ}))?|{LIST})"
-HOW = r"(?P<how>immutably|mutably)"
-WHEN = r"(?P<when>(?:when|in) .+)"
+
+class Name(str):
+    """A name as the text writes it. `place`: the one the page means by it, as
+    rustc numbers it: only used to choose between variables the name fits."""
+    place = None
+
+
+class Names(str):
+    """Several names, read as one string."""
+    items, one = (), False
+
+
+def name(j):
+    n = Name(j["text"] if isinstance(j, dict) else j)
+    if isinstance(j, dict) and j.get("place"): n.place = place(j["place"])
+    return n
+
+
+def place(p):
+    """rustc's place, in the spelling of `facts.rs`."""
+    out = []
+    for e in p.get("projection", ()):
+        if e == "Deref": out.append("*")
+        elif isinstance(e, dict) and "Field" in e: out.append(".%s" % e["Field"])
+        else: out.append(None)      # (an index or a variant: not told apart by it)
+    return (p["local"], tuple(out))
+
+
+def several(j, one=None):
+    """[names], {"All": [names]} or {"One": [names]}."""
+    if isinstance(j, dict): (tag, j), = j.items(); one = tag == "One"
+    l = [name(x) for x in j]
+    s = Names((", ".join(l[:-1]) + (" or " if one else " and ") + l[-1]) if len(l) > 1 else "".join(l))
+    s.items, s.one = tuple(l), bool(one)
+    return s
+
+
+def names(s):
+    """The single names of a list."""
+    if isinstance(s, Names): return list(s.items)
+    if isinstance(s, Name): return [s]
+    if re.match(r"the [a-z]", s) and "," not in s: return [s]
+    return [x.strip() for x in re.sub(r",? (and|or) ", ", ", s).split(", ") if x.strip()]
 
 
 class Claim:
+    """One question. `k` holds its parts; `heads`: the conditions it is told under."""
     def __init__(self, kind, form, sentence, head=(), **k):
         self.kind, self.form, self.sentence, self.heads, self.k = kind, form, sentence, tuple(head), k
+    said, paired, either, told, later, line = "", False, None, False, (), None
 
     @property
     def head(self): return ", ".join(self.heads) or None
 
-    part, paired = "", False
-
     def bare(self, **k):
         c = Claim(self.kind, self.form, self.sentence, (), **{**self.k, **k})
-        c.part = self.part
+        c.said = self.said
         return c
 
 
-def _blank(text): return blank(text.replace("’", "_")).replace("\n", " ")
+HOW = {"Shared": "immutably", "Mutable": "mutably"}
 
 
-def split(text):
-    """Sentences. (`v1.iter`, `{ text, .. }` and "a. b" in a string end none.)"""
-    out, a, t = [], 0, _blank(text)
-    for m in re.finditer(r"(?<=\.) (?=\S)", t):
-        if t[:m.start()].endswith("..") or _depth(t[a:m.start()]): continue
+def tagged(j):
+    """An enum's value: (its case, its fields)."""
+    if isinstance(j, str): return j, {}
+    (t, v), = j.items()
+    return t, v
+
+
+def until(j):
+    """How long a borrow lasts: parts of a question."""
+    t, v = tagged(j)
+    if t == "LastUse": return dict(end="use", end_of=several(v["of"]), end_line=v["line"])
+    if t == "NewValue": return dict(end="new", end_of=name(v["of"]), end_line=v["line"])
+    if t == "Dropped": return dict(end="drop", end_of=name(v["what"]), end_line=v["line"])
+    if t == "Line": return dict(end="line", end_line=v)
+    return dict(end="used", end_of=several(v["by"]))
+
+
+def borrows(j):
+    """(everything it borrows on every way, on some)"""
+    return dict(of=several(j["sure"]) if j["sure"] else several(j["open"], True), more=several(j["open"], True) if j["sure"] and j["open"] else None,
+                may=not j["sure"] and not j["one"], one=j["one"])
+
+
+def lacks(j):
+    t, v = tagged(j)
+    return {"Value": lambda: dict(form="none", here=True), "MovedOut": lambda: dict(form="moved", l=v.get("line")), "Parts": lambda: dict(form="partly", parts=several(v))}[t]()
+
+
+def to(j):
+    """Where a value goes, as a name `Moves.matches` knows."""
+    t, v = tagged(j)
+    return {"Place": lambda: name(v), "Call": lambda: v, "ArgumentFor": lambda: v, "ThisCall": lambda: "this call", "Drop": lambda: "drop", "DropHere": lambda: "drop",
+            "Closure": lambda: "the closure", "ClosureFor": lambda: "the closure", "Match": lambda: "the match", "Building": lambda: "?", "Caller": lambda: "the caller",
+            "ClosureForCaller": lambda: "the closure", "ValueForCaller": lambda: "the caller"}[t]()
+
+
+BY = {"ThisCall": "this call", "ThisLine": "this line", "ForLoop": "the for loop", "Nobody": None}
+
+
+def one(t, v, ctx):
+    """[(kind, form, parts)] of one claim. ctx: what the claims before it were about."""
+    n = lambda f: name(v[f])
+    q = lambda kind, form, **k: [(kind, form, {a: b for a, b in k.items() if b is not None and b is not False})]
+    how = HOW.get(v.get("how")) if isinstance(v, dict) else None
+    # ---- a value goes somewhere
+    if t == "Moves":
+        ctx["moved"] = n("what")
+        where = tagged(v["to"])[0]
+        if where == "Match": return q("move", "taken", x=n("what"))
+        if where == "Building": return q("move", "building", x=n("what"), how="moves")
+        if where == "DropHere": return q("move", "dropcall", x=n("what"))
+        return q("move", "moves", x=n("what"), y=to(v["to"]), how="moves", inside=where in ("ArgumentFor", "ValueForCaller"))
+    if t in ("CopiedTo", "CopiedToCaller", "CopiedToCallerBorrowed", "CopiedIntoClosure"):
+        ctx["moved"] = n("what")
+        y = "the caller" if "Caller" in t else "the closure" if t == "CopiedIntoClosure" else n("to")
+        return q("move", "moves", x=n("what"), y=y, how="copied")
+    if t == "CopiedIntoNew": return q("move", "building", x=n("what"), how="copied")
+    if t == "Goes": ctx["moved"] = n("what"); return q("move", "moves", x=n("what"), y=n("to"), how="copied" if v["copied"] else "moves")
+    if t == "GoesAlong": return q("move", "moves", x=n("from"), y=n("whole"), how="copied" if v["copied"] else "moves") + q("move", "with", y=n("what"), it=n("from"))
+    if t == "GoesWithIt": return q("move", "with", y=n("what"), it=ctx.get("moved"))
+    if t == "OnlyTheReference": return q("reason", "onlyref", x=ctx.get("moved"))
+    if t == "CantUseAfter": return q("state", "gonewhole" if v["whole"] else "gone", x=n("what"))
+    if t == "Reads": return q("reason", "reads", x=n("what"), only=v["only"])
+    if t == "NotUsedAfter": return q("reason", "unused", x=n("what"))
+    # ---- a value arrives
+    if t == "Arrives": return q("move", "inside", v=v["inside"], y=n("to"), how="copied" if v["copied"] else "moves", t=v["noun"])
+    if t == "Gets": return q("move", "moves", x=n("from"), y=n("what"), how="either")
+    if t == "NextElement": return q("holder", "next", h=n("what"), of=v["of"])
+    if t == "NextMoves": return q("move", "next", y=n("to"), t=v["noun"], how="moves")
+    if t == "GetsNext": return q("move", "next", y=n("what"), t=v["noun"], how="either")
+    if t == "CopiedFromInside": return q("move", "moves", x="a value inside " + n("of"), y=n("to"), how="copied")
+    if t == "OwnsNow": return q("move", "owns", y=n("who"), t=v["noun"])
+    if t == "WaitsForLet": return q("move", "late", y=n("to"), l=v["line"])
+    if t == "ClosureAt": return q("move", "late", y=n("what"), l=v["line"])
+    if t == "GetsAsPart": return q("move", "field", y=n("what"), z=n("whole"))
+    if t == "Completed": return q("move", "field", y=n("what"), z=n("whole"), l=v["line"])
+    if t == "ChangesBehind": return q("reason", "changesthat", r=n("through"))
+    if t == "Changes": return q("reason", "mustmut", x=n("what"), y=name(v["needs_mut"])) if v["needs_mut"] else q("reason", "changes", x=n("what"))
+    if t == "ChangesInside": return q("reason", "changes", x=n("what"))
+    if t == "ChangesThrough": return q("reason", "changes", x=several(v["what"]), r=n("through"), inside=v["inside"])
+    if t == "PointsTo": return q("holder", "now", h=n("what"), of=several(v["to"]), into=v["into"])
+    if t == "NewReference": return q("move", "newvalue", y=n("what"), t="reference")
+    if t == "KeepsBorrowed": return q("holder", "it", h=ctx.get("who"), of=several(v["what"]))
+    if t == "HolderBorrows": ctx["who"] = n("who"); return q("holder", "has", h=n("who"), **borrows(v["borrows"]))
+    if t == "ItBorrows": return q("holder", "it", h=n("who"), **borrows(v["borrows"]))
+    if t == "GetsNew": return q("move", "newvalue", y=n("what"), t=v["noun"])
+    if t == "Old":
+        t, v = tagged(v)
+        return {"Dropped": lambda: q("drop", "old"), "IfAny": lambda: q("drop", "oldmaybe"), "Rest": lambda: q("drop", "oldrest"), "MovedOut": lambda: q("drop", "oldmoved", l=v["line"]),
+                "HadNone": lambda: q("drop", "oldmoved"), "PartsMoved": lambda: q("drop", "oldparts", parts=several(v["parts"])), "NoNeed": lambda: q("drop", "oldnone")}[t]()
+    if t == "HoldsNow": return q("move", "now", y=n("what"), t=v["noun"], owns=v["owns"])
+    if t == "OneMore": return q("move", "clone", y=n("what"), t=v["noun"])
+    if t == "NotCloned": return q("move", "noclone")
+    if t == "GetsResult": return q("move", "result", y=n("what"), t=v["noun"], f=v["of"], why="to")
+    if t == "ResultMovesInto": return q("move", "result", y=n("to"), t=v["noun"], f=v["of"], why="to", into=True)
+    if t == "GetsFromResult": return q("move", "result", y=n("what"), f=v["of"], why="to")
+    if t == "GetsValueOf": return q("move", "newvalue", y=n("what"))
+    if t in ("ItCatches", "HoldsClosure"):
+        out = [] if t == "ItCatches" else q("move", "now", y=n("what"), t="closure")
+        for c in v["what"] if t == "ItCatches" else v["catches"]:
+            c, w = tagged(c)
+            out += q("closure", "owns", x=name(w), h=t == "HoldsClosure" and n("what") or None) if c == "Owns" else q("closure", "borrows", x=name(w[0]), how=HOW[w[1]], h=t == "HoldsClosure" and n("what") or None)
+        return out or q("closure", "made")
+    if t == "RunsWhenCalled": return q("reason", "lazybody", x=n("what"))
+    if t == "Passed": return q("move", "param", y=n("to"), t=v["noun"], how="moves" if v["moves"] else "passes", closure=v["closure"])
+    # ---- a borrow
+    if t == "BorrowMade":
+        x, (b, w), (then, u) = n("what"), tagged(v["by"]), tagged(v["then"])
+        h = w if b == "Call" else name(w) if b in ("Holder", "Closure") else BY[b]
+        ctx["lent"], ctx["who"] = x, h
+        if then == "FromHere" or h is None and then == "Made": return q("holder", "from", x=x, how=how)
+        if then == "Into": return q("holder", "going", x=x, how=how, f=h, by=name(u))
+        if then == "For": return q("holder", "going", x=x, how=how, f=h, by=several(u))
+        k = dict(x=x, how=how, h=h or "this line")
+        if then == "OnlyHere": k["here"] = True
+        if then == "Keeps": k.update(keep=several(u["who"]), **until(u["until"]))
+        if then == "Lasts": k.update(until(u))
+        if then == "ForLoop": k.update(keep="the for loop")
+        return q("holder", "lend", **k)
+    if t == "LoopKeeps": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h=v["by"], keep="the for loop")
+    if t == "MayComeFrom": return q("until", "stretches", h=n("who"), of=several([v["what"]]), **until(v["until"])) if v["until"] else q("until", "stretches", h=n("who"), of=several([v["what"]]))
+    if t == "ArmGets": return q("until", "stretches", h=n("who"), of=several([v["what"]]), l=v["line"])
+    if t == "IfMatches": return q("until", "keeps", h=n("who"))
+    if t == "BorrowLasts": return q("until", "stretches", of_x=ctx.get("lent"), **until(v))
+    if t == "GoesOnInCaller": return q("holder", "back", x=ctx.get("lent"))
+    if t == "ForResult": ctx["lent"] = n("what"); return q("holder", "lend", x=n("what"), how=how, h="this line")
+    if t == "IfReturned": return q("holder", "back", x=n("what"))
+    if t == "CallerGetsFrom": return q("holder", "back", x=n("root"))
+    if t == "CallerGetsRef": return q("holder", "back", x=n("to"), ref="immutable")
+    if t == "ResultBorrows": return q("holder", "back", x=n("root"))
+    if t == "ResultInto": return q("holder", "back", x=n("root"), ref="immutable" if how == "immutably" else "mutable")
+    # ---- a borrow ends
+    if t == "BorrowEnds":
+        k = dict(x=several(v["of"]), how=how, l=v["line"])
+        w, u = tagged(v["why"]) if v["why"] else ("", {})
+        k["why"] = {"LastUse": "value" if u and u.get("anew") else "used", "NewValue": "new", "NewUnused": "value", "Dropped": "old" if u and u.get("old") else "gone", "OutOfScope": "gone", "LoopOver": "loop"}.get(w, "")
+        if u: k["h"] = name(u.get("of") or u.get("what"))
+        if w == "LoopOver": k["h"] = "the for loop"
+        return q("until", "ends", **k)
+    if t == "NotBorrowedAfter": return q("until", "ended", x=several(v["of"]))
+    if t == "StaysBorrowed": return q("holder", "stays", x=n("what"), by=several(v["through"], not v["sure"]), sure=v["sure"])
+    if t == "Happens":
+        w, u = tagged(v)
+        if w == "LastUse": return q("reason", "unused", x=name(u["of"]), anew=u["anew"])
+        if w == "NewValue": return q("move", "newvalue", y=name(u["of"]))
+        if w == "NewUnused": return q("reason", "unused", x=name(u["of"]), anew=True)
+        if w == "Dropped": return q("drop", ("oldmaybe" if u["unsure"] else "old") if u["old"] else "stillmaybe" if u["unsure"] else "dropped", x=name(u["what"]))
+        if w == "OutOfScope": return q("drop", "scope", x=name(u["what"]))
+        if w == "LoopOver": return q("path", "loopover")
+        return q("path", "nobody")
+    # ---- a scope ends
+    if t == "OutOfScope":
+        d, w = tagged(v["drops"])
+        if d == "Nothing": return q("drop", "scope", x=n("what"))
+        return q("drop", "dropped", x=n("what"), t=w if d == "Noun" else None, parts=several([w]) if d == "With" else None)
+    if t in ("PartOutOfScope",): return q("drop", "scope", x=n("what"), z=n("whole"))
+    if t == "OnlyThisEnds": return q("drop", "scope", x=n("what")) + q("drop", "onlythis", x=n("what"))
+    if t == "BelongsTo": return q("reason", "behind", x=n("what"), y=v["whole"] and name(v["whole"]))
+    if t == "DroppedIfNeeded": return q("drop", "generic")
+    if t == "DroppedIfThere": return q("drop", "stillmaybe")
+    if t == "DroppedWhen": return q("drop", "dropped", t=v["noun"], when=v["when"], x=ctx.get("scope"))
+    if t in ("LeftDroppedWhen", "LeftDropped"): return q("drop", "rest", when=v.get("when"))
+    if t == "RestDropped": return q("drop", "rest", x=n("of"))
+    if t == "LeftDroppedIfAny": return q("drop", "leftmaybe")
+    if t == "OnlyBoxes": return q("drop", "emptybox", parts=several(v["moved"]))
+    if t == "MovedBefore": return q("drop", "before", parts=several(v["moved"]))
+    if t == "NothingLeft": return q("drop", "nothing")
+    if t == "ItMovedOut": return q("drop", "itsmoved", l=v["line"])
+    if t == "PartMovedBefore": return q("drop", "notdropped", x=n("what"), l=v["line"])
+    if t == "NeverGetsValue": return q("move", "neverset", y=n("what"))
+    if t in ("TemporaryDropped", "TemporaryEmpty", "TemporaryLeft", "TemporaryPart", "TemporaryOnly", "TemporaryMaybe", "ThisIs"):
+        return q("drop", {"TemporaryDropped": "temporary", "TemporaryEmpty": "tempempty", "TemporaryLeft": "templeft", "TemporaryPart": "temppart", "TemporaryOnly": "temponly", "TemporaryMaybe": "tempmaybe", "ThisIs": "temphere"}[t], t=v["noun"], rest=v.get("rest"), when=v.get("when"))
+    # ---- a state
+    if t == "NotInScope": return q("state", "early", x=n("what"), l=v["line"])
+    if t == "LoopItems": return q("reason", "loopitems")
+    if t == "MovedOut": return q("state", "moved", x=n("what"), l=v["line"])
+    if t == "CantUse": return q("state", "gone", x=n("what"))
+    if t == "DeadCodeCounts": return q("state", "dead", x=n("what"))
+    if t == "NoValue": return q("state", "none", x=n("what"), here=not v["yet"])
+    if t == "PartsMovedOut": return q("state", "partly", x=n("whole"), parts=several(v["parts"]))
+    if t == "StillUsable": return q("state", "still", x=several(v["what"]))
+    if t == "LacksWhen": return sum((q("state", x=n("what"), when=c, **lacks(l)) for l, c in v["ways"]), []) + q("state", "mayhave", x=n("what"))
+    if t == "GivenBack": return q("state", "value", x=n("what"), when=v["when"]) + q("state", "mayhave", x=n("what"))
+    if t == "Unclear":
+        return {"PartMoved": lambda: q("state", "partly", x=n("what"), some=True), "PartGone": lambda: q("state", "partly", x=n("what")), "AllOrPart": lambda: q("state", "gonewhole", x=n("what")),
+                "Nothing": lambda: q("state", "none", x=n("what"), here=True), "MayHaveMoved": lambda: q("state", "mayhave", x=n("what")), "OnSomeWays": lambda: q("state", "some", x=n("what"))}[v["why"]]()
+    if t == "ClosureBorrows": return q("holder", "closure", x=n("what"), how=how)
+    if t == "Borrowed":
+        by = several(v["by"])
+        out = q("holder", "borrowed" if v["sure"] == "Is" else "maybe", x=several(v["what"]), how=how, by=by or None)
+        return out + sum((q("holder", "also", x=several(v["what"]), how=how, by=name(m["by"]), a=m["from"], b=m["to"]) for m in v["more"]), [])
+    if t == "Restricted":
+        limit, l = tagged(v["limits"])
+        during, d = tagged(v["during"])
+        k = dict(x=n("what"), during=during, dl=d if during in ("Line", "LoopOn") else None, dby=several(d) if during == "Used" else name(d) if during == "Dropped" else None)
+        what = l.get("what") if isinstance(l, dict) else None
+        if limit == "NoUse": return (q("state", "limit", **{**k, "x": several(what)}) if what else []) + q("state", "limit", whole=bool(what), **k)
+        if limit == "NoMove": return q("state", "pinned", **k)
+        return q("state", "readonly", parts=what and several(what), copy=l["copy"], **k)
+    if t == "NotUsedAnyMore": return q("reason", "unused", x=n("what"), anew=v["anew"])
+    if t == "IsReference": return q("holder", "points", x=n("what"), of=several(v["to"]), into=v["into"], ref=v["noun"])
+    if t == "IsBorrowing": return q("holder", "borrows", x=n("what"), t=v["noun"], **borrows(v["borrows"]))
+    if t == "HoldsBorrowing": return q("holder", "borrows", x=n("what"), t=v["noun"], owns=v["owns"], **borrows(v["borrows"]))
+    if t == "ComesFromOneOf": return q("holder", "oneof", x=n("what"), of=several(v["from"], True), t=v["noun"])
+    if t == "Is": return q("state", "value", x=n("what"), t=v["noun"])
+    if t == "Holds": return q("state", "value", x=n("what"), t=v["noun"], owns=v["owns"])
+    if t == "CanChange": return q("state", "change", r=v["through"] and name(v["through"]))
+    if t == "NoName": return q("reason", "noname")
+    if t == "OnlyReads": return q("state", "onlyread", r=n("because"))
+    if t == "NotMut": return q("state", "notmut", x=n("what"), cell=v["cell"])
+    # ---- a closure's body
+    if t == "ClosureDoes":
+        r, w = tagged(v["runs"])
+        return q("closure", "does", x=n("what"), does=v["does"], runs=r, h=name(w) if r in ("Each", "Once") else None, when=v["when"], sure=v["sure"])
+    # ---- a mark of the page
+    if t == "Barred":
+        d, w = tagged(v["does"])
+        return q("path", "barred", x=n("what"), how=how, lender=n("lender"), does="BorrowedMut" if d == "Borrowed" and w["mutably"] else d, l=v["line"])
+    if t == "GuardReads": return q("path", "guardreads", x=n("what"))
+    if t == "Tested": return q("path", "tested", x=n("what"))
+    if t == "CallerGetsThis": return q("move", "callergets", t=v["noun"])
+    if t in ("PathsMeet", "PathsPart", "PathEnds"): return q("path", {"PathsMeet": "meet", "PathsPart": "part", "PathEnds": "over"}[t])
+    if t == "OneSkips": return q("path", "skips", a=v["from"], b=v["to"], one=True)
+    if t == "Skips": return q("path", "skips", a=v["from"], b=v["to"], tested=v["tested"])
+    if t == "CameWith": return q("move", "camewith", y=n("what"), z=n("whole"))
+    if t == "Next":
+        d, w = tagged(v["does"])
+        return q("path", "next", x=n("what"), does="BorrowedMut" if d == "Borrowed" and w["mutably"] else d, l=v["line"], sure=v["sure"])
+    if t == "CallerGetsResult": return q("move", "result", f=v["of"], why="caller")
+    if t == "ResultGoesOn": return q("move", "result", f=v["of"], why="caller", inside=True)
+    if t == "ResultIsTemporary": return q("move", "result", f=v["of"], why="temporary")
+    if t == "Static": return q("reason", "static", x=v["name"], outside=v["outside"])
+    if t in ("WayNeverRuns", "NeverRuns"): return q("reason", "never", way=t == "WayNeverRuns")
+    return q("unread", "", t=t)
+
+
+HEAD = re.compile(r"(?:When |In the .+ arms?\b|On |After the |If its pattern matches)", re.S)
+
+
+def cut(s):
+    """The conditions of "When a, when b"."""
+    out, t = [], blank(s.replace("’", "_"))
+    a = 0
+    for m in re.finditer(r", (?=(?:when|in the|on|after the) )", t):
+        d = t[a:m.start()]
+        if any(d.count(x) != d.count(y) for x, y in ("()", "[]", "{}")): continue
+        out.append(s[a:m.start()]); a = m.end()
+    return out + [s[a:]]
+
+
+def sentences(text, n):
+    """The n claims' own words, for the reader of a verdict; the whole text if it can't be cut."""
+    t, out, a = blank(text.replace("’", "_")).replace("\n", " "), [], 0
+    for m in re.finditer(r"; |(?<=\.) (?=\S)", t):
+        d = t[a:m.start()]
+        if d.endswith("..") or any(d.count(x) != d.count(y) for x, y in ("()", "[]", "{}")): continue
         out.append(text[a:m.start()]); a = m.end()
-    return (out + [text[a:]]) if text else []
+    out.append(text[a:])
+    return out if len(out) == n else [text] * n
 
 
-def _depth(t): return sum(t.count(c) for c in "([{") - sum(t.count(c) for c in ")]}")
-
-
-def _cut(text, sep, once=False):
-    """Split at `sep` outside brackets and strings."""
-    out, a, t = [], 0, _blank(text)
-    for m in re.finditer(re.escape(sep), t):
-        if _depth(t[a:m.start()]): continue
-        out.append(text[a:m.start()]); a = m.end()
-        if once: break
-    return out + [text[a:]]
-
-
-def names(s):
-    s = re.sub(r",? (and|or) ", ", ", s)
-    return [x.strip() for x in s.split(", ") if x.strip()]
-
-
-UNTIL = rf"(?:until L\d+|until the loop ends|until that borrow ends|while .+? (?:is|are) used), "
-LINE = [
-    ("holder", "borrowed", rf"^(?P<x>{LIST}) (?:is|are) borrowed {HOW}(?: by (?P<by>{HOLD}))?$"),
-    ("holder", "maybe", rf"^(?P<x>{LIST}) may (?P<still>still )?be borrowed {HOW}(?: by (?P<by>{HOLD}))?$"),
-    ("holder", "points", rf"^(?P<x>{SUBJ}) is (?:an? )(?P<ref>immutable reference|mutable reference|&\S+(?: \S+)*?) (?:to|into) (?P<of>{LIST})$"),
-    ("holder", "borrows", rf"^(?P<x>{SUBJ}) (?:holds|owns|is) (?:an? |its )?(?P<what>.+?) that (?P<may>may )?borrows? (?:either )?(?P<of>{LIST})$"),
-    ("holder", "closure", rf"^the closure borrows (?P<x>{LIST}) {HOW}$"),
-    ("state", "limit", rf"^{UNTIL}you can’t use (?P<x>.+?)(?P<whole> as a whole)?$"),
-    ("state", "readonly", rf"^{UNTIL}you can read (?P<x>{SUBJ}) but not change(?P<move> or move)? it$"),
-    ("state", "readonly", rf"^you can read (?P<x>{SUBJ}) but not change(?P<move> or move)? it here$"),
-    ("state", "pinned", rf"^{UNTIL}you can’t move (?P<x>{SUBJ}) or assign to it$"),
-    ("state", "some", rf"^(?P<x>{SUBJ}) has a value on only some of the ways here, so you can’t use it$"),
-    ("state", "none", rf"^(?P<x>{SUBJ}) has no value (?:yet|here, so you can’t use it)$"),
-    ("state", "early", rf"^you can’t use (?P<x>{SUBJ}) yet: its let ends on L(?P<l>\d+)$"),
-    ("state", "early", rf"^(?P<x>{SUBJ}) isn’t in scope until its let ends on L(?P<l>\d+)$"),
-    ("state", "dead", rf"^you can’t use (?P<x>{SUBJ}) here, because Rust also counts code that never runs$"),
-    ("state", "moved", rf"^(?P<x>{SUBJ})’s value moved out(?: on L(?P<l>\d+))?$"),
-    ("state", "mayhave", rf"^(?P<x>{SUBJ})’s value may have moved out, so you can’t use (?P<y>{SUBJ})$"),
-    ("state", "movedwhen", rf"^(?P<x>{SUBJ})’s value moved out(?: on L(?P<l>\d+))? {WHEN}, so you can’t use (?P<y>{SUBJ}) here$"),
-    ("state", "partwhen", rf"^(?P<part>{LIST}) moved out(?: on L(?P<l>\d+))? {WHEN}, so you can’t use (?P<x>{SUBJ}) as a whole here$"),
-    ("state", "gone", rf"^you can’t use (?P<x>{SUBJ})(?: here)?(?: until it gets a new value)?$"),
-    ("state", "gonewhole", rf"^you can’t use (?P<x>{SUBJ}) as a whole(?: here)?$"),
-    ("state", "partly", rf"^a part of (?P<part>{SUBJ}) (?P<may>may have )?moved out(?P<some> on some of the ways here)?(?: on L\d+)?, so you can’t use (?P<x>{SUBJ}) as a whole(?: here)?$"),
-    ("state", "partly", rf"^(?P<parts>.+?) (?P<may>may have )?moved out(?P<some> on some of the ways here)?(?: on L\d+)?, so you can’t use (?P<x>{SUBJ}) as a whole(?: here)?$"),
-    ("state", "still", rf"^you can still use (?P<x>{LIST})$"),
-    ("state", "notmut", rf"^(?P<x>{SUBJ}) isn’t mut, so you can’t (?:change|assign to) it$"),
-    ("state", "onlyread", rf"^you can only read it, because (?P<r>{SUBJ}) is an immutable reference$"),
-    ("state", "change", rf"^you can read and change it(?: through (?P<r>{SUBJ}))?$"),
-    ("state", "value", rf"^(?P<x>{SUBJ}) (?:holds|owns) (?P<what>.+)$"),
-    ("reason", "unused", rf"^(?P<x>{SUBJ}) isn’t used any more$"),
-    ("reason", "never", r"^this line never runs$"),
-]
-BORROWS = rf"the (?P<how>immutable|mutable) borrows? of (?P<x>{LIST}) ends? here"
-FN = r"(?:<.+?>::)?[\w:₀-₉]+!?|the \S+ operator|[^\w\s]\S*|the closure|this call"
-DEST = rf"(?:the caller|the closure|the for loop|the loop|the \S+ operator|this call|[\w]+(?:::[\w<>]+)+!?|{SUBJ})"
-END = r"(?P<until> until .+| for as long as .+| only on this line|, only on this line)?"
-EVENT = [
-    ("until", "ends", rf"^(?P<h>{SUBJ}|the closure) isn’t used after this, so {BORROWS}$", "used"),
-    ("until", "ends", rf"^(?P<h>{SUBJ}|the closure) isn’t used again with this value, so {BORROWS}$", "value"),
-    ("until", "ends", rf"^the new value of (?P<h>{SUBJ}) isn’t used, so {BORROWS}$", "value"),
-    ("until", "ends", rf"^nothing uses it after this, so {BORROWS}$", ""),
-    ("until", "ends", rf"^the old value of (?P<h>{SUBJ}) is dropped, so {BORROWS}$", "old"),
-    ("until", "ends", rf"^(?P<h>{SUBJ}) gets a new value, so {BORROWS}$", "new"),
-    ("until", "ends", rf"^(?P<h>{SUBJ}) (?:is dropped|goes out of scope), so {BORROWS}$", "gone"),
-    ("until", "ends", rf"^(?P<h>the (?:for )?loop) is over, so {BORROWS}$", "loop"),
-    ("until", "ends", rf"^{BORROWS}$", ""),
-    ("until", "ended", rf"^(?P<x>{LIST}) (?:isn’t|aren’t) borrowed any more after this$"),
-    ("until", "stretches", rf"^(?:the borrow lasts|(?P<h>{SUBJ}) may come from (?P<of>{LIST}), so this borrow goes on)(?P<until> .+)$"),
-    ("until", "keeps", rf"^(?P<h>{SUBJ}) keeps this borrow$"),
-    ("holder", "stays", rf"^(?P<x>{SUBJ}) stays borrowed through (?P<by>{HOLD})$"),
-    ("holder", "it", rf"^it borrows (?:either )?(?P<of>{LIST}), so .+ (?:stays?|count as) borrowed while (?P<h>{SUBJ}) is used$"),
-    ("holder", "now", rf"^(?P<h>{SUBJ}) now points to (?P<of>{LIST})$"),
-    ("holder", "next", rf"^(?P<h>{SUBJ}) points to the next element of (?P<of>{LIST})$"),
-    ("holder", "from", rf"^(?P<x>{SUBJ}) is borrowed {HOW} from here on$"),
-    ("holder", "going", rf"^(?P<f>this line|{FN}|{HOLD}) borrows (?P<x>{LIST}) {HOW} for (?:the value that goes into )?(?P<by>{SUBJ})$"),
-    ("holder", "lend", rf"^(?P<h>.+?) borrows (?P<x>{LIST}) {HOW}(?:, and (?P<keep>{HOLD}) keeps this borrow)?{END}$"),
-    ("holder", "has", rf"^(?P<h>{SUBJ}) (?P<may>may )?borrows? (?:either )?(?P<of>{LIST})$"),
-    ("holder", "back", rf"^the caller gets back (?P<what>an? .+?) (?:to|into|that comes from) (?P<x>{LIST})(?:, so .+ stays? borrowed while the result is used)?$"),
-    ("holder", "back", rf"^what the caller gets back borrows (?P<x>{LIST}) {HOW}, so .+ stays? borrowed while the result is used$"),
-    # -- what a variable may be used for afterwards
-    ("state", "gone", rf"^you can’t use (?P<x>{SUBJ}) after this(?: until it gets a new value)?$"),
-    ("state", "gonewhole", rf"^you can’t use (?P<x>{SUBJ}) as a whole after this(?: until it gets a new value)?$"),
-    # -- moves and copies
-    ("move", "late", r"^(?:this value|this \w+’s value|what .+ returns) goes into (?P<y>.+) when the let ends on L(?P<l>\d+)$"),
-    ("move", "field", rf"^(?P<y>{SUBJ}) gets its value when (?P<z>{SUBJ}) is complete, on L(?P<l>\d+)$"),
-    ("move", "field", rf"^(?P<y>{SUBJ}) gets (?:its|a new) value as part of (?P<z>{SUBJ})$"),
-    ("move", "dropcall", rf"^(?P<x>{SUBJ}) moves into (?P<f>(?:\w+::)*drop) and is dropped here$"),
-    ("move", "building", rf"^(?P<x>{SUBJ}) (?P<how>moves) out here, into a value that is being built$"),
-    ("move", "building", rf"^(?P<x>{SUBJ}) is (?P<how>copied) here, into a value that is being built$"),
-    ("move", "next", rf"^the next (?P<t>.+?) (?:moves|is (?P<how>copied)) (?:to|into) (?P<y>{SUBJ})$"),
-    ("move", "next", rf"^(?P<y>{SUBJ}) gets the next (?P<t>.+)$"),
-    ("move", "result", rf"^what (?P<f>.+?) returns goes into the value that the caller gets$", "caller"),
-    ("move", "result", rf"^what (?P<f>.+?) returns is a temporary value$", "temporary"),
-    ("move", "result", rf"^the caller gets what (?P<f>.+?) returns$", "caller"),
-    ("move", "result", rf"^the (?P<t>.+?) that (?P<f>.+?) returns moves (?:to|into) (?P<y>{DEST})$", "to"),
-    ("move", "result", rf"^(?P<y>{SUBJ}|the caller) gets the (?P<t>.+?) that (?P<f>.+?) returns$", "to"),
-    ("move", "inside", rf"^the (?P<t>.+?) inside (?P<v>Some|Ok|Err|[A-Z]\w*(?:::\w+)*) (?:(?P<how>moves)|is (?P<how2>copied)) (?:to|into) (?P<y>{DEST})$"),
-    ("move", "moves", rf"^(?P<x>{SUBJ}) (?P<how>moves) (?:to|into) (?P<y>{DEST})(?:, and (?P<also>{LIST}) with it)?$"),
-    ("move", "moves", rf"^(?P<x>{SUBJ}) is (?P<how>copied) (?:to|into) (?P<y>{DEST})(?:, and (?P<also>{LIST}) with it)?(?:, so what .+ points to stays borrowed while the result is used)?$"),
-    ("move", "with", rf"^(?P<y>{SUBJ}) goes with it$"),
-    ("move", "param", rf"^the (?P<closure>closure’s )?caller (?P<how>passes|moves) (?P<t>.+?) (?:as|into) (?P<y>{SUBJ})$"),
-    ("move", "newvalue", rf"^(?P<y>{SUBJ}) gets a new (?P<t>.+)$"),
-    ("move", "neverset", rf"^(?P<y>{SUBJ}) never gets a value$"),
-    ("move", "owns", rf"^(?P<y>{SUBJ}) owns it now$"),
-    ("move", "owns", rf"^(?P<y>{SUBJ}) owns the (?P<t>.+?) now$"),
-    ("move", "now", rf"^(?P<y>{SUBJ}) now (?P<verb>holds|owns) (?:an? |its )?(?P<t>.+)$"),
-    ("move", "clone", rf"^(?P<y>{SUBJ}) is one more (?P<t>\w+) for the same value$"),
-    ("move", "noclone", r"^the value itself isn’t cloned$"),
-    # -- drops
-    ("drop", "scope", rf"^(?P<x>{SUBJ}) goes out of scope(?: with (?P<z>{SUBJ}))?$"),
-    ("drop", "dropped", rf"^(?P<x>{SUBJ}) goes out of scope and (?:its (?P<t>.+?) is|is) dropped$"),
-    ("drop", "dropped", rf"^(?P<x>{SUBJ}) goes out of scope and (?P<parts>{LIST}) (?:is|are) dropped with it$"),
-    ("drop", "itsmoved", r"^its value moved out on L(?P<l>\d+)(?:, so nothing is dropped here)?$"),
-    ("drop", "notdropped", rf"^(?P<x>{SUBJ}) moved out(?: on L(?P<l>\d+))? before, so it isn’t dropped here$"),
-    ("drop", "oldmoved", r"^the old one moved out on L(?P<l>\d+), so there is nothing to drop$"),
-    ("drop", "nothing", r"^nothing is left to drop$"),
-    ("drop", "novalue", r"^it had no value left, so nothing is dropped$"),
-    ("drop", "emptybox", rf"^(?P<parts>{LIST}) moved out(?: on L(?P<l>\d+))? before, so only the empty box(?:es)? (?:is|are) dropped$"),
-    ("drop", "before", rf"^(?P<parts>{LIST}) moved out(?: on L(?P<l>\d+))? before$"),
-    ("drop", "rest", rf"^(?:the rest of (?P<x>{SUBJ})|what is left of it) is dropped$"),
-    ("drop", "old", r"^the old one is dropped(?: here)?$"),
-    ("drop", "oldmaybe", r"^if it still had its old one, that is dropped$"),
-    ("drop", "stillmaybe", r"^if it still has its value, that is dropped here$"),
-    ("drop", "generic", r"^if its value needs a drop, it is dropped here$"),
-    ("drop", "itswhen", rf"^its (?P<t>.+?) is dropped here {WHEN}$"),
-    ("drop", "temporary", r"^the temporary (?P<t>.+?) is dropped here$"),
-    ("drop", "temporary", r"^the (?P<t>.+?) is dropped here$"),
-    # -- what a line does
-    ("reason", "reads", rf"^this only reads (?P<x>{LIST})$"),
-    ("reason", "calls", r"^this line calls (?P<f>.+)$"),
-    ("reason", "mustmut", rf"^this line changes (?P<x>{SUBJ}), so (?P<y>{SUBJ}) must be mut$"),
-    ("reason", "changesthat", rf"^this line changes the value that (?P<r>{SUBJ}) points to$"),
-    ("reason", "changes", rf"^this line changes (?P<x>{LIST})(?: through (?P<r>{SUBJ}))?$"),
-    ("reason", "lazybody", r"^its body runs only when (?P<x>.+?) is called$"),
-    ("reason", "unused", rf"^(?P<x>{SUBJ}) isn’t used after this$"),
-]
-LINE = [(k, f, re.compile(p), w) for k, f, p, *w in LINE]
-EVENT = [(k, f, re.compile(p), w) for k, f, p, *w in EVENT]
-FIRST = re.compile(r"(You|The|This|It|Its|Nothing|What|If|One|A|An|Until|While|In|On|After|When|Either)\b(?=[ ’])")
-HEAD = re.compile(r"(?:When |In the .+ arms?\b|On (?:each|the first|a later) pass|After the (?:last pass|loop)|Either way|If its pattern matches)")
-
-
-def behead(s):
-    """("When f(a, b) is true, x moves.") -> (["When f(a, b) is true"], "x moves.")"""
-    heads = []
-    while HEAD.match(s) or heads and re.match(r"when ", s):
-        # (A pattern may hold a comma of its own: the head ends where its verb has come.)
-        parts = _cut(s, ", ")
-        for n in range(1, len(parts)):
-            h = ", ".join(parts[:n])
-            if re.match(r"[Ww]hen ", h) and not re.search(r" (is true|is false|matches|doesn’t match|succeeds|returns early|runs|doesn’t run)\b", h): continue
-            if re.match(r"In the ", h) and not re.search(r" arms?( on L\d+)?$", h): continue
-            break
-        else: break
-        heads.append(h); s = ", ".join(parts[n:])
-    return heads, s
-
-
-def lower(s): return FIRST.sub(lambda m: m[1].lower(), s, count=1) if FIRST.match(s) else s
-
-
-def read(text, line_mark):
-    """All claims of one mark's text."""
-    out, last, moved, lent, test = [], None, None, None, None
-    for whole in split(text):
-        heads, s = behead(whole)
-        s = s[:-1] if s.endswith(".") else s
-        s = re.sub(r", either way$", "", s)
-        # ("Either way": with the condition named before it, and without it)
-        either = "Either way" in heads and test
-        heads = [h for h in heads if h != "Either way"]
-        if len(heads) == 1: test = heads[0]
-        for part in _cut(s, "; "):
-            part = lower(part)
-            for kind, form, pat, why in (LINE if line_mark else EVENT + LINE[:4]):
-                g = pat.match(part)
-                if not g: continue
-                k = {a: b for a, b in g.groupdict().items() if b}
-                if "how2" in k: k["how"] = k.pop("how2")
-                if form == "with": k["it"] = moved
-                elif "x" not in k and (form in ("change", "onlyread") or kind == "drop") and last: k["x"] = last
-                if form in ("lend", "going"): lent = k["x"]
-                if form == "stretches" and part.startswith("the borrow") and lent: k["of_x"] = lent
-                if form in ("moves", "dropcall", "building", "param"): moved = k.get("x") or k["y"]
-                if form not in ("lend", "back", "ends") and (k.get("y") or k.get("x")): last = k.get("x") if kind != "move" or form in ("moves", "building", "dropcall") else k["y"]
-                if why: k["why"] = why[0]
-                if k.get("how") in ("mutable", "immutable"): k["how"] = {"mutable": "mutably", "immutable": "immutably"}[k["how"]]
-                out.append(Claim(kind, form, whole, heads, **k))
-                out[-1].part = part
-                if either: out[-1].either = either
-                break
-            else:
-                out.append(Claim("unread", "", whole, heads)); out[-1].part = part
+def read(line, text=""):
+    """All questions of one mark's `claims:` line."""
+    out, ctx, tested = [], {}, None
+    told = json.loads(line)
+    for s, words in zip(told, sentences(text, len(told))):
+        when, c = s.get("when"), s["claim"]
+        at, heads = None, []
+        while True:
+            t, v = tagged(c)
+            if t == "FromLine": at, c = v["line"], v["claim"]
+            elif t == "When": heads += [v["when"]]; c = v["claim"]
+            else: break
+        if when: heads.insert(0, when)
+        heads = [h for x in heads for h in cut(x)]
+        either = tested if not when and tested else None      # ("Either way": with the condition named before it, and without it)
+        if when: tested = heads[0] if len(heads) == 1 else None
+        if t == "OutOfScope": ctx["scope"] = name(v["what"])
+        for kind, form, k in one(t, v, ctx):
+            w = k.pop("when", None)
+            if kind == "closure" and w: k["when"], w = cut(w), None      # (a test in the closure's body)
+            q = Claim(kind, form, words, heads + (cut(w) if w else []), **k)
+            q.said, q.either, q.line = t, either if kind not in ("path", "closure") else None, at
+            q.n = len(out)
+            out.append(q)
     for c in out:
         # ("When c is true, …. When c is false, …": both ways are told, so neither says "only then".)
-        c.paired = len(c.heads) == 1 and any(len(d.heads) == 1 and d.heads != c.heads and _test(d.heads[0]) == _test(c.heads[0]) for d in out)
+        c.paired = len(c.heads) == 1 and any(len(d.heads) == 1 and d.heads != c.heads and test(d.heads[0]) == test(c.heads[0]) for d in out)
     return out
 
 
-def _test(h):
-    """The test a head names, without its outcome."""
-    if h.startswith("In the"): return "In the arm"
-    return re.sub(r" (is true|is false|matches|doesn’t match|succeeds|returns early|runs|doesn’t run)\b", " ?", h)
+def test(h):
+    """The test a condition names, without its outcome."""
+    if h.lower().startswith("in the"): return "In the arm"
+    return re.sub(r" (is true|is false|matches|doesn’t match|succeeds|returns early|runs|doesn’t run|was true|was false|ran|let[s]? it through)\b", " ?", h)

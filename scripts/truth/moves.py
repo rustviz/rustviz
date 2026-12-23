@@ -10,6 +10,7 @@ Causes, besides those of `verdict`:
   act    the line does something else"""
 import re
 from . import fork, until
+from .claims import names
 from .mir import overlap, prefix, tup
 
 OPS = r"::(add|sub|mul|div|rem|neg|not|bitand|bitor|bitxor|shl|shr|\w+_assign|eq|ne|lt|le|gt|ge|partial_cmp|cmp|index|index_mut|deref|deref_mut)$"
@@ -278,7 +279,7 @@ class Moves:
         if x == k["y"] and "." not in x: ps = sorted({q for n, q, *_ in body.names if n == x})      # (two variables of one name: `let s = s;`)
         if not ps: return self.open(f"{x} is no place rustc's code names")
         inside = re.match(r"(the value|one of|a value|an element|the field|a part)", x)
-        want = "move" if k["how"] == "moves" else "copy"
+        want = {"moves": "move", "copied": "copy"}.get(k["how"])      # (None: "t gets s")
         got, others, parts = [], [], []
         for at, st in steps(body, line):
             for m, p in operands(st):
@@ -286,15 +287,15 @@ class Moves:
                 whole = any(p == q or index(p) == index(q) for q in ps)
                 part = any(prefix(q, p) and p != q for q in ps)
                 if m == "shared" and any(prefix(q, p) and "*" in p[1][len(q[1]):] and body.locals[q[0]]["ref"] for q in ps): m = "copy" if len(p[1]) == len(ps[0][1]) + 1 else m     # (`&*r`: r handed on)
-                if whole or part and inside: (got if m == want else others).append((at, st, m, p))
+                if whole or part and inside: (got if m == want or not want and m in ("move", "copy") else others).append((at, st, m, p))
                 elif part: parts.append((at, st, m, p))
                 elif m == "move" and any(prefix(p, q) for q in ps): others.append((at, st, m, p))
         if not got:
             if want == "copy" and any(m == "shared" for *_, m, _ in others + parts): return self.open(f"{x} is only borrowed on this line")
-            hit = [o for o in others if o[2] in ("move", "copy")]
+            hit = want and [o for o in others if o[2] in ("move", "copy")]
             if hit: return self.no(f"{x} is {'moved' if hit[0][2] == 'move' else 'copied'}, not {'moved' if want == 'move' else 'copied'}", "mode")
             if others: return self.no(f"{x} is only borrowed on L{line}", "mode")
-            hit = [o for o in parts if o[2] == want]
+            hit = want and [o for o in parts if o[2] == want]
             if hit: return self.no(f"only {body.shown(hit[0][3]) or 'a part'} {'moves' if want == 'move' else 'is copied'}, not {x} as a whole", "part")
             if parts: return self.open(f"only parts of {x} are used on this line")
             return self.open(f"rustc's code does nothing with {x} on L{line}") if self.elsewhere(body, x, line) else self.no(f"nothing is done with {x} on L{line}", "act")
@@ -303,8 +304,9 @@ class Moves:
         self.dests = seen
         fit = self.matches(body, seen, k["y"], line, x == k["y"] or x.lstrip("*") == k["y"])
         if fit is None or not seen: return self.open(f"where {x} goes isn't clear from rustc's code")
+        if not fit and k.get("inside") and any(d[0] in ("built", "closure") for d in seen): return self.open(f"{x} goes into a value that is built first")
         if not fit: return self.no(f"{x} goes {self.told(body, seen)}, not to {k['y']}", "dest")
-        if self.partial(body, line, [g[0] for g in got]): return self.no(f"{x} {'moves' if want == 'move' else 'is copied'} on only some of the ways over L{line}", "paths")
+        if self.partial(body, line, [g[0] for g in got]): return self.no(f"{x} {'is copied' if want == 'copy' else 'moves'} on only some of the ways over L{line}", "paths")
         return self.yes()
 
     def elsewhere(self, body, x, line):
@@ -341,7 +343,7 @@ class Moves:
         fit = self.matches(body, seen, k["y"], line)
         ys = self.find(body, k["y"], line)
         if not fit: return self.open("where it goes isn't clear") if fit is None or not seen else self.no(f"it goes {self.told(body, seen)}, not to {k['y']}", "dest")
-        if ys and self.typed(body, ys, k["t"], line) is False: return self.no(f"{k['y']} is a `{kind_of(self.local(body, ys)['ety'])}`", "type")
+        if ys and self.typed(body, ys, k.get("t"), line) is False: return self.no(f"{k['y']} is a `{kind_of(self.local(body, ys)['ety'])}`", "type")
         return self.yes()
 
     def gets(self, c, body, line, f=None):
@@ -376,7 +378,7 @@ class Moves:
         if k["why"] == "to" and k["y"] != "the caller" and self.find(body, k["y"], line) and "::" not in k["y"]: 
             a = self.gets(c, body, line, k["f"])
             if a.v != self.NO: return a
-            if " moves " not in c.part: return a
+            if not k.get("into"): return a
         got = [(at, st) for at, st in steps(body, line) if st["k"] == "call" and (tail(st["f"]) == tail(k["f"]) or k["f"].endswith("!") and st["s"][4] or re.match(r"the \S+ operator$|\W+$", k["f"]) and re.search(OPS, st["f"]) or st["fop"][0] != "const" or re.search(r"::call(_mut|_once)?$", st["f"]))]
         if not got: return self.open(f"no call of {k['f']} in rustc's code") if k["f"].endswith("!") or re.match(r"\W|the ", k["f"]) or self.elsewhere(body, "", line) else self.no(f"{k['f']} isn't called on L{line}", "act")
         if k["why"] == "temporary":
@@ -390,7 +392,7 @@ class Moves:
             made = [is_type(self.p.src, body.locals[st["to"][0]]["ety"], k["t"]) for _, st in got if not st["to"][1]]
             if made and all(m is False for m in made): return self.no(f"{k['f']} returns a `{kind_of(body.locals[got[0][1]['to'][0]]['ety'])}`, not a {k['t']}", "type")
         if fit: return self.yes()
-        if fit is None or not seen or y == "the caller" and "goes into the value" in c.part and seen & {("closure",)} | {d for d in seen if d[0] == "built"}: return self.open("where it goes isn't clear from rustc's code")
+        if fit is None or not seen or y == "the caller" and k.get("inside") and seen & {("closure",)} | {d for d in seen if d[0] == "built"}: return self.open("where it goes isn't clear from rustc's code")
         return self.no(f"it goes {self.told(body, seen)}, not to {y}", "dest")
 
     def move_now(self, c, body, line): return self.gets(c, body, line)
@@ -406,19 +408,41 @@ class Moves:
         if not any(st["k"] == "call" and tail(st["f"]) == "next" for _, st in steps(body, line)): return self.no("no iterator is asked for its next element here", "act")
         ps = self.find(body, c.k["y"], line)
         l = ps and not ps[0][1] and self.local(body, ps)
-        if l and l["copy"] is (c.k.get("how") != "copied") and "impl " not in l["ety"] and " gets " not in c.part: return self.no(f"a `{kind_of(l['ety'])}` is {'copied' if l['copy'] else 'moved'}", "mode")
+        if l and l["copy"] is (c.k.get("how") != "copied") and "impl " not in l["ety"] and c.k.get("how") != "either": return self.no(f"a `{kind_of(l['ety'])}` is {'copied' if l['copy'] else 'moved'}", "mode")
         return a
 
     def move_field(self, c, body, line):
         k = c.k
-        ys, zs = self.find(body, k["y"], int(k.get("l", line))), self.find(body, k["z"], int(k.get("l", line)))
+        ys, zs = self.find(body, k["y"], int(k.get("l") or line)), self.find(body, k["z"], int(k.get("l") or line))
         if not zs: return self.open(f"{k['z']} is no variable here")
         if ys and not any(prefix(z, y) for z in zs for y in ys) and not self.behind_ref(body, ys, zs): return self.no(f"{k['y']} is no part of {k['z']}", "part")
-        _, ws = self.writes(body, k["z"], int(k.get("l", line)))
-        if not ws: return self.yes() if all(1 <= z[0] <= body.args for z in zs) and body.view is None else self.no(f"{k['z']} gets no value on L{k.get('l', line)}", "act")
+        _, ws = self.writes(body, k["z"], int(k.get("l") or line))
+        if not ws: return self.yes() if all(1 <= z[0] <= body.args for z in zs) and body.view is None else self.no(f"{k['z']} gets no value on L{k.get('l') or line}", "act")
         return self.yes()
 
     def behind_ref(self, body, ys, zs): return any(y[0] == z[0] for y in ys for z in zs)
+
+    def move_taken(self, c, body, line):
+        """"The match takes the value of x"."""
+        ps = self.find(body, c.k["x"], line)
+        if not ps: return self.open(f"{c.k['x']} is no place rustc's code names")
+        got = [(at, m) for at, st in steps(body, line) for m, p in operands(st) if m in ("move", "copy") and any(p == q for q in ps)]
+        if any(m == "move" for _, m in got): self.hit |= {at for at, m in got}; return self.yes()
+        if got: return self.no(f"{c.k['x']} is copied, not moved", "mode")
+        return self.open("rustc matches the place itself")
+
+    def move_camewith(self, c, body, line):
+        ys, zs = self.find(body, c.k["y"], line), self.find(body, c.k["z"], line)
+        if not ys or not zs: return self.open(f"{c.k['y']} is no place rustc's code names")
+        if not any(prefix(z, y) for z in zs for y in ys) and not self.behind_ref(body, ys, zs): return self.no(f"{c.k['y']} is no part of {c.k['z']}", "part")
+        return self.yes() if any(1 <= z[0] <= body.args for z in zs) else self.no(f"{c.k['z']} is no parameter", "act")
+
+    def move_callergets(self, c, body, line):
+        """"The caller gets a String from this line"."""
+        got = [st for _, st in steps(body, line) if st.get("to") and st["to"][0] == 0]
+        if not got: return self.open("rustc's code writes no result here")
+        if c.k.get("t") and is_type(self.p.src, body.locals[0]["ety"], c.k["t"]) is False: return self.no(f"the result is a `{kind_of(body.locals[0]['ety'])}`", "type")
+        return self.yes()
 
     def move_with(self, c, body, line):
         x, ps = c.k.get("it"), self.find(body, c.k["y"], line)
@@ -436,7 +460,6 @@ class Moves:
 
     def move_param(self, c, body, line):
         k = c.k
-        k["t"] = re.sub(r"^(an?|its) ", "", k["t"])
         ps = self.find(body, k["y"], line)
         if not ps: return self.open(f"{k['y']} is no variable here")
         # (A pattern takes the argument apart: its names are locals of their own.)
@@ -575,7 +598,7 @@ class Moves:
         if not ps[0][1] and not l["drop"]: return self.no(f"a `{kind_of(l['ety'])}` needs no drop", "drop")
         if not drops: return self.open("rustc's code has no drop step here")
         want = c.k.get("parts")
-        targets = [q for part in re.split(r", (?:and )?| and ", want) for q in self.find(body, part, line)] if want else ps
+        targets = [q for part in names(want) for q in self.find(body, part, line)] if want else ps
         if not targets: return self.open(f"{want} is no place rustc's code names")
         for p in targets:
             ss = {self.left(body, p, s) for s in self.states(body, p, drops, line)}
@@ -618,7 +641,7 @@ class Moves:
 
     def drop_before(self, c, body, line):
         ats = [at for at, _ in self.leaving(body, line)] or self.p.points(body, line)[0]
-        for part in re.split(r", (?:and )?| and ", c.k["parts"]):
+        for part in names(c.k["parts"]):
             ps = self.find(body, part, line)
             if not ps: return self.open(f"{part} is no place rustc's code names")
             roots = {p[0] for p in ps}
@@ -682,6 +705,45 @@ class Moves:
         ps, ends, drops = self.ending(body, c.k["x"], line)
         return self.some(c, {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)}, drops)
 
+    def drop_oldnone(self, c, body, line):
+        """"There is nothing to drop": its type needs none, or it has no value."""
+        ps, ats, left = self.overwritten(body, c.k["x"], line)
+        if not ps: return self.open(f"{c.k['x']} is no variable here")
+        if not ats or left <= {"none", "empty"}: return self.yes()
+        return self.no(f"the old value of {c.k['x']} is dropped on L{line}", "drop") if left <= {"all"} else self.open("what is left of it isn't clear")
+
+    def drop_oldrest(self, c, body, line):
+        ps, ats, left = self.overwritten(body, c.k["x"], line)
+        if not ps or not ats: return self.open("rustc's code has no drop step here")
+        if left == {"part"}: return self.yes()
+        if left == {"all"}: return self.no(f"all of {c.k['x']} is there: the old value is dropped as a whole", "drop")
+        if left == {"none"}: return self.no(f"nothing of {c.k['x']} is left", "drop")
+        return self.open("what is left of it isn't clear")
+
+    def drop_oldparts(self, c, body, line):
+        ats = [at for at, st in self.writes(body, c.k["x"], line)[1]]
+        for x in names(c.k["parts"]):
+            ps = self.find(body, x, line)
+            if not ps or not ats: return self.open(f"{x} is no place rustc's code names here")
+            ss = set().union(*[self.states(body, p, ats) for p in ps])
+            if ss and all(s[0] == "init" and not s[1] for s in ss): return self.no(f"{x} still has its value", "drop")
+        return self.yes()
+
+    def drop_leftmaybe(self, c, body, line):
+        """"If anything is left of it, that is dropped here"."""
+        ps, ends, drops = self.ending(body, c.k["x"], line)
+        left = {self.left(body, p, s) for p in ps for s in self.states(body, p, drops, line)} - {"empty"}
+        if not drops: return self.open("rustc's code has no drop step here")
+        if left == {"all"}: return self.no(f"{c.k['x']} has its value on every way: it is always dropped", "drop")
+        if left == {"none"}: return self.no(f"{c.k['x']} has no value on any way: nothing is dropped", "drop")
+        return self.yes() if len(left) > 1 and None not in left else self.open("what is left of it isn't clear")
+
+    def drop_onlythis(self, c, body, line):
+        ps = self.find(body, c.k["x"], line)
+        if not ps: return self.open(f"{c.k['x']} is no variable here")
+        l = self.local(body, ps)
+        return self.yes() if l["ref"] or not l["drop"] else self.no(f"{c.k['x']} owns a value: that ends too", "drop")
+
     def drop_generic(self, c, body, line):
         ps = self.find(body, c.k["x"], line)
         if not ps: return self.open("no variable is named")
@@ -689,11 +751,47 @@ class Moves:
         if re.search(r"(^|[<( ,])(impl |[A-Z]\w{0,2}\b(?!::))|dyn |\bas\b", t): return self.yes()
         return self.no(f"`{t}` {'always' if self.local(body, ps)['drop'] else 'never'} needs a drop", "drop")
 
-    def drop_itswhen(self, c, body, line):
-        return self.J.under(c, body, line, lambda c, body: self.drop_dropped(c, body, line), [c.k["when"]])
+    def hidden(self, c, body, line):
+        """Values without a name that end on this line: [(what is left of it, does its type fit)]."""
+        out = []
+        ends = {at: st for at, st in self.leaving(body, line) + [x for x in steps(body, line) if x[1]["k"] in ("dead", "drop")]}
+        dropped = {st["p"][0] for st in ends.values() if st["k"] == "drop"}
+        for at, st in ends.items():
+            l = st["l"] if st["k"] == "dead" else st["p"][0]
+            if body.shown((l, ())) or st["k"] == "dead" and l in dropped: continue
+            fit = is_type(self.p.src, body.locals[l]["ety"], c.k["t"])
+            if fit is not False: out.append(({self.left(body, (l, ()), s) for s in self.states(body, (l, ()), [at], line)} if st["k"] == "drop" else {"none"}, fit))
+        return out
+
+    def drop_tempempty(self, c, body, line):
+        got = self.hidden(c, body, line)
+        if any(left <= {"none", "empty"} for left, _ in got): return self.yes()
+        if got and all(left == {"all"} and fit for left, fit in got): return self.no(f"the hidden {c.k['t']} still has its value: it is dropped here", "drop")
+        return self.open("no hidden value of this type ends here in rustc's code")
+
+    def drop_templeft(self, c, body, line):
+        got = self.hidden(c, body, line)
+        if any(len(left - {"empty"}) > 1 for left, _ in got): return self.yes()
+        if got and all(left == {"all"} and fit for left, fit in got): return self.no(f"the hidden {c.k['t']} has its value on every way", "drop")
+        return self.open("what is left of it isn't clear")
+
+    def drop_temppart(self, c, body, line):
+        got = self.hidden(c, body, line)
+        if any("part" in left or "none" in left for left, _ in got): return self.yes()
+        if got and all(left == {"all"} and fit for left, fit in got): return self.no(f"nothing of the hidden {c.k['t']} moved out", "drop")
+        return self.open("what is left of it isn't clear")
+
+    def temporary(self, c, body, line):
+        """A value without a name of this type is there on this line."""
+        fit = [is_type(self.p.src, body.locals[tup(st["to"])[0]]["ety"], c.k["t"]) for _, st in steps(body, line) if st.get("to") and not body.shown(tup(st["to"]))]
+        fit += [f for _, f in self.hidden(c, body, line)]
+        if any(fit): return self.yes()
+        return self.open("no hidden value of this type in rustc's code here")
+    drop_temphere = drop_tempmaybe = drop_temponly = temporary
 
     def drop_temporary(self, c, body, line):
         t = c.k["t"]
+        if c.k.get("rest"): return self.drop_temppart(c, body, line)
         ls = {(st["l"] if st["k"] == "dead" else st["p"][0], st["k"], at) for at, st in self.leaving(body, line) + [x for x in steps(body, line) if x[1]["k"] in ("dead", "drop")]}
         ls = [(l, k, at) for l, k, at in ls if not body.shown((l, ()))]
         fit, gone = [], False
@@ -710,7 +808,7 @@ class Moves:
     # -- what a line does --------------------------------------------------
     def reason_reads(self, c, body, line):
         seen = False
-        for x in re.split(r", (?:and )?| and ", c.k["x"]):
+        for x in names(c.k["x"]):
             ps = self.find(body, x, line)
             if not ps: return self.open(f"{x} is no variable here")
             for at, st in steps(body, line, False):
@@ -772,10 +870,10 @@ class Moves:
             a = self.reason_changesthat(c, body, line)
             if a.v != self.OK: return a
             here = [at for at in until.on_line(body, line)]
-            xs = re.split(r", (?:and )?| (?:and|or) ", c.k["x"])
+            xs = names(c.k["x"])
             b = self.J.targets(body, c.k["r"], xs, None, line, here, False)
             return a if b.v != self.NO else b
-        ps = [p for x in re.split(r", (?:and )?| (?:and|or) ", c.k["x"]) for p in self.find(body, x, line)]
+        ps = [p for x in names(c.k["x"]) for p in self.find(body, x, line)]
         if not ps: return self.open(f"{c.k['x']} is no variable here")
         if self.changed(body, ps, line): return self.yes()
         # (A cell is changed through a shared borrow.)
@@ -789,16 +887,53 @@ class Moves:
         return self.yes() if "{closure" in t or "{async" in t or "Fn" in t else self.no(f"{c.k['x']} is a `{kind_of(t)}`: no closure", "type")
 
     def reason_unused(self, c, body, line):
+        anew = bool(c.k.get("anew"))
         ps = self.find(body, c.k["x"], line)
         pts = self.p.points(body, line)[0]
         # (Beside a `match`: behind an arm's own code, not on the way to the next pattern.)
         arms = [a[3] for x in fork.tests(self.p.src) for a in x.arms if self.p.src.clean.count("\n", 0, a[3][1]) + 1 == line]
         if arms: pts = [at for at in pts if any(p and at == a and any(lo <= self.p.off(body, p) < hi for lo, hi in arms) for p, r, a, *_ in self.p.pairs(body))] or pts
         if not ps or not pts: return self.open(f"{c.k['x']} is no variable here" if not ps else "no way passes here")
-        again = [until.used_again(body, p, [at], False) for at in pts for p in ps]
+        again = [until.used_again(body, p, [at], anew) for at in pts for p in ps]
         again = [a for a in again if a]
         if not again: return self.yes()
         return self.no(f"{c.k['x']} is used again on L{again[0]}" + ("" if len(again) == len(pts) * len(ps) else ", on one of the ways"), "state" if len(again) == len(pts) * len(ps) else "paths")
+
+    # -- a sentence that names no change -------------------------------------
+    def reason_onlyref(self, c, body, line):
+        ps = self.find(body, c.k.get("x") or "?", line)
+        if not ps: return self.open("which reference is meant isn't clear")
+        l = self.local(body, ps)
+        t = part_type(l["ety"], ps[0][1])
+        if t is None or "impl " in t: return self.open("the type of the part isn't known")
+        return self.yes() if t.startswith("&") else self.no(f"{c.k['x']} is a `{t}`, no reference", "type")
+
+    def reason_behind(self, c, body, line):
+        """"*r belongs to the value it points to"."""
+        ps = self.find(body, c.k["x"], line)
+        if not ps: return self.open(f"{c.k['x']} is no place rustc's code names")
+        if any("*" in p[1] for p in ps): return self.yes()
+        return self.no(f"{c.k['x']} is no value behind a reference", "part") if not any(body.locals[p[0]]["ref"] for p in ps) else self.open("the reference itself")
+
+    def reason_loopitems(self, c, body, line):
+        """"The loop takes its items from this iterator"."""
+        end, _ = c.k["mark"]
+        ps = self.find(body, end, line)
+        if not ps: return self.open(f"{end} is no variable here")
+        for _, st in steps(body.whole, line, every=True):
+            if st["k"] == "call" and tail(st["f"]) in ("into_iter", "next"): return self.yes()
+        return self.open("no loop's iterator in rustc's code here")
+
+    def reason_noname(self, c, body, line):
+        rows = self.p.src.rows[body.lo - 1:body.hi]
+        if any(re.search(r"[(,|]\s*(mut )?_\s*[:,|)]", r) for r in rows): return self.yes()
+        return self.no("the function has no parameter called `_`", "scope")
+
+    def reason_static(self, c, body, line):
+        m = re.search(rf"\bstatic\s+(mut\s+)?{re.escape(c.k['x'])}\b", self.p.src.clean)
+        if not m: return self.open(f"no `static {c.k['x']}` in the source")
+        ext = any(re.search(r"\bextern\b[^;{}]*$", self.p.src.clean[:a]) and a < m.start() < b for a, b, _ in self.p.src.blocks)
+        return self.yes() if ext == bool(c.k.get("outside")) else self.no(f"{c.k['x']} is {'' if ext else 'not '}from outside the program", "scope")
 
     def reason_never(self, c, body, line):
         on = [at for at, st in steps(body.whole, line, False) if st["k"] not in ("nop", "goto", "live", "dead")]

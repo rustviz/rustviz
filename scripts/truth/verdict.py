@@ -15,10 +15,10 @@ A contradiction also names the part of the texts' model that allows it:
   how      mutably for immutably, or the other way round
   state    none of these: the state is false on every way"""
 import collections, re
-from . import fork, moves, until
+from . import closures, fork, moves, paths, until
+from .claims import Claim, Name, Names, names
 from .mir import Body, norm, prefix, overlap, index_free, tup
 
-NAMED = r"[A-Za-z_*(]"
 OK, NO, OPEN = "confirmed", "contradicted", "undecided"
 SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 
@@ -111,6 +111,8 @@ class Program:
         if not mine: return [], f"no {label} found"
         # (An or-pattern or a guard gives one name several places.)
         roots = {x[1] for x in mine}
+        # (Two variables of one name: the page says which it means, if its words fit it.)
+        if getattr(label, "place", None) and len(roots) > 1: roots = {r for r in roots if r[0] == label.place[0]} or roots
         tail = want[len(stars) + len(root):]
         out = set()
         for q in body.by_name.get(want, ()):
@@ -428,6 +430,7 @@ def behind_shared(body, places):
 
 class Judge:
     who = staticmethod(lambda line, use: None)      # who rustc says uses the borrow later
+    asked_all = staticmethod(lambda q: None)      # (line, use) -> (codes on the line, [(code, line)] elsewhere)
 
     def __init__(self, prog, asked):
         self.p, self.asked = prog, asked      # asked(line, root, use) -> codes or None
@@ -452,7 +455,7 @@ class Judge:
     def named(self, body, by, line):
         """A holder phrase as a test on (name, place)."""
         out = []
-        for x in names_of(by):
+        for x in names(by):
             if code(x): out.append((x, lambda n, h: n is None)); continue
             ps, why = self.p.find(body, x, line)
             if not ps: return None
@@ -466,14 +469,14 @@ class Judge:
 
     def over(self, body, by, line, at):
         """None of these variables is read again."""
-        if any(map(code, names_of(by))): return False
+        if any(map(code, names(by))): return False
         live = self.alive(body, at)
-        return all(p[0] not in live for x in names_of(by) for p in self.p.find(body, x, line)[0])
+        return all(p[0] not in live for x in names(by) for p in self.p.find(body, x, line)[0])
 
     def by_rustc(self, body, c, line, a):
         """rustc names the use that keeps a borrow alive ("borrow later used
         here"): that must not be the holder the text names."""
-        x = names_of(c.k["x"])[0]
+        x = names(c.k["x"])[0]
         c2 = type(c)("state", "readonly" if c.k["how"] == "immutably" else "limit", c.sentence, (), x=x)
         qs = [q for q, want in self.questions(c2, body, x, line) if not want]
         if a.cause == "how":
@@ -489,7 +492,7 @@ class Judge:
         if got[0] == "accepted": a.why += f"; rustc accepts `{qs[0][2]}` behind L{line}"; a.way = "both"; return a
         if a.cause == "state": return Answer(OPEN, f"the two ways disagree: rustc rejects `{qs[0][2]}` behind L{line}", "both")
         said = {m for m in re.findall(r"[A-Za-z_]\w*", got[1])}
-        mine = {re.match(r"\**([A-Za-z_]\w*)", norm(n))[1] for n in names_of(c.k["by"]) if re.match(r"\**[A-Za-z_]", norm(n))} if not c.k["by"].startswith("the ") else set()
+        mine = {re.match(r"\**([A-Za-z_]\w*)", norm(n))[1] for n in names(c.k["by"]) if re.match(r"\**[A-Za-z_]", norm(n))} if not c.k["by"].startswith("the ") else set()
         if mine and mine <= said: return Answer(OPEN, f"the two ways disagree: rustc names `{got[1]}` as the later use", "both")
         a.why += f"; rustc: borrow later used by `{got[1]}`"
         a.way = "both"
@@ -512,8 +515,8 @@ class Judge:
 
     def on_its_way(self, body, by, line):
         """The line lies inside a longer statement that gives `by` its value."""
-        if any(map(code, names_of(by))): return False
-        mine = {p[0] for x in names_of(by) for p in self.p.find(body, x, line)[0]}
+        if any(map(code, names(by))): return False
+        mine = {p[0] for x in names(by) for p in self.p.find(body, x, line)[0]}
         return any(st.get("to") and st["to"][0] in mine and st["s"][0] <= line <= st["s"][2] and st["s"][0] < st["s"][2] for bl in body.blocks for st in bl["st"] + [bl["t"]])
 
     def borrowed(self, body, xs, how, by, line, at):
@@ -651,9 +654,8 @@ class Judge:
         if f == "value":
             if not bare:
                 return Answer(NO, f"{x} {off(never)}" + (" on a path here" if any(has(s) for s in never) else ""), cause="paths" if any(has(s) for s in never) else "state")
-            told = re.match(r"(?!its )(?:an? |the )?([&\[(\w].*?)(?: that (?:borrows|may borrow) .*)?$", c.k.get("what", ""))
-            if told and self.moves.typed(body, ps, told[1], line) is False:
-                return Answer(NO, f"{x} is a `{moves.kind_of(moves.part_type(body.locals[ps[0][0]]['ety'], ps[0][1]) or '')}`, not a {told[1]}", cause="type")
+            if c.k.get("t") and self.moves.typed(body, ps, c.k["t"], line) is False:
+                return Answer(NO, f"{x} is a `{moves.kind_of(moves.part_type(body.locals[ps[0][0]]['ety'], ps[0][1]) or '')}`, not a {c.k['t']}", cause="type")
             return Answer(OK)
         if f in ("change", "onlyread"):
             if not bare: return Answer(NO, f"{x} {off(never)}", cause="paths" if any(has(s) for s in never) else "state")
@@ -679,7 +681,7 @@ class Judge:
                 return Answer(NO, f"on the ways a program can take {x} {off(real) or 'has its value'}", cause="paths")
             return Answer(NO, f"{x} {off(never)} on every way", cause="paths")
         if f in ("none", "early"):
-            if all(s[0] == "none" or " here" in c.sentence and s[0] in ("moved", "gone") for s in never): return Answer(OK)
+            if all(s[0] == "none" or c.k.get("here") and s[0] in ("moved", "gone") for s in never): return Answer(OK)
             if f == "early": return Answer(OPEN, "rustc's code has the value already; the name is not in scope")
             return Answer(NO, f"{x} " + ("has a value" if bare else off(s for s in never if s[0] != "none") or "has a value") + " on a path here", cause="paths")
         if f in ("gone", "gonewhole") and mut: return Answer(OK)      # (someone else holds it: no use of it passes)
@@ -688,7 +690,7 @@ class Judge:
         if f in ("moved", "gone"):
             if all(s[0] in ("moved", "gone") for s in never) or f == "gone" and all(not has(s) for s in never):
                 l = c.k.get("l")
-                if l and l not in {str(q) for s in never if s[0] == "moved" for m in s[1] for q in self.lines(body, m[1])}: return Answer(NO, f"the move is on another line", cause="place")
+                if l and l not in {q for s in never if s[0] == "moved" for m in s[1] for q in self.lines(body, m[1])}: return Answer(NO, f"the move is on another line", cause="place")
                 return Answer(OK)
             if bare: return Answer(NO, f"{x} has its value", cause="state")
             if f == "moved" and not any(has(s) for s in never):
@@ -698,10 +700,10 @@ class Judge:
         if f == "partly":
             if all(s[0] == "init" and not s[1] for s in never): return Answer(NO, f"nothing of {x} moved out", cause="state")
             if any(s[0] != "init" for s in never): return Answer(NO, f"{x} {off(s for s in never if s[0] != 'init')} on a path here", cause="paths")
-            some = c.k.get("may") or c.k.get("some") or c.sentence.count("may have")
+            some = c.k.get("some")
             if not some and any(not s[1] for s in never): return Answer(NO, f"on a path here nothing of {x} moved out", cause="paths")
             if c.k.get("parts"):
-                for part in names_of(c.k["parts"]):
+                for part in names(c.k["parts"]):
                     qs, why = self.p.find(body, part, line)
                     if not qs: return Answer(OPEN, why)
                     gone = [any(overlap(m[0], q) for m in s[1] for q in qs) for s in never]
@@ -747,6 +749,11 @@ class Judge:
         text = re.sub(r"[₀-₉]+", "", text.split(" from L")[0])
         use = {"read": f"let _ = &{text};", "write": f"let _ = &mut {text};", "move": f"let _ = &mut {text};"}
         return [((line, root[1], use[u]), want) for u, want in self.USES.get(c.form, ()) if self.p.src.stands(line)]
+
+    def spelled(self, body, x, line):
+        """x as a use behind this line can write it, or None."""
+        q = self.questions(Claim("state", "gone", "", (), x=x), body, x, line)
+        return q[0][0][2][9:-1] if q else None
 
     def by_asking(self, c, body, x, line):
         got = []
@@ -849,7 +856,7 @@ class Judge:
         a = until.ends(self, (Answer, OK, NO, OPEN), loans_of, behind_shared, c, body, line)
         if a.v == NO and a.cause in ("kept", "until") and not self.p.src.closure_at(line):
             # rustc itself: `&mut x` behind the line, and what it says is used later.
-            x = names_of(c.k["x"])[0]
+            x = names(c.k["x"])[0]
             c2 = type(c)("state", "readonly" if c.k["how"] == "immutably" else "limit", c.sentence, (), x=x)
             qs = [q for q, want in self.questions(c2, body, x, line) if not want]
             got = qs and self.who(line, qs[0][2])
@@ -860,7 +867,12 @@ class Judge:
 
     def event(self, c, body, line):
         A = (Answer, OK, NO, OPEN)
-        if c.form == "ends": return self.ends(c, body, line)
+        if c.line: return self.at_gap(c, body, c.line)      # ("From L7 on: …")
+        if c.kind == "path": return paths.tell(self, A, c, body, line)
+        if c.kind == "closure": return closures.tell(self, A, c, body, line)
+        # ("The borrow ended on L5": judged there.)
+        if c.form == "ends": return self.ends(c, body, c.k.get("l") or line)
+        if c.form in ("borrowed", "maybe", "also", "points", "borrows", "oneof", "closure"): return self.at_gap(c, body, line)
         if c.kind in ("move", "drop", "reason"): return self.moves.tell(c, body, line)
         if c.kind == "state": return self.after(c, body, line)
         if c.form in ("ended", "stretches", "keeps"): return getattr(until, c.form)(self, A, loans_of, behind_shared, c, body, line)
@@ -869,7 +881,7 @@ class Judge:
             return Answer(OPEN, f"{c.k['h']} is a variable of the closure on this line")
         a = self.event_at(c, body, line, self.p.points(body, line)[0])
         n = line
-        if a.v != OK and "until" in c.k and "only on this line" not in c.k["until"]:
+        if a.v != OK and c.k.get("end"):
             # Told in the middle of a longer statement: who keeps the borrow shows behind it.
             for bl in body.blocks:
                 t = bl["t"]
@@ -907,7 +919,7 @@ class Judge:
     def going(self, c, body, line):
         """"This line borrows s mutably for the value that goes into t"."""
         found = False
-        for x in names_of(c.k["x"]):
+        for x in names(c.k["x"]):
             ps, why = self.p.find(body, x, line)
             if not ps: return Answer(OPEN, why)
             here = {l for l in loans_of(body, ps) if any(body.sees(q) and self.spans(body, q, line) for q in body.spots[l])}
@@ -923,12 +935,12 @@ class Judge:
         """"The caller gets back a reference into s": it leaves in the result."""
         out = [(b, len(bl["st"])) for b, bl in enumerate(body.blocks) if b in body.real and bl["t"]["k"] == "return" and body.sees((b, len(bl["st"])))]
         if not out: return Answer(OPEN, "no way returns here")
-        what = c.k.get("what", "")
+        ref = c.k.get("ref")
         t = moves.kind_of(body.locals[0]["ety"])
-        if "mutable reference" in what and not t.startswith("&") and "<" not in t and "impl" not in t and "(" not in t: return Answer(NO, f"the result is a `{t}`", cause="type")
-        if what.startswith("an immutable reference") and t.startswith("&mut ") or what.startswith("a mutable reference") and re.match(r"&(?!mut )", t): return Answer(NO, f"the result is a `{t}`", cause="type")
+        if ref and not t.startswith("&") and "<" not in t and "impl" not in t and "(" not in t: return Answer(NO, f"the result is a `{t}`", cause="type")
+        if ref == "immutable" and t.startswith("&mut ") or ref == "mutable" and re.match(r"&(?!mut )", t): return Answer(NO, f"the result is a `{t}`", cause="type")
         result = body.locals[0]["regions"]
-        for x in names_of(c.k["x"]):
+        for x in names(c.k["x"]):
             ps, why = self.p.find(body, x, line)
             if not ps: return Answer(OPEN, why)
             flows = lambda r: not body.flows(r).isdisjoint(result)
@@ -941,9 +953,8 @@ class Judge:
         k = c.k
         f = c.form
         if f == "lend":
-            xs, how = names_of(k["x"]), k["how"]
-            h = re.sub(r"^the closure (?=[\w*])", "", k["h"])      # ("the closure add": the variable)
-            by = k.get("keep") or (h if re.match(NAMED, h) and not h.startswith("This") else None)
+            xs, how = names(k["x"]), k["how"]
+            by = k.get("keep") or (k["h"] if isinstance(k["h"], Name) else None)
             for x in xs:
                 ps, why = self.p.find(body, x, line)
                 if not ps: return Answer(OPEN, why)
@@ -962,7 +973,7 @@ class Judge:
                 if not here:
                     seen = self.reborrow(body, ps, k["h"], line)
                     if seen and how not in seen: return Answer(NO, f"{x} isn't borrowed {how} on L{line}", cause="state")
-                    if seen and not k.get("until") and not k.get("keep"): continue
+                    if seen and not k.get("end") and not k.get("keep"): continue
                     if seen: return Answer(OPEN, "a borrow behind a shared reference: rustc keeps no loan for it")
                 if not here and behind_shared(body, ps): return Answer(OPEN, "a borrow behind a shared reference: rustc keeps no loan for it")
                 if not here: return Answer(NO, f"rustc makes no borrow of {x} on L{line}", cause="state")
@@ -975,11 +986,11 @@ class Judge:
                 own = {r for p in (self.p.find(body, by, line)[0] or [] if by and not by.startswith("the ") else []) for r in field(p) or body.locals[p[0]]["regions"]}
                 mine = {l for l in right if own and not body.flows(body.loans[l]["region"]).isdisjoint(own)}
                 right = mine or right
-                if "only on this line" in (k.get("until") or ""):
+                if k.get("here"):
                     if points and right <= self.force(body, points):
                         return Answer(NO, f"the borrow of {x} goes on behind L{line}", cause="stretch")
                     continue
-                if not k.get("until") and not k.get("keep"): continue
+                if not k.get("end") and not k.get("keep"): continue
                 a = until.lasts(self, (Answer, OK, NO, OPEN), c, body, line, right)
                 if a.v != OK: return a
                 ps2, _ = self.p.find(body, by, line) if by and not by.startswith("the ") else ([], "")
@@ -1013,9 +1024,9 @@ class Judge:
                 if not self.p.find(body, k["by"], line)[0] and any(lent & body.loans_before().get(q, frozenset()) for q in until.on_line(body, line)):
                     got.append(Answer(OPEN, f"{k['x']} is lent on L{line}; {k['by']} is no variable")); continue
                 got.append(next((a for a in (self.borrowed(body, [k["x"]], h, k["by"], line, at) for h in ("mutably", "immutably")) if a.v != NO or "held by" in a.why or "on any path" in a.why), Answer(NO, f"no borrow of {k['x']} is in force behind L{line}", cause="state")))
-            elif f == "from" and any(body.sees(q) and self.spans(body, q, line) for x in names_of(k["x"]) for l in loans_of(body, self.p.find(body, x, line)[0], k["how"]) for q in body.spots[l]): got.append(Answer(OK))
-            elif f == "from": got.append(self.borrowed(body, names_of(k["x"]), k["how"], None, line, at))
-            else: got.append(self.targets(body, k["h"], names_of(k["of"]), None, line, at, f == "it" and " and " in k["of"]))
+            elif f == "from" and any(body.sees(q) and self.spans(body, q, line) for x in names(k["x"]) for l in loans_of(body, self.p.find(body, x, line)[0], k["how"]) for q in body.spots[l]): got.append(Answer(OK))
+            elif f == "from": got.append(self.borrowed(body, names(k["x"]), k["how"], None, line, at))
+            else: got.append(self.targets(body, k["h"], names(k["of"]), None, line, at, f == "it" and isinstance(k["of"], Names) and not k["of"].one))
         no = [a for a in got if a.v == NO]
         return no[0] if no else next((a for a in got if a.v == OPEN), got[0])
 
@@ -1051,18 +1062,12 @@ class Judge:
 
     # -- one claim on one stretch ------------------------------------------
     def captured(self, body, c, line):
-        ps = "x" in c.k and self.p.find(body, names_of(c.k["x"])[0], line)[0] or []
+        ps = "x" in c.k and self.p.find(body, names(c.k["x"])[0], line)[0] or []
         return any(p[0] == 1 and p[1] for p in ps)
 
     def at_gap(self, c, body, line):
-        if c.form in ("movedwhen", "partwhen"):
-            # Half one: it moved out with the condition, and only then. Half two: so it can't be used.
-            form, k = ("moved", {"x": c.k["x"], "l": c.k.get("l")}) if c.form == "movedwhen" else ("partly", {"x": c.k["x"], "parts": c.k["part"]})
-            b = type(c)("state", form, c.sentence, (), **{a: v for a, v in k.items() if v})
-            a = self.under(b, body, line, lambda c, body: self.at_points(c, body, line), [c.k["when"]])
-            if a.v != OK: return a
-            g = self.at_points(type(c)("state", "mayhave", c.sentence, (), x=c.k.get("y", c.k["x"])), body, line)
-            return a if g.v != NO else g
+        if c.kind == "path": return paths.tell(self, (Answer, OK, NO, OPEN), c, body, line)
+        if c.kind == "closure": return closures.tell(self, (Answer, OK, NO, OPEN), c, body, line)
         a = self.at_points(c, body, line)
         if a.v == NO and c.k.get("arm") and not (c.k.get("leg") and (self.p.leg(body, line, *c.k["leg"]) or c.k["leg"][1] and self.p.in_leg(line, c.k["leg"]))):
             # An arm's lane, and the page doesn't say whose: "no" only if no arm fits.
@@ -1092,11 +1097,14 @@ class Judge:
             a = self.moves.tell(c, body, line)
             return Answer(OPEN, f"no step of its own on this row: {a.why}") if a.v == NO and (line in body.loose or split) else a
         if c.kind == "holder":
-            if c.form in ("maybe", "closure"): a = self.borrowed(body, names_of(c.k["x"]), c.k["how"], None, line, at)
-            elif c.form == "borrowed": a = self.borrowed(body, names_of(c.k["x"]), c.k["how"], c.k.get("by"), line, at)
-            else: a = self.targets(body, c.k["x"], names_of(c.k["of"]), "points" if c.form == "points" and "into" not in c.sentence else None, line, at, c.form == "borrows" and " and " in c.k["of"], bool(c.k.get("may")))
+            if c.form == "also":
+                if not (c.k.get("a") or 0) <= line < (c.k.get("b") or 10 ** 9): return Answer(OPEN, "told of other rows")
+                a = self.borrowed(body, names(c.k["x"]), c.k["how"], c.k["by"], line, at)
+            elif c.form in ("maybe", "closure"): a = self.borrowed(body, names(c.k["x"]), c.k["how"], None, line, at)
+            elif c.form == "borrowed": a = self.borrowed(body, names(c.k["x"]), c.k["how"], c.k.get("by"), line, at)
+            else: a = self.targets(body, c.k["x"], names(c.k["of"]), "points" if c.form == "points" and not c.k.get("into") else None, line, at, c.form == "borrows" and not c.k["of"].one, bool(c.k.get("may")))
         else:
-            for x in names_of(re.sub(r" or ", ", ", c.k["x"])) if c.form in ("limit", "still") else [c.k["x"]]:
+            for x in names(c.k["x"]) if c.form in ("limit", "still") else [c.k["x"]]:
                 a = self.state(c, body, x, line, at)
                 # (A row without a step of its own: all ways that pass by must agree.)
                 if a.v == OK and line in body.loose and len(at) > 1 and any(self.state(c, body, x, line, [p]).v == NO for p in at): a = Answer(OPEN, "no step of its own on this row")
@@ -1106,10 +1114,10 @@ class Judge:
         if a.v == NO and line in body.loose and c.kind != "state": return Answer(OPEN, "no step of its own on this row")
         if split and a.v == NO and c.kind != "state": return Answer(OPEN, "the row is inside a statement")
         if c.kind == "state":
-            xs = names_of(re.sub(r" or ", ", ", c.k["x"])) if c.form in ("limit", "still") else [c.k["x"]]
+            xs = names(c.k["x"]) if c.form in ("limit", "still") else [c.k["x"]]
             if a.v == NO and a.cause in ("type", "part"): return a      # (a use of x says nothing about that)
             asked = [self.by_asking(c, body, x, line) for x in xs] if c.form != "early" and not mine else [None]
-            if c.form == "limit" and " as a whole" in c.sentence: asked = asked[-1:]
+            if c.form == "limit" and c.k.get("whole"): asked = asked[-1:]
             asked = [q for q in asked if q]
             if asked:
                 q = next((q for q in asked if q.v == NO), asked[0])
@@ -1136,7 +1144,3 @@ def code(x):
     """Not a variable: "the loop", "the match", "this call"."""
     return x in ("this call", "the caller") or re.match(r"the (for loop|loop|match|if let|while let|let else|closure)\b", x) is not None
 
-
-def names_of(s):
-    s = re.sub(r",? (and|or) ", ", ", s)
-    return [x.strip() for x in s.split(", ") if x.strip()]

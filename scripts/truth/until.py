@@ -14,6 +14,7 @@ Causes, besides those of `verdict`:
   never   told to end by a new value, but it was never used with this one
 """
 import re
+from .claims import names
 from .mir import overlap, prefix, tup
 
 
@@ -154,7 +155,6 @@ def ends(J, A, loans_of, behind_shared, c, body, line):
 
 def ends_plain(J, A, loans_of, behind_shared, c, body, line):
     Answer, OK, NO, OPEN = A
-    from .claims import names
     how = c.k["how"]
     points, split = J.p.points(body, line)
     if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
@@ -240,11 +240,14 @@ def ends_plain(J, A, loans_of, behind_shared, c, body, line):
 def lasts(J, A, c, body, line, right):
     """The end a text gives for the loans `right`, made on this line."""
     Answer, OK, NO, OPEN = A
-    until = c.k.get("until") or ""
+    end, k = c.k.get("end"), c.k.get("end_line")
     force = body.loans_before()
-    m = re.search(r"until (.+?)’s last use on L(\d+)", until)
-    if m:
-        h, k = m[1], int(m[2])
+    if end == "use" and len(names(c.k["end_of"])) > 1:
+        # ("until a and b's last use on L9": each of them.)
+        got = [lasts(J, A, type(c)(c.kind, c.form, c.sentence, (), **{**c.k, "end_of": h}), body, line, right) for h in names(c.k["end_of"])]
+        return next((a for a in got if a.v == OK), got[0])
+    if end == "use":
+        h = c.k["end_of"]
         ps, why = J.p.find(body, h, k)
         if not ps:
             m = re.match(r"[A-Za-z_]\w*", h)
@@ -288,9 +291,8 @@ def lasts(J, A, c, body, line, right):
             if not any(n for n, _ in who): return Answer(OPEN, "a hidden value still keeps the borrow: it ends with the statement")
             return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
         return Answer(OK)
-    m = re.search(r"until (.+?) gets a new value on L(\d+)", until)
-    if m:
-        h, k = m[1], int(m[2])
+    if end == "new":
+        h = c.k["end_of"]
         ps, why = J.p.find(body, h, k)
         if not ps: return Answer(OPEN, why)
         if not written_on(body, ps, k): return Answer(NO, f"{h} gets no new value on L{k}", cause="until")
@@ -300,12 +302,21 @@ def lasts(J, A, c, body, line, right):
             who = {q for l in still for at in points for q in keepers(body, l, at)}
             if any(n for n, _ in who): return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
         return Answer(OK)
-    m = re.search(r"for as long as (.+?) uses it", until)
-    if m:
-        h = m[1]
-        ps, why = J.p.find(body, h, line)
-        if not ps: return Answer(OPEN, why)
-        same = {p[0] for p in ps} | {q[0] for n, q, *_ in body.names if n == h}
+    if end in ("line", "drop"):
+        # Over on this line: it was there until then, and isn't behind it.
+        on = {l for l in right if any(l in force.get(at, ()) for at in entering(J.p, body, k) | on_line(body, k))}
+        if not on: return Answer(NO, f"on L{k} this borrow is over already", cause="until")
+        points = J.p.points(body, k)[0]
+        if points and all(any(l in force.get(at, ()) for l in on) for at in points):
+            who = {q for l in on for at in points if l in force.get(at, ()) for q in keepers(body, l, at)}
+            if any(n for n, _ in who): return Answer(NO, f"behind L{k} the borrow is still in force: {told(who)} keeps it", cause="kept")
+        return Answer(OK)
+    if end == "used":
+        h, same = c.k["end_of"], set()
+        for x in names(h):
+            ps, why = J.p.find(body, x, line)
+            if not ps: return Answer(OPEN, why)
+            same |= {p[0] for p in ps} | {q[0] for n, q, *_ in body.names if n == x}
         for l in right:
             has = [at for at in force if l in force[at] and any(v in same for _, v in keepers(body, l, at))]
             for at in sorted(after(body, [q for q in body.spots[l] if body.sees(q)])):
@@ -323,7 +334,6 @@ def lasts(J, A, c, body, line, right):
 
 def ended(J, A, loans_of, behind_shared, c, body, line):
     """"s isn't borrowed any more after this"."""
-    from .claims import names
     Answer, OK, NO, OPEN = A
     points, _ = J.p.points(body, line)
     if not points: return Answer(OPEN, "no way passes here (code that never runs, or no code)")
@@ -345,24 +355,23 @@ def ended(J, A, loans_of, behind_shared, c, body, line):
 
 def stretches(J, A, loans_of, behind_shared, c, body, line):
     """"The borrow lasts until h's last use on L9", "r may come from s, so this borrow goes on …"."""
-    from .claims import names
     Answer, OK, NO, OPEN = A
     src, dst = c.k.get("mark", (None, None))
     points, _ = J.p.points(body, line)
     # ("f borrows b immutably for x.v. The borrow lasts until …": the one just told.)
     src = c.k.get("of_x", src)
     # ("v.items may come from a, so this borrow goes on": the borrow of a.)
-    if c.k.get("of") and src not in names_of(c.k["of"]) and any(J.p.find(body, x, line)[0] and loans_of(body, J.p.find(body, x, line)[0]) for x in names_of(c.k["of"])): src = c.k["of"]
+    if c.k.get("of") and src not in names(c.k["of"]) and any(J.p.find(body, x, line)[0] and loans_of(body, J.p.find(body, x, line)[0]) for x in names(c.k["of"])): src = c.k["of"]
     ps = [p for x in names(src) for p in J.p.find(body, x, line)[0]] if src else []
     if not points or not ps: return Answer(OPEN, "which borrow is meant isn't clear")
     force = body.loans_before()
     right = {l for l in loans_of(body, ps) if any(body.sees(q) and J.spans(body, q, line) for q in body.spots[l]) or any(l in force.get(at, ()) for at in points)}
     if c.k.get("h"):
-        a = J.targets(body, c.k["h"], names_of(c.k["of"]), None, line, points, False)
+        a = J.targets(body, c.k["h"], names(c.k["of"]), None, line, points, False)
         if a.v == NO:
             of, _ = J.p.find(body, c.k["h"], line)
             to = {r for p in of or [] for r in body.locals[p[0]]["regions"]}
-            for x in names_of(c.k["of"]):
+            for x in names(c.k["of"]):
                 xs = [p for p in J.p.find(body, x, line)[0] or [] if p[1][:1] == ("*",) and behind_shared(body, [p])]
                 if xs and any(not body.flows(r).isdisjoint(to) for p in xs for r in body.locals[p[0]]["regions"]): return Answer(OK)
         if a.v == NO: return a
@@ -400,7 +409,3 @@ def keeps(J, A, loans_of, behind_shared, c, body, line):
     if not mine & lent and not any(J.spans(body, q, line) for l in mine for q in body.spots[l]): return Answer(OPEN, f"what {h} holds is borrowed on another line")
     return Answer(OK)
 
-
-def names_of(s):
-    from .claims import names
-    return names(s)
