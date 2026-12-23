@@ -603,6 +603,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
             changed = false;
             for &block in &order {
                 let Some(state) = entries.get(&block).cloned() else { continue };
+                crate::work::work(crate::work::Work::Values, body.basic_blocks[block].statements.len() + state.len());
                 let out = flow.through_statements(block, state, usize::MAX, None);
                 for next in successors(block) {
                     let mut out = out.clone();

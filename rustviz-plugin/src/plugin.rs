@@ -351,6 +351,7 @@ pub(crate) fn render_crate(
       }));
       let mut single_body = match built {
         Ok(sb) => sb,
+        Err(e) if e.is::<crate::TooLarge>() => std::panic::resume_unwind(e),
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
       };
       crate::body_columns::finish_body(
@@ -407,6 +408,15 @@ pub(crate) fn render_crate(
         portable::WhyLeftOut::TooLarge => format!("These functions are too large for RustViz to draw (the code their macros make counts too): {names}."),
         portable::WhyLeftOut::Refused(reason) => format!("RustViz doesn't draw {these} yet: {names}. The reason: {}.", reason.trim_end_matches('.')),
       });
+    }
+    let made: Vec<String> = crate::facts::written_by_a_macro(tcx, &in_target).into_iter()
+      .filter(|(_, call)| { let l = tcx.row_of(*call).0; !hidden_source_lines.contains(&l) && !skip_lines.contains(&l) })
+      .map(|(d, _)| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect();
+    match &made[..] {
+      [] => {}
+      [one] => reader_notes.push(format!("{one} is written by a macro, so RustViz doesn't draw it.")),
+      [first @ .., last] if made.len() <= 5 => reader_notes.push(format!("{} and {last} are written by a macro, so RustViz doesn't draw them.", first.join(", "))),
+      _ => reader_notes.push(format!("{} and {} more functions are written by a macro, so RustViz doesn't draw them.", made[..4].join(", "), made.len() - 4)),
     }
     if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
       reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());

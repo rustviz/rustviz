@@ -316,9 +316,10 @@ const BOOK: &[Program] = &[
         says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("i:name", CopyType("i")), ("v>i@L3:arrow", Gets("i")), ("v@L5:dot", Ends("v", Shared)), ("v@L6:dot", Drops("v"))],
         ..PROGRAM
     },
+    // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c8_05_vec_for_mut",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
+        says: &[("i@L4:dot", Borrows("v", Either)), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
         ..PROGRAM
     },
     Program {
@@ -502,7 +503,7 @@ const BOOK: &[Program] = &[
     // Chapter 13: closures and iterators
     Program {
         id: "c13_01_closure_param",
-        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("add_one>y@L3:arrow", Gets("y"))],
+        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("closure add_one>y@L3:arrow", Gets("y"))],
         ..PROGRAM
     },
     Program {
@@ -538,9 +539,10 @@ const BOOK: &[Program] = &[
         denies: &[("shoes@L7:dot", Drops("shoes"))],
         ..PROGRAM
     },
+    // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c13_08_iter_mut",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("x:name", MoveType("x")), ("x:name", HoldsMutRef("x")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L5:dot", Ends("v", Mutable)), ("v@L7:dot", Drops("v"))],
+        says: &[("x@L4:dot", Gets("v")), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("x:name", MoveType("x")), ("x:name", HoldsMutRef("x")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L5:dot", Ends("v", Mutable)), ("v@L7:dot", Drops("v"))],
         ..PROGRAM
     },
     Program {

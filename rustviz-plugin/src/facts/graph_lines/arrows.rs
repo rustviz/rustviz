@@ -8,7 +8,7 @@
 //!
 //! Two arrows are one if they lead from the same end to the same end and say
 //! the same. Nothing here knows a name or a pixel.
-use super::ends::{leads, End, Held};
+use super::ends::{End, Held};
 use super::marks::Lines;
 use super::through::{Flow, Goal, How, Source};
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
@@ -131,7 +131,7 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
             let Some(tail) = list.dot(&e.lender, e.made, Role::Does) else { continue };
             let Tip::Dot(lender, start) = tail else { continue };
             // (Where a call puts it into what it has by `&mut`, that is used there.)
-            let mut heads: Vec<(usize, usize, Location)> = e.puts.iter().filter(|(_, l)| leads(&lines.onward, e.made, *l)).filter_map(|(h, l)| {
+            let mut heads: Vec<(usize, usize, Location)> = e.puts.iter().filter(|(_, l)| lines.onward.leads(e.made, *l)).filter_map(|(h, l)| {
                 let c = list.column(h)?;
                 let by_call = || list.of.keys().find_map(|k| match *k { (Tip::Dot(a, d), Tip::Call(at), _) if a == c && at == *l => Some(d), _ => None });
                 let d = dots(c, Role::Gets).chain(dots(c, Role::Does)).find(|x| x.1 == *l).map(|x| x.0).or_else(by_call)?;
@@ -144,10 +144,10 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
                 if arrives(list, lender, tail, head) { continue; }
                 // (Not one that got it together with it.)
                 let before = e.by.iter().filter(|_| !own_row).filter_map(|p| list.column(p)).filter(|&c| c != to && c != lender)
-                    .filter(|&c| e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && leads(&lines.onward, e.made, *l) && leads(&lines.onward, *l, into)))
-                    .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && leads(&lines.onward, l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
+                    .filter(|&c| e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && lines.onward.leads(e.made, *l) && lines.onward.leads(*l, into)))
+                    .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && lines.onward.leads(l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
                 // (Or it had it itself.)
-                if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && leads(&lines.onward, e.made, l) && leads(&lines.onward, l, into)) { continue; }
+                if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && lines.onward.leads(e.made, l) && lines.onward.leads(l, into)) { continue; }
                 let (made, from) = before.map_or((e.made, tail), |(_, l, t)| (l, t));
                 if from != tail && arrives(list, lender, from, head) { continue; }
                 list.add(from, head, What::Lend { mutable: e.mutable }, (made, into), e.loan);

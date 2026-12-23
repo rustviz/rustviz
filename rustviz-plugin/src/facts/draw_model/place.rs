@@ -22,6 +22,8 @@ pub(super) struct PlaceInput<'a> {
     pub function: FunctionStart,
     pub joins_at: &'a dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>,
     pub continuations: &'a [SourceArm],
+    /// The function's, whether this place outlives the loop or not.
+    pub all_continuations: &'a [SourceArm],
     pub rpo: &'a [usize],
     pub loop_branches: &'a [rustc_hir::HirId],
     pub resumes: &'a [(SourceArm, rustc_middle::mir::Location)],
@@ -64,14 +66,92 @@ struct SampleLayout<'a> {
     output: Option<ObservedCell<'a>>,
 }
 
+/// What `drawn_row` asks of a sample alone, whatever the place: worked out
+/// once for the function, not for each of its columns.
+#[derive(Debug)]
+pub(super) struct SampleRows {
+    /// The row that code behind a join, an arm's exit, a loop's pass and a
+    /// pattern put it on, whichever is lowest.
+    least: Vec<usize>,
+    /// Per arm, the samples that enter it, and where from.
+    entries: Vec<(SourceArm, Vec<(usize, rustc_middle::mir::Location)>)>,
+    /// Per test, the lowest row its own sample is on.
+    tests: BTreeMap<rustc_middle::mir::Location, usize>,
+    /// Per loop arm that goes on after the loop, the last row of the loop,
+    /// unless the arm's own code is above it.
+    ends: Vec<(SourceArm, usize)>,
+    /// Which of `ends` each sample is written above of, on that arm.
+    ends_on: Vec<Vec<usize>>,
+    /// Each sample's leg, for a place that outlives the loops around it.
+    legs: Vec<Vec<SourceArm>>,
+    /// The exits on whose paths a sample is. (`None`: on the way that goes on.)
+    exits: BTreeMap<usize, Vec<Option<exits::ExitId>>>,
+}
+impl SampleRows {
+    fn new(i: &PlaceInput<'_>) -> Self {
+        let samples = i.samples;
+        let head_of = |arm: &SourceArm| i.fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
+        let mut arm_exit_at: BTreeMap<rustc_middle::mir::Location, SourceArm> = BTreeMap::new();
+        for s in samples { if let LegBoundary::ArmExit(arm) = s.boundary { if let Some(at) = point_locations(s.input).first() { arm_exit_at.entry(*at).or_insert(arm); } } }
+        let least = samples.iter().map(|sample| {
+            let after_target = point_locations(sample.output).first().copied().map_or(0, |at| i.targets.iter()
+                .filter(|(to, _, _, _)| (i.after_join)(at, *to)).map(|(_, row, _, _)| *row)
+                .chain(i.routes.late_joins.iter().filter(|(to, _)| (i.after_join)(at, *to)).map(|(_, row)| *row)).max().unwrap_or(0));
+            let arm = match sample.boundary {
+                LegBoundary::ArmExit(arm) => Some(arm),
+                // (An arm that ends in a call leaves by the call's own
+                // return edge. What the call does to the place is on the
+                // call's row; only the edge is on the arm's last.)
+                LegBoundary::Row(_) if sample.effect => None,
+                _ => point_locations(sample.input).first().and_then(|at| arm_exit_at.get(at)).copied(),
+            };
+            let arm_exit_row = arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end);
+            let pass_end_row = if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { 0 } else {
+                sample.leg.iter().filter_map(|arm| i.routes.loop_body.get(&branch_key(arm.branch))
+                    .filter(|(_, body)| *body == arm.index && head_of(arm).is_some_and(|head| sample.row <= head)).map(|(end, _)| *end))
+                    .max().unwrap_or(0)
+            };
+            let pattern_row = point_locations(sample.output).first()
+                .and_then(|at| i.let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
+            after_target.max(arm_exit_row).max(pass_end_row).max(pattern_row)
+        }).collect();
+        let mut entries: Vec<(SourceArm, Vec<(usize, rustc_middle::mir::Location)>)> = Vec::new();
+        let mut tests: BTreeMap<rustc_middle::mir::Location, usize> = BTreeMap::new();
+        for (index, s) in samples.iter().enumerate() {
+            match (s.boundary, s.output) {
+                (LegBoundary::ArmEntry(arm), SegmentPoint::Edge { from, .. }) => match entries.iter_mut().find(|e| e.0 == arm) {
+                    Some(e) => e.1.push((index, from)),
+                    None => entries.push((arm, vec![(index, from)])),
+                },
+                (LegBoundary::Row(_), _) => if let Some(at) = point_locations(s.input).first() { let row = tests.entry(*at).or_insert(s.row); *row = (*row).max(s.row); },
+                _ => {}
+            }
+        }
+        let body_end = |arm: &SourceArm| samples.iter()
+            .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
+        let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
+            .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
+        let ends: Vec<(SourceArm, usize)> = i.all_continuations.iter().filter(|arm| i.loop_branches.contains(&arm.branch))
+            .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
+        let legs = samples.iter().enumerate().map(|(index, sample)|
+            canonical_sample_leg(sample, index, i.all_continuations, i.resumes, i.exit_paths, i.nesting, i.after_join, &i.routes.in_arm)).collect();
+        let mut exits: BTreeMap<usize, Vec<Option<exits::ExitId>>> = BTreeMap::new();
+        for r in &i.routes.routed { exits.entry(r.sample).or_default().push(r.exit); }
+        let ends_on = samples.iter().map(|s| ends.iter().enumerate()
+            .filter(|(_, (arm, _))| s.leg.contains(arm) && head_of(arm).is_some_and(|head| s.row <= head)).map(|(n, _)| n).collect()).collect();
+        SampleRows { least, entries, tests, ends, ends_on, legs, exits }
+    }
+}
+
 /// Precomputed row-mapping helpers derived once from `PlaceInput` before
 /// sample iteration.
 struct PlaceCtx<'a> {
     input: &'a PlaceInput<'a>,
     place_ix: PlaceIx,
     layout: Vec<SampleLayout<'a>>,
-    ends: Vec<(SourceArm, usize)>,
-    arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)>,
+    /// Which of `SampleRows::ends` this place keeps.
+    ends: Vec<bool>,
+    shared: &'a SampleRows,
     attempt_ends: Vec<(SourceArm, usize)>,
     /// geo9: the exits whose stub leaves the line with no arm to fork it
     /// from (`cells::branchless_departures`), each with its departure row
@@ -91,27 +171,13 @@ impl<'a> PlaceCtx<'a> {
             label: input.name.to_owned(),
         });
         let samples = input.samples;
-        let fork_rows = input.fork_rows;
         let continuations = input.continuations;
-        let loop_branches = input.loop_branches;
         let routes = input.routes;
-
-        let body_end = |arm: &SourceArm| samples.iter()
-            .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
-        let head_of = |arm: &SourceArm| fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
-        let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
-            .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
-        let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
-            // (Not a temporary the test drops on both of its edges,
-            // `Routes::operand_drops`: its samples in the test, including
-            // the drop on the edge that leaves, stay on the test's row.)
-            .filter(|arm| !input.dropped_by_test(arm.branch))
-            .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
-
-        let arm_exit_at: Vec<(rustc_middle::mir::Location, SourceArm)> = samples.iter().filter_map(|s| match s.boundary {
-            LegBoundary::ArmExit(arm) => Some((*point_locations(s.input).first()?, arm)),
-            _ => None,
-        }).collect();
+        let shared = routes.sample_rows.get_or_init(|| SampleRows::new(input));
+        // (Not a temporary the test drops on both of its edges,
+        // `Routes::operand_drops`: its samples in the test, including
+        // the drop on the edge that leaves, stay on the test's row.)
+        let ends: Vec<bool> = shared.ends.iter().map(|(arm, _)| continuations.contains(arm) && !input.dropped_by_test(arm.branch)).collect();
 
         let mut attempt_ends: Vec<(SourceArm, usize)> = Vec::new();
         for (&i, kept) in &routes.in_arm {
@@ -122,7 +188,7 @@ impl<'a> PlaceCtx<'a> {
                 }
             }
         }
-        let mut ctx = Self { input, place_ix, layout: Vec::new(), ends, arm_exit_at, attempt_ends,
+        let mut ctx = Self { input, place_ix, layout: Vec::new(), ends, shared, attempt_ends,
             exit_arms: BTreeMap::new(), exit_arm_samples: BTreeMap::new() };
         let cell = |at| input.table.row_plan_cell(input.function, input.column, at);
         ctx.layout = samples.iter().enumerate().map(|(index, sample)| {
@@ -165,7 +231,7 @@ impl<'a> PlaceCtx<'a> {
         if i.routes.exit_points.is_empty() { return false; }
         let SampleLayout { input, output, .. } = self.layout[index];
         if input.into_iter().chain(output).any(|c| Drawn::of(c.cell).has_value()) { return false; }
-        let mut exits = i.routes.routed.iter().filter(|r| r.sample == index).map(|r| r.exit).peekable();
+        let mut exits = self.shared.exits.get(&index).into_iter().flatten().copied().peekable();
         exits.peek().is_some() && exits.all(|e| e.is_some_and(|e| i.routes.exit_points.iter().any(|x| x.id == e && x.row > row)))
     }
 
@@ -221,14 +287,10 @@ impl<'a> PlaceCtx<'a> {
     /// that arm: by then it has ended on all of them.
     fn last_failure(&self, arm: SourceArm) -> Option<usize> {
         let i = self.input;
-        let entries: Vec<_> = i.samples.iter().enumerate().filter_map(|(index, s)| match (s.boundary, s.output) {
-            (LegBoundary::ArmEntry(a), SegmentPoint::Edge { from, .. }) if a == arm => Some((index, from)),
-            _ => None,
-        }).collect();
+        let entries = self.shared.entries.iter().find(|e| e.0 == arm).map_or(&[][..], |e| &e.1);
         let ends = |index: &usize| i.by_sample.get(index).into_iter().flatten().any(|(place, kind, _)| place == i.name && *kind == EffectKind::BorrowEnd);
         if entries.len() < 2 || !entries.iter().all(|(index, _)| ends(index)) { return None; }
-        let test_row = |from: rustc_middle::mir::Location| i.samples.iter().filter(|s| matches!(s.boundary, LegBoundary::Row(_))
-            && point_locations(s.input).first() == Some(&from)).map(|s| s.row).max();
+        let test_row = |from: rustc_middle::mir::Location| self.shared.tests.get(&from).copied();
         entries.iter().filter_map(|&(_, from)| test_row(from)).max().filter(|row| self.head_of(&arm).is_some_and(|head| *row > head))
     }
 
@@ -243,35 +305,11 @@ impl<'a> PlaceCtx<'a> {
             }),
             _ => sample.row,
         };
-        let after_target = point_locations(sample.output).first().copied().map_or(0, |at| i.targets.iter()
-            .filter(|(to, _, _, _)| (i.after_join)(at, *to)).map(|(_, row, _, _)| *row)
-            .chain(i.routes.late_joins.iter().filter(|(to, _)| (i.after_join)(at, *to)).map(|(_, row)| *row)).max().unwrap_or(0));
-        let arm_exit_row = {
-            let at = point_locations(sample.input).first().copied();
-            let arm = match sample.boundary {
-                LegBoundary::ArmExit(arm) => Some(arm),
-                // (An arm that ends in a call leaves by the call's own
-                // return edge. What the call does to the place is on the
-                // call's row; only the edge is on the arm's last.)
-                LegBoundary::Row(_) if sample.effect => None,
-                _ => self.arm_exit_at.iter().find(|(l, _)| Some(*l) == at).map(|(_, a)| *a),
-            };
-            arm.and_then(|arm| i.arm_ends.iter().find(|(a, _)| *a == arm)).map_or(0, |(_, end)| *end)
-        };
-        let pass_end_row = if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { 0 } else {
-            sample.leg.iter().filter_map(|arm| i.routes.loop_body.get(&branch_key(arm.branch))
-                .filter(|(_, body)| *body == arm.index && self.head_of(arm).is_some_and(|head| sample.row <= head)).map(|(end, _)| *end))
-                .max().unwrap_or(0)
-        };
-        let pattern_row = point_locations(sample.output).first()
-            .and_then(|at| i.let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
         let attempt_row = self.attempt_ends.iter().filter(|(arm, _)| sample.leg.contains(arm)).map(|(_, row)| *row).max().unwrap_or(0);
         let exit_row = i.routes.exit_rows.get(&index).copied().filter(|_| !i.routes.exhaustion_samples.contains(&index)
             || input.is_some_and(|c| live_value(&Drawn::of(c.cell).permission())));
-        exit_row.unwrap_or_else(|| self.ends.iter()
-            .filter(|(arm, _)| sample.leg.contains(arm) && self.head_of(arm).is_some_and(|head| sample.row <= head))
-            .map(|(_, end)| *end).fold(entry_row, usize::max).max(after_target).max(arm_exit_row)
-            .max(pass_end_row).max(pattern_row).max(attempt_row))
+        exit_row.unwrap_or_else(|| self.shared.ends_on[index].iter().filter(|n| self.ends[**n])
+            .map(|n| self.shared.ends[*n].1).fold(entry_row, usize::max).max(self.shared.least[index]).max(attempt_row))
     }
 
     fn completion(&self) -> Option<&'a BindingCompletion> {
@@ -373,13 +411,15 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
     // statement past the join with no input cell (1909's tp at L7, whose
     // arms each moved tp.0) reads as a content change.)
     let mut joined: BTreeMap<(Leg, BranchId), Option<(Option<Vec<String>>, Option<bool>)>> = BTreeMap::new();
+    let mut noted: Vec<SourceArm> = Vec::new();
     for index in order {
         let sample = &samples[index];
         let SampleLayout { row, input, output } = p.layout[index];
         if p.above_its_exits(index, row) { continue; }
         // The leg as the place's timeline sees it: a loop's arm that
         // continues after it is its parent leg's continuation.
-        let mut sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
+        let mut sample_leg = if continuations.len() == i.all_continuations.len() { p.shared.legs[index].clone() }
+            else { canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm) };
         let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
             .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
             .map(|(_, kind, _)| *kind).collect();
@@ -394,7 +434,10 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
             }
         }
 
-        for (depth, arm) in sample_leg.iter().enumerate() {
+        // (Most samples are on the leg of the one before.)
+        let known = noted == sample_leg;
+        if !known { noted.clone_from(&sample_leg); }
+        for (depth, arm) in sample_leg.iter().enumerate().filter(|_| !known) {
             let parent = leg_label(&sample_leg[..depth]);
             if !parents.iter().any(|(b, p)| *b == arm.branch && *p == parent) { parents.push((arm.branch, parent)); }
             let at = branches.iter().position(|(b, _)| *b == arm.branch).unwrap_or_else(|| {
@@ -419,13 +462,13 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // In a loop those rows can also run before it, one pass earlier.)
         let looks_only = !sample.effect && effects.is_empty() && sample.input == sample.output;
         if looks_only && point_locations(sample.output).first().is_some_and(|&at| per_leg.get(&label)
-            .and_then(|points| points.iter().rfind(|o| o.row < row))
+            .and_then(|points| points[..points.partition_point(|o| o.row < row)].last())
             .is_some_and(|o| o.state != output.map(|o| Drawn::of(o.cell).permission())
                 && !routes.loops.iter().any(|l| l.goes_round && l.head <= o.row && row <= l.end)
                 && o.at.is_some_and(|above| if at.block == above.block { at.statement_index < above.statement_index } else { dominates(at.block, above.block) }))) { continue; }
         // Task A: the sample's input and output are sites of their own
         // (whatever their permissions), joined by the instruction.
-        let route = arena.route(sample.leg.iter().map(arm_id).collect(), &label);
+        let route = arena.route_of(index, &sample.leg, &label);
         let edge_only = sample.input == sample.output && matches!(sample.input, SegmentPoint::Edge { .. });
         let in_site = arena.site(place_ix, SiteOrigin::Mir { sample: index, point: sample.input, phase: if edge_only { Phase::Edge } else { Phase::Input } },
             route, row, input.is_some().then_some(CellRef::Point(sample.input)), input.is_some().then_some(CellRef::Point(sample.input)), Vec::new());
@@ -458,10 +501,15 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // (Only where no deeper leg runs in between: rows a nested
         // branch's arms run aren't this leg's to carry.)
 
-        let nested_between = |from: usize, to: usize| per_leg.iter()
-            .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l != &label && l.starts_with(&label)) && ps.iter().any(|o| o.row > from && o.row < to));
+        let nested_between = |from: usize, to: usize| { crate::work::work(crate::work::Work::Legs, per_leg.len()); per_leg.iter()
+            .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l != &label && l.starts_with(&label))
+                // (The samples come by their rows.)
+                && ps.get(ps.partition_point(|o| o.row <= from)).is_some_and(|o| o.row < to)) };
         let nested_fork = |from: usize| nested_between(from, row);
-        let nested_effect = per_leg.get(&label).and_then(|ps| ps.last()).is_some_and(|o| nested_between(o.row, row));
+        // (Asked only where the answer counts: all other legs are looked at.)
+        let last = per_leg.get(&label).and_then(|ps| ps.last());
+        let nested_effect = last.is_some_and(|o| o.row < row && o.state.is_some() && o.state == before && before != after && nested_between(o.row, row));
+        let begins = last.is_none() && before.as_ref().is_some_and(Permission::has_value);
         {
             let at_in = point_locations(sample.input).first().copied();
             // (And only when the leg it left had that state at the fork
@@ -473,7 +521,7 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
                 ps.iter().filter(|o| o.row <= fork).last().is_some_and(|o| o.state == before)
                     && ps.iter().filter(|o| o.row > fork && o.row <= row).all(|o| o.state == before)
             });
-            let fork_ok = sample_leg.last().and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
+            let fork_ok = sample_leg.last().filter(|_| begins).and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
                 .filter(|fork| !nested_fork(*fork) && parent_keeps(*fork));
             // (Task B: a guarded arm's attempt, `Routes::in_arm`, starts
             // where the path that leads there is: the leg it leaves holds
@@ -1299,6 +1347,7 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
     } = st;
     let mut holes = Vec::new();
     let mut legs = BTreeMap::new();
+    crate::work::work(crate::work::Work::Legs, per_leg.len() * per_leg.len() + per_leg.values().map(Vec::len).sum::<usize>());
     let row_points = leg_row_states(&per_leg);
     // D9/D10 terminal: a leg whose last arm returns from the function
     // ends the place there; a scope-end boundary at its last row, unless
@@ -2266,7 +2315,7 @@ fn synthesize_lane_boundaries(
             // (Only a line whose route reaches the call: its last run
             // ends at a site of the call's row, not one cut short there
             // beside a sibling arm's code.)
-            let Some(span) = l.spans.iter().find(|sp| sp.to == *row && sp.sites.to.is_some_and(|s| arena.get(s).preferred_row == *row)) else { continue };
+            let Some(span) = l.spans.iter().find(|sp| sp.to == *row && sp.sites.to.is_some_and(|s| arena.get(s).preferred_row as usize == *row)) else { continue };
             if l.spans.iter().any(|n| n.from == *row) { continue; }
             // (A storage boundary with nothing to state, a cell that
             // starts or ends with no effect on the row, draws no dot.)
@@ -2588,9 +2637,28 @@ fn bind_on_the_arm(p: &PlaceCtx<'_>, lane_points: &mut BTreeMap<Leg, Vec<Observa
     }
 }
 
+/// What the page reads of a place: its marks, its cells and which leg is
+/// live on each row. The lines come from the compiler's graph
+/// (`graph_lines`); how the old plan would draw them is for the claims.
+fn without_plan(p: &PlaceCtx<'_>, arena: &mut SiteArena) -> PlaceModel {
+    let mut st = PlaceState::default();
+    collect_sample_observations(p, &mut st, arena);
+    apply_extras_and_terminals(p, &mut st, arena);
+    collect_branch_joins_and_forks(p, &mut st, arena);
+    apply_targets_completions_loops_and_dead(p, &mut st, arena);
+    let li = build_leg_intervals_and_terminals(p, &mut st, arena);
+    let locals = p.input.locals;
+    PlaceModel { name: p.input.name.to_owned(), place_ix: p.place_ix, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(),
+        cell_after: st.cell_after, cell_before: BTreeMap::new(), legs: BTreeMap::new(), borrow_receipts: Vec::new(),
+        boundaries: st.boundaries, live: li.live, carried: BTreeMap::new(), plan: PlacePlan::default(),
+        contents: BTreeMap::new(), runtime_targets: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: BTreeMap::new(),
+        alternative_stores: BTreeSet::new(), left_arms: BTreeSet::new() }
+}
+
 /// Entry point for building a single `PlaceModel` through its nine named stages.
 pub(super) fn build_place(input: PlaceInput<'_>, arena: &mut SiteArena) -> PlaceModel {
     let mut p = PlaceCtx::new(&input, arena);
+    if !arena.proof { return without_plan(&p, arena); }
     // (geo9: the exits whose stub has no arm to fork from, read off the
     // cells without their own arms.)
     let mut cells = place_cells(&p);

@@ -1,7 +1,7 @@
 // RustViz 3 P1-3b (#1870's Codex review): an owner's title while a part of
 // it is lent, where who holds the loan, whether it runs, or its kind is
-// less simple than `let r = &mut p.a;`. Pinned by
-// `part_loan_titles_say_what_rustc_counts` in rustviz-lib/tests/corpus.rs.
+// less simple
+// than `let r = &mut p.a;`.
 #![allow(unreachable_patterns, unused)]
 struct P { a: String, b: String }
 struct S<'a> { r: &'a mut i32, x: String }

@@ -156,7 +156,7 @@ pub(super) fn homes(tcx: TyCtxt<'_>, body: &mir::Body<'_>, m: &BodyModel) -> [us
         if !matches!(s.origin, SiteOrigin::Mir { .. }) {
             continue;
         }
-        let Some(CellRef::Point(p)) = &s.before else {
+        let Some(CellRef::Point(p)) = &s.before() else {
             continue;
         };
         let expected = match *p {
@@ -172,7 +172,7 @@ pub(super) fn homes(tcx: TyCtxt<'_>, body: &mir::Body<'_>, m: &BodyModel) -> [us
         assert_eq!(body.source_info(actual).span, span, "wrong MIR span");
         assert_eq!(actual, expected, "wrong MIR home");
         let row = sm.lookup_char_pos(span.source_callsite().lo()).line;
-        counts[usize::from(row != s.preferred_row)] += 1;
+        counts[usize::from(row != s.preferred_row as usize)] += 1;
     }
     counts
 }
@@ -277,7 +277,7 @@ fn stroke_site(a: &Accesses, m: &BodyModel, g: &Graph, id: SiteId, output: bool)
             let [p] = m.sites.places[s.place.0 as usize].typed.as_slice() else {
                 return None;
             };
-            let exits = m.sites.exits.get(&(p.local, s.preferred_row))?;
+            let exits = m.sites.exits.get(&(p.local, s.preferred_row as usize))?;
             Some(union(exits.iter().map(|&ret| {
                 assert!(g.blocks[ret.block.index()].returns);
                 Point(Cut::Before(ret))

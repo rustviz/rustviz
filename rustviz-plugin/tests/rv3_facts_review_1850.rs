@@ -1,5 +1,5 @@
-// RustViz 3 fact layer: the cases the review of #1850 found, pinned by
-// `facts_pin_review_1850` in rustviz-lib/tests/corpus.rs.
+// RustViz 3 fact layer: the cases the review
+// of #1850 found.
 struct P {
     a: String,
     b: String,

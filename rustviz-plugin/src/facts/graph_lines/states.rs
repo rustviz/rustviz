@@ -4,17 +4,20 @@
 //! drawing or its tables.
 use super::barred::Barred;
 use crate::facts::left::{is_part, type_of, walk, Left, Parts, ToDrop, GONE, OTHER, THERE};
+use super::lines::State;
 use crate::facts::graph::View;
 use crate::facts::marks::Gone;
 use crate::facts::schema::{EndProjection, PlaceId, SegmentPoint};
 use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
+use rustc_index::{bit_set::DenseBitSet, IndexVec};
 use rustc_middle::mir::visit::{MutatingUseContext, NonMutatingUseContext, PlaceContext, Visitor};
 use rustc_middle::mir::{BasicBlock, BindingForm, Body, BorrowKind, FakeReadCause, Local, LocalInfo, Location, Operand, Place, ProjectionElem, RETURN_PLACE, Rvalue, Statement, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
-use rustc_mir_dataflow::move_paths::{InitLocation, MoveData};
+use rustc_mir_dataflow::move_paths::{InitLocation, MoveData, MovePathIndex};
 use rustc_mir_dataflow::Analysis;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// One edge's place in MIR.
 #[derive(Clone, Copy)]
@@ -223,7 +226,7 @@ pub(super) struct States<'a, 'tcx> {
     each: RefCell<BTreeMap<Local, crate::facts::left::Each>>,
     exists: BTreeMap<Local, BTreeSet<Location>>,
     reads: BTreeSet<(Local, Location)>,
-    loans: Vec<Vec<(usize, PlaceId, bool)>>,
+    loans: Vec<Rc<Vec<(usize, PlaceId, bool)>>>,
     pub made: Vec<Made>,
     barred: Barred,
     /// The ends of the blocks before each block.
@@ -232,8 +235,10 @@ pub(super) struct States<'a, 'tcx> {
     drops: Vec<(Local, Location)>,
     /// Per variable, the points a use of its present value may still follow.
     used: RefCell<BTreeMap<(Local, bool), BTreeSet<Location>>>,
-    /// Each move, with the points it reaches.
-    moved: Vec<(Gone, BTreeSet<Location>)>,
+    /// The moves out of each variable, in their order, with the points each reaches.
+    moved: BTreeMap<Local, Vec<(Gone, DenseBitSet<usize>)>>,
+    /// The number of each block's first point.
+    first_of: IndexVec<BasicBlock, usize>,
 }
 
 impl<'a, 'tcx> States<'a, 'tcx> {
@@ -264,6 +269,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
             SegmentPoint::Edge { from, to } => dead.contains(&from.block) || dead.contains(&to.block),
             SegmentPoint::Before(l) | SegmentPoint::After(l) => dead.contains(&l.block),
         };
+        let first_of = body.basic_blocks.iter().scan(0, |n, d| { let first = *n; *n += d.statements.len() + 1; Some(first) }).collect();
         States {
             left: points.iter().zip(&counted).map(|(p, all)| if unrun(p) { all.clone() } else { on(&runs, p) }).collect(),
             counted,
@@ -280,7 +286,8 @@ impl<'a, 'tcx> States<'a, 'tcx> {
                 })).collect(),
             loans: loans(tcx, bwf, points),
             used: RefCell::default(),
-            moved: moved(tcx, body, moves),
+            moved: moved(tcx, body, moves, &first_of),
+            first_of,
         }
     }
 
@@ -318,7 +325,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
 
     /// The loans on an edge that restrict a place.
     fn lent<'b>(&'b self, place: &'b PlaceId, edge: usize) -> impl Iterator<Item = &'b (usize, PlaceId, bool)> {
-        self.loans.get(edge).into_iter().flatten().filter(move |(_, lent, _)| is_part(lent, place) || is_part(place, lent))
+        self.loans.get(edge).into_iter().flat_map(|l| l.iter()).filter(move |(_, lent, _)| is_part(lent, place) || is_part(place, lent))
     }
 
     /// The loans behind what `of` says: the loan, whether nothing else may use
@@ -336,7 +343,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
     /// reach a point: nothing on some way there gives it a new value.
     pub(super) fn taken(&self, place: &PlaceId, point: Point) -> Vec<Gone> {
         let here = point.during.unwrap_or(match point.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l });
-        self.moved.iter().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(&here)).map(|(g, _)| g.clone()).collect()
+        self.moved.get(&place.local).into_iter().flatten().filter(|(g, reach)| (is_part(&g.place, place) || is_part(place, &g.place)) && reach.contains(self.first_of[here.block] + here.statement_index)).map(|(g, _)| g.clone()).collect()
     }
 
     /// Whether a place surely holds a `None` before an instruction.
@@ -356,14 +363,32 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         self.walk.finds(place, self.each.borrow_mut().entry(place.local).or_insert_with(|| self.walk.each(place.local, &next)), at)
     }
 
-    /// What a place shows on an edge. `-`: nothing.
-    pub(super) fn of(&self, place: &PlaceId, edge: usize, point: Point) -> String {
-        let at = point.at;
-        let of = |bits: &[Parts]| self.walk.parts(place, bits.get(edge).unwrap_or(&self.first)).into_iter().map(|p| p.0).collect::<Vec<u8>>();
-        // Each part as it is, and as the borrow checker counts it.
-        let mut parts: Vec<(u8, u8)> = of(&self.left).into_iter().zip(of(&self.counted)).collect();
-        // (A part of a variant it isn't says nothing about it.)
+    /// What is asked of a place on every edge, and doesn't depend on it.
+    pub(super) fn look(&self, place: &PlaceId) -> Look {
+        let is_ref = self.is_ref(place);
+        Look { place: place.clone(), is_ref, by_reference: is_ref || !through(self.tcx, self.body, place).is_empty(), moved: self.walk.paths_of(place.local), last: RefCell::default() }
+    }
+
+    /// Each part as it is, and as the borrow checker counts it. (0: a part
+    /// of a variant it isn't, which says nothing about it.)
+    fn parts(&self, look: &Look, edge: usize) -> Rc<Vec<(u8, u8)>> {
+        let (left, counted) = (self.left.get(edge).unwrap_or(&self.first), self.counted.get(edge).unwrap_or(&self.first));
+        // (Few edges change anything about one variable.)
+        let now = || look.moved.iter().flat_map(|&p| [left[p], counted[p]]);
+        if let Some((bits, parts)) = &*look.last.borrow() { if bits.iter().copied().eq(now()) { return parts.clone(); } }
+        let of = |bits: &Parts| self.walk.parts(&look.place, bits).into_iter().map(|p| p.0).collect::<Vec<u8>>();
+        let mut parts: Vec<(u8, u8)> = of(left).into_iter().zip(of(counted)).collect();
         parts.retain(|p| p.0 != 0);
+        let parts = Rc::new(parts);
+        *look.last.borrow_mut() = Some((now().collect(), parts.clone()));
+        parts
+    }
+
+    /// What a place shows on an edge.
+    pub(super) fn of(&self, look: &Look, edge: usize, point: Point) -> State {
+        crate::work::work(crate::work::Work::Line, 1);
+        let (at, place) = (point.at, &look.place);
+        let parts = self.parts(look, edge);
         let there = |p: &(u8, u8)| p.0 & (THERE | OTHER) != 0;
         // (What rustc counts as gone can't be used, there or not.)
         let gone = |p: &(u8, u8)| (p.0 | p.1) & GONE != 0;
@@ -371,56 +396,84 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         let after = |points: &BTreeSet<Location>| self.starts(at).iter().any(|p| points.contains(p));
         // A guard reads it already. (The value is still where it was.)
         let guarded = self.guards.there.get(&place.local).is_some_and(after);
-        if guarded { return if self.in_use(place.local, point, !self.is_ref(place)) { "read+shared" } else { "-" }.to_owned(); }
+        if guarded { return if self.in_use(place.local, point, !look.is_ref) { State::of("read+shared") } else { State::NOTHING }; }
         if !parts.iter().any(there) {
             // Its value is made already, but the whole it goes into isn't yet.
             let coming = self.made.iter().any(|m| is_part(place, &m.place) && (m.node == Some(point.from) || match at {
                 SegmentPoint::Edge { from, .. } => m.after.contains(&from),
                 SegmentPoint::Before(l) | SegmentPoint::After(l) => m.after.contains(&l) && Some(l) != m.at,
             }));
-            return if coming { "soon" } else { "-" }.to_owned();
+            return if coming { State::of("soon") } else { State::NOTHING };
         }
-        let loans: Vec<bool> = self.lent(place, edge).map(|l| l.2).collect();
+        // (What restricts a part restricts the whole.)
+        let (mut lent, mut alone) = (false, false);
+        for (_, _, exclusive) in self.lent(place, edge) { lent = true; alone |= *exclusive; }
         // A reference ends with its last use, and with it what is reached
         // through it. (Unless it is itself borrowed.)
-        let mut references = through(self.tcx, self.body, place);
-        if self.is_ref(place) { references.push(place.clone()); }
-        if loans.is_empty() && !references.is_empty() && !self.in_use(place.local, point, false) { return "-".to_owned(); }
+        if !lent && look.by_reference && !self.in_use(place.local, point, false) { return State::NOTHING; }
         // A value stored for a variable whose `let` isn't done yet.
         let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
         let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
-        if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
+        if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return State::of("soon"); }
         // It holds its value, but what that borrows is gone.
-        if self.barred.get(&place.local).is_some_and(|b| self.starts(at).iter().any(|p| b.contains_key(p))) { return "barred".to_owned(); }
-        if parts.iter().all(|p| gone(p) && p.0 & GONE == 0) { return "counted".to_owned(); }
-        let mut s = if !parts.iter().any(gone) { "own" } else if parts.iter().any(|p| !gone(p)) { "partly" } else { "maybe" }.to_owned();
-        // (What restricts a part restricts the whole.)
-        if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
-        s
+        if self.barred.get(&place.local).is_some_and(|b| self.starts(at).iter().any(|p| b.contains_key(p))) { return State::of("barred"); }
+        if parts.iter().all(|p| gone(p) && p.0 & GONE == 0) { return State::of("counted"); }
+        State::of(match (parts.iter().any(gone), parts.iter().any(|p| !gone(p)), lent, alone) {
+            (false, _, false, _) => "own", (false, _, _, false) => "own+shared", (false, _, _, true) => "own+mut",
+            (_, true, false, _) => "partly", (_, true, _, false) => "partly+shared", (_, true, _, true) => "partly+mut",
+            (_, false, false, _) => "maybe", (_, false, _, false) => "maybe+shared", (_, false, _, true) => "maybe+mut",
+        })
     }
 }
 
 /// Every move out of a place, with the points it reaches before the place gets
 /// a value again. (A scope's end and a drop are none.)
-fn moved<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, moves: &MoveData<'tcx>) -> Vec<(Gone, BTreeSet<Location>)> {
-    let mut again: BTreeMap<Location, Vec<PlaceId>> = BTreeMap::new();
-    for i in &moves.inits { if let InitLocation::Statement(l) = i.location { again.entry(l).or_default().push(PlaceId::new(tcx, moves.move_paths[i.path].place)); } }
-    let next = |l: Location| -> Vec<Location> {
-        if l.statement_index < body[l.block].statements.len() { vec![l.successor_within_block()] }
-        else { View::CheckedNormal.successors(body, l.block).into_iter().map(|b| b.start_location()).collect() }
-    };
-    moves.moves.iter().filter(|m| match body[m.source.block].statements.get(m.source.statement_index) {
+fn moved<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, moves: &MoveData<'tcx>, first: &IndexVec<BasicBlock, usize>) -> BTreeMap<Local, Vec<(Gone, DenseBitSet<usize>)>> {
+    let mut again: BTreeMap<Local, BTreeMap<Location, Vec<PlaceId>>> = BTreeMap::new();
+    for i in &moves.inits { if let InitLocation::Statement(l) = i.location { let p = PlaceId::new(tcx, moves.move_paths[i.path].place); again.entry(p.local).or_default().entry(l).or_default().push(p); } }
+    let points = body.basic_blocks.iter().map(|d| d.statements.len() + 1).sum();
+    let mut out: BTreeMap<Local, Vec<_>> = BTreeMap::new();
+    for m in moves.moves.iter().filter(|m| match body[m.source.block].statements.get(m.source.statement_index) {
         Some(s) => !matches!(s.kind, StatementKind::StorageDead(_)),
         None => !matches!(body[m.source.block].terminator().kind, TerminatorKind::Drop { .. }),
-    }).map(|m| {
+    }) {
         let place = PlaceId::new(tcx, moves.move_paths[m.path].place);
-        let (mut reach, mut work) = (BTreeSet::new(), next(m.source));
-        while let Some(l) = work.pop() {
-            if !reach.insert(l) || again.get(&l).is_some_and(|all| all.iter().any(|p| is_part(&place, p))) { continue; }
-            work.extend(next(l));
+        let given: BTreeSet<Location> = again.get(&place.local).into_iter().flatten().filter(|(_, all)| all.iter().any(|p| is_part(&place, p))).map(|(l, _)| *l).collect();
+        // From behind the move on, in each block to where it gets a value. (A
+        // block is entered at its beginning, but for the first.)
+        let mut reach = DenseBitSet::new_empty(points);
+        let mut work = vec![m.source];
+        let mut start = true;
+        while let Some(at) = work.pop() {
+            let end = body.terminator_loc(at.block);
+            let from = if std::mem::take(&mut start) { at.statement_index + 1 } else { at.statement_index };
+            let mut stop = None;
+            // (Nothing is left of the block where its end moves.)
+            if from <= end.statement_index {
+                stop = given.range(Location { statement_index: from, ..at }..=end).next().map(|l| l.statement_index);
+                // (Been there: then all behind it too.)
+                if reach.contains(first[at.block] + from) { continue; }
+                reach.insert_range(first[at.block] + from..=first[at.block] + stop.unwrap_or(end.statement_index));
+            }
+            crate::work::work(crate::work::Work::Values, 1);
+            if stop.is_none() { work.extend(View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location())); }
         }
-        (Gone { place, at: m.source }, reach)
-    }).collect()
+        out.entry(place.local).or_default().push((Gone { place, at: m.source }, reach));
+    }
+    out
+}
+
+/// A place, looked at on every edge.
+pub(super) struct Look {
+    place: PlaceId,
+    is_ref: bool,
+    /// It is a reference, or reached through one.
+    by_reference: bool,
+    /// The parts of its variable that rustc moves on their own.
+    moved: Vec<MovePathIndex>,
+    /// What was left of them on the edge asked last, and what that means.
+    #[allow(clippy::type_complexity)]
+    last: RefCell<Option<(Vec<u8>, Rc<Vec<(u8, u8)>>)>>,
 }
 
 /// The points from which one of these uses may come, before a new value.
@@ -441,7 +494,7 @@ fn leading_to(before: &BTreeMap<BasicBlock, Vec<Location>>, uses: Vec<Location>,
 /// and whether nothing else may use it. A `&mut` for a call only keeps its place
 /// from being changed until the call begins; while the call runs, whatever
 /// it runs on the way (a closure's body), the place is the call's.
-fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Vec<(usize, PlaceId, bool)>> {
+fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[Point]) -> Vec<Rc<Vec<(usize, PlaceId, bool)>>> {
     let body = &bwf.body;
     // A two-phase loan is a shared one from where it is made until the call
     // it is made for.
@@ -450,6 +503,7 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
         _ => BTreeSet::new(),
     }).collect();
     let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+    let mut last: Option<(Vec<(usize, bool)>, Rc<Vec<(usize, PlaceId, bool)>>)> = None;
     points.iter().map(|point| {
         let (from, to) = match (point.during, point.at) {
             (Some(call), _) => (None, call),
@@ -465,7 +519,7 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
         }
         // (What has begun: everything up to the edge's start, or the call.)
         let begun = point.during.or(from);
-        active.into_iter().filter_map(|l| {
+        let now: Vec<(usize, bool)> = active.into_iter().filter_map(|l| {
             let loan = &bwf.borrow_set.location_map()[l];
             let exclusive = match loan.kind() { BorrowKind::Fake(_) => return None, BorrowKind::Shared => false, BorrowKind::Mut { .. } => true };
             let begun = match loan.activation_location() {
@@ -474,8 +528,12 @@ fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[P
                 // (Where paths meet: unless the call it is made for is still to come.)
                 TwoPhaseActivation::ActivatedAt(done) => begun.map_or(!waiting[l].contains(&to) && to != done, |f| !waiting[l].contains(&f)),
             };
-            Some((l, PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
-        }).collect()
+            Some((l, exclusive && begun))
+        }).collect();
+        if let Some((_, all)) = last.as_ref().filter(|(l, _)| *l == now) { return all.clone(); }
+        let all = Rc::new(now.iter().map(|&(l, alone)| (l, PlaceId::new(tcx, bwf.borrow_set.location_map()[l].borrowed_place()), alone)).collect());
+        last = Some((now, Rc::clone(&all)));
+        all
     }).collect()
 }
 

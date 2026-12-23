@@ -524,7 +524,7 @@ pub(crate) fn set_facts(&mut self, tcx: rustc_middle::ty::TyCtxt<'_>, facts: &cr
             dead_regions: b.dead_regions.iter().map(|r| r.rows).collect(),
             loops,
             let_else,
-            joins: b.joins.iter().map(|(hir, j)| (*hir, (j.checked_only, j.incoming.iter().map(|e| (e.runs, e.state.clone())).collect()))).collect(),
+            joins: b.joins.iter().map(|(hir, j)| (*hir, (j.checked_only, j.incoming.iter().map(|e| (e.runs, (*e.state).clone())).collect()))).collect(),
         }
     }).collect();
     self.index = index;

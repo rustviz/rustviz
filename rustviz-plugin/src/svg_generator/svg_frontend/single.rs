@@ -992,6 +992,8 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
         entries.entry(crate::facts::draw_model::branch_key(branch)).or_default().entry(arm).or_default().insert(switch.edge.successor);
     }
+    let mut into = rustc_index::IndexVec::from_elem(Vec::new(), &body.basic_blocks);
+    for (b, data) in body.basic_blocks.iter_enumerated() { for n in crate::facts::graph::borrow_edges(data.terminator()) { into[n].push(b); } }
     let mut out = BTreeMap::new();
     for (key, arms) in entries {
         let all: BTreeSet<BasicBlock> = arms.values().flatten().copied().collect();
@@ -1003,13 +1005,11 @@ fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFact
             work.extend(crate::facts::graph::borrow_edges(body.basic_blocks[block].terminator()));
         }
         for (arm, entry) in &arms {
-            let mut reaches: BTreeSet<BasicBlock> = pre.iter().copied()
-                .filter(|&b| crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator()).any(|n| entry.contains(&n))).collect();
-            loop {
-                let more: Vec<_> = pre.iter().copied().filter(|b| !reaches.contains(b)
-                    && crate::facts::graph::borrow_edges(body.basic_blocks[*b].terminator()).any(|n| reaches.contains(&n))).collect();
-                if more.is_empty() { break; }
-                reaches.extend(more);
+            // (Back from the arm's entries.)
+            let mut reaches: BTreeSet<BasicBlock> = BTreeSet::new();
+            let mut work: Vec<BasicBlock> = entry.iter().copied().collect();
+            while let Some(block) = work.pop() {
+                for &b in &into[block] { if pre.contains(&b) && reaches.insert(b) { work.push(b); } }
             }
             out.insert((key.clone(), *arm), reaches);
         }
@@ -3333,7 +3333,25 @@ type Doers = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), Vec<(rustc_middl
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Does { Something, Gets, GetsBack }
 
-type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>;
+type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn), ColumnDots>;
+
+/// A column's dots under the sites they stand for. All sites at one
+/// instruction have the same ones.
+struct ColumnDots {
+    place: PlaceIx,
+    at: BTreeMap<rustc_middle::mir::Location, Vec<(i64, i64, i64, u8)>>,
+    /// The painted sites at which an effect happens.
+    acting: Vec<SiteId>,
+}
+impl ColumnDots {
+    fn get(&self, model: &BodyModel, site: SiteId) -> Option<&[(i64, i64, i64, u8)]> {
+        if model.sites.get(site).place != self.place { return None; }
+        self.at.get(&site_location(model, site)?).map(Vec::as_slice)
+    }
+    fn acting<'a>(&'a self, model: &'a BodyModel) -> impl Iterator<Item = (SiteId, &'a [(i64, i64, i64, u8)])> + 'a {
+        self.acting.iter().filter_map(|&s| Some((s, self.get(model, s)?)))
+    }
+}
 
 /// The MIR instruction a site observes or acts at.
 fn site_location(model: &BodyModel, site: SiteId) -> Option<rustc_middle::mir::Location> {
@@ -3353,7 +3371,7 @@ fn site_location(model: &BodyModel, site: SiteId) -> Option<rustc_middle::mir::L
 /// drawn at the one on the arrow's own row (`row_y`). Never a dot found by
 /// the column's name and row alone: an end with no painted site is
 /// `Err` with why, for the census (`RV3_ARROW_ENDPOINTS`).
-fn painted_end(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, tiers: &[Vec<SiteId>], row_y: i64)
+fn painted_end(model: &BodyModel, painted: Option<&ColumnDots>, tiers: &[Vec<SiteId>], row_y: i64)
     -> Result<(i64, i64), &'static str> {
     if tiers.is_empty() { return Err("no_sites"); }
     let mut why = "unpainted";
@@ -3370,13 +3388,13 @@ fn painted_end(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i6
 /// lfJ (D42): where a column that has no painted dot on or above `row_y`
 /// first receives a value below it: its one painted receipt (an `Init`, a
 /// move, copy or borrow into it) on the nearest row after `row_y`.
-fn first_receipt_below(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, row_y: i64) -> Option<(i64, i64)> {
+fn first_receipt_below(model: &BodyModel, painted: Option<&ColumnDots>, row_y: i64) -> Option<(i64, i64)> {
     use crate::facts::effects::EffectKind;
     let painted = painted?;
-    if painted.values().flatten().any(|p| p.2 <= row_y) { return None; }
-    let receipt = |s: &SiteId| model.sites.get(*s).effects.iter().any(|e| matches!(model.effect_ids[e.0 as usize].0.role,
+    if painted.at.values().flatten().any(|p| p.2 <= row_y) { return None; }
+    let receipt = |s: SiteId| model.sites.get(s).effects.iter().any(|e| matches!(model.effect_ids[e.0 as usize].0.role,
         EffectKind::Init | EffectKind::Move | EffectKind::Copy | EffectKind::Borrow));
-    let mut at: Vec<(i64, i64, i64)> = painted.iter().filter(|(s, _)| receipt(s)).flat_map(|(_, at)| at.iter())
+    let mut at: Vec<(i64, i64, i64)> = painted.acting(model).filter(|(s, _)| receipt(*s)).flat_map(|(_, at)| at.iter())
         .filter(|p| p.3 == 0).map(|p| (p.2, p.0, p.1)).collect();
     at.sort();
     at.dedup();
@@ -3428,7 +3446,7 @@ fn receipt_words(body: &SingleBody, receiver: &PlaceId, row: usize, from: Locati
 }
 
 /// `painted_end` for one tier of an end's sites.
-fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, sites: &[SiteId], row_y: i64)
+fn painted_site(model: &BodyModel, painted: Option<&ColumnDots>, sites: &[SiteId], row_y: i64)
     -> Result<(i64, i64), &'static str> {
     let Some(painted) = painted else { return Err("unpainted") };
     let pick = |all: Vec<(i64, i64, i64, u8)>| -> Option<Result<(i64, i64), &'static str>> {
@@ -3443,11 +3461,10 @@ fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i
             _ => Err("ambiguous"),
         })
     };
-    let exact: Vec<(i64, i64, i64, u8)> = sites.iter().filter_map(|s| painted.get(s)).flatten().copied().collect();
+    let exact: Vec<(i64, i64, i64, u8)> = sites.iter().filter_map(|&s| painted.get(model, s)).flatten().copied().collect();
     if let Some(found) = pick(exact) { return found; }
     let locations: BTreeSet<rustc_middle::mir::Location> = sites.iter().filter_map(|&s| site_location(model, s)).collect();
-    let same: Vec<(i64, i64, i64, u8)> = painted.iter().filter(|(s, _)| site_location(model, **s).is_some_and(|l| locations.contains(&l)))
-        .flat_map(|(_, at)| at.iter().copied()).collect();
+    let same: Vec<(i64, i64, i64, u8)> = locations.iter().filter_map(|l| painted.at.get(l)).flatten().copied().collect();
     pick(same).unwrap_or(Err("unpainted"))
 }
 
@@ -3526,7 +3543,7 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
                 let col = RowPlanColumn { places: &model.sites.places[place.place_ix.0 as usize].typed, synthetic: None };
                 let holds = |cref: Option<CellRef>| cref.and_then(|c| resolve_cell(table, function, col, c))
                     .is_some_and(|o| o.cell.is_ok_and(|c| c.holds.contains(&loan)));
-                model.sites.of_place(place.place_ix).filter(|s| holds(s.after) && !holds(s.before)).map(|s| s.id).collect()
+                model.sites.of_place(place.place_ix).filter(|s| holds(s.after()) && !holds(s.before())).map(|s| s.id).collect()
             }
             _ => Vec::new(),
         };

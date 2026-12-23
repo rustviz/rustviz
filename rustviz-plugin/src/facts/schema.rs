@@ -835,7 +835,7 @@ pub struct JoinEdge {
     /// Index of the source arm selected on every executable path to this edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arm: Option<usize>,
-    pub state: BTreeMap<String, Init>,
+    pub state: super::shared::Shared<BTreeMap<String, Init>>,
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
@@ -995,7 +995,7 @@ pub(crate) struct ReferenceType {
 
 /// The boundary at a displayed MIR effect. An ending edge may select one
 /// successor independently of the other ways out of the instruction.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Hash)]
 pub(crate) enum SegmentPoint {
     Before(#[serde(serialize_with = "location")] Location),
     After(#[serde(serialize_with = "location")] Location),
@@ -1041,7 +1041,7 @@ pub(crate) struct VariantRest {
     pub kept: bool,
 }
 
-pub(crate) type SyntheticCells = BTreeMap<PlaceId, SyntheticCell>;
+pub(crate) type SyntheticCells = super::shared::Shared<BTreeMap<PlaceId, SyntheticCell>>;
 
 fn place_words<S: serde::Serializer>(words: &BTreeMap<PlaceId, String>, s: S) -> Result<S::Ok, S::Error> {
     words.iter().collect::<Vec<_>>().serialize(s)
@@ -1462,35 +1462,35 @@ pub struct State {
     /// Exact compiler places for the displayed state entries. Labels are
     /// serialization metadata; table consumers use these identities.
     #[serde(skip)]
-    pub(crate) places: BTreeMap<String, PlaceId>,
+    pub(crate) places: super::shared::Shared<BTreeMap<String, PlaceId>>,
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
     /// The MIR local for the active place on a presentation column. A boundary
     /// reached with different sibling bindings has no single local for it.
     #[serde(skip)]
-    pub locals: BTreeMap<String, Option<rustc_middle::mir::Local>>,
+    pub locals: super::shared::Shared<BTreeMap<String, Option<rustc_middle::mir::Local>>>,
     /// History used to draw the line. A mixture of moves and skipped
     /// assignments is a "maybe" history even if the place is empty.
     /// Use availability() for the set of values seen by borrowck.
-    pub state: BTreeMap<String, Init>,
+    pub state: super::shared::Shared<BTreeMap<String, Init>>,
     /// For "partly" columns (and "own" columns some of whose fields may
     /// have been moved): which fields.
-    pub parts: BTreeMap<String, Parts>,
+    pub parts: super::shared::Shared<BTreeMap<String, Parts>>,
     /// column -> loans in scope that restrict it.
-    pub lent: BTreeMap<String, Vec<Lent>>,
+    pub lent: super::shared::Shared<BTreeMap<String, Vec<Lent>>>,
     /// For a "maybe" column: "moved" (moved out on some way here),
     /// "unassigned" (never given a value on some way here) or "imaginary"
     /// (moved only on a way borrowck checks but that never runs: an
     /// or-pattern's unreachable alternative; still not usable).
-    pub cause: BTreeMap<String, EmptyCause>,
+    pub cause: super::shared::Shared<BTreeMap<String, EmptyCause>>,
     /// For wording where both a move and a skipped assignment reach the
     /// boundary. Runtime drop wording uses the executable paths (Q5).
     #[serde(skip)]
-    pub mixed_init: BTreeMap<String, MixedInit>,
+    pub mixed_init: super::shared::Shared<BTreeMap<String, MixedInit>>,
     /// Rustc's initialization state, recorded independently of any
     /// adjustments to the history displayed on the line.
     #[serde(skip)]
-    pub(crate) observed:BTreeMap<String,Availability>,
+    pub(crate) observed: super::shared::Shared<BTreeMap<String,Availability>>,
     /// variable column (a whole local: `r`, `h`; not a field column such
     /// as `h.r` or `p.0`) -> the loans its value keeps borrowed where the
     /// next row of the same path starts, as the borrow checker counts
@@ -1502,103 +1502,185 @@ pub struct State {
     /// points to when it runs: a field overwrite (`h.r = &b`) leaves `a`'s
     /// loan in `h`, and a copy made before it (`let old = h.r`) gets `b`'s
     /// too, as rustc counts them.
-    pub holds: BTreeMap<String, Vec<usize>>,
+    pub holds: super::shared::Shared<BTreeMap<String, Vec<usize>>>,
     /// Unchanged parameter slots whose caller loan still flows through a
     /// reborrow, even after the parameter's own origin stops being live.
     #[serde(skip)]
-    pub(crate) caller_reborrow: BTreeSet<rustc_middle::mir::Local>,
+    pub(crate) caller_reborrow: super::shared::Shared<BTreeSet<rustc_middle::mir::Local>>,
     /// An initialized reference whose slot or current referent is still borrowed.
     #[serde(skip)]
-    pub(crate) lent_references: BTreeSet<String>,
+    pub(crate) lent_references: super::shared::Shared<BTreeSet<String>>,
     /// Reference columns whose slot is still in use here (`liveness.rs`).
     #[serde(skip)]
-    pub(crate) live_references: BTreeSet<String>,
+    pub(crate) live_references: super::shared::Shared<BTreeSet<String>>,
     /// txfix18 C090: of those, the ones MIR reads later (`read_later`,
     /// `field_read_later`), not only kept live by a loan or a reborrow made
     /// through them.
     #[serde(skip)]
-    pub(crate) read_references: BTreeSet<String>,
+    pub(crate) read_references: super::shared::Shared<BTreeSet<String>>,
     /// Reference projections use the origins of their own MIR place.
     #[serde(skip)]
-    pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,
+    pub(crate) field_holds: super::shared::Shared<BTreeMap<String, BTreeSet<usize>>>,
     /// Active MIR types for Option reference holders and primitives that
     /// share their display columns.
     #[serde(skip)]
-    pub holder_types: BTreeMap<String, HolderType>,
+    pub holder_types: super::shared::Shared<BTreeMap<String, HolderType>>,
     #[serde(skip)]
-    pub(crate) reference_types: BTreeMap<String, ReferenceType>,
+    pub(crate) reference_types: super::shared::Shared<BTreeMap<String, ReferenceType>>,
     #[serde(skip)]
-    pub(crate) reference_moved_with: BTreeMap<String, String>,
+    pub(crate) reference_moved_with: super::shared::Shared<BTreeMap<String, String>>,
     /// A loan through this slot can outlast the reference value it used.
     #[serde(skip)]
-    pub(crate) replaced_references: BTreeSet<(String, usize)>,
+    pub(crate) replaced_references: super::shared::Shared<BTreeSet<(String, usize)>>,
     /// Both the original and a replacement can reach this boundary.
     #[serde(skip)]
-    pub(crate) maybe_replaced_references: BTreeSet<(String, usize)>,
+    pub(crate) maybe_replaced_references: super::shared::Shared<BTreeSet<(String, usize)>>,
     #[serde(skip)]
-    pub(crate) reference_carriers: BTreeMap<usize, BTreeSet<String>>,
+    pub(crate) reference_carriers: super::shared::Shared<BTreeMap<usize, BTreeSet<String>>>,
     /// Initialized ManuallyDrop wrappers whose contents a resolved unsafe
     /// call took out on at least one real path to this boundary.
     #[serde(skip)]
-    pub manually_taken: BTreeMap<String, Extraction>,
+    pub manually_taken: super::shared::Shared<BTreeMap<String, Extraction>>,
     /// Loans live through an Option field or a reference to the whole Option.
     #[serde(skip)]
-    pub option_holds: BTreeMap<String, Vec<usize>>,
+    pub option_holds: super::shared::Shared<BTreeMap<String, Vec<usize>>>,
     /// Borrow checking permits an empty place here, but every executable
     /// path reaches this boundary with the place initialized.
     #[serde(skip)]
-    pub always_assigned: BTreeSet<String>,
+    pub always_assigned: super::shared::Shared<BTreeSet<String>>,
     /// agg5 (#995): borrow checking sees the place maybe unassigned, but no
     /// path that runs leaves it unassigned (it was given a value on each,
     /// though it may since have been moved out or dropped): only a path
     /// that never runs, an irrefutable `if let`'s else edge, skips the
     /// assignment. Unlike `always_assigned`, not that it holds a value here.
     #[serde(skip)]
-    pub assigned_on_running_paths: BTreeSet<String>,
+    pub assigned_on_running_paths: super::shared::Shared<BTreeSet<String>>,
     /// The runtime paths all moved the place, but borrow checking still
     /// counts a path that holds a value (a write only a dead path reaches).
     #[serde(skip)]
-    pub borrowck_maybe: BTreeSet<String>,
+    pub borrowck_maybe: super::shared::Shared<BTreeSet<String>>,
     /// A partial value whose remaining fields have no destructor to run: one
     /// that may have been partly moved, or (bkcrop1) an enum whose payload
     /// was moved out on every path (`state.rs`).
     #[serde(skip)]
-    pub partial_without_drop: BTreeSet<String>,
+    pub partial_without_drop: super::shared::Shared<BTreeSet<String>>,
     /// geo11: an enum every moved or maybe-moved part of which lies inside
     /// its own variants' payloads (`(o as Some).0`, at any depth through
     /// fields and variants): a part of it gone is its payload, and nothing
     /// outside the payload is left to own (`state.rs`).
     #[serde(skip)]
-    pub enum_payload_part: BTreeSet<String>,
+    pub enum_payload_part: super::shared::Shared<BTreeSet<String>>,
     /// For a possibly empty place, a later assignment before scope exit on
     /// every (true) or only some (false) continuing runtime paths.
     #[serde(skip)]
-    pub reassigned: BTreeMap<String, bool>,
+    pub reassigned: super::shared::Shared<BTreeMap<String, bool>>,
     /// A cleanup edge before the next write can drop the previous value.
     #[serde(skip)]
-    pub unwind_before_write: BTreeSet<String>,
+    pub unwind_before_write: super::shared::Shared<BTreeSet<String>>,
     /// Only at an expression join: a move inside an arm reaches one
     /// executable incoming edge and another still owns the value.
     #[serde(skip)]
-    pub moved_in_arm: BTreeSet<String>,
+    pub moved_in_arm: super::shared::Shared<BTreeSet<String>>,
     /// A real CFG path to this boundary can bypass all the live loans
     /// of the strongest kind restricting the column.
     #[serde(skip)]
-    pub may_lend: BTreeSet<String>,
+    pub may_lend: super::shared::Shared<BTreeSet<String>>,
     /// The loan was issued but is no longer live on some incoming paths.
     #[serde(skip)]
-    pub lend_ended: BTreeSet<String>,
+    pub lend_ended: super::shared::Shared<BTreeSet<String>>,
     /// Columns a part of which, with no name of its own (an enum payload),
     /// was moved out on some paths only (`parts` can't list it).
     #[serde(skip)]
-    pub unnamed_maybe: BTreeSet<String>,
+    pub unnamed_maybe: super::shared::Shared<BTreeSet<String>>,
     /// Named values whose origins contain a live loan at this boundary.
     #[serde(skip)]
-    pub holder_sources: BTreeMap<String, BTreeSet<usize>>,
+    pub holder_sources: super::shared::Shared<BTreeMap<String, BTreeSet<usize>>>,
     #[serde(skip)]
-    pub(crate) occupancy: BTreeMap<String, super::semantics::Occupancy>,
+    pub(crate) occupancy: super::shared::Shared<BTreeMap<String, super::semantics::Occupancy>>,
     #[serde(skip)]
-    pub(crate) value_types: BTreeMap<String, super::semantics::ValueType>,
+    pub(crate) value_types: super::shared::Shared<BTreeMap<String, super::semantics::ValueType>>,
+}
+impl State {
+    /// Shares with another state all that is the same.
+    pub(crate) fn join(&mut self, other: &State) {
+        self.places.join(&other.places);
+        self.synthetic.join_if(&other.synthetic, |a, b| a.values().zip(b.values()).all(|(a, b)| a.live.0 == b.live.0));
+        self.locals.join(&other.locals);
+        self.state.join(&other.state);
+        self.parts.join(&other.parts);
+        self.lent.join(&other.lent);
+        self.cause.join(&other.cause);
+        self.mixed_init.join(&other.mixed_init);
+        self.observed.join(&other.observed);
+        self.holds.join(&other.holds);
+        self.caller_reborrow.join(&other.caller_reborrow);
+        self.lent_references.join(&other.lent_references);
+        self.live_references.join(&other.live_references);
+        self.read_references.join(&other.read_references);
+        self.field_holds.join(&other.field_holds);
+        self.holder_types.join(&other.holder_types);
+        self.reference_types.join(&other.reference_types);
+        self.reference_moved_with.join(&other.reference_moved_with);
+        self.replaced_references.join(&other.replaced_references);
+        self.maybe_replaced_references.join(&other.maybe_replaced_references);
+        self.reference_carriers.join(&other.reference_carriers);
+        self.manually_taken.join(&other.manually_taken);
+        self.option_holds.join(&other.option_holds);
+        self.always_assigned.join(&other.always_assigned);
+        self.assigned_on_running_paths.join(&other.assigned_on_running_paths);
+        self.borrowck_maybe.join(&other.borrowck_maybe);
+        self.partial_without_drop.join(&other.partial_without_drop);
+        self.enum_payload_part.join(&other.enum_payload_part);
+        self.reassigned.join(&other.reassigned);
+        self.unwind_before_write.join(&other.unwind_before_write);
+        self.moved_in_arm.join(&other.moved_in_arm);
+        self.may_lend.join(&other.may_lend);
+        self.lend_ended.join(&other.lend_ended);
+        self.unnamed_maybe.join(&other.unnamed_maybe);
+        self.holder_sources.join(&other.holder_sources);
+        self.occupancy.join(&other.occupancy);
+        self.value_types.join(&other.value_types);
+    }
+    /// They share everything.
+    pub(crate) fn same(&self, other: &State) -> bool {
+        self.places.same(&other.places)
+            && self.synthetic.same(&other.synthetic)
+            && self.locals.same(&other.locals)
+            && self.state.same(&other.state)
+            && self.parts.same(&other.parts)
+            && self.lent.same(&other.lent)
+            && self.cause.same(&other.cause)
+            && self.mixed_init.same(&other.mixed_init)
+            && self.observed.same(&other.observed)
+            && self.holds.same(&other.holds)
+            && self.caller_reborrow.same(&other.caller_reborrow)
+            && self.lent_references.same(&other.lent_references)
+            && self.live_references.same(&other.live_references)
+            && self.read_references.same(&other.read_references)
+            && self.field_holds.same(&other.field_holds)
+            && self.holder_types.same(&other.holder_types)
+            && self.reference_types.same(&other.reference_types)
+            && self.reference_moved_with.same(&other.reference_moved_with)
+            && self.replaced_references.same(&other.replaced_references)
+            && self.maybe_replaced_references.same(&other.maybe_replaced_references)
+            && self.reference_carriers.same(&other.reference_carriers)
+            && self.manually_taken.same(&other.manually_taken)
+            && self.option_holds.same(&other.option_holds)
+            && self.always_assigned.same(&other.always_assigned)
+            && self.assigned_on_running_paths.same(&other.assigned_on_running_paths)
+            && self.borrowck_maybe.same(&other.borrowck_maybe)
+            && self.partial_without_drop.same(&other.partial_without_drop)
+            && self.enum_payload_part.same(&other.enum_payload_part)
+            && self.reassigned.same(&other.reassigned)
+            && self.unwind_before_write.same(&other.unwind_before_write)
+            && self.moved_in_arm.same(&other.moved_in_arm)
+            && self.may_lend.same(&other.may_lend)
+            && self.lend_ended.same(&other.lend_ended)
+            && self.unnamed_maybe.same(&other.unnamed_maybe)
+            && self.holder_sources.same(&other.holder_sources)
+            && self.occupancy.same(&other.occupancy)
+            && self.value_types.same(&other.value_types)
+    }
 }
 
 #[derive(Serialize, Default)]

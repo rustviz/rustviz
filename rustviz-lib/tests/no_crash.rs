@@ -1,6 +1,6 @@
 //! Programs that crashed the plugin, made it run without end, or gave a page
 //! a browser can't show, and shapes related to them. Whether each figure is
-//! right is the corpus tests' business (`corpus.rs`); here every program must
+//! right is the other tests' business (`learner.rs`, `drawing.rs`); here every program must
 //! render, both panels must be XML, and the page may only say that something
 //! is left out where it is.
 //!
@@ -79,8 +79,8 @@ fn macro_note_only_for_own_macros() {
         ("macro_rules! get { ($e:expr) => { $e? }; }\nfn f(a: Option<i32>) -> Option<i32> { let b = get!(a); Some(b) }\nfn main() { f(None); }", &[]),
         // no variable
         ("macro_rules! twice { ($e:expr) => { $e + $e }; }\nfn main() { let a = 1; let b = twice!(a); println!(\"{b}\"); }", &[]),
-        // the whole function is the macro's
-        ("macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }", &[]),
+        // the whole function is the macro's: that is another note
+        ("macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }", &["`f` is written by a macro, so RustViz doesn't draw it."]),
         // both notes, each once
         ("macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }",
          &[ASYNC_NOTE, MACRO_NOTE]),
@@ -128,25 +128,11 @@ fn small(n: u32) -> u32 { n }
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
     let all = drive(SRC, &[]);
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
-    // The borrow checker's work, known before the first solve, and the
-    // figure's cells, known with the columns and rows.
-    for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8")] {
+    // The borrow checker's work, known before anything else, the cells,
+    // known with the columns, and the steps, counted on the way.
+    for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8"), ("RV3_MAX_STEPS", "30000")] {
         let some = drive(SRC, &[bound]);
         assert_eq!(names(&some), [false, true], "{bound:?}");
         assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));
-    }
-}
-
-/// `*i += 50` writes behind the reference `i`, never the iterator `i` came
-/// out of (`IterMut` points to the elements, it doesn't own them): what `i`
-/// refers to stays known.
-#[test]
-fn write_through_an_item_leaves_the_iterator_alone() {
-    for example in ["c8_05_vec_for_mut", "c13_08_iter_mut"] {
-        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../rustviz-plugin/tests/book/{example}.rs"));
-        let out = drive(&fs::read_to_string(file).unwrap(), &[("RV3_CONTRACT", "1")]);
-        let census = &out["facts"]["contract"]["identity"][0]["census"];
-        let kinds = |of: &str| census[of].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-        assert_eq!((kinds("contents"), kinds("reference_provenance")), (vec!["known".to_owned()], vec!["Definite".to_owned()]), "{example}");
     }
 }

@@ -2,7 +2,7 @@
 // parameter holds, a reference to a constant, a shared reborrow through a
 // shared reference), reborrow chains (`made_through`), the places whose own
 // reference a loan is (`direct_holders`) and holders by a call's result
-// (`via_call`). Pinned by facts_pin_untracked_loans in corpus.rs.
+// (`via_call`).
 fn copy_param(p: &String) -> usize {
     let q = p;
     let k = 1;

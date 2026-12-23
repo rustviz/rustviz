@@ -3,8 +3,9 @@
 //! keeps both. "x is a reference to a" needs more: `ways` walks each path
 //! with this map of what the references on it point to.
 use super::*;
-use crate::facts::{type_parts::field_ty, EndProjection as P};
+use crate::facts::EndProjection as P;
 use rustc_middle::mir::{AggregateKind, BasicBlock, BorrowKind, Local, Operand, Rvalue, StatementKind, TerminatorKind};
+use rustc_index::IndexVec;
 use rustc_middle::ty::{GenericArgKind, Ty, TyKind};
 use std::collections::BTreeSet;
 
@@ -54,6 +55,10 @@ fn refers(ty: Ty<'_>) -> bool {
         _ => false,
     })
 }
+
+/// Per variable, the ones whose references can come into it; and the
+/// variables of which a reference becomes a raw pointer.
+pub(super) struct Flows { from: IndexVec<Local, Vec<Local>>, raw: DenseBitSet<Local> }
 
 impl<'tcx> Account<'_, 'tcx> {
     /// A place, with an index that is a constant written as one.
@@ -186,24 +191,7 @@ impl<'tcx> Account<'_, 'tcx> {
         self.put(m, &dest, value);
     }
     /// The reference, or one made from it, becomes a raw pointer.
-    fn becomes_raw(&self, l: Local) -> bool {
-        // (In a loop two references can be made from each other.)
-        let (mut met, mut open) = (BTreeSet::from([l]), vec![l]);
-        while let Some(l) = open.pop() {
-            for s in self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements) {
-                let StatementKind::Assign(a) = &s.kind else { continue };
-                let goes_on = match &a.1 {
-                    Rvalue::RawPtr(_, p) if p.local == l => return true,
-                    Rvalue::Cast(_, op, t) if op.place().is_some_and(|p| p.local == l) && t.is_raw_ptr() => return true,
-                    Rvalue::Ref(_, _, p) => p.local == l,
-                    Rvalue::Use(op, ..) => op.place().is_some_and(|p| p.local == l) && a.0.projection.is_empty(),
-                    _ => false,
-                };
-                if goes_on && met.insert(a.0.local) { open.push(a.0.local); }
-            }
-        }
-        false
-    }
+    fn becomes_raw(&self, l: Local) -> bool { self.flows().raw.contains(l) }
     fn library(&self, func: &Operand<'tcx>, args: &[rustc_span::Spanned<Operand<'tcx>>]) -> Option<rustc_hir::def_id::DefId> {
         let (def, _) = func.const_fn_def()?;
         if def.is_local() || !matches!(self.tcx.crate_name(def.krate).as_str(), "core" | "alloc" | "std") { return None; }
@@ -305,37 +293,65 @@ impl<'tcx> Account<'_, 'tcx> {
 
     /// The locals whose references can come into these.
     pub(super) fn slice_of(&self, of: impl IntoIterator<Item = Local>) -> BTreeSet<Local> {
-        let mut s: BTreeSet<Local> = of.into_iter().collect();
-        loop {
-            let n = s.len();
+        let flows = self.flows();
+        let (mut s, mut work) = (BTreeSet::new(), of.into_iter().collect::<Vec<_>>());
+        while let Some(l) = work.pop() { if s.insert(l) { work.extend(&flows.from[l]); } }
+        s
+    }
+    fn flows(&self) -> &Flows {
+        self.memo.slices.get_or_init(|| {
+            let n = self.body.local_decls.len();
+            let mut from: IndexVec<Local, Vec<Local>> = IndexVec::from_elem(vec![], &self.body.local_decls);
+            // (Where a reference goes on under another name, and those that
+            // become a raw pointer.)
+            let mut on: IndexVec<Local, Vec<Local>> = IndexVec::from_elem(vec![], &self.body.local_decls);
+            let mut made = vec![];
             for b in self.body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
                 for st in &b.statements {
                     let StatementKind::Assign(a) = &st.kind else { continue };
+                    let to = a.0.local;
+                    match &a.1 {
+                        Rvalue::RawPtr(_, p) => made.push(p.local),
+                        Rvalue::Cast(_, op, t) if t.is_raw_ptr() => made.extend(op.place().map(|p| p.local)),
+                        Rvalue::Ref(_, _, p) => on[to].push(p.local),
+                        Rvalue::Use(op, ..) if a.0.projection.is_empty() => if let Some(p) = op.place() { on[to].push(p.local); },
+                        _ => {}
+                    }
                     // (What goes in through a mutable reference comes this way.)
-                    if matches!(&a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if s.contains(&p.local) && refers(p.ty(&self.body.local_decls, self.tcx).ty)) { s.insert(a.0.local); }
+                    if matches!(&a.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, p) if refers(p.ty(&self.body.local_decls, self.tcx).ty)) { if let Rvalue::Ref(_, _, p) = &a.1 { from[p.local].push(to); } }
                     // (What a closure captured to change it, its call changes.)
-                    if let Rvalue::Aggregate(k, ops) = &a.1 { if matches!(**k, AggregateKind::Closure(..)) && ops.iter().any(|o| o.place().is_some_and(|p| s.contains(&p.local)) && o.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut())) { s.insert(a.0.local); } }
-                    if !s.contains(&a.0.local) { continue; }
-                    let mut take = |op: &Operand<'tcx>| if let Some(p) = op.place() { if refers(op.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } };
+                    if let Rvalue::Aggregate(k, ops) = &a.1 { if matches!(**k, AggregateKind::Closure(..)) {
+                        for p in ops.iter().filter(|o| o.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut())).filter_map(|o| o.place()) { from[p.local].push(to); }
+                    } }
+                    let mut take = |op: &Operand<'tcx>| if let Some(p) = op.place() { if refers(op.ty(&self.body.local_decls, self.tcx)) { from[to].push(p.local); } };
                     match &a.1 {
                         Rvalue::Use(op, ..) | Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => take(op),
                         Rvalue::Aggregate(_, ops) => ops.iter().for_each(take),
-                        Rvalue::CopyForDeref(p) => { s.insert(p.local); }
+                        Rvalue::CopyForDeref(p) => from[to].push(p.local),
                         // (A reborrow asks what the other reference points to, a call
                         // what lies in the place it gets.)
-                        Rvalue::Ref(_, _, p) if p.projection.iter().any(|x| matches!(x, rustc_middle::mir::ProjectionElem::Deref)) || refers(p.ty(&self.body.local_decls, self.tcx).ty) => { s.insert(p.local); }
+                        Rvalue::Ref(_, _, p) if p.projection.iter().any(|x| matches!(x, rustc_middle::mir::ProjectionElem::Deref)) || refers(p.ty(&self.body.local_decls, self.tcx).ty) => from[to].push(p.local),
                         _ => {}
                     }
                 }
                 if let TerminatorKind::Call { args, destination, .. } = &b.terminator().kind {
-                    // (What `index_mut` gives back writes into what it got.)
-                    let written = |l: Local, t: Ty<'tcx>| s.contains(&l) && t.ref_mutability().is_some_and(|m| m.is_mut());
-                    if args.iter().any(|a| a.node.place().is_some_and(|p| written(p.local, a.node.ty(&self.body.local_decls, self.tcx)))) && destination.ty(&self.body.local_decls, self.tcx).ty.ref_mutability().is_some_and(|m| m.is_mut()) { s.insert(destination.local); }
-                    if s.contains(&destination.local) || args.iter().any(|a| a.node.place().is_some_and(|p| a.node.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut()) && s.contains(&p.local))) { for a in args { if let Some(p) = a.node.place() { if refers(a.node.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } } } }
+                    let writes = |t: Ty<'tcx>| t.ref_mutability().is_some_and(|m| m.is_mut());
+                    let args: Vec<(Local, Ty<'tcx>)> = args.iter().filter_map(|a| Some((a.node.place()?.local, a.node.ty(&self.body.local_decls, self.tcx)))).collect();
+                    let gives = writes(destination.ty(&self.body.local_decls, self.tcx).ty);
+                    let brought: Vec<Local> = args.iter().filter(|a| refers(a.1)).map(|a| a.0).collect();
+                    from[destination.local].extend(&brought);
+                    for (l, t) in &args {
+                        if !writes(*t) { continue; }
+                        // (What `index_mut` gives back writes into what it got.)
+                        if gives { from[*l].push(destination.local); }
+                        from[*l].extend(&brought);
+                    }
                 }
             }
-            if s.len() == n { return s; }
-        }
+            let mut raw = DenseBitSet::new_empty(n);
+            while let Some(l) = made.pop() { if raw.insert(l) { made.extend(&on[l]); } }
+            Flows { from, raw }
+        })
     }
     /// One point of the graph.
     pub(super) fn trace(&self, at: super::paths::Point, m: &mut Map, slice: &BTreeSet<Local>) {

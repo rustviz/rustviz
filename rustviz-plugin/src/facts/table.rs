@@ -16,6 +16,7 @@ use rustc_middle::mir::{Local};
 use rustc_data_structures::fx::FxIndexMap;
 use super::schema::{ColumnKind, DropHow, FactBorrowKind, LentKind, SegmentPoint, ReferenceType, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
+use super::shared::Shared;
 use std::collections::{BTreeMap, BTreeSet};
 pub use super::availability::Init;
 use super::availability::Availability;
@@ -140,7 +141,7 @@ enum RowSnapshot<'a> {
 impl<'a> RowSnapshot<'a> {
     fn named(self, place: &PlaceId) -> Option<&'a Cell> {
         match self {
-            Self::Places(cells, _) => cells?.get(place),
+            Self::Places(cells, _) => cells?.get(place).map(|c| &**c),
             Self::Join(cells, _) => Some(&cells?.get(place)?.cell),
         }
     }
@@ -244,7 +245,7 @@ pub struct JoinCell {
     pub change: JoinChange,
 }
 
-type Cells = BTreeMap<PlaceId, Cell>;
+type Cells = Shared<BTreeMap<PlaceId, Shared<Cell>>>;
 type LegStates = Vec<(Vec<SourceArm>, (Cells, SyntheticCells))>;
 type EdgeStates = Vec<(Vec<SourceArm>, Vec<SourceArm>, Cells, SyntheticCells)>;
 
@@ -664,12 +665,13 @@ impl StateTable {
         let (from_row, mut cell) = found?;
         cell.from_row = from_row;
         cell.why = why;
-        Some(cell)
+        Some((*cell).clone())
     }
 
     pub(crate) fn row_plan_cell(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
     ) -> Option<ObservedCell<'_>> {
+        crate::work::work(crate::work::Work::Cell, 1);
         self.bodies.get(&function.body)?.point(point, column)
     }
 
@@ -1025,7 +1027,7 @@ impl StateTable {
 }
 
 fn cells_of(st: &State) -> Cells {
-    let mut cells = Cells::new();
+    let mut cells = BTreeMap::new();
     for (col, s) in &st.state {
         let init = *s;
         let Some(place) = st.places.get(col) else { continue };
@@ -1034,7 +1036,7 @@ fn cells_of(st: &State) -> Cells {
         let may = st.availability(col)==Some(Availability::Conditional) || parts.as_ref().is_some_and(|p| !p.maybe.is_empty());
         cells.insert(
             place.clone(),
-            Cell {
+            Shared::from(Cell {
                 place: place.clone(), name: col.clone(),
                 local: st.locals.get(col).copied().flatten(),
                 init,
@@ -1085,13 +1087,25 @@ fn cells_of(st: &State) -> Cells {
                 option_holds: st.option_holds.get(col).cloned().unwrap_or_default(),
                 from_row: 0,
                 why: Vec::new(),
-            },
+            }),
         );
     }
-    cells
+    cells.into()
 }
 
 fn body_table(b: &BodyFacts) -> BodyTable {
+    // (Neighbours share their cells: most are the same all the way down.)
+    let last: std::cell::RefCell<(State, Cells)> = Default::default();
+    let cells_of = |state: &State| -> Cells {
+        let mut last = last.borrow_mut();
+        if !last.0.same(state) {
+            let mut cells = cells_of(state);
+            for (place, cell) in cells.iter_mut() { if let Some(same) = last.1.get(place) { cell.join_if(same, |a, b| a.live_reference.0 == b.live_reference.0); } }
+            cells.join_if(&last.1, |a, b| a.values().zip(b.values()).all(|(a, b)| a.same(b)));
+            *last = (state.clone(), cells);
+        }
+        last.1.clone()
+    };
     // Which columns a loan restricts, for its events.
     let loan_cols: BTreeMap<usize, &BTreeSet<PlaceId>> = b.loans.iter().map(|l| (l.loan, &l.columns)).collect();
     let columns = b.columns.iter().enumerate().map(|(order, c)| (c.place.clone(), (c.name.clone(), order))).collect();
@@ -1104,7 +1118,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
         #[cfg(test)]
         {
-            rc.completed_bindings = r.completed_bindings.iter().flat_map(cells_of).collect();
+            rc.completed_bindings = r.completed_bindings.iter().flat_map(|s| cells_of(s).iter().map(|(p, c)| (p.clone(), c.clone())).collect::<Vec<_>>()).collect();
             rc.completed_let = r.completed_let;
         }
         rc.leg_entries = leg_cells(&r.leg_entries);
@@ -1265,7 +1279,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {
     let joins = b.joins.iter().map(|(&id, join)| {
-        let places = cells_of(&join.state).into_iter().filter_map(|(place, cell)| {
+        let places = cells_of(&join.state).iter().map(|(place, cell)| (place.clone(), (**cell).clone())).filter_map(|(place, cell)| {
             let name = join.state.places.iter().find(|(_, id)| **id == place).map(|(name, _)| name)?;
             let change = join.changes.get(name).copied().unwrap_or_default();
             Some((place, JoinCell {    cell, change,  }))

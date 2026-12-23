@@ -4,7 +4,7 @@
 Usage: python3 scripts/failed-tests.py [--targets] [--counts] LOG
 
 Prints one failing test name per line, sorted. With --targets, each name
-is prefixed by its test target ("tests/corpus.rs<TAB>name"). With --counts,
+is prefixed by its test target ("tests/learner.rs<TAB>name"). With --counts,
 prints each target's "passed failed" totals instead.
 
 The names come from the list libtest prints after each test binary has
@@ -15,7 +15,7 @@ middle of a status line, so a failing test can be missing from one run's
 list and present in the next (the single-mode "flaky" tests of intU8 and
 wt1 were this).
 
->>> log = '''     Running tests/corpus.rs (target/debug/deps/corpus-0)
+>>> log = '''     Running tests/learner.rs (target/debug/deps/learner-0)
 ... test a ... ok
 ... thread 'b' panicked at x.rs:1:5test b ... :FAILED1
 ... failures:
@@ -29,9 +29,9 @@ wt1 were this).
 ... test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 ... '''
 >>> parse(log.split("\\n"))[0]
-[('tests/corpus.rs', 'b'), ('tests/corpus.rs', 'c')]
+[('tests/learner.rs', 'b'), ('tests/learner.rs', 'c')]
 >>> parse(log.split("\\n"))[1]
-[('tests/corpus.rs', 1, 2), ('tests/book.rs', 3, 0)]
+[('tests/learner.rs', 1, 2), ('tests/book.rs', 3, 0)]
 
 Run the focused tests with python3 -m doctest scripts/failed-tests.py.
 """

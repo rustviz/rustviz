@@ -147,65 +147,58 @@ fn spawns_thread(tcx: TyCtxt<'_>, def: rustc_hir::def_id::DefId) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GuardEffect { Write, Drop, ConditionalDrop }
 
-/// A unique reaching definition, stopping at merges and writes to the slot.
+/// The one assignment to `place` that every way to `at` has passed last,
+/// with nothing else done to the slot since: none if a way comes from
+/// another one, from the start, from a cleanup, or round to where it was.
 /// No line proximity, local-number ordering, or source spelling is evidence.
+/// (One way that fails is enough, so a block is walked once, however many
+/// ways lead through it: the tests of an or-pattern double them each time.)
 fn definition<'tcx>(body: &Body<'tcx>, at: Location, place: Place<'tcx>) -> Option<Location> {
     place.as_local()?;
-    definition_from(body, at, place, &mut BTreeSet::new())
-}
-
-/// The one assignment to `place` that reaches `at`, walking back through
-/// predecessors (lfQ: through several, as a `?` in the arguments makes,
-/// when every one of them reaches the same assignment).
-fn definition_from<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>, seen: &mut BTreeSet<rustc_middle::mir::BasicBlock>) -> Option<Location> {
-    while seen.insert(at.block) {
-        for (i, stmt) in body[at.block].statements[..at.statement_index].iter().enumerate().rev() {
-            match &stmt.kind {
-                StatementKind::Assign(a) if a.0.local == place.local && !a.0.is_indirect() =>
-                    return (a.0 == place).then_some(Location { block: at.block, statement_index: i }),
-                StatementKind::StorageDead(l) | StatementKind::StorageLive(l) if *l == place.local => return None,
-                _ => {}
-            }
-        }
-        let preds = crate::facts::graph::incoming(body, at.block).to_vec();
-        if let [first, rest @ ..] = preds.as_slice() {
-            if !rest.is_empty() {
-                let mut found = None;
-                for &pred in preds.iter() {
-                    let def = definition_step(body, pred, at.block, place, seen)?;
-                    if found.is_some_and(|f| f != def) { return None; }
-                    found = Some(def);
-                }
-                return found;
-            }
-            let pred = *first;
-            let term = body[pred].terminator();
-            if let TerminatorKind::Call { destination, target: Some(target), .. } = term.kind {
-                if target != at.block { return None; }
-                if destination.local == place.local {
-                    return (destination == place).then_some(body.terminator_loc(pred));
+    let mut found: Option<Location> = None;
+    let mut agrees = |def: Location| *found.get_or_insert(def) == def;
+    // (Whether a block is done, or still on the way being walked.)
+    let mut walked: std::collections::BTreeMap<rustc_middle::mir::BasicBlock, bool> = Default::default();
+    let mut way: Vec<(rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>, usize)> = vec![];
+    let mut next = Some(at);
+    loop {
+        if let Some(at) = next.take() {
+            match walked.get(&at.block) {
+                Some(true) => {}
+                Some(false) => return None,
+                None => {
+                    let done = body[at.block].statements[..at.statement_index].iter().enumerate().rev().find_map(|(i, stmt)| match &stmt.kind {
+                        StatementKind::Assign(a) if a.0.local == place.local && !a.0.is_indirect() =>
+                            Some((a.0 == place).then_some(Location { block: at.block, statement_index: i })),
+                        StatementKind::StorageDead(l) | StatementKind::StorageLive(l) if *l == place.local => Some(None),
+                        _ => None,
+                    });
+                    if let Some(def) = done {
+                        if !agrees(def?) { return None; }
+                    } else {
+                        let before = crate::facts::graph::incoming(body, at.block).to_vec();
+                        if before.is_empty() { return None; }
+                        way.push((at.block, before, 0));
+                    }
+                    walked.insert(at.block, done.is_some());
                 }
             }
-            if body[pred].is_cleanup { return None; }
-            at = body.terminator_loc(pred);
-        } else { return None; }
-    }
-    None
-}
-
-/// `definition_from` entered from predecessor `pred` of `block`.
-fn definition_step<'tcx>(body: &Body<'tcx>, pred: rustc_middle::mir::BasicBlock, block: rustc_middle::mir::BasicBlock, place: Place<'tcx>,
-    seen: &mut BTreeSet<rustc_middle::mir::BasicBlock>) -> Option<Location> {
-    if body[pred].is_cleanup { return None; }
-    if let TerminatorKind::Call { destination, target: Some(target), .. } = body[pred].terminator().kind {
-        if target != block { return None; }
-        if destination.local == place.local {
-            return (destination == place).then_some(body.terminator_loc(pred));
         }
+        let Some((block, before, i)) = way.last_mut() else { return found };
+        let Some(&pred) = before.get(*i) else { walked.insert(*block, true); way.pop(); continue };
+        *i += 1;
+        let data = &body[pred];
+        if before.len() > 1 && data.is_cleanup { return None; }
+        if let TerminatorKind::Call { destination, target: Some(target), .. } = data.terminator().kind {
+            if target != *block { return None; }
+            if destination.local == place.local {
+                if destination != place || !agrees(body.terminator_loc(pred)) { return None; }
+                continue;
+            }
+        }
+        if data.is_cleanup { return None; }
+        next = Some(body.terminator_loc(pred));
     }
-    // (A block already walked on another path: its answer is that path's.)
-    let mut own = seen.clone();
-    definition_from(body, body.terminator_loc(pred), place, &mut own)
 }
 
 /// Trace a receiver through references and the language's Deref protocol.

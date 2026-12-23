@@ -80,6 +80,11 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         left
     }
 
+    /// The parts of a variable that rustc moves on their own, itself too.
+    pub(crate) fn paths_of(&self, local: rustc_middle::mir::Local) -> Vec<MovePathIndex> {
+        self.paths.range(PlaceId::local(local)..).take_while(|(p, _)| p.local == local).map(|(_, i)| *i).collect()
+    }
+
     /// What each way brings to every block, for one variable alone: not all of
     /// them together. (On one way `a.0` moved out, on the other `a.1`: something
     /// is left on both.) If there are too many to tell apart, they are one.

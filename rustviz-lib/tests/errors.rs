@@ -2,7 +2,7 @@
 //! visualization: the program doesn't compile, or the plugin hits a
 //! construct it can't handle yet.
 //!
-//! Like `corpus.rs`, these run the *installed* plugin through the
+//! These run the *installed* plugin through the
 //! `RV_RUNNER=local` backend; reinstall it after plugin changes
 //! (`cargo install --locked --path rustviz-plugin`).
 

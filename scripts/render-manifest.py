@@ -3,7 +3,7 @@
 
 The plugin's output must not depend on the host (macOS, Linux, Windows)
 or on the run. `plugin_output_is_deterministic` and
-`plugin_output_ignores_line_endings` (rustviz-lib/tests/corpus.rs) check
+`plugin_output_ignores_line_endings` (rustviz-lib/tests/page_basics.rs) check
 one host; this script compares two hosts, or two runs.
 
 Usage:

@@ -1,6 +1,6 @@
 //! Programs 81 to 160 of the old tests' list.
 //!
-//! Each entry's comment says what the old tests of `corpus.rs` were about.
+//! Each entry's comment says what the old tests were about.
 //! A `known_wrong` text is followed by what the figure should say instead.
 
 use crate::common::facts::{Fact::*, How::*};
@@ -426,6 +426,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "h.r holds &b by then: only x gives a back",
         says: &[("h.r>x@L6:arrow", Copies("h.r", "")), ("h.r>b@L8:arrow", Ends("b", Shared))],
         denies: &[("a@L7:dot", Ends("a", Either))],
+        absent_marks: &["h.r>a@"],
         lines: &[ReadOnly("a", 5, 8), ReadOnly("b", 7, 8), ReadOnly("x", 6, 8), Usable("a", 8, 9), Usable("b", 8, 9)],
         ..PROGRAM
     },

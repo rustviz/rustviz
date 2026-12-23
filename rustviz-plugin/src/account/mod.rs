@@ -3,6 +3,7 @@
 //! the file `RV3_ACCOUNT_OUT`. The figure itself isn't changed.
 //!
 //! `paths`: which test an event depends on, and how that test is named.
+//! `index`: what the questions look up, once per function.
 //! `keepers`: who keeps a loan alive, and until when, from the borrow checker.
 //! `place`: an exact place, and the one function that names it.
 //! `points`: what a reference points to, from the MIR.
@@ -27,6 +28,7 @@ mod brief;
 mod claim;
 mod closures;
 mod page;
+mod index;
 mod keepers;
 mod meets;
 mod names;
@@ -36,6 +38,7 @@ mod place;
 mod points;
 mod rest;
 mod say;
+mod scope;
 mod shared;
 mod ways;
 pub(crate) use page::write;
@@ -43,6 +46,12 @@ pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_ACCOUNT").is_some_and(|v| v == "1")
+}
+
+/// Whether to say on stderr why a line has its text.
+fn why() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var_os("RV3_ACCOUNT_WHY").is_some())
 }
 
 /// One thing that happens, with its place in the graph.
@@ -59,12 +68,28 @@ struct Memo {
     backs: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock)>>,
     /// The blocks that can come behind each; and before a loop's next pass.
     reach: std::cell::OnceCell<[Vec<DenseBitSet<BasicBlock>>; 2]>,
-    /// The code of every arm.
-    bodies: std::cell::OnceCell<Vec<(rustc_span::Span, SourceArm)>>,
     steps: std::cell::RefCell<BTreeMap<(Location, Option<Location>), Vec<paths::Step>>>,
     keepers: std::cell::RefCell<BTreeMap<(usize, ways::Spot, bool), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
     content: std::cell::RefCell<BTreeMap<(PlaceId, ways::Spot, usize), Option<ways::Told<ways::Content>>>>,
     lent: std::cell::RefCell<BTreeMap<(Vec<ways::Span>, ways::Spot, usize), Option<ways::Told<bool>>>>,
+    pieces: std::cell::OnceCell<index::Pieces>,
+    /// The edges that say how a test came out.
+    outcomes: std::cell::OnceCell<Vec<(BasicBlock, BasicBlock, SourceArm)>>,
+    /// Per place, what fills and empties it.
+    does: std::cell::RefCell<BTreeMap<PlaceId, std::rc::Rc<ways::Contents>>>,
+    /// Per variable, those whose references can come into it, and the others.
+    slices: std::cell::OnceCell<points::Flows>,
+    /// Per variable, how each of its columns is called.
+    told: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, BTreeMap<String, String>>>,
+    /// Per loan, who keeps it first, and whether a loop does.
+    keeper: std::cell::RefCell<BTreeMap<usize, Option<PlaceId>>>,
+    looped: std::cell::RefCell<BTreeMap<usize, bool>>,
+    /// The last row of the loop that closes first around an instruction.
+    closes: std::cell::RefCell<BTreeMap<Location, Option<usize>>>,
+    /// Every place that needs a `mut`.
+    needs: std::cell::OnceCell<Vec<names::Need>>,
+    /// Each variable with the rows its name can be meant on, and that name.
+    scopes: std::cell::OnceCell<Vec<(rustc_middle::mir::Local, usize, usize, String)>>,
 }
 
 /// One function's account.
@@ -75,6 +100,7 @@ pub(crate) struct Account<'a, 'tcx> {
     /// Source row -> the line number the page prints.
     pub printed: BTreeMap<usize, usize>,
     points: BTreeMap<usize, Vec<Location>>,
+    index: index::Index<'a>,
     /// The binding in the source that each user variable comes from.
     pub declared: BTreeMap<rustc_middle::mir::Local, rustc_hir::HirId>,
     pub events: Vec<Event<'a>>,
@@ -82,8 +108,6 @@ pub(crate) struct Account<'a, 'tcx> {
     pub unnamed: std::cell::Cell<usize>,
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
-    /// Ways without a short name are told as "some paths" (a mark would be silent else).
-    pub loose: std::cell::Cell<bool>,
     /// What is left of each value, as the drawing asks it.
     left: crate::facts::left::Left<'a, 'tcx>,
     moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
@@ -101,7 +125,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), loose: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), index: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.
@@ -120,6 +144,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
         a.events.sort_by_key(|e| (e.row, e.order));
         a.points = a.row_points();
+        a.index = a.index();
         a
     }
 

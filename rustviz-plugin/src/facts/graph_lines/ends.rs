@@ -6,6 +6,7 @@
 use super::barred::live_ends;
 use super::carried::Loans;
 use super::states::Access;
+use crate::facts::exec::Reach;
 use crate::facts::graph::View;
 use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
@@ -30,20 +31,22 @@ pub(super) fn held(count: usize, loans: &Loans<'_, '_>, column: &dyn Fn(&PlaceId
     (0..count).filter_map(|loan| Some(Held { loan: Some(loan), made: loans.data(loan).reserve_location(), mutable: loans.mutable(loan), lender: column(&loans.lent(loan))?, by: loans.holders(loan, column), puts: loans.puts(loan, column) })).chain(loans.passed(column)).filter(|h| !h.by.is_empty()).collect()
 }
 
-/// Whether one path goes from one instruction to another, without another
-/// round of a loop. (`onward`: from each block to the next ones but for those.)
-pub(crate) fn leads(onward: &BTreeMap<BasicBlock, Vec<BasicBlock>>, from: Location, to: Location) -> bool {
-    if from.block == to.block { return from.statement_index <= to.statement_index; }
-    let (mut met, mut open) = (BTreeSet::from([from.block]), vec![from.block]);
-    while let Some(b) = open.pop() {
-        if b == to.block { return true; }
-        open.extend(onward.get(&b).into_iter().flatten().filter(|b| met.insert(**b)));
+/// From each block to the next ones, but for the loops' ways round.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Onward { next: BTreeMap<BasicBlock, Vec<BasicBlock>>, reach: std::cell::OnceCell<std::rc::Rc<Reach>> }
+impl From<BTreeMap<BasicBlock, Vec<BasicBlock>>> for Onward { fn from(next: BTreeMap<BasicBlock, Vec<BasicBlock>>) -> Self { Onward { next, reach: Default::default() } } }
+impl Onward {
+    fn after(&self, b: BasicBlock) -> &[BasicBlock] { self.next.get(&b).map_or(&[], Vec::as_slice) }
+    /// Whether one path goes from one instruction to another, without another
+    /// round of a loop.
+    pub(crate) fn leads(&self, from: Location, to: Location) -> bool {
+        if from.block == to.block { return from.statement_index <= to.statement_index; }
+        self.reach.get_or_init(|| std::rc::Rc::new(Reach::on(&self.next))).has(from.block, to.block)
     }
-    false
 }
 
 /// `column`: the column a place is in.
-pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, loans: &Loans<'_, 'tcx>, onward: &BTreeMap<BasicBlock, Vec<BasicBlock>>, accesses: &[Access], column: &dyn Fn(&PlaceId) -> Option<PlaceId>, row: &dyn Fn(Location) -> Option<usize>) -> Vec<End> {
+pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, loans: &Loans<'_, 'tcx>, onward: &Onward, accesses: &[Access], column: &dyn Fn(&PlaceId) -> Option<PlaceId>, row: &dyn Fn(Location) -> Option<usize>) -> Vec<End> {
     // (A guard is used last where it is dropped.)
     let drops = bwf.body.basic_blocks.iter_enumerated().filter_map(|(block, data)| match &data.terminator().kind {
         TerminatorKind::Drop { place, .. } => Some((PlaceId::new(tcx, *place), Location { block, statement_index: data.statements.len() })),
@@ -68,7 +71,7 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
             if !met.insert(l) { continue; }
             if row(l).is_some_and(|r| Some(r) != row(p)) { if live.get(&l).is_some_and(|all| all.contains(&loan)) { return true; } continue; }
             if l.statement_index < bwf.body[l.block].statements.len() { work.push(l.successor_within_block()); }
-            else { work.extend(onward.get(&l.block).into_iter().flatten().map(|b| b.start_location())); }
+            else { work.extend(onward.after(l.block).iter().map(|b| b.start_location())); }
         }
         false
     };
@@ -79,12 +82,12 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
         // fails, another way goes on.)
         let on = |l: Location| View::CheckedNormal.successors(&bwf.body, l.block).into_iter().any(|b| returns.contains(&b));
         for at in points.into_iter().filter(|(p, q)| returns.is_empty() || returns.contains(&p.block) && (returns.contains(&q.block) || !on(*p))).filter(|(p, q)| !kept(loan, *p, *q)).map(|p| p.0) {
-            let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|(_, by)| *by == at || leads(onward, *by, at));
+            let on_row = row(at).and_then(|r| used.get(&r)).into_iter().flatten().filter(|(_, by)| *by == at || onward.leads(*by, at));
             let holders: Vec<(PlaceId, Location)> = on_row.filter_map(|(place, by)| { let holder = loans.holder(loan, place)?; (loans.has(loan, &holder, *by) || loans.gets(loan, &holder, *by)).then_some(())?; Some((column(&holder)?, *by)) }).filter(|(h, _)| !is_part(h, &lender) && !is_part(&lender, h)).collect();
             // (Of those that had it on this row, the ones that have it still where
             // it ends. If none has, the last one that gave it away: to a call.)
             let still: Vec<&(PlaceId, Location)> = holders.iter().filter(|(h, _)| loans.has(loan, h, at) || loans.gets(loan, h, at)).collect();
-            let last: Vec<&(PlaceId, Location)> = if still.is_empty() { holders.iter().filter(|(_, by)| !holders.iter().any(|(_, o)| o != by && leads(onward, *by, *o))).collect() } else { still };
+            let last: Vec<&(PlaceId, Location)> = if still.is_empty() { holders.iter().filter(|(_, by)| !holders.iter().any(|(_, o)| o != by && onward.leads(*by, *o))).collect() } else { still };
             for (holder, by) in last {
                 // (The part gives it back, not the whole as well.)
                 if holders.iter().any(|(part, _)| part != holder && is_part(part, holder)) { continue; }

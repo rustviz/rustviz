@@ -55,7 +55,7 @@ where
         // `slot_writes`, the rule the value flow uses too.)
         let writes = crate::facts::slot_writes::slot_writes(tcx, body);
         let address_reach = crate::facts::repoints::address_reach(tcx, body);
-        crate::facts::repoints::IncomingStores { tcx, body, preds, addressed, address_reach, writes, moves: move_data, memo: Default::default() }
+        crate::facts::repoints::IncomingStores { tcx, body, preds, addressed, address_reach, writes, moves: move_data, memo: Default::default(), order: Default::default() }
     };
     (source_slots, stores)
 }
@@ -82,7 +82,7 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let published: BTreeSet<usize> = loans.iter().map(|l| l.loan).collect();
     let _ = (table, held_by_place);
-    let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new() };
+    let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new(), shapes: Default::default(), known: Default::default() };
     for l in loans.iter() {
         let place = if l.loan < base {
             bwf.borrow_set.location_map().get_index(l.loan).map(|(_, bd)| bd.assigned_place())

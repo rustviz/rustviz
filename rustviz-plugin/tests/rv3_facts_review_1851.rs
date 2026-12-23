@@ -1,5 +1,5 @@
-// RustViz 3 fact layer: the cases the review of #1851 found, pinned by
-// `facts_pin_review_1851` in rustviz-lib/tests/corpus.rs.
+// RustViz 3 fact layer: the cases the review
+// of #1851 found.
 #![feature(try_blocks)]
 
 struct Src;

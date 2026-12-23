@@ -50,6 +50,7 @@ pub(crate) mod svg_generator;
 pub(crate) mod portable;
 mod used_mut;
 mod account;
+mod loan_flow;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
 
@@ -146,9 +147,11 @@ impl RustcPlugin for RVPlugin {
     // (`used_mut::levels`): rustc takes that for a bug of its own and stops.
     // It leaves a cache alone that was made with other lint flags.
     compiler_args.extend(["--allow", "warnings"].map(str::to_owned));
-    // rustc exposes region membership only in the NLL dump. Use a
-    // private directory for this invocation, removed on drop.
-    let dump = tempfile::tempdir().ok();
+    // rustc exposes region membership only in the NLL dump: all of its MIR
+    // as text, for a large function most of the time. The page doesn't read
+    // it, only the inventory for the tests does. Use a private directory for
+    // this invocation, removed on drop.
+    let dump = env::var_os("RV3_RUSTC_EVENTS").and_then(|_| tempfile::tempdir().ok());
     if let Some(path) = dump.as_ref().and_then(|dir| dir.path().to_str()) {
       compiler_args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
                             format!("-Zdump-mir-dir={path}")]);
@@ -223,17 +226,20 @@ pub struct Refusal(pub String);
 /// (`portable::too_large` is the bound known beforehand).
 pub(crate) struct TooLarge;
 
-/// How many cells, columns times rows, a function's figure may have. The
-/// drawing model takes 20 to 30 KB for each: 1 GB at this size, before
-/// anything is drawn. RustViz's own largest program has 22,143.
-const MAX_CELLS: usize = 40_000;
+pub(crate) mod work;
 
-/// Leave the function out if its figure would have more than `MAX_CELLS`.
-/// Asked as soon as its columns and rows are known. (`RV3_MAX_CELLS`: a
-/// smaller bound, for tests.)
-pub(crate) fn bound_cells(columns: usize, rows: usize) {
+/// How many cells a function may have, one for each column at each
+/// instruction that runs. The states and the model take 0.4 to 0.9 KB for
+/// each: 1 GB at this size. (The time is `work`'s.) RustViz's own largest
+/// program has 347,000.
+const MAX_CELLS: usize = 1_200_000;
+
+/// Leave the function out if it would have more than `MAX_CELLS`. Asked as
+/// soon as its columns are known. (`RV3_MAX_CELLS`: a smaller bound, for
+/// tests.)
+pub(crate) fn bound_cells(columns: usize, instructions: usize) {
   let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
-  if columns * rows > bound { std::panic::panic_any(TooLarge) }
+  if columns * instructions > bound { std::panic::panic_any(TooLarge) }
 }
 
 /// Refuse the program (see `Refusal`).
@@ -324,7 +330,7 @@ thread_local! {
 }
 
 /// A panic from here on is in `body` (`None`: in none in particular).
-pub(crate) fn working_on(body: Option<rustc_hir::def_id::LocalDefId>) { WORKING_ON.set(body) }
+pub(crate) fn working_on(body: Option<rustc_hir::def_id::LocalDefId>) { WORKING_ON.set(body); work::on(body); }
 
 /// Run `render` until it comes through, each time without the function the
 /// last run panicked in; the names of the functions left out.
@@ -335,6 +341,7 @@ pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render:
 
 fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: bool, mut render: impl FnMut() -> T) -> T {
   loop {
+    work::restart();
     working_on(None);
     let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut render)) {
       Ok(done) => return done,
