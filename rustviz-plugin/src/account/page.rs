@@ -384,6 +384,7 @@ impl Account<'_, '_> {
         let before = |l: &Location| at.iter().any(|p| p.0 == *l || self.goes_on((*l, None), p.0, &backs));
         let behind = |l: &Location| at.iter().any(|p| self.goes_on(*p, *l, &backs));
         let (mut best, mut now): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
+        // (The row it ends on isn't skipped: it arrives there.)
         for (row, code) in self.code_between(line, end) {
             // (Where the arms are together again, the rest of their code can
             // stand on an arm's own row.)
