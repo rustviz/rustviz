@@ -53,20 +53,23 @@ pub(crate) struct Account<'a, 'tcx> {
     pub unnamed: std::cell::Cell<usize>,
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
+    /// What is left of each value, as the drawing asks it.
+    left: crate::facts::left::Left<'a, 'tcx>,
+    moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
     alive: Option<keepers::Alive<'a>>,
     touched: std::cell::RefCell<BTreeMap<rustc_middle::mir::Local, (Vec<Location>, Vec<ways::Spot>)>>,
     kept: std::cell::RefCell<BTreeMap<(usize, ways::Spot), std::collections::BTreeSet<rustc_middle::mir::Local>>>,
 }
 
 impl<'a, 'tcx> Account<'a, 'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, raw: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &'a BodyFacts, printed: BTreeMap<usize, usize>) -> Self {
+    pub fn new(tcx: TyCtxt<'tcx>, raw: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>, facts: &'a BodyFacts, moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>, printed: BTreeMap<usize, usize>) -> Self {
         let body = &raw.body;
         #[expect(clippy::disallowed_methods, reason = "sorted by its place in the source")]
         let mut bindings: Vec<_> = facts.bindings.declarations.iter().map(|(id, l)| (id.local_id.as_u32(), *id, *l)).collect();
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

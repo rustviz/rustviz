@@ -58,7 +58,15 @@ impl Account<'_, '_> {
         }
         let mut out: Text = told.into_iter().flat_map(|(head, s)| {
             let when = (!head.is_empty()).then_some(Case(head));
-            s.claims().into_iter().map(move |claim| Sentence { when: when.clone(), claim })
+            s.claims().into_iter().map(move |claim| {
+                // (The way it happens on is the sentence's own already.)
+                let claim = match claim {
+                    Claim::DroppedWhen { noun, when: w } if w.is_some() && w == when => Claim::DroppedWhen { noun, when: None },
+                    Claim::LeftDroppedWhen { when: w } if Some(&w) == when.as_ref() => Claim::LeftDropped,
+                    c => c,
+                };
+                Sentence { when: when.clone(), claim }
+            })
         }).collect();
         // Two fields leave together: what that means for the whole, once.
         let after = |s: &Sentence| s.when.is_none() && matches!(s.claim, Claim::CantUseAfter { .. });
@@ -558,12 +566,11 @@ pub(crate) fn texts<'tcx>(
     tcx: TyCtxt<'tcx>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
 ) -> Texts {
     let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
-    let mut accounts = BTreeMap::new();
-    for &id in bodies {
-        let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
-        let raw = crate::portable::get_body_with_borrowck_facts(tcx, local);
-        accounts.insert(id.index.as_u32(), Account::new(tcx, raw, f, printed.clone()));
-    }
+    let known: Vec<_> = bodies.iter().filter_map(|&id| {
+        let raw = crate::portable::get_body_with_borrowck_facts(tcx, id.as_local()?);
+        Some((id, raw, facts.bodies.iter().find(|f| f.def_id == id)?, rustc_mir_dataflow::move_paths::MoveData::gather_moves(&raw.body, tcx, |_| true)))
+    }).collect();
+    let accounts: BTreeMap<u32, Account<'_, '_>> = known.iter().map(|(id, raw, f, moves)| (id.index.as_u32(), Account::new(tcx, raw, f, moves, printed.clone()))).collect();
     let (mut unlinked, mut too_many) = (0, 0);
     let mut texts: Vec<Text> = vec![vec![]; marks.list.len()];
     for (n, m) in marks.list.iter().enumerate() {

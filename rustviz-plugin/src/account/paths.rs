@@ -533,7 +533,9 @@ impl<'tcx> Account<'_, 'tcx> {
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
             let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return matches!(self.tcx.hir_node(a.branch), Node::LetStmt(l) if span.contains(l.span) && l.span != span).then_some(false) };
+            // (Behind the match its arms are over.)
             if !span.contains(e.span) { return None; }
+            if !e.span.source_callsite().contains(self.body.source_info(Self::site(ev)).span.source_callsite()) { return Some(false); }
             match e.kind { ExprKind::Match(_, _, MatchSource::Normal) => Some(true), ExprKind::If(..) => Some(false), _ => None }
         })
     }
