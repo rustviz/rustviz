@@ -140,7 +140,8 @@ impl Account<'_, '_> {
                 else if p.projection.contains(&EndProjection::Deref) { vec![Claim::OnlyThisEnds { what: whole }.into(), Claim::BelongsTo { what, whole: None }.into()] }
                 else { vec![Claim::PartOutOfScope { what, whole }.into()] });
         }
-        let junction = self.junction(m).unwrap_or_default();
+        let one = if let [(_, t)] = below { Some(*t) } else { None };
+        let junction = self.junction(m, one).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
         if m.without.contains(&Without::Tested) || self.tested(p, row) || self.looks_at(&self.tests_on(row), p) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // The value isn't needed on the way on, or its scope ends there.
@@ -167,7 +168,8 @@ impl Account<'_, '_> {
         if above.iter().all(|(_, t)| t == now) { return None; }
         // (Where a borrow is over, that is what changes, not that paths meet.)
         let back = below.iter().any(|(l, _)| shown(l) == Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly)));
-        if above.len() > 1 && !back { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
+        if back { return Some(vec![Claim::NotBorrowedAfter { of: vec![self.in_words(p, self.told(column))] }.into()]); }
+        if above.len() > 1 { return Some(std::iter::once(Claim::PathsMeet.into()).chain(plain(now)).collect()); }
         let line = self.line(row)?;
         let mut claims = plain(now).into_iter();
         let first = claims.next()?;
@@ -182,7 +184,9 @@ impl Account<'_, '_> {
         !from.is_empty() && !from.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block)))
     }
 
-    fn junction(&self, m: &Mark) -> Option<Text> {
+    /// `below`: what the one line below the dot says. It holds from here on, so the
+    /// dot says it too and asks nothing again.
+    fn junction(&self, m: &Mark, below: Option<&Text>) -> Option<Text> {
         let p = m.column()?.places.first()?;
         let name = Name::of(p, self.told(m.column()?));
         let (row, end) = m.rows.map(|(a, b)| (a.0, b.0 + 1))?;
@@ -197,7 +201,7 @@ impl Account<'_, '_> {
             while !dom.dominates(a, b) { let Some(up) = dom.immediate_dominator(a) else { break }; a = up; }
             a
         })?;
-        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).map_or(vec![], |claims| std::iter::once(Claim::PathsMeet).chain(claims).map(Sentence::from).collect());
+        let mut text = self.where_paths_meet(first, &on, p, name.text.as_str(), row, end).and(below).filter(|t| !t.is_empty()).map_or(vec![], |t| std::iter::once(Claim::PathsMeet.into()).chain(t.iter().cloned()).collect());
         let parts = self.where_paths_part(p, row);
         if !parts.is_empty() { text.push(Claim::PathsPart.into()); text.extend(parts); }
         Some(text)

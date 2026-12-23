@@ -376,9 +376,10 @@ impl Account<'_, '_> {
     fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<Claim> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
-        let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
+        // (The rows it starts and ends on are its own: it skips those between.)
+        let rows: Vec<usize> = (line + 1..end).filter(|r| self.line(*r).is_some()).collect();
         let tested = rows.iter().any(|r| self.guard_on(branch, *r));
-        let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
+        let (a, b) = (self.line(*rows.first()?)?, self.line(*rows.last()?)?);
         Some(Claim::Skips { from: a, to: b, tested })
     }
 
