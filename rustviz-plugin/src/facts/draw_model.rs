@@ -6660,6 +6660,16 @@ impl BodyModel {
         }).flat_map(|(at, holder, places)| places.iter().map(move |p| (at, self.lent_part(p, holder).unwrap_or_else(|| p.clone()), holder.clone()))).collect()
     }
 
+    /// The ends of loans that no column holds by itself: where, what was
+    /// lent, where it was lent, and the loan.
+    pub(crate) fn unheld_ends(&self) -> Vec<(Location, PlaceId, Location, usize)> {
+        self.arrow_records.iter().filter_map(|r| {
+            let Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), holder: None, loan, .. } = &r.arrow else { return None };
+            let made = self.arrow_records.iter().find_map(|b| (matches!(b.arrow, Arrow::Borrow { .. }) && b.loan == Some(*loan)).then_some(b.at).flatten())?;
+            Some((r.at?, l.place()?.clone(), made, *loan))
+        }).collect()
+    }
+
     /// The part of a lender its holder borrowed, where the arrow that lent it
     /// left from: the loan goes back to there, not to the whole.
     pub(crate) fn lent_part(&self, lender: &PlaceId, holder: &PlaceId) -> Option<PlaceId> {
@@ -6829,7 +6839,10 @@ impl BodyModel {
         -> Option<(&PlaceModel, Binding)>
     {
         if let Some(place) = synthetic {
-            return self.places.get(std::slice::from_ref(place)).map(|p| (p, Binding::Synthetic));
+            // (A part of a temporary has no model of its own: its whole's.)
+            let own = self.places.get(std::slice::from_ref(place));
+            let whole = || self.places.get(std::slice::from_ref(&PlaceId::local(place.local))).filter(|_| crate::facts::graph_lines::enabled());
+            return own.or_else(whole).map(|p| (p, Binding::Synthetic));
         }
         if places.is_empty() { return None; }
         if places.len() == 1 {

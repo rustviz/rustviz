@@ -1,6 +1,6 @@
 //! Where the arrows run. Every dot stands when this is asked. The arrows are
 //! placed one by one, the shortest first, each on the way that disturbs least
-//! what stands; then each once more, now that all stand. Nothing is drawn to
+//! what stands; then each once more, now that all stand, until none finds a better one. Nothing is drawn to
 //! be looked at and drawn again. Standard library only.
 use std::collections::BTreeMap;
 
@@ -214,12 +214,14 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
         blank
     };
     let tails: BTreeMap<Key, i64> = order.iter().map(|a| (a.key, a.tail.1.round() as i64)).collect();
-    // Each once; then, with all in place, each once more: the first ones
-    // couldn't know what came after them.
-    for round in 0..2 {
+    // Each once; then, with all in place, each once more, as long as one finds
+    // a better way: the first ones couldn't know what came after them, and a
+    // blank row one of them asked for can be gone again.
+    for round in 0..5 {
+        let before = laid.taken.clone();
         for a in &order {
             let mine = chosen.iter().position(|c| c.0 == a.key);
-            if round == 1 && taken.contains_key(&a.key.0) { continue; }
+            if round > 0 && taken.contains_key(&a.key.0) { continue; }
             let had = mine.map(|i| chosen.remove(i));
             table.placed = chosen.iter().map(|c| c.1.corners.clone()).collect();
             let mut best: Option<(f64, usize, Way)> = None;
@@ -235,6 +237,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
             laid.taken.insert(a.key.0, n);
             chosen.push((a.key, way));
         }
+        if before == laid.taken { break; }
     }
     table.blank = need(&chosen, &tails);
     // The signs beside their dots, around the arrows.
@@ -243,7 +246,7 @@ pub(crate) fn lay(scene: &Scene, between: &[Between], beside: &[Side], taken: &B
     for s in beside {
         let y = table.at(s.dot.1);
         let mut best: Option<(f64, bool, f64)> = None;
-        let (up, tracks) = if s.turns { (18.0, vec![0.0, TRACK]) } else { (9.0, vec![0.0, TRACK, -TRACK, 1.6 * TRACK]) };
+        let (up, tracks) = if s.turns { (18.0, vec![0.0, TRACK]) } else { (9.0, vec![0.0, TRACK, -TRACK, 1.6 * TRACK, -1.6 * TRACK]) };
         let down = if s.turns { 4.0 } else { 9.0 };
         for (n, d) in tracks.into_iter().enumerate() {
             for other in [false, true] {
