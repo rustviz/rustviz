@@ -31,6 +31,9 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
         if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| m.kind == MarkKind::Header && t.is_empty()) {
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { *text = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); }
+    }
     let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
     for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
         let m = &marks[n];

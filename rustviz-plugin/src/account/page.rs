@@ -530,6 +530,10 @@ pub(crate) fn texts<'tcx>(
     let mut texts: Vec<Text> = vec![vec![]; marks.list.len()];
     for (n, m) in marks.list.iter().enumerate() {
         if let Some(End::Static(name)) = &m.on { texts[n] = of_a_static(tcx, name); continue; }
+        if let (MarkKind::Header, Some(c)) = (m.kind, m.column()) {
+            if let Some(a) = m.body.and_then(|b| accounts.get(&b)) { texts[n] = a.head(c).into_iter().map(Sentence::from).collect(); }
+            continue;
+        }
         if !matches!(m.kind, MarkKind::Dot | MarkKind::Line { .. } | MarkKind::Bracket | MarkKind::Arrow | MarkKind::Call | MarkKind::Function) { continue; }
         let (line, last) = m.rows.map_or((0, 0), |(a, b)| (a.0, b.0));
         let end = if last == line { line + 1 } else { last };

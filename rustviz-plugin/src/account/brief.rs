@@ -216,6 +216,9 @@ impl Claim {
             Claim::Holds { what, owns, noun } => format!("{what} {} {}", verb(*owns), some(noun, if *owns { "its value" } else { "a value" })),
             Claim::CanChange { through } => format!("Can be read and changed{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("Read-only: {because} is an immutable reference"),
+            Claim::IsMut { what } => format!("{what} is mut"),
+            Claim::IsntMut { what } => format!("{what} isn’t mut"),
+            Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut: {}", if *cell { "no assignment" } else { "read-only" }),
 
             Claim::ClosureDoes { runs, does, what, when, sure } => {

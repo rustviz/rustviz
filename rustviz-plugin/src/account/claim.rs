@@ -372,6 +372,11 @@ pub(crate) enum Claim {
     NoName,
     OnlyReads { because: Name },
     NotMut { what: Name, cell: bool },
+    // ---- a variable's name
+    IsMut { what: Name },
+    IsntMut { what: Name },
+    /// It isn't `mut` itself, but what it points to can be changed.
+    OnlyHoldsMut { what: Name },
     // ---- a closure's body, told outside of it
     /// `sure`: on every run, or on every one with `when`. Else: on some.
     ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
@@ -685,6 +690,9 @@ impl Claim {
             Claim::NoName => "This parameter has no name, so the function can’t use it".into(),
             Claim::CanChange { through } => format!("You can read and change it{}", through.as_ref().map_or(String::new(), |r| format!(" through {r}"))),
             Claim::OnlyReads { because } => format!("You can only read it, because {because} is an immutable reference"),
+            Claim::IsMut { what } => format!("{what} is mut"),
+            Claim::IsntMut { what } => format!("{what} isn’t mut"),
+            Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut, so you can’t {}", if *cell { "assign to it" } else { "change it" }),
 
             Claim::ClosureDoes { runs, does, what, when, sure } => {
