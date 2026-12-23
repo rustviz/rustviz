@@ -138,7 +138,7 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         let whole = (0..=place.projection.len()).rev().find_map(|n| self.paths.get(&PlaceId { local: place.local, projection: place.projection[..n].to_vec() }));
         let needs = ty.is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx)));
         let own = (whole.map_or(THERE, |&i| bits[i]), needs);
-        let steps: BTreeSet<&EndProjection> = self.paths.keys().filter(|p| is_part(p, place) && **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
+        let steps: BTreeSet<&EndProjection> = self.paths.range(place..).map(|x| x.0).take_while(|p| is_part(p, place)).filter(|p| **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
         let Some(ty) = ty.filter(|t| !steps.is_empty() && !t.is_ref() && !t.is_raw_ptr()) else { out.push(own); return };
         let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
         let n = out.len();

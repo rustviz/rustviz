@@ -20,7 +20,18 @@ pub(crate) enum Kind {
 
 /// The graph the rows are read off: every edge goes down. Each edge and
 /// node names the one of the input it stands for.
-pub(super) struct Unrolled { pub nodes: Vec<(usize, Option<usize>)>, pub edges: Vec<(usize, usize, usize)>, pub kinds: Vec<(usize, Kind)> }
+pub(super) struct Unrolled { pub nodes: Vec<(usize, Option<usize>)>, pub edges: Vec<(usize, usize, usize)>, pub kinds: Vec<(usize, Kind)>,
+    /// Per node, the edges into it and out of it (`joined`).
+    pub into: Vec<Vec<usize>>, pub out: Vec<Vec<usize>> }
+
+impl Unrolled {
+    /// Once all edges are there.
+    pub(super) fn joined(mut self) -> Self {
+        (self.into, self.out) = (vec![Vec::new(); self.nodes.len()], vec![Vec::new(); self.nodes.len()]);
+        for (i, e) in self.edges.iter().enumerate() { self.into[e.1].push(i); self.out[e.0].push(i); }
+        self
+    }
+}
 
 /// R2, R3: a jump's scope ends stand once per jump, on the jump's row; an
 /// edge back to a loop's start goes to a copy of that start at the loop's
@@ -107,7 +118,7 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         edges.retain(|e| !(copies.contains(&e.0) && copies.contains(&e.1) && !from.contains(&e.1)));
         if edges.len() == before { break; }
     }
-    Unrolled { nodes, edges, kinds }
+    Unrolled { nodes, edges, kinds, into: Vec::new(), out: Vec::new() }
 }
 
 /// Whether a way out of a loop is a jump written inside it.

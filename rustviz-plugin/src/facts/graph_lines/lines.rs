@@ -329,8 +329,8 @@ fn place(pieces: &mut [Piece], start: usize, row: &dyn Fn(usize) -> usize) -> BT
 /// isn't here, and one that every path here has isn't in doubt.
 fn on_own_paths(g: &Graph, u: &Unrolled, c: &Column) -> Vec<String> {
     let mut states: Vec<String> = u.edges.iter().map(|x| c.states[x.2].clone()).collect();
-    let (mut into, mut out) = (vec![Vec::new(); u.nodes.len()], vec![Vec::new(); u.nodes.len()]);
-    for (i, x) in u.edges.iter().enumerate() { into[x.1].push(i); out[x.0].push(i); }
+    let (into, out) = (&u.into, &u.out);
+    let heads: BTreeSet<usize> = g.edges.iter().filter(|x| x.2).map(|x| x.1).collect();
     let mut all: Vec<BTreeSet<&str>> = vec![BTreeSet::new(); g.nodes.len()];
     for (e, x) in g.edges.iter().enumerate() { all[x.1].insert(&c.states[e]); }
     all[g.start].insert(&c.enters);
@@ -343,7 +343,7 @@ fn on_own_paths(g: &Graph, u: &Unrolled, c: &Column) -> Vec<String> {
         // path took all of its own variant, nothing is left, whatever another
         // variant would have.)
         // (A loop's start also has what a later pass brings.)
-        if g.edges.iter().any(|x| x.2 && x.1 == node) && into[n].iter().any(|&i| !g.edges.get(u.edges[i].2).is_some_and(|x| x.2)) { continue; }
+        if heads.contains(&node) && into[n].iter().any(|&i| !g.edges.get(u.edges[i].2).is_some_and(|x| x.2)) { continue; }
         let apart = here.iter().map(String::as_str).collect::<BTreeSet<_>>() != all[node];
         if here.is_empty() || !apart && here.iter().any(|s| !s.starts_with("partly")) && here.iter().any(|s| s != NOTHING) { continue; }
         for &i in &out[n] {
@@ -415,10 +415,10 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
     let ends: BTreeSet<usize> = c.marks.iter().filter(|m| matches!(m.what.as_str(), "never" | "move" | "part" | "drop" | "drop-if")).map(|m| m.node).collect();
     let here = |s: &String| value(s) && s != "soon";
     for (n, &(orig, jump)) in u.nodes.iter().enumerate().skip(1) {
-        if again(n) || !(jump.is_some() || ends.contains(&orig)) || !u.edges.iter().zip(&states).any(|(x, s)| x.1 == n && here(s)) { continue; }
+        if again(n) || !(jump.is_some() || ends.contains(&orig)) || !u.into[n].iter().any(|&i| here(&states[i])) { continue; }
         let (mut seen, mut work, mut goes_on) = (BTreeSet::from([n]), vec![n], false);
         while let Some(m) = work.pop() {
-            for (x, s) in u.edges.iter().zip(&states).filter(|(x, _)| x.0 == m) {
+            for (x, s) in u.out[m].iter().map(|&i| (&u.edges[i], &states[i])) {
                 if here(s) { goes_on = true; } else if group[x.1] == group[n] && seen.insert(x.1) { work.push(x.1); }
             }
         }
@@ -472,8 +472,8 @@ fn column(g: &Graph, u: &Unrolled, group: &[usize], row: &[usize], c: &Column) -
 /// or ends there counts once, by the most that is dropped on it.
 fn falls(g: &Graph, u: &Unrolled, group: &[usize], states: &[String], c: &Column, dot: usize, ticks: bool) -> (Falls, Falls) {
     if !c.needs_drop { return (Falls::Never, Falls::Never); }
-    let out = |n: usize| u.edges.iter().zip(states).filter(move |(x, _)| x.0 == n);
-    let into = |n: usize| u.edges.iter().zip(states).filter(move |(x, _)| x.1 == n);
+    let out = |n: usize| u.out[n].iter().map(|&i| (&u.edges[i], &states[i]));
+    let into = |n: usize| u.into[n].iter().map(|&i| (&u.edges[i], &states[i]));
     let here = |n: usize| -> Falls {
         if n == 0 { return Falls::Never; }
         let (orig, jump) = u.nodes[n];
@@ -529,6 +529,7 @@ pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {
     for e in &mut u.edges { (e.0, e.1) = (swap(e.0), swap(e.1)); }
     // Parameters stand on the first row.
     u.kinds[0] = (first, Kind::Code);
+    let u = u.joined();
     let row = rows(g, &u);
     let group = contract(&u, &row);
     g.columns.iter().map(|c| {
