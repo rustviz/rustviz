@@ -169,6 +169,7 @@ def check(path, page=None, asking=True, text=None, extra=None):
                 if c.kind == "path": c.k["top"] = w[1]
                 if w[3] == "branch_line": c.k["arm"] = 1
                 if line_mark and w[3] != "bracket": c.k["rows"] = (w[1], w[2])
+                if line_mark and i.endswith("_uninit"): c.k["uninit"] = 1
                 if line_mark and gray: c.k["gray"] = 1      # (the line of a way that passes by the rows between)
                 items.append((i, w, line_mark, c, n))
         if extra: items = extra(items)

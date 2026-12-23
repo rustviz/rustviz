@@ -173,6 +173,8 @@ def _barred(J, A, c, body, line):
         # (Beside the other arm's rows: a use put there would stand on another way.)
         arm = next((b for b in J.p.src.around(line) if b[2] in ("block", "match", "closure")), None)
         if arm and not (arm[0] <= J.p.src.starts[lane[0] - 1] < arm[1] or arm[0] < (lambda o: o + len(J.p.src.clean[o:]) - len(J.p.src.clean[o:].lstrip()))(J.p.src.starts[lane[1] - 1]) < arm[1]): return Answer(OPEN, "beside rows of another way")
+        # (`if c { break 'a s; }` on its first row: the lane is that of the way that leaves.)
+        if lane[0] == line and lane[1] > line + 1 and re.search(r"\{[^{}]*\b(return|break|continue)\b[^{}]*\}", J.p.src.clean[J.p.src.offset(line):J.p.src.starts[line] if line < len(J.p.src.starts) else None]): return Answer(OPEN, "beside rows of another way")
     text = J.spelled(body, x, line)
     if not text: return Answer(OPEN, "no use of it fits here")
     got = J.asked_all((line, f"let _ = &{text};"))

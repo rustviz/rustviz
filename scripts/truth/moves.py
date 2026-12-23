@@ -992,6 +992,8 @@ class Moves:
     def reason_noname(self, c, body, line):
         rows = self.p.src.rows[body.lo - 1:body.hi]
         if any(re.search(r"[(,|]\s*(mut )?_\s*[:,|)]", r) for r in rows): return self.yes()
+        # (`fn part((ref a, b): (String, i32))`: a pattern, only its parts have names.)
+        if any(not any(q == (n, ()) for _, q, *_ in body.names) for n in range(1, body.args + 1)): return self.yes()
         return self.no("the function has no parameter called `_`", "scope")
 
     def reason_static(self, c, body, line):

@@ -187,6 +187,8 @@ class Program:
         if word[1] == "return": return -1
         name = re.match(r"\W*(?:break|continue)\s+('\w+)", src.clean[at:])
         loop = next((b for b in reversed(src.blocks) if b[0] < o < b[1] and b[2] == "block" and re.search(rf"{name[1]}\s*:" if name else r"\b(for|while|loop)\b", re.split(r"[;{}]", src.clean[:b[0]])[-1])), None)
+        # (`return loop { break s; };`: the `break` leaves the function too.)
+        if loop and any(m.start() < loop[0] and loop[1] < src.closes(m.end()) for m in re.finditer(r"\breturn\b", src.clean[:loop[0]])): return -1
         return loop[1] if loop else -1
 
     def exits(self, body):
@@ -325,7 +327,7 @@ class Program:
         body._flow["pairs"] = out
         return out
 
-    def way(self, body, a, b, n, exact=False):
+    def way(self, body, a, b, n, exact=False, sides=False):
         """The points at the gap behind line n of the ways that go from row a to
         row b (one lane, beside others). One point for each way that differs."""
         key = ("way", a, b, exact)
@@ -361,7 +363,10 @@ class Program:
         got = [x for x in body._flow[key] if x[1][1] <= n and (n < x[4][1] or x[6])] or [x for x in body._flow[key] if x[1][0] <= n < x[4][1]]
         for x in got:
             if x[2] and x[4][0] >= b: body._flow.setdefault("arrive", {}).setdefault(x[2], set()).add(x[3])
-        return sorted({x[2] or x[3] for x in got if body.sees(x[2] or x[3])})
+        # (Behind a branch lies more than one way: with `sides`, this one is where the next step is.)
+        open_ = lambda q: q and q[1] >= len(body.steps(q[0])) and len(body.edges(q[0])) > 1
+        spot = lambda x: x[3] if not x[2] or sides and open_(x[2]) else x[2]
+        return sorted({spot(x) for x in got if body.sees(spot(x))})
 
     def closing(self, body, n):
         """A dot on the row that closes a loop may tell of the end of a pass, or
@@ -1019,6 +1024,14 @@ class Judge:
                 a = Answer(NO, a.why + ("; it is true the other way round" if b and b.v == OK else ""), a.way, "condition" if b and b.v == OK else a.cause)
             elif a.why.startswith("no way passes here") and any(u.tags[p] not in (None, "T", "-") for p in self.p.all_points(u, line)[0]):
                 a = Answer(NO, "no way with this condition comes here", cause="condition")
+                if c.kind == "state" and "x" in c.k:
+                    # (A lane, or the row where two ways have met: rustc says whether the place can be used here.)
+                    b = self.by_asking(c, body, c.k["x"], line)
+                    # (Refused, but for a borrow and not for a move: "moved out" is no reason here.)
+                    codes = {e for q, _ in self.questions(c, body, c.k["x"], line) for e in self.asked(q) or ()}
+                    if b and b.v == OK and c.form in ("moved", "mayhave", "partly") and codes and not codes & {"E0381", "E0382"}: b = Answer(NO, f"rustc refuses {c.k['x']} here for another reason ({', '.join(sorted(codes))})")
+                    if not b or b.v == OK: a.v = OPEN
+                    else: a.why += f"; {b.why}"; a.way = "both"
                 if c.said == "GivenBack": a.v = OPEN      # ("it has a value again only when c is true", told on the way without it)
                 if c.form == "scope" and w.loop and any(self.p.src.clean.count("\n", 0, z - 1) + 1 == line for _, z in w.yes): return tell(c.bare(), body)      # (every pass goes on before)
             elif w.without and not c.paired and c.form != "back" and tell(c.bare(strict="1"), fork.view(u, w.without)).v == OK:
@@ -1104,6 +1117,10 @@ class Judge:
         if c.kind in ("move", "drop", "reason"): return self.moves.tell(c, body, line)
         if c.kind == "state":
             a = self.after(c, body, line)
+            if a.v == NO and c.form == "mayhave" and body.view is None:
+                # (`match n { 0 => loop { break d; }, _ => e }`: an arm whose way leaves past the closing row.)
+                for x in fork.tests(self.p.src):
+                    if x.kind == "match" and self.p.src.clean.count("\n", 0, x.end - 1) + 1 == line: a = self.passing(c, body, line, x.body) or a
             if a.v == NO or a.why.startswith("no way passes here"):
                 for ways in self.p.closing(body, line):
                     if self.state(c, body, c.k["x"], line, ways).v == OK: return Answer(OK)
@@ -1319,10 +1336,22 @@ class Judge:
         return any(p[0] == 1 and p[1] for p in ps)
 
     def at_gap(self, c, body, line):
+        a = self.beside(c, body, line)
+        # (`break; } }`: a line drawn as "no value here", with the ways that pass by this row on their way out.)
+        return self.passing(c, body, line) or a if a.v == NO and c.form == "mayhave" and c.k.get("uninit") and body.view is None and "way" not in c.k else a
+
+    def passing(self, c, body, line, within=(0, 10 ** 9)):
+        by = [q for p, r, _, q, s, _, again in self.p.pairs(body) if r and r[1] <= line < s[0] and not again and within[0] < self.p.off(body, p) < within[1]]
+        c.k["way"] = sorted({*self.p.points(body, line)[0], *by})
+        a = self.at_points(c, body, line)
+        del c.k["way"]
+        return Answer(OPEN, "true with the ways that pass by this row") if by and a.v == OK else None
+
+    def beside(self, c, body, line):
         if c.line and line < c.line: return Answer(OPEN, f"told of the rows from L{c.line} on")
         if c.said == "GivenBack" and c.form == "value" and self.p.src.clean.count("\n", 0, getattr(body, "way").test[0] if body.view is not None else 0) + 1 == line:
             c.said = "GivenBack here"
-            a = self.at_gap(c, body, line)
+            a = self.beside(c, body, line)
             c.said = "GivenBack"
             return a if a.v != NO else Answer(OPEN, "told of what comes further down")
         if c.kind == "path": return paths.tell(self, (Answer, OK, NO, OPEN), c, body, line)
@@ -1371,7 +1400,10 @@ class Judge:
             if c.k.get("gray") and not past and not self.p.way(body, lane[0], lane[1], line, "past"): return Answer(OPEN, f"no program passes by the rows between L{lane[0]} and L{lane[1]}") if not got or any(a.v == NO for a in got) else got[0]
             a = self.at_points(c, body, line)
             if a.v == OK and c.k.get("leg"): return a
-            if got and all(b.v == NO for b in [*got, *(past or []), a]): return (past or got)[0]
+            if got and all(b.v == NO for b in [*got, *(past or []), a]):
+                # (`if c && d {`: the ways that pass by leave from its two tests.)
+                sides = c.k.get("gray") and on(self.p.way(body, lane[0], lane[1], line, "past", True))
+                return sides[0] if sides and all(b.v == OK for b in sides) else (past or got)[0]
             return Answer(OPEN, f"several ways lead from L{lane[0]} to L{lane[1]}, and it isn't true of all" if got else f"rustc's code has no way of its own from L{lane[0]} to L{lane[1]}")
         a = self.at_points(c, body, line)
         row = c.k.get("rows")
