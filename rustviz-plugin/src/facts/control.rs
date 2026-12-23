@@ -12,7 +12,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SourceArm {
     pub branch: HirId,
     pub index: usize,

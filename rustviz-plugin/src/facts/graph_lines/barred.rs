@@ -35,7 +35,7 @@ pub(super) fn origins(bwf: &BodyWithBorrowckFacts<'_>, variables: &BTreeSet<Loca
 /// Which origins flow into which.
 pub(super) fn flows(bwf: &BodyWithBorrowckFacts<'_>) -> BTreeMap<usize, BTreeSet<usize>> {
     let mut flows: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-    for &(from, to, _) in bwf.input_facts.iter().flat_map(|f| &f.subset_base) { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
+    for (from, to) in bwf.input_facts.iter().flat_map(|f| crate::loan_flow::anywhere(&f.subset_base)) { flows.entry(from.as_usize()).or_default().insert(to.as_usize()); }
     flows
 }
 

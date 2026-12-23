@@ -5,14 +5,14 @@
 use super::paths::Point;
 use super::ways::{Question, Span, Spot, Told};
 use super::*;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable, PoloniusOutput};
+use rustc_borrowck::consumers::{BodyWithBorrowckFacts, PoloniusLocationTable};
 use rustc_middle::mir::Local;
 use rustc_middle::ty::RegionVid;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub(crate) struct Alive<'a> {
-    out: Rc<PoloniusOutput>,
+    out: Rc<crate::loan_flow::LoanFlow>,
     table: &'a PoloniusLocationTable,
     /// The lifetimes a use (a drop) of the variable needs alive.
     uses: BTreeMap<Local, Vec<RegionVid>>,
@@ -23,6 +23,13 @@ pub(crate) struct Alive<'a> {
     caller: BTreeSet<usize>,
 }
 impl<'a> Alive<'a> {
+    /// Where rustc's tables are asked for the loans at a spot, and for who is live.
+    fn at(&self, spot: Spot) -> (crate::loan_flow::Point, crate::loan_flow::Point) {
+        match spot {
+            (l, None) => (self.table.start_index(l), self.table.start_index(l)),
+            (l, Some(n)) => (self.table.mid_index(l), self.table.start_index(n.start_location())),
+        }
+    }
     pub(super) fn new<'tcx>(raw: &'a BodyWithBorrowckFacts<'tcx>) -> Option<Self> {
         let (input, table) = (raw.input_facts.as_deref()?, raw.location_table.as_ref()?);
         let by = |v: &[(Local, _)]| {
@@ -35,7 +42,7 @@ impl<'a> Alive<'a> {
         let loans = raw.borrow_set.location_map();
         let caller = loans.iter().enumerate().filter(|(_, (_, b))| free.iter().any(|f| raw.region_inference_context.eval_outlives(b.region(), *f))).map(|(i, _)| i).collect();
         let mut under: BTreeMap<RegionVid, BTreeSet<RegionVid>> = BTreeMap::new();
-        for (a, b, _) in &input.subset_base { under.entry(RegionVid::from(*a)).or_default().insert(RegionVid::from(*b)); }
+        for (a, b) in crate::loan_flow::anywhere(&input.subset_base) { under.entry(RegionVid::from(a)).or_default().insert(RegionVid::from(b)); }
         let reach = loans.iter().map(|(_, b)| {
             let mut seen = BTreeSet::from([b.region()]);
             let mut work = vec![b.region()];
@@ -62,6 +69,7 @@ impl Question for Last<'_, '_, '_> {
         if !now.is_empty() { s.1 = now; }
     }
     fn answer(&self, s: &Self::State) -> Self::Value { s.0.then(|| s.1.clone()) }
+    fn acts(&self) -> Option<Vec<BasicBlock>> { None }
 }
 
 /// Where a variable is read, and where it gets a whole new value or ends.
@@ -118,16 +126,25 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     fn alive_through(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
         let Some(a) = self.alive() else { return BTreeSet::new() };
-        let (held, lives) = match spot {
-            (l, None) => (a.table.start_index(l), a.table.start_index(l)),
-            (l, Some(n)) => (a.table.mid_index(l), a.table.start_index(n.start_location())),
-        };
+        let (held, lives) = a.at(spot);
         let origins = a.out.origin_contains_loan_at.get(&held);
-        let has = |r: &RegionVid| if rule { a.reach.get(loan).is_some_and(|x| x.contains(r)) } else { origins.is_some_and(|o| o.iter().any(|(o, ls)| RegionVid::from(*o) == *r && ls.iter().any(|l| l.as_usize() == loan))) };
+        let has = |r: &RegionVid| if rule { a.reach.get(loan).is_some_and(|x| x.contains(r)) } else { origins.is_some_and(|o| o.get(&(*r).into()).is_some_and(|ls| ls.contains(&rustc_borrowck::consumers::BorrowIndex::from_usize(loan)))) };
         let of = |vars: Option<&Vec<Local>>, regions: &BTreeMap<Local, Vec<RegionVid>>| -> Vec<Local> {
             vars.into_iter().flatten().copied().filter(|v| regions.get(v).is_some_and(|r| r.iter().any(has))).collect()
         };
         of(a.out.var_live_on_entry.get(&lives), &a.uses).into_iter().chain(of(a.out.var_drop_live_on_entry.get(&lives), &a.drops)).collect()
+    }
+    /// The loans that this variable, by its name, keeps alive here.
+    pub(super) fn kept_by(&self, v: Local, spot: Spot) -> BTreeSet<usize> {
+        let mut out = BTreeSet::new();
+        let Some(a) = self.alive().filter(|_| self.facts.bindings.locals.contains_key(&v) && !self.hidden(v)) else { return out };
+        let (held, lives) = a.at(spot);
+        let Some(origins) = a.out.origin_contains_loan_at.get(&held) else { return out };
+        for (live, regions) in [(&a.out.var_live_on_entry, &a.uses), (&a.out.var_drop_live_on_entry, &a.drops)] {
+            if !live.get(&lives).is_some_and(|l| l.contains(&v)) { continue; }
+            for r in regions.get(&v).into_iter().flatten() { out.extend(origins.get(&(*r).into()).into_iter().flatten().map(|l| l.as_usize())); }
+        }
+        out
     }
     /// The iterator of a `for` loop keeps one of these loans here.
     pub(super) fn loop_has(&self, loans: &[usize], spot: Spot) -> bool {
@@ -159,7 +176,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let mut touched = self.touched.borrow_mut();
         let (reads, writes) = &*touched.entry(v).or_insert_with(|| {
             let mut t = Touches { of: v, reads: vec![], writes: vec![] };
-            for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { rustc_middle::mir::visit::Visitor::visit_basic_block_data(&mut t, b, d); }
+            for b in self.mentions(v).iter().filter(|b| !self.body[**b].is_cleanup) { rustc_middle::mir::visit::Visitor::visit_basic_block_data(&mut t, *b, &self.body[*b]); }
             (t.reads, t.writes)
         });
         ask(reads, writes)
@@ -207,7 +224,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         use rustc_middle::mir::{StatementKind, TerminatorKind};
         let mut span = Span { made: (at, None), ends: vec![] };
         let mut all = vec![];
-        for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) {
+        for (b, d) in self.mentions(l).iter().map(|b| (*b, &self.body[*b])).filter(|(_, d)| !d.is_cleanup) {
             for (i, s) in d.statements.iter().enumerate() {
                 let p = (Location { block: b, statement_index: i }, None);
                 match &s.kind { StatementKind::Assign(a) if a.0.local == l => all.push(p), StatementKind::StorageDead(x) if *x == l => span.ends.push(p), _ => {} }

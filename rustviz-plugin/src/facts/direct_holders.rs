@@ -5,12 +5,14 @@
 use super::body::decl_place_ty;
 use super::holder_path::HolderPath;
 use super::places::place_under;
-use super::repoints::IncomingStores;
+use super::repoints::{Incoming, IncomingStores};
 use super::schema::{EndPlace, HolderEndProof, Occurrence};
 use rustc_abi::FieldIdx;
 use rustc_middle::mir::{AggregateKind, Body, Location, Place, ProjectionElem, Rvalue, StatementKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
+use rustc_data_structures::fx::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// The installed value and the occurrence that installed it. Two writes
 /// of the same reference have different occurrences.
@@ -72,6 +74,9 @@ impl<'tcx> Origins<'tcx> {
     }
 }
 
+/// `before`, by the slot and the definitions that reach the point.
+type Known<'tcx> = FxHashMap<(Place<'tcx>, *const Incoming), (Rc<Incoming>, Rc<Origins<'tcx>>)>;
+
 pub(super) struct DirectHolders<'a, 'tcx> {
     pub stores: &'a IncomingStores<'a, 'tcx>,
     pub paths: &'a HolderPath<'a, 'tcx>,
@@ -79,6 +84,9 @@ pub(super) struct DirectHolders<'a, 'tcx> {
     /// Tracked borrows, untracked borrows/constants, and caller references.
     /// An aggregate can issue several constant loans at one instruction.
     pub issues: BTreeMap<Option<Location>, Vec<(Place<'tcx>, usize)>>,
+    /// Per place, `shape`: every row asks for the same.
+    pub shapes: std::cell::RefCell<FxHashMap<Place<'tcx>, Rc<(Vec<Place<'tcx>>, bool)>>>,
+    pub known: std::cell::RefCell<Known<'tcx>>,
 }
 
 pub(super) fn element<'tcx>(tcx: TyCtxt<'tcx>, place: Place<'tcx>, offset: u64, len: u64) -> Place<'tcx> {
@@ -227,8 +235,20 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
     /// Read the reference immediately before an instruction. Follow
     /// each reaching value through copies/moves, including operands of
     /// whole-aggregate stores. Stop at calls and indirect writes.
-    pub fn before(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
-        self.resolve(vec![(at, place, None, Path::Value)])
+    pub fn before(&self, at: Location, place: Place<'tcx>) -> Rc<Origins<'tcx>> {
+        let resolve = || Rc::new(self.resolve(vec![(at, place, None, Path::Value)]));
+        let Some(slot) = self.stores.slot_before(at, place) else { return resolve() };
+        // It is the same wherever the same definitions reach. (Those are one
+        // value then, kept here so that no other takes its address.)
+        let definitions = self.stores.definitions(at, slot);
+        let known = self.known.borrow().get(&(slot, Rc::as_ptr(&definitions))).map(|k| k.1.clone());
+        known.unwrap_or_else(|| {
+            let origins = resolve();
+            // (One made for this answer has no neighbours.)
+            if Rc::strong_count(&definitions) == 1 { return origins; }
+            self.known.borrow_mut().insert((slot, Rc::as_ptr(&definitions)), (definitions, origins.clone()));
+            origins
+        })
     }
 
     pub fn installed(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
@@ -267,11 +287,8 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         Some(out)
     }
 
-    /// Contents at the same MIR boundaries used for the row state. Every
-    /// reference slot must be explained; opaque calls retain only constraints.
-    pub(super) fn occupancy(&self, boundaries: &[(Location, bool)], place: Place<'tcx>,
-        offsets: &BTreeMap<u64, BTreeSet<u64>>, restrictions: BTreeSet<usize>) -> super::semantics::Occupancy {
-        use super::semantics::Occupancy;
+    /// The reference slots of a place, and whether its type shows them all.
+    fn shape(&self, place: Place<'tcx>, offsets: &BTreeMap<u64, BTreeSet<u64>>) -> (Vec<Place<'tcx>>, bool) {
         let mut slots = Vec::new();
         reference_slots(self.stores.tcx, self.stores.body, place, offsets, &mut slots);
         fn transparent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, seen: &mut Vec<Ty<'tcx>>, passed: &mut HashSet<Ty<'tcx>>) -> bool {
@@ -292,11 +309,27 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             if result { passed.insert(ty); }
             result
         }
-        let mut complete = !slots.is_empty() && !boundaries.is_empty()
+        let seen = !slots.is_empty()
             && transparent(self.stores.tcx, self.stores.body, place.ty(self.stores.body, self.stores.tcx).ty, &mut Vec::new(), &mut HashSet::new());
+        (slots, seen)
+    }
+
+    /// Contents at the same MIR boundaries used for the row state. Every
+    /// reference slot must be explained; opaque calls retain only constraints.
+    pub(super) fn occupancy(&self, boundaries: &[(Location, bool)], place: Place<'tcx>,
+        offsets: &BTreeMap<u64, BTreeSet<u64>>, restrictions: BTreeSet<usize>) -> super::semantics::Occupancy {
+        use super::semantics::Occupancy;
+        let known = self.shapes.borrow().get(&place).cloned();
+        let shape = known.unwrap_or_else(|| {
+            let shape = Rc::new(self.shape(place, offsets));
+            self.shapes.borrow_mut().insert(place, shape.clone());
+            shape
+        });
+        let (slots, transparent) = &*shape;
+        let mut complete = !slots.is_empty() && !boundaries.is_empty() && *transparent;
         let mut definite = complete;
         let mut loans = BTreeSet::new();
-        for slot in slots {
+        for &slot in slots {
             let mut same = None;
             for &(at, after) in boundaries {
                 // A completed terminator is observed on its normal successor.
@@ -311,7 +344,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                 let one = origins.definite_loan();
                 definite &= one.is_some() && same.is_none_or(|old| Some(old) == one);
                 same = one;
-                loans.extend(origins.loans);
+                loans.extend(origins.loans.iter().copied());
             }
         }
         if complete && !place.ty(self.stores.body, self.stores.tcx).ty.is_ref() {
@@ -346,7 +379,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         if definitions.argument && self.issue(None, slot) == Some(loan) {
             proofs.insert(HolderEndProof { slot: place.clone(), input, definition: None, retains: false });
         }
-        for definition in definitions.sites {
+        for &definition in &definitions.sites {
             let origin = self.reaching(&[definition], slot);
             let holds = origin.definite_loan() == Some(loan);
             let retains = origin.retained.contains_key(&loan);
@@ -361,6 +394,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         let mut out = Origins::default();
         let mut seen = HashSet::new();
         while let Some((at, slot, site, path)) = work.pop() {
+            crate::work::work(crate::work::Work::Origin, 1);
             let value_path = path == Path::Value;
             let Some(slot) = self.stores.slot_before(at, slot) else {
                 out.unknown |= value_path;
@@ -380,7 +414,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                         out.unknown |= value_path;
                     }
                 }
-                work.extend(incoming.sites.into_iter().map(|site| (site.at, slot, Some(site), path)));
+                work.extend(incoming.sites.iter().map(|&site| (site.at, slot, Some(site), path)));
                 continue;
             };
             if let Some(next) = site.successor {

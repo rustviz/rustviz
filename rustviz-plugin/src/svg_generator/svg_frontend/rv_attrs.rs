@@ -375,7 +375,7 @@ impl Rv {
         let i = &self.identity;
         let on = self.on.as_ref().map(|p| p.end(page));
         let to = self.to.as_ref().map(|p| p.end(page));
-        let cuts = |s: &[(u32, SiteId)]| s.iter().filter_map(|(b, s)| (page.model)(*b)?.cut(*s)).collect();
+        let cuts = |s: &[(u32, SiteId)]| s.iter().filter_map(|(b, s)| (page.model)(*b)?.cut(*s)).collect::<Vec<_>>();
         let without = |w: Without, holds: bool| holds.then_some(w);
         Mark {
             kind: match self.kind {
@@ -399,7 +399,7 @@ impl Rv {
             on, to,
             rows: self.rows.zip(rows).map(|((a, b), rows)| (rows.model_row(SvgRow(a)), rows.model_row(SvgRow(b)))),
             events: i.effects.clone(),
-            path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from), on: cuts(&i.sites), to: cuts(&i.to) },
+            path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from).into(), on: cuts(&i.sites).into(), to: cuts(&i.to) },
             state: self.state.as_ref().map(shown),
             asked: None, because: Vec::new(), gone: Vec::new(),
             without: [

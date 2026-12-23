@@ -979,7 +979,7 @@ pub(super) fn collect_call_operand_and_variant_holders<'a, 'bwf, 'tcx>(
                     let mut slots = Vec::new();
                     direct_holders::reference_slots(tcx, body, p, &array_offsets, &mut slots);
                     let direct_value = !slots.is_empty() && !opaque(p);
-                    let exact: BTreeSet<_> = slots.into_iter().flat_map(|p| direct.before(at, p).loans).collect();
+                    let exact: BTreeSet<_> = slots.into_iter().flat_map(|p| direct.before(at, p).loans.iter().copied().collect::<Vec<_>>()).collect();
                     loans.iter().filter(|l| l.runs && held.contains(&l.loan)
                         && (exact.contains(&l.loan) || l.via_call.iter().any(in_operand)
                             || name.is_none() || (!direct_value && holder_columns.get(&l.loan).is_some_and(|hs|

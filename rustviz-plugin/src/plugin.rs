@@ -351,6 +351,7 @@ pub(crate) fn render_crate(
       }));
       let mut single_body = match built {
         Ok(sb) => sb,
+        Err(e) if e.is::<crate::TooLarge>() => std::panic::resume_unwind(e),
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
       };
       crate::body_columns::finish_body(

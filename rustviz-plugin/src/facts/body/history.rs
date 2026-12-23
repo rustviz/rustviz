@@ -9,11 +9,45 @@ use rustc_mir_dataflow::{
     drop_flag_effects_for_location, on_lookup_result_bits, DropFlagState, JoinSemiLattice, Results,
 };
 
+/// Some of a body's move paths, a bit each: they are joined wherever two
+/// ways meet.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct Paths(Vec<u64>);
+impl Paths {
+    fn insert(&mut self, path: MovePathIndex) {
+        let word = path.index() / 64;
+        if self.0.len() <= word { self.0.resize(word + 1, 0); }
+        self.0[word] |= 1 << (path.index() % 64);
+    }
+    fn remove(&mut self, path: MovePathIndex) {
+        if let Some(word) = self.0.get_mut(path.index() / 64) { *word &= !(1 << (path.index() % 64)); }
+    }
+    /// Whether any came to it.
+    fn add(&mut self, other: &Self) -> bool {
+        if self.0.len() < other.0.len() { self.0.resize(other.0.len(), 0); }
+        let mut more = false;
+        for (have, new) in self.0.iter_mut().zip(&other.0) { more |= *have | new != *have; *have |= new; }
+        more
+    }
+    pub(super) fn contains(&self, path: &MovePathIndex) -> bool {
+        self.0.get(path.index() / 64).is_some_and(|word| word >> (path.index() % 64) & 1 != 0)
+    }
+    pub(super) fn is_disjoint(&self, of: &BTreeSet<MovePathIndex>) -> bool { !of.iter().any(|p| self.contains(p)) }
+}
+
+impl IntoIterator for Paths {
+    type Item = MovePathIndex;
+    type IntoIter = std::vec::IntoIter<MovePathIndex>;
+    fn into_iter(self) -> Self::IntoIter {
+        (0..self.0.len() * 64).map(MovePathIndex::from_usize).filter(|p| self.contains(p)).collect::<Vec<_>>().into_iter()
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Causes {
     reached: bool,
-    pub(super) moved: BTreeSet<MovePathIndex>,
-    pub(super) unassigned: BTreeSet<MovePathIndex>,
+    pub(super) moved: Paths,
+    pub(super) unassigned: Paths,
 }
 
 impl<C> rustc_mir_dataflow::fmt::DebugWithContext<C> for Causes {}
@@ -23,24 +57,24 @@ impl JoinSemiLattice for Causes {
         if !other.reached {
             return false;
         }
-        let size = (self.reached, self.moved.len(), self.unassigned.len());
-        self.reached = true;
-        self.moved.extend(&other.moved);
-        self.unassigned.extend(&other.unassigned);
-        size != (true, self.moved.len(), self.unassigned.len())
+        let first = !std::mem::replace(&mut self.reached, true);
+        let (moved, unassigned) = (self.moved.add(&other.moved), self.unassigned.add(&other.unassigned));
+        first || moved || unassigned
     }
 }
 
 impl Causes {
     fn assigned(&mut self, path: MovePathIndex) {
-        self.moved.remove(&path);
-        self.unassigned.remove(&path);
+        self.moved.remove(path);
+        self.unassigned.remove(path);
     }
 }
 
 struct Reasons<'a, 'tcx> {
     body: &'a Body<'tcx>,
     md: &'a MoveData<'tcx>,
+    /// The move paths of each variable.
+    of: rustc_index::IndexVec<Local, Vec<MovePathIndex>>,
 }
 impl Reasons<'_, '_> {
     fn effect(&self, state: &mut Causes, at: Location) {
@@ -50,12 +84,7 @@ impl Reasons<'_, '_> {
         let block = &self.body[at.block];
         if let Some(s) = block.statements.get(at.statement_index) {
             if let StatementKind::StorageDead(l) | StatementKind::StorageLive(l) = s.kind {
-                state
-                    .moved
-                    .retain(|&path| self.md.move_paths[path].place.local != l);
-                state
-                    .unassigned
-                    .retain(|&path| self.md.move_paths[path].place.local != l);
+                for &path in &self.of[l] { state.assigned(path); }
                 if matches!(s.kind, StatementKind::StorageLive(_)) {
                     on_lookup_result_bits(
                         self.md,
@@ -90,13 +119,7 @@ impl<'tcx> Analysis<'tcx> for Reasons<'_, 'tcx> {
     }
     fn initialize_start_block(&self, body: &Body<'tcx>, state: &mut Causes) {
         state.reached = true;
-        state.unassigned.extend(
-            self.md
-                .move_paths
-                .iter_enumerated()
-                .filter(|(_, p)| p.place.local.index() > body.arg_count)
-                .map(|(i, _)| i),
-        );
+        for (i, p) in self.md.move_paths.iter_enumerated() { if p.place.local.index() > body.arg_count { state.unassigned.insert(i); } }
     }
     fn apply_primary_statement_effect(
         &self,
@@ -138,7 +161,9 @@ pub(super) struct History<'a, 'tcx>(Results<'tcx, Reasons<'a, 'tcx>>);
 
 impl<'a, 'tcx> History<'a, 'tcx> {
     pub(super) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, md: &'a MoveData<'tcx>) -> Self {
-        Self(Reasons { body, md }.iterate_to_fixpoint(tcx, body, None))
+        let mut of = rustc_index::IndexVec::from_elem(Vec::new(), &body.local_decls);
+        for (i, p) in md.move_paths.iter_enumerated() { of[p.place.local].push(i); }
+        Self(Reasons { body, md, of }.iterate_to_fixpoint(tcx, body, None))
     }
     pub(super) fn reached(&self, bb: BasicBlock) -> bool {
         self.0.entry_states[bb].reached
