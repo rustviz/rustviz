@@ -5174,9 +5174,10 @@ fn finalize_arrows_and_records<'a, 'tcx>(
             .map_or_else(|| DestTarget::Endpoint(ep.clone()), DestTarget::ClosureCallee),
         _ => DestTarget::Endpoint(ep.clone()),
     };
+    let mut known = BTreeMap::new();
     let outcomes: Vec<_> = arrow_records.iter().map(|rec| match (&rec.arrow, &rec.effect) {
         (Arrow::Move { to, .. } | Arrow::Copy { to, .. }, Some(id)) =>
-            bool_edge(tcx, body, facts, id.occurrence.at.block).map(|edge| (dest_target(to), edge)),
+            bool_edge(tcx, body, facts, id.occurrence.at.block, &mut known).map(|edge| (dest_target(to), edge)),
         _ => None,
     }).collect();
     for (rec, outcome) in arrow_records.iter_mut().zip(&outcomes) {

@@ -55,12 +55,7 @@ pub(super) fn ends<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, l
     let mut used: BTreeMap<usize, Vec<(PlaceId, Location)>> = BTreeMap::new();
     for (p, at) in accesses.iter().map(|a| (a.place.clone(), a.at)).chain(drops) { if let Some(r) = row(at) { used.entry(r).or_default().push((p, at)); } }
     // The blocks from which the function still returns.
-    let mut returns: BTreeSet<BasicBlock> = bwf.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return)).map(|(b, _)| b).collect();
-    loop {
-        let more: Vec<BasicBlock> = bwf.body.basic_blocks.indices().filter(|b| !returns.contains(b) && View::CheckedNormal.successors(&bwf.body, *b).iter().any(|s| returns.contains(s))).collect();
-        if more.is_empty() { break; }
-        returns.extend(more);
-    }
+    let returns = crate::facts::graph::returning(&bwf.body);
     let mut out = BTreeSet::new();
     let (ends, live) = live_ends(tcx, bwf);
     // Whether a loan that ends behind one point is live again where the row is

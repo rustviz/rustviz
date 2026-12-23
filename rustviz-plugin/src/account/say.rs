@@ -1089,6 +1089,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let (Some(at), Some(name)) = (self.declared.get(&p.local), self.facts.bindings.locals.get(&p.local)) else { return false };
         let here = spot.1.map_or(spot.0, |b| b.start_location());
         let own = self.tcx.hir_span(*at);
+        if !self.body.local_decls.iter().any(|d| d.is_ref_for_guard() && d.source_info.span.source_callsite() == own.source_callsite()) { return false; }
         let made: Vec<(rustc_middle::mir::Local, Location)> = self.body.basic_blocks.iter_enumerated().flat_map(|(b, d)| d.statements.iter().enumerate().filter_map(move |(i, s)| match &s.kind {
             StatementKind::Assign(a) => a.0.as_local().map(|l| (l, Location { block: b, statement_index: i })), _ => None })).filter(|(l, _)| self.body.local_decls[*l].is_ref_for_guard()
                 && self.body.local_decls[*l].source_info.span.source_callsite() == own.source_callsite() && !name.is_empty()).collect();

@@ -201,8 +201,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let mut entry: BTreeMap<BasicBlock, usize> = BTreeMap::new();
     // A call begins where its arguments are done and ends on its last row.
     let mut begin: BTreeMap<Location, usize> = BTreeMap::new();
+    let mut into: BTreeMap<BasicBlock, Vec<BasicBlock>> = BTreeMap::new();
+    for &p in &seen { for to in next(p) { into.entry(to).or_default().push(p); } }
     for &bb in &seen {
-        let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
+        let incoming = into.remove(&bb).unwrap_or_default();
         if incoming.len() > 1 || incoming.iter().any(|&p| round.contains(&(p, bb))) {
             let from = |back: bool| { let round = &round; incoming.iter().copied().filter(move |&p| round.contains(&(p, bb)) == back) };
             entry.insert(bb, g.nodes.len());

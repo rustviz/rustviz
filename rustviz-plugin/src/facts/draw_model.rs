@@ -4289,9 +4289,12 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> Leg {
 /// G3: the outcome of a boolean test (`switchInt` on a `bool` place with a
 /// written name) whose edge alone reaches `block`: the block's chain of
 /// sole predecessors starts at that edge. `None` where paths merge first.
-fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
+/// `known`: the answers so far, of all blocks on the way (a function of one
+/// long line of calls has thousands of them in a row).
+fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
+    known: &mut BTreeMap<rustc_middle::mir::BasicBlock, Option<(rustc_middle::mir::Location, String, bool)>>)
     -> Option<(rustc_middle::mir::Location, String, bool)> {
-    bool_test(tcx, body, facts, block, false)
+    bool_test_from(tcx, body, facts, block, false, known)
 }
 
 /// `bool_edge`, also through the temporary the test's block fills from the
@@ -4301,31 +4304,46 @@ fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, bloc
 /// drawn arrows onto the wrong columns in `p4_one_row_boxes`; a follow-up.)
 pub(crate) fn bool_test<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock,
     through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
+    bool_test_from(tcx, body, facts, block, through_temps, &mut BTreeMap::new())
+}
+
+fn bool_test_from<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock, through_temps: bool,
+    known: &mut BTreeMap<rustc_middle::mir::BasicBlock, Option<(rustc_middle::mir::Location, String, bool)>>) -> Option<(rustc_middle::mir::Location, String, bool)> {
     let mut at = block;
-    let mut seen = BTreeSet::new();
-    while seen.insert(at) {
+    let mut way = Vec::new();
+    let found = loop {
+        if let Some(found) = known.get(&at) { break found.clone(); }
+        // (What a circle finds when it is back here.)
+        known.insert(at, None);
+        way.push(at);
         let preds: Vec<_> = super::rows::real_predecessors(body, at).into_iter().filter(|p| !body[*p].is_cleanup).collect();
-        let [pred] = preds[..] else { return None };
-        if let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind {
-            let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
-            let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
-            if yes == no || at != yes && at != no { return None; }
-            // (The test's operand, a temporary the block fills from the
-            // place written, `_9 = copy _2` for `if d`.)
-            let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
-                StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
-                    Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
-                    _ => None,
-                },
-                _ => None,
-            })).filter(|p| p.ty(body, tcx).ty.is_bool());
-            let (name, _) = resolved_place_label(tcx, body, facts, place)
-                .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
-            return Some((body.terminator_loc(pred), name, at == yes));
-        }
+        let [pred] = preds[..] else { break None };
+        if matches!(body[pred].terminator().kind, TerminatorKind::SwitchInt { .. }) { break bool_test_at(tcx, body, facts, pred, at, through_temps); }
         at = pred;
-    }
-    None
+    };
+    for block in way { known.insert(block, found.clone()); }
+    found
+}
+
+/// The test at the end of `pred`, whose edge goes to `at`.
+fn bool_test_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, pred: rustc_middle::mir::BasicBlock, at: rustc_middle::mir::BasicBlock,
+    through_temps: bool) -> Option<(rustc_middle::mir::Location, String, bool)> {
+    let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind else { return None };
+    let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
+    let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
+    if yes == no || at != yes && at != no { return None; }
+    // (The test's operand, a temporary the block fills from the
+    // place written, `_9 = copy _2` for `if d`.)
+    let tested = place.as_local().and_then(|local| body[pred].statements.iter().rev().find_map(|st| match &st.kind {
+        StatementKind::Assign(a) if a.0.as_local() == Some(local) => match &a.1 {
+            Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p)) => Some(*p),
+            _ => None,
+        },
+        _ => None,
+    })).filter(|p| p.ty(body, tcx).ty.is_bool());
+    let (name, _) = resolved_place_label(tcx, body, facts, place)
+        .or_else(|| tested.filter(|_| through_temps).and_then(|p| resolved_place_label(tcx, body, facts, p)))?;
+    Some((body.terminator_loc(pred), name, at == yes))
 }
 
 /// Qualify an edge using compiler control identity, never source text.
