@@ -11,7 +11,7 @@ fn needs_text(m: &Mark) -> bool {
 /// The warning of a page with marks that have no text.
 pub(crate) fn warning(marks: &Marks, texts: &Texts) -> Option<String> {
     let silent: Vec<&Mark> = marks.list.iter().zip(&texts.of).filter(|(m, t)| needs_text(m) && t.is_empty()).map(|(m, _)| m).collect();
-    if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for m in &silent { eprintln!("ACCOUNT silent {:?} {:?} on {:?} to {:?} events {:?} without {:?}", m.kind, m.rows, m.on, m.to, m.events, m.without); } }
+    if std::env::var_os("RV3_ACCOUNT_WHY").is_some() { for m in &silent { eprintln!("ACCOUNT silent {:?} {:?} on {:?} to {:?} state {:?} path {:?} events {:?} without {:?}", m.kind, m.rows, m.on, m.to, m.state, m.path, m.events, m.without); } }
     let mut lines: Vec<usize> = silent.iter().filter_map(|m| m.rows.map(|r| crate::row_space::shown_line(r.0.0))).collect();
     lines.sort_unstable();
     lines.dedup();

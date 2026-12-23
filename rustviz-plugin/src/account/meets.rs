@@ -1,28 +1,85 @@
 //! A dot at which nothing happens to the variable, but its line changes: the
 //! paths meet or part there, or the line starts, ends or shows something else
 //! from there on. The dot says what differs. If nothing does it stays silent.
-use super::claim::{Claim, Drops, Name, Next, Sentence, Text};
+use super::claim::{Claim, Drops, How, Name, Next, Sentence, Text};
 use super::paths::Step;
 use super::ways::{Case, Spot};
 use super::*;
-use crate::facts::marks::{Cut, Mark, MarkKind, Without};
+use crate::facts::marks::{Cut, Mark, MarkKind, Shows, Without};
 use crate::facts::{graph, EndProjection, Fact, FactBorrowKind, SegmentPoint};
-use rustc_middle::mir::{BasicBlock, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, FakeReadCause, StatementKind, TerminatorKind};
 use std::collections::BTreeSet;
 
 pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], texts: &mut [Text]) {
-    for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && texts[n].is_empty()).collect::<Vec<_>>() {
+    let shows = |m: &Mark| m.state.map(|s| s.shows);
+    // A line rustc refuses any use of: why.
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, _)| matches!(shows(m), Some(Shows::Refused | Shows::CountedGone))) {
+        let (Some(a), Some((row, _)), Some(c)) = (m.body.and_then(|b| accounts.get(&b)), m.rows, m.column()) else { continue };
+        let Some(p) = c.places.first() else { continue };
+        // (Its first row: where the refusal begins.)
+        let same = |l: &&Mark| shows(l) == shows(m) && l.body == m.body && l.column() == m.column();
+        let mut from = row.0;
+        while let Some(up) = marks.iter().filter(same).filter_map(|l| l.rows).find(|r| r.1.0 == from && r.0.0 < from) { from = up.0.0; }
+        if text.iter().any(|s| matches!(s.claim, Claim::CantUse { .. } | Claim::DeadCodeCounts { .. })) { continue; }
+        if shows(m) == Some(Shows::CountedGone) { *text = vec![Claim::DeadCodeCounts { what: a.column_as(p, a.told(c)) }.into()]; }
+        else if let Some(b) = a.barred(p, a.told(c), from, false) { *text = vec![b.into()]; }
+    }
+    // A piece that stands only for code that never runs.
+    for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
+        let Some(a) = m.body.and_then(|b| accounts.get(&b)) else { continue };
+        let mut at = m.path.from.iter().chain(&m.path.on).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
+        if at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
+    }
+    let open = |t: &Text| t.is_empty() || matches!(&t[..], [s] if s.claim == Claim::NeverRuns);
+    for n in (0..marks.len()).filter(|&n| marks[n].kind == MarkKind::Dot && open(&texts[n])).collect::<Vec<_>>() {
         let m = &marks[n];
+        if let Some(name) = m.column().and_then(|c| a_static(accounts, m, &c.label, c.places.is_empty())) { texts[n] = super::page::of_a_static(accounts.values().next().unwrap().tcx, name); continue; }
         let (Some(a), Some((row, _))) = (m.body.and_then(|b| accounts.get(&b)), m.rows) else { continue };
         // The pieces of its line that end here, and those that start here.
         let lines = |here: &dyn Fn(&Mark) -> bool| (0..marks.len()).filter(|&i| matches!(marks[i].kind, MarkKind::Line { .. }) && marks[i].body == m.body && marks[i].column() == m.column() && here(&marks[i])).collect::<Vec<_>>();
         let above = lines(&|l| l.rows.is_some_and(|r| r.1 == row));
         let below = lines(&|l| l.rows.is_some_and(|r| r.0 == row));
-        texts[n] = a.between(m, &above.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>(), &below.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>()).unwrap_or_default();
+        let said = a.between(m, &above.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>(), &below.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>());
+        if let Some(said) = said.filter(|_| texts[n].is_empty() || below.iter().any(|&i| shows(&marks[i]) == Some(Shows::CountedGone))) { texts[n] = said; }
     }
 }
 
+/// The column shows a static: on its own declaration, or in a function.
+fn a_static<'m>(accounts: &BTreeMap<u32, Account<'_, '_>>, m: &Mark, label: &'m str, nowhere: bool) -> Option<&'m str> {
+    let tcx = accounts.values().next()?.tcx;
+    let is = |d: rustc_hir::def_id::DefId| matches!(tcx.def_kind(d), rustc_hir::def::DefKind::Static { .. });
+    let own = m.body.and_then(|b| accounts.get(&b)).is_some_and(|a| is(a.facts.def_id));
+    (own || nowhere && tcx.hir_crate_items(()).definitions().any(|d| is(d.to_def_id()) && tcx.item_name(d.to_def_id()).as_str() == label)).then_some(label)
+}
+
 impl Account<'_, '_> {
+    /// The use of what this variable borrows that ends all use of it: on this
+    /// row (`here`), or the last one before it.
+    fn barred(&self, p: &PlaceId, name: &str, row: usize, here: bool) -> Option<Claim> {
+        let had = |loan: usize| self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local))
+            .any(|e| self.next_of(self.point(e.ev)).into_iter().any(|l| self.named_keepers(loan, (l, None)).contains(&p.local)));
+        let lent: Vec<&crate::facts::LoanInfo> = self.facts.loans.iter().filter(|l| l.lender_place.as_ref().is_some_and(|q| q.local != p.local) && self.copied(l).is_none())
+            .filter(|l| l.direct_holders.iter().any(|h| h.local == p.local) || had(l.loan)).collect();
+        let acts = self.events.iter().filter(|e| if here { e.row == row } else { e.row <= row }).filter_map(|e| {
+            let l = lent.iter().find(|l| l.issue != Some(e.ev.occurrence.at) && l.lender_place.as_ref().is_some_and(|q| e.ev.place.as_ref().is_some_and(|x| q.contains(x) || x.contains(q))))?;
+            let does = self.next(e, l.lender_place.as_ref()?)?;
+            // (Reading what is only read is no use against the borrow.)
+            let against = l.kind != FactBorrowKind::Shared || matches!(does, Next::Moves | Next::Gets | Next::Dropped | Next::Borrowed { mutably: true });
+            against.then_some((e, *l, does))
+        });
+        let (e, l, does) = acts.max_by_key(|(e, ..)| e.row)?;
+        let lender = self.named(l.lender_place.as_ref()?, l.issue.unwrap_or(e.ev.occurrence.at));
+        let how = if l.kind == FactBorrowKind::Shared { How::Shared } else { How::Mutable };
+        Some(Claim::Barred { what: self.column_as(p, name), how, lender, does, line: if here { None } else { Some(self.line(e.row)?) } })
+    }
+
+    /// A `match`, `if let` or `let … else` on this row looks at the place.
+    fn tested(&self, p: &PlaceId, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.body.basic_blocks.iter().flat_map(|b| &b.statements).any(|s| matches!(&s.kind, StatementKind::FakeRead(f) if matches!(f.0, FakeReadCause::ForMatchedPlace(_)) && PlaceId::new(self.tcx, f.1).local == p.local)
+            && self.tcx.row_of(s.source_info.span.source_callsite()).0 == row)
+    }
+
     /// What a dot says that no event stands for.
     fn between(&self, m: &Mark, above: &[(&Mark, &Text)], below: &[(&Mark, &Text)]) -> Option<Text> {
         let column = m.column()?;
@@ -37,12 +94,19 @@ impl Account<'_, '_> {
             return Some(vec![if p.projection.is_empty() { Claim::OutOfScope { what, drops: Drops::Nothing } } else { Claim::PartOutOfScope { what, whole: self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?) } }.into()]);
         }
         if !m.events.is_empty() { return None; }
+        if m.without.contains(&Without::GuardReads) { return Some(vec![Claim::GuardReads { what: self.column_as(p, self.told(column)) }.into()]); }
+        // Its line goes on, but nothing can use the value.
+        let refused = |l: &[(&Mark, &Text)], s: Shows| l.iter().any(|(l, _)| l.state.is_some_and(|x| x.shows == s));
+        if refused(below, Shows::CountedGone) && !refused(above, Shows::CountedGone) { return Some(vec![Claim::DeadCodeCounts { what: self.column_as(p, self.told(column)) }.into()]); }
+        if refused(below, Shows::Refused) && !refused(above, Shows::Refused) { return self.barred(p, self.told(column), row, true).map(|c| vec![c.into()]); }
         if below.iter().any(|(_, t)| t.iter().any(|s| matches!(s.claim, Claim::NotInScope { .. }))) {
             return self.completed(self.facts.column(p)?, row).map(|c| vec![c.into()]);
         }
-        if below.is_empty() && self.never_goes_on(m, row) { return Some(vec![Claim::PathEnds.into()]); }
+        // (Another path's line may go on past this row.)
+        let ends = below.is_empty() || !m.path.on.is_empty() && !m.path.on.iter().any(|c| c.row == row);
+        if ends && self.never_goes_on(m, row) { return Some(vec![Claim::PathEnds.into()]); }
         // (The storage of a parameter ends with the function, not at a statement.)
-        if below.is_empty() && given && row == self.last_row() {
+        if ends && given {
             let what = self.column_as(p, self.told(column));
             let whole = self.column_as(&PlaceId::local(p.local), self.told(column).split('.').next()?);
             return Some(if p.projection.is_empty() { vec![Claim::OutOfScope { what, drops: Drops::Nothing }.into()] }
@@ -51,6 +115,7 @@ impl Account<'_, '_> {
         }
         let junction = self.junction(m).unwrap_or_default();
         if !junction.is_empty() { return Some(junction); }
+        if self.tested(p, row) { return Some(vec![Claim::Tested { what: self.column_as(p, self.told(column)) }.into()]); }
         // Its line says something else from here on.
         let [(_, now)] = below else { return None };
         if above.is_empty() { return Some(now.iter().map(|s| Sentence { when: s.when.clone(), claim: s.claim.clone() }).collect()); }
@@ -68,8 +133,6 @@ impl Account<'_, '_> {
         let from = own.unwrap_or_else(|| m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect());
         !from.is_empty() && !from.iter().any(|l| self.reached(*l, &[]).iter().any(|r| matches!(self.body[r.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) && *r == self.body.terminator_loc(r.block)))
     }
-
-    fn last_row(&self) -> usize { use crate::row_space::RowOf; self.tcx.end_row_of(self.body.span.source_callsite()).0 }
 
     fn junction(&self, m: &Mark) -> Option<Text> {
         let p = m.column()?.places.first()?;

@@ -337,6 +337,13 @@ pub(crate) enum Claim {
     /// `sure`: on every run, or on every one with `when`. Else: on some.
     ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
     // ---- a mark of the page
+    /// `lender` is used on this line (`None`: the mark's own), so what still borrows it is lost.
+    Barred { what: Name, how: How, lender: Name, does: Next, line: Option<usize> },
+    /// A pattern's variable that its guard reads before it has its value.
+    GuardReads { what: Name },
+    /// A `match`, `if let` or `let … else` looks at it.
+    Tested { what: Name },
+    CallerGetsThis { noun: Option<String> },
     PathsMeet,
     PathsPart,
     PathEnds,
@@ -629,6 +636,20 @@ impl Claim {
                 else if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
             }
             Claim::CameWith { what, whole } => format!("{what} is a part of {whole}, which the caller passes"),
+            Claim::Barred { what, how, lender, does, line } => {
+                let how = how.adjective();
+                let act = match does {
+                    Next::Moves => format!("moves {lender}"), Next::Gets => format!("changes {lender}"), Next::Dropped => format!("drops {lender}"), Next::Read => format!("reads {lender}"),
+                    Next::Borrowed { mutably } => format!("borrows {lender} {}", if *mutably { "mutably" } else { "immutably" }),
+                };
+                match line {
+                    Some(l) => format!("{what} needs the {how} borrow of {lender}, and L{l} {act}, so you can’t use {what} any more"),
+                    None => format!("{what} needs the {how} borrow of {lender}, and this line {act}, so you can’t use {what} after this"),
+                }
+            }
+            Claim::GuardReads { what } => format!("The guard can already read {what}, but {what} gets its value only if the guard is true"),
+            Claim::Tested { what } => format!("This line checks which pattern {what} matches"),
+            Claim::CallerGetsThis { noun } => format!("The caller gets {} from this line", some(noun, "the value")),
             Claim::PathsMeet => "The paths meet here".into(),
             Claim::PathEnds => "The program never gets past this line, so this path ends here".into(),
             Claim::PathsPart => "The paths part here".into(),

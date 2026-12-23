@@ -227,6 +227,17 @@ impl Claim {
                 else if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
             }
             Claim::CameWith { what, whole } => format!("{what} comes with {whole} from the caller"),
+            Claim::Barred { what, how, lender, does, line } => {
+                let how = how.adjective();
+                let act = match does { Next::Moves => "moves", Next::Gets => "changes", Next::Dropped => "drops", Next::Read => "reads", Next::Borrowed { mutably: true } => "borrows mutably", Next::Borrowed { mutably: false } => "borrows immutably" };
+                match line {
+                    Some(l) => format!("{what} can’t be used any more: it needs the {how} borrow of {lender}, which L{l} {act}"),
+                    None => format!("{what} can’t be used after this: it needs the {how} borrow of {lender}, which this line {act}"),
+                }
+            }
+            Claim::GuardReads { what } => format!("The guard can read {what}; {what} gets its value only if the guard is true"),
+            Claim::Tested { what } => format!("Checks which pattern {what} matches"),
+            Claim::CallerGetsThis { noun } => format!("The caller gets {} from this line", some(noun, "the value")),
             Claim::PathsMeet => "Paths meet".into(),
             Claim::PathEnds => "This path ends here".into(),
             Claim::PathsPart => "Paths part".into(),

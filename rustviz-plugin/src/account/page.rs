@@ -51,7 +51,8 @@ impl Account<'_, '_> {
                 if !told.iter().any(|t| t.1 == Claim::WayNeverRuns.into()) { told.push((String::new(), Claim::WayNeverRuns.into())); }
                 continue;
             }
-            let Some(mut head) = (if everywhere { Some(String::new()) } else { self.heading(&es, line) }) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            let named = if everywhere { Some(String::new()) } else { self.heading(&es, line) };
+            let Some(mut head) = named.or_else(|| self.loose.get().then(|| "On some of the paths here, ".to_owned())) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
             if let Said::End { when, .. } = &mut s {
@@ -562,7 +563,7 @@ impl Account<'_, '_> {
 }
 
 /// A static has no owner and no end of its own.
-fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
+pub(super) fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
     let own = tcx.hir_crate_items(()).foreign_items().any(|i| tcx.item_name(i.owner_id).as_str() == name && matches!(tcx.def_kind(i.owner_id), rustc_hir::def::DefKind::Static { .. }));
     vec![Claim::Static { name: name.to_owned(), outside: own }.into()]
 }
@@ -629,6 +630,14 @@ pub(crate) fn texts<'tcx>(
     }
     super::closures::tell(&accounts, &marks.list, &mut texts);
     super::meets::tell(&accounts, &marks.list, &mut texts);
+    super::arrows::tell(&accounts, &marks.list, &mut texts);
+    // What is still silent although something happens: on ways without a short name.
+    for (n, m) in marks.list.iter().enumerate().filter(|(_, m)| !m.events.is_empty()) {
+        let (Some(a), Some((row, _)), true) = (m.body.and_then(|b| accounts.get(&b)), m.rows, texts[n].is_empty()) else { continue };
+        a.loose.set(true);
+        texts[n] = match (m.kind, m.column()) { (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, row.0), (MarkKind::Arrow | MarkKind::Call, _) => a.arrow(m, row.0), _ => vec![] };
+        a.loose.set(false);
+    }
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
