@@ -1033,6 +1033,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// A `for` loop's hidden iterator keeps this loan until the loop ends.
     pub(super) fn looped(&self, l: &LoanInfo) -> bool {
+        // (Through a reference rustc has no borrow to follow: who got it says it.)
+        let handed = |v: &rustc_middle::mir::Local| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == *v));
+        if !self.is_tracked(l.loan) && l.direct_holders.iter().chain(&l.via_call).any(|p| self.facts.bindings.locals.contains_key(&p.local) && !self.hidden(p.local) && !handed(&p.local)) { return false; }
         // (Not while a variable has it: `let it = v.iter(); for x in it`.)
         if self.span(l).is_some_and(|s| !self.first_keepers(l.loan, &s).0.iter().all(|v| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == *v)))) { return false; }
         self.facts.iterators.iter().any(|i| i.loans.contains(&l.loan) || i.bindings.iter().any(|b| b.loans.contains(&l.loan)))
@@ -1217,7 +1220,9 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }
     }
     /// A borrow, on a mark of its own row or another one.
-    pub(super) fn borrow_on(&self, e: &Event<'_>, id: usize, line: usize) -> Option<Vec<Claim>> {
+    pub(super) fn borrow_on(&self, e: &Event<'_>, id: usize, line: usize) -> Option<Vec<Claim>> { self.borrow_for(e, id, line, None) }
+    /// `to`: the variable an arrow leads to.
+    pub(super) fn borrow_for(&self, e: &Event<'_>, id: usize, line: usize, to: Option<rustc_middle::mir::Local>) -> Option<Vec<Claim>> {
         let l = self.loan(id)?;
         let Fact::Borrow { holder, .. } = &e.ev.fact else { return None };
         let at = e.ev.occurrence.at;
@@ -1234,7 +1239,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let part = self.keeper(l).map(|c| c.local).filter(|v| !self.exists_at(*v, e.ev));
         // (Each arm can have its own: the one of this mark's row.)
         let first = self.span(l).map(|s| self.first_keepers(l.loan, &s).0).unwrap_or_default();
-        let part = part.map(|v| first.iter().copied().find(|o| line != e.row && self.declared_on(*o) == Some(line)).unwrap_or(v));
+        let part = part.map(|v| to.filter(|t| line != e.row && !self.exists_at(*t, e.ev)).or(first.iter().copied().find(|o| line != e.row && self.declared_on(*o) == Some(line))).unwrap_or(v));
         // (What the caller keeps, a variable here only passes on.)
         let keeper = if self.in_the_caller(l.loan) && self.given_to(l).is_none() && !returned { None } else { keeper };
         let keeper = part.map(|v| self.root(&PlaceId::local(v))).or(keeper);
@@ -1642,6 +1647,14 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                             let t = self.tested_by(k.local);
                             if t != "this line" { mine.push(t.into()); }
                         }
+                        // (The arm's variables get it on the way to the next row.)
+                        else if let Some(s) = self.span(infos[*l]) {
+                            let first = self.first_keepers(infos[*l].loan, &s).0;
+                            let later: BTreeSet<_> = self.points.range(row + 1..=end).flat_map(|r| r.1).flat_map(|at| self.named_keepers(infos[*l].loan, (*at, None))).collect();
+                            // (One pattern binds them one after the other.)
+                            let with = |v: rustc_middle::mir::Local| first.iter().any(|f| *f == v || self.declared_on(*f).is_some() && self.declared_on(*f) == self.declared_on(v));
+                            for v in later { if v != p.local && with(v) { mine.push(self.var(v)); } }
+                        }
                     }
                 }
                 for m in mine { if !names.contains(&m) { names.push(m); } }
@@ -1660,7 +1673,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             ends.insert(self.end_row(infos[*i].loan).filter(|r| *r > row && !self.in_the_caller(infos[*i].loan)).map(|r| (r, self.alive_below(&spans[*i], r))));
             for e in self.events.iter().filter(|e| matches!(e.ev.fact, Fact::BorrowEnd { loan, .. } if loan == infos[*i].loan) && self.goes_on_to(spot, e)) {
                 if !self.exhausted(e.ev) { if let Some((v, _)) = self.ending_by(e, infos[*i]) { if !self.facts.iterators.iter().any(|x| x.bindings.iter().any(|b| b.local == v)) { after.insert(v); } } }
-                match (self.ending_by(e, infos[*i]), &mut last) { (Some((v, Fate::LastUse { .. } | Fate::Elsewhere)), Some(l)) => { l.insert(v); } (Some((v, Fate::Dropped { old: false, .. })), Some(_)) => { dropped.insert(v); last = None } _ => { dropped.clear(); last = None } }
+                match (self.ending_by(e, infos[*i]), &mut last) { (Some((v, Fate::LastUse { .. } | Fate::Elsewhere)), Some(l)) => { l.insert(v); if let Some(s) = self.span(infos[*i]) { l.extend(self.last_keepers(e, infos[*i].loan, &s).into_iter().flatten()); } } (Some((v, Fate::Dropped { old: false, .. })), Some(_)) => { dropped.insert(v); last = None } _ => { dropped.clear(); last = None } }
             }
         }
         let strong = !strong.is_empty();
@@ -1721,8 +1734,8 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 }
                 // (Behind the loop somebody else can have it.)
                 if let ([one], [end_row]) = (&all[..], &ends.iter().flatten().map(|e| e.0).collect::<Vec<_>>()[..]) {
-                    if one.text == "the loop" && on.is_empty() { if let Some(over) = self.loop_closes(here).filter(|o| o < end_row && *o >= row) {
-                        for v in after.iter().map(|v| self.var(*v)) { on.push((v, over, usize::MAX)); }
+                    if one.text == "the loop" && !after.is_empty() { if let Some(over) = self.loop_closes(here).filter(|o| o < end_row && *o >= row) {
+                        on = after.iter().map(|v| (self.var(*v), over, usize::MAX)).collect();
                     } }
                 }
                 // (More than one besides only confuses.)

@@ -565,7 +565,7 @@ impl Account<'_, '_> {
                 _ => return None,
             };
             let c = self.facts.column(&p).map_or(label, |c| c.name.as_str());
-            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_on(e, *loan, line).map(Said::Claims); }
+            if let (Fact::Borrow { loan, .. }, true) = (&e.ev.fact, e.row < line) { return self.borrow_for(e, *loan, line, m.to.as_ref().and_then(End::column).and_then(|c| c.places.first()).map(|p| p.local)).map(Said::Claims); }
             self.event(e, &[p], c, Rel::Is)
         };
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
