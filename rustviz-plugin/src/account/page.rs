@@ -229,6 +229,12 @@ impl Account<'_, '_> {
             if matches!(e.ev.fact, Fact::ScopeEnd { .. }) && e.row == line && self.loop_begins(line) && e.ev.place.as_ref().is_some_and(|p| self.facts.iterators.iter().any(|i| i.bindings.iter().any(|b| b.local == p.local)) && self.declared_on(p.local) == Some(line)) { return false; }
             twins.iter().position(|&i| names(i, e, true)).unwrap_or(0) == me.unwrap_or(0)
         });
+        // (The mark stands for something rustc has on another row: a way out it shares.)
+        if items.is_empty() {
+            for t in &m.events { for e in self.events_about(t.occurrence.at).into_iter().filter(|e| matches(e, t, false)) {
+                if let Some(rel) = e.ev.place.as_ref().and_then(|p| self.rel(places, p)) { if !items.iter().any(|(o, _)| std::ptr::eq(*o, e)) { items.push((e, rel)); } }
+            } }
+        }
         if label.starts_with("(temporary") { return self.temporary_text(&items.iter().map(|x| x.0).chain(self.events_in(line).iter().filter(|e| names(n, e, false))).collect::<Vec<_>>(), line); }
         self.dot_text(m, items, column, line)
     }

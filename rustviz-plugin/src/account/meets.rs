@@ -44,6 +44,10 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
         let above = lines(&|l| l.rows.is_some_and(|r| r.1 == row));
         let below = lines(&|l| l.rows.is_some_and(|r| r.0 == row));
         let said = a.quiet_text(m, m.column().unwrap(), &above.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>(), &below.iter().map(|&i| (&marks[i], &texts[i])).collect::<Vec<_>>());
+        if super::why() && said.is_empty() && texts[n].is_empty() {
+            let of = |l: &Vec<usize>| l.iter().map(|&i| (marks[i].state.map(|s| (s.shows, s.waits)), super::claim::print(&texts[i]))).collect::<Vec<_>>();
+            eprintln!("ACCOUNT quiet {} {row:?} {:?} above {:?} below {:?}", m.column().map_or("", |c| c.label.as_str()), m.without, of(&above), of(&below));
+        }
         if texts[n].is_empty() || below.iter().any(|&i| shows(&marks[i]) == Some(Shows::CountedGone)) { texts[n] = said; }
     }
 }

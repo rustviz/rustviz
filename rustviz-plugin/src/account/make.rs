@@ -364,7 +364,7 @@ impl<'a> Account<'a, '_> {
         }
         // (Who left further up isn't asked at the closing brace.)
         let is_end = |e: &Event<'_>| matches!(e.ev.fact, Fact::Drop { at_reassign: false, .. } | Fact::ScopeEnd { .. });
-        let stays = events.iter().any(|(e, _)| is_end(e) && !self.jumped_out(e));
+        let stays = events.iter().any(|(e, _)| is_end(e) && e.row == line && !self.jumped_out(e));
         let (ends, rest): (Vec<_>, Vec<_>) = events.into_iter().partition(|(e, _)| is_end(e));
         let rest: Vec<_> = rest.into_iter().filter(|(e, _)| !matches!(e.ev.fact, Fact::TempDrop { .. })).collect();
         let found = rest.iter().map(|(event, rel)| Found { event, claims: self.says(event, p, *rel, &me) }).collect();
@@ -467,10 +467,11 @@ impl<'a> Account<'a, '_> {
                 (Fact::Borrow { loan, .. }, _) if e.row < line && m.kind == MarkKind::Arrow => self.borrow_for(e, *loan, line, to.and_then(|c| self.which(m, c)).map(|p| p.local)).unwrap_or_default(),
                 (Fact::Borrow { .. }, _) => self.lends(e),
                 // (Also of a borrow that is told with its call: the arrow shows its end.)
-                (Fact::BorrowEnd { loan, .. }, _) => { let said = self.lends(e); if !said.is_empty() { said } else { self.loan(*loan).filter(|l| self.is_tracked(l.loan) && l.lender_place.is_some()).map(|l| Claim::BorrowEnds { why: None, how: if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }, of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(e.ev.occurrence.at))], line: None }).into_iter().collect() } }
+                (Fact::BorrowEnd { loan, .. }, _) => { let said = self.lends(e); if !said.is_empty() { said } else { self.loan(*loan).filter(|l| l.lender_place.is_some()).map(|l| Claim::BorrowEnds { why: None, how: if l.kind == crate::facts::FactBorrowKind::Shared { How::Shared } else { How::Mutable }, of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue.unwrap_or(e.ev.occurrence.at))], line: None }).into_iter().collect() } }
                 (_, Some(c)) => { let c = c.clone(); let me = self.column_as(&c, ends_label(self, m, &c)); let rel = self.rel(std::slice::from_ref(&c), e.ev.place.as_ref().unwrap_or(&c)).unwrap_or(Rel::Is); self.says(e, &c, rel, &me) }
                 (_, None) => e.ev.place.as_ref().map(|p| { let me = self.place(Some(p), "", e.ev.occurrence.at); self.says(e, p, Rel::Is, &me) }).unwrap_or_default(),
             };
+            if super::why() && claims.is_empty() { eprintln!("ACCOUNT arrow silent {:?} {row} {:?} {:?}", ends, crate::facts::effects::EffectKind::of(&e.ev.fact), e.ev.occurrence); }
             all.push(Found { event: e, claims });
         }
         // (A copy or a move is told once, not by both of its ends.)
@@ -505,6 +506,16 @@ impl<'a> Account<'a, '_> {
             End::Returned => return Some(gets(PlaceId::local(RETURN_PLACE))),
             End::Caller => { let c = m.to.as_ref().and_then(End::column)?; let p = self.which(m, c)?; return Some(Claim::Passed { caller, moves: !self.is_ref(p) && self.needs_drop(p), noun: self.noun(p).unwrap_or_else(|| "value".into()), to: self.column_as(p, self.told(c)) }); }
             End::Function(f) => f.as_str(),
+            // (A value without a name goes on.)
+            End::Column(c) if c.label.starts_with("(temporary") => {
+                let noun = |p: &PlaceId| self.noun(p).filter(|n| n != "value");
+                return match m.to.as_ref()? {
+                    End::Function(f) => Some(Claim::Moves { what: format!("the temporary {}", noun(self.which(m, c)?).unwrap_or_else(|| "value".into())).into(), to: Goal::Call(f.clone()) }),
+                    End::Column(to) => { let p = self.which(m, to)?; Some(Claim::GetsNew { what: self.column_as(p, self.told(to)), noun: noun(p) }) }
+                    End::Caller => Some(gets(PlaceId::local(RETURN_PLACE))),
+                    _ => None,
+                };
+            }
             End::Column(c) => self.told(c),
             _ => return None,
         };
@@ -541,7 +552,17 @@ impl<'a> Account<'a, '_> {
         // (Only what limits it, or takes it away: that it is there says its line.)
         if matches!(shown(line), Some(Shows::All)) && above.iter().any(|(l, _)| matches!(shown(l), Some(Shows::Lent | Shows::ReadOnly))) { return vec![Claim::NotBorrowedAfter { of: vec![self.column_as(p, self.told(column))] }.into()]; }
         let limits = |c: &Claim| matches!(c, Claim::Borrowed { .. } | Claim::Restricted { .. } | Claim::MayLack { .. } | Claim::MovedOut { .. } | Claim::PartsMovedOut { .. } | Claim::StillUsable { .. } | Claim::CantUse { .. } | Claim::Barred { .. } | Claim::NoValue { .. } | Claim::DeadCodeCounts { .. } | Claim::StaysBorrowed { .. });
-        if !now.iter().any(|s| limits(&s.claim)) || above.iter().any(|(_, t)| t == now) { return vec![]; }
+        let differs = above.iter().any(|(l, _)| shown(l) != shown(line));
+        // 8: a long `let` ends here, and the arm that ran has made its value.
+        if differs && matches!(shown(line), Some(Shows::All)) && self.let_ends(p.local) == Some(row) {
+            let me = self.column_as(p, self.told(column));
+            let gets = Claim::GetsNew { what: me.clone(), noun: self.noun(p).filter(|n| n != "value") };
+            let at = m.asked.as_ref().map(|a| self.cut_point(a.at));
+            let holds = self.targets(p, at, row);
+            let borrows = self.borrows(p, &holds, at, row).map(|b| { let sure = b.open.is_empty(); Claim::ItBorrows { many: if sure { b.sure.len() > 1 } else { b.sure.len() + b.open.len() > 1 }, sure, borrows: b, who: me } });
+            return std::iter::once(gets).chain(borrows).map(Sentence::from).collect();
+        }
+        if !differs && (!now.iter().any(|s| limits(&s.claim)) || above.iter().any(|(_, t)| t == now)) { return vec![]; }
         now.iter().filter(|s| s.claim != Claim::OtherPathBeside).cloned().collect()
     }
 }
