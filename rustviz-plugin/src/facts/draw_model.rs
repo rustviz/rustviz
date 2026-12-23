@@ -5369,15 +5369,7 @@ fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Ve
 /// source).
 fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
     if a.block == b.block { return a.statement_index < b.statement_index; }
-    let doms = body.basic_blocks.dominators();
-    let forward = |from: rustc_middle::mir::BasicBlock| crate::facts::graph::borrow_edges(body[from].terminator()).filter(move |&to| !doms.dominates(to, from));
-    let mut seen = BTreeSet::new();
-    let mut work: Vec<_> = forward(a.block).collect();
-    while let Some(block) = work.pop() {
-        if block == b.block { return true; }
-        if seen.insert(block) { work.extend(forward(block)); }
-    }
-    false
+    crate::portable::in_pass(body).has(a.block, b.block)
 }
 
 fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::mir::Location> {

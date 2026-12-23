@@ -133,23 +133,52 @@ fn compute_reach(
     succs: impl Fn(BasicBlock) -> Vec<BasicBlock>,
 ) -> Vec<u64> {
     let mut bits = vec![0u64; block_count * words];
-    let mut work = Vec::new();
-    for &start in nodes {
-        let s_ix = start.index();
-        work.clear();
-        for next in succs(start) {
-            if nodes.contains(&next) { work.push(next); }
+    // What comes behind a block is its successors and what comes behind
+    // those: from the end on, whole rows at a time, again only for loops.
+    let next: Vec<(usize, Vec<usize>)> = nodes.iter().map(|&b| (b.index(), succs(b).into_iter().filter(|n| nodes.contains(n)).map(|n| n.index()).collect())).collect();
+    let place: BTreeMap<usize, usize> = next.iter().enumerate().map(|(i, n)| (n.0, i)).collect();
+    let (mut order, mut seen) = (Vec::with_capacity(next.len()), vec![false; next.len()]);
+    for start in 0..next.len() {
+        if std::mem::replace(&mut seen[start], true) { continue; }
+        let mut path = vec![(start, 0)];
+        while let Some((at, done)) = path.last_mut() {
+            let Some(to) = next[*at].1.get(*done) else { order.push(*at); path.pop(); continue };
+            *done += 1;
+            let to = place[to];
+            if !std::mem::replace(&mut seen[to], true) { path.push((to, 0)); }
         }
-        while let Some(b) = work.pop() {
-            let b_ix = b.index();
-            if has_bit(&bits, words, block_count, s_ix, b_ix) { continue; }
-            set_bit(&mut bits, words, s_ix, b_ix);
-            for next in succs(b) {
-                if nodes.contains(&next) { work.push(next); }
+    }
+    let mut row = vec![0u64; words];
+    let mut again = true;
+    while std::mem::take(&mut again) {
+        for &i in &order {
+            let (b, on) = &next[i];
+            row.copy_from_slice(&bits[b * words..(b + 1) * words]);
+            for n in on {
+                row[n / 64] |= 1 << (n % 64);
+                for (into, from) in row.iter_mut().zip(&bits[n * words..(n + 1) * words]) { *into |= from; }
             }
+            let own = &mut bits[b * words..(b + 1) * words];
+            if own != &row[..] { own.copy_from_slice(&row); again = true; }
         }
     }
     bits
+}
+
+/// The blocks that can come behind each block.
+pub(crate) struct Reach { bits: Vec<u64>, words: usize, blocks: usize }
+impl Reach {
+    /// On ways that take no back edge (an edge into a block that dominates
+    /// its source).
+    pub(crate) fn in_pass(body: &Body<'_>) -> Self {
+        let doms = body.basic_blocks.dominators();
+        let blocks = body.basic_blocks.len();
+        let words = blocks.div_ceil(64);
+        let bits = compute_reach(blocks, words, &body.basic_blocks.indices().filter(|b| doms.is_reachable(*b)).collect(), |from|
+            crate::facts::graph::borrow_edges(body[from].terminator()).filter(|&to| !doms.dominates(to, from)).collect());
+        Reach { bits, words, blocks }
+    }
+    pub(crate) fn has(&self, from: BasicBlock, to: BasicBlock) -> bool { has_bit(&self.bits, self.words, self.blocks, from.index(), to.index()) }
 }
 
 /// A block's forward successors on the paths that run or are checked: a

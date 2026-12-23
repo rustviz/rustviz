@@ -69,6 +69,8 @@ struct CapturedBody {
   full: OnceCell<Rc<LoanFlow>>,
   /// `nll_uses`.
   uses: OnceCell<Option<Rc<crate::facts::nll_uses::NllUses>>>,
+  /// `in_pass`.
+  in_pass: OnceCell<Rc<crate::facts::exec::Reach>>,
 }
 
 thread_local! {
@@ -157,7 +159,7 @@ fn mir_borrowck(
       s.borrow_mut()
         .borrowck_facts
         .entry(def_id.local_def_index.as_u32())
-        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), uses: OnceCell::new() });
+        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), uses: OnceCell::new(), in_pass: OnceCell::new() });
     });
   }
   let mut providers = Providers::default();
@@ -270,6 +272,16 @@ pub(crate) fn nll_uses(bwf: &BodyWithBorrowckFacts<'_>) -> Option<Rc<crate::fact
     s.borrow().borrowck_facts.get(&key).filter(|b| std::ptr::eq(&*b.facts as *const _ as *const (), bwf as *const _ as *const ()))
       .map(|b| b.uses.get_or_init(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new)).clone())
   }).unwrap_or_else(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new))
+}
+
+/// Which blocks a body gets to from which within one pass of every loop,
+/// worked out once.
+pub(crate) fn in_pass(body: &rustc_middle::mir::Body<'_>) -> Rc<crate::facts::exec::Reach> {
+  let key = body.source.def_id().as_local().map(|d| d.local_def_index.as_u32());
+  SESSION.with(|s| {
+    key.and_then(|k| s.borrow().borrowck_facts.get(&k).filter(|b| std::ptr::eq(&b.facts.body as *const _ as *const (), body as *const _ as *const ()))
+      .map(|b| b.in_pass.get_or_init(|| Rc::new(crate::facts::exec::Reach::in_pass(body))).clone()))
+  }).unwrap_or_else(|| Rc::new(crate::facts::exec::Reach::in_pass(body)))
 }
 
 /// The Polonius relations we read (`loan_flow`) on rustc's unmodified input. Both the
