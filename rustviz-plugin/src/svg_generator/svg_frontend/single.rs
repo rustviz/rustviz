@@ -49,8 +49,6 @@ use crate::facts::draw_model::sites::{effect_token, EffectIx, PlaceIx, SiteId, S
 use crate::facts::claims::stated::{Registry, Request as ClaimRequest, Template as ClaimTemplate};
 use crate::svg_generator::svg_frontend::text_claims;
 
-#[path = "single/arrows.rs"]
-mod arrows;
 #[path = "single/render.rs"]
 mod render;
 #[path = "single/dot.rs"]
@@ -3237,7 +3235,11 @@ struct LogoSites {
     column: Option<String>,
 }
 
+#[derive(Default)]
 struct ModelArrows {
+    /// Where something is handed to the caller, and the rows it leaves on.
+    to_caller: BTreeSet<(rustc_hir::def_id::DefIndex, Location)>,
+    caller_rows: BTreeSet<(rustc_hir::def_id::DefIndex, usize)>,
     events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
@@ -4397,22 +4399,6 @@ fn endpoint_is_macro(model: &crate::facts::draw_model::BodyModel, ep: &Endpoint)
 fn protocol_of_endpoint(body: &SingleBody, ep: &Endpoint) -> Option<Protocol> {
     if ep.is_closure_call() { return None; }
     body.model.call_info(ep).and_then(|c| Protocol::from_tag(c.protocol))
-}
-
-/// The model's arrows as `GivenArrow`s, for the default's arrow pass
-/// (`render_given_arrows`): column to column a move, copy, borrow or
-/// borrow end; to or from a call, the call's function (the walk's own
-/// `Function` place for it); to the caller, `Caller`. Each gets an id
-/// no walk event has. Rows are display rows.
-fn model_arrow_events(
-    bodies: &[SingleBody], vd: &VisualizationData, body_cols: &BodyColumns<'_>,
-    y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
-    col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
-    site_dots: &SiteDots,
-    doers: &Doers,
-    contract: &mut contract::ContractState,
-) -> ModelArrows {
-    arrows::model_arrow_events(bodies, vd, body_cols, y_of, col_dots, site_dots, doers, contract)
 }
 
 /// Book c10_06 (walkthrough item 4): `if x.len() > y.len() { x } else { y }`

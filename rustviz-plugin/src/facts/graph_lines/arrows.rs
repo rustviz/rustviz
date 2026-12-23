@@ -11,6 +11,8 @@
 use super::ends::{leads, End, Held};
 use super::marks::Lines;
 use super::through::{Flow, Goal, How, Source};
+use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
+use crate::facts::left::is_part;
 use crate::facts::schema::PlaceId;
 use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +33,8 @@ pub(crate) struct Arrow {
     /// Where it leaves and where it arrives: each instruction it stands for.
     pub at: BTreeSet<(Location, Location)>,
     pub loans: BTreeSet<usize>,
+    /// What of the program it stands for.
+    pub events: Vec<EffectId>,
 }
 
 /// A call with a sign of its own. (`result`: whether what comes out is said to
@@ -60,7 +64,7 @@ impl List<'_> {
     fn row(&self, t: Tip) -> usize { if let Tip::Dot(c, d) = t { self.lines.columns[c].drawn.dots[d].row } else { 0 } }
 
     fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location), loan: Option<usize>) {
-        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new() };
+        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), events: Vec::new() };
         let a = self.of.entry((from, to, what)).or_insert_with(new);
         a.at.insert(at);
         a.loans.extend(loan);
@@ -148,10 +152,9 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
 fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
     #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
     enum Step { Column(usize), Call(Location) }
-    // (The columns of one variable's parts are one step.)
-    let whole = |c: usize| list.places[c].first().and_then(|p| list.places.iter().position(|all| all.first().is_some_and(|q| q.local == p.local))).unwrap_or(c);
-    let lender = whole(lender);
-    let step = |t: Tip| match t { Tip::Dot(c, _) => Some(Step::Column(whole(c))), Tip::Call(l) => Some(Step::Call(l)), Tip::Caller => None };
+    // (What goes into a variable goes into its parts.)
+    let meets = |a: Step, b: Step| a == b || matches!((a, b), (Step::Column(a), Step::Column(b)) if list.places[a].iter().any(|p| list.places[b].iter().any(|q| is_part(p, q) || is_part(q, p))));
+    let step = |t: Tip| match t { Tip::Dot(c, _) => Some(Step::Column(c)), Tip::Call(l) => Some(Step::Call(l)), Tip::Caller => None };
     let mut on: Vec<(Step, Tip, Tip)> = Vec::new();
     for (from, to, what) in list.of.keys() {
         let (Some(a), Some(b)) = (step(*from), step(*to)) else { continue };
@@ -159,19 +162,35 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
             (What::Back { .. }, _) => {}
             (What::Lend { mutable }, Step::Call(_)) => {
                 if *mutable { on.push((b, *to, *from)); }
-                if a != Step::Column(lender) { on.push((a, *from, *to)); }
+                if !meets(a, Step::Column(lender)) { on.push((a, *from, *to)); }
             }
             _ => on.push((a, *from, *to)),
         }
     }
     let mut met: BTreeSet<Step> = BTreeSet::new();
-    let mut open: Vec<Tip> = on.iter().filter(|x| Some(x.0) == step(tail) && list.row(x.1) == list.row(tail)).map(|x| x.2).collect();
+    let mut open: Vec<Tip> = on.iter().filter(|x| step(tail).is_some_and(|s| meets(s, x.0)) && list.row(x.1) == list.row(tail)).map(|x| x.2).collect();
     while let Some(t) = open.pop() {
         if t == head { return true; }
-        let s = step(t);
-        if s.is_some_and(|s| met.insert(s)) { open.extend(on.iter().filter(|x| Some(x.0) == s).map(|x| x.2)); }
+        let Some(s) = step(t).filter(|s| met.insert(*s)) else { continue };
+        open.extend(on.iter().filter(|x| meets(s, x.0)).map(|x| x.2));
     }
     false
+}
+
+/// Gives each arrow the events it stands for. (`all`: a body's, each with its
+/// place.)
+pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId, Option<PlaceId>)]) {
+    for a in list {
+        let of = |t: Tip, p: &Option<PlaceId>| match (t, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q) || is_part(q, p)), _ => false };
+        let lent = |e: &EffectId| matches!(&e.slot, EffectSlot::Loan(l) if a.loans.contains(&l.loan));
+        let (from, to): (BTreeSet<Location>, BTreeSet<Location>) = a.at.iter().copied().unzip();
+        a.events = all.iter().filter(|(e, p)| match a.what {
+            What::Move | What::Copy if matches!(a.from, Tip::Dot(..)) => matches!(e.role, EffectKind::Move | EffectKind::Copy) && from.contains(&e.occurrence.at) && of(a.from, p),
+            What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && of(a.to, p),
+            What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.loans.is_empty() && from.contains(&e.occurrence.at) && of(a.from, p)),
+            What::Back { .. } => matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) && to.contains(&e.occurrence.at) && lent(e),
+        }).map(|(e, _)| e.clone()).collect();
+    }
 }
 
 /// One line for each, for `NAME.arrows`: what, from, to, the rows of both.

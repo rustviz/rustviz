@@ -9,6 +9,8 @@
 
 #[path = "graph_page.rs"]
 mod graph_page;
+#[path = "listed.rs"]
+mod listed;
 
 use super::*;
 
@@ -29,23 +31,8 @@ pub(super) fn render_with(
     let plan_only = plan_out.is_some();
     let mut rs = RenderState::new(bodies, output, vd, layout, registry, width, plan_only, rctx);
     graph_page::draw(&mut rs);
-    let y_of_fn = |row: usize| rs.display.get(&ModelRow(row)).map(|&SvgRow(r)| (r, get_y_axis_pos(r)));
-    let mut arrows = model_arrow_events(
-        rs.bodies,
-        rs.vd,
-        &rs.layout_cols,
-        &y_of_fn,
-        &rs.col_dots,
-        &rs.site_dots,
-        &rs.doers,
-        &mut rs.rctx.contract,
-    );
-    let (bodies, display) = (rs.bodies, &rs.display);
-    graph_page::settle(&mut arrows, &|ix, at| {
-        let body = bodies.iter().find(|b| b.function.body.index == ix)?;
-        let rows: BTreeSet<usize> = at.iter().filter(|l| body.model.calls.contains_key(l)).filter_map(|l| body.graph.rows.get(l)).filter_map(|&r| display.get(&ModelRow(r))).map(|r| r.0).collect();
-        rows.last().copied().filter(|_| rows.len() == 1)
-    });
+    let place = |row: usize| rs.display.range(ModelRow(row)..).next().or_else(|| rs.display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
+    let mut arrows = listed::arrows(rs.bodies, rs.vd, &rs.tips, &place);
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
             events: arrows.events,
@@ -86,6 +73,7 @@ struct RenderState<'a> {
     col_lanes: BTreeMap<u64, BTreeSet<i64>>,
     arrow_lanes: BTreeMap<u64, BTreeSet<i64>>,
     pending_dots: Vec<SingleDot>,
+    tips: listed::Tips,
     pending_strokes: Vec<PendingStroke>,
     strokes: Vec<((f64, f64), (f64, f64))>,
     /// d46r1: the marks made for statements whose subject has no column
@@ -124,6 +112,7 @@ impl<'a> RenderState<'a> {
             col_lanes: BTreeMap::new(),
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
+            tips: BTreeMap::new(),
             pending_strokes: Vec::new(),
             
             

@@ -44,6 +44,9 @@ pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>
     lines.back = meaning.back;
     lines.onward = meaning.onward;
     lines.arrows = super::arrows::arrows(&lines, meaning.columns.iter().map(|c| &c.places[..]).collect(), &meaning.flows, &meaning.held, &lines.back, called, &|l| meaning.loans.get(&l).copied(), &meaning.given);
+    let id = BodyId::new(facts.def_id, facts.func.clone());
+    let events: Vec<(EffectId, Option<PlaceId>)> = facts.rows.iter().flat_map(|r| &r.facts).filter(|e| e.drop_route != crate::facts::DropRoute::Unwind).map(|e| (EffectId::of(tcx, &bwf.body, facts, e, &id), e.place.clone())).collect();
+    super::arrows::events(&mut lines.arrows, &meaning.columns.iter().map(|c| &c.places[..]).collect::<Vec<_>>(), &events);
     if let Some(dir) = std::env::var_os("RV3_GRAPH_LINES_OUT").map(std::path::PathBuf::from) {
         let func: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
         if let Err(e) = std::fs::write(dir.join(format!("{func}.b{}.arrows", graph.body)), super::arrows::to_text(&lines, &lines.arrows, name)) { eprintln!("rustviz: {e}"); }
