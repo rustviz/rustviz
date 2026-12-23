@@ -4,6 +4,7 @@
 //! a reference that a new value holds.
 //! From MIR alone: back from each store into a column to the places its value
 //! was taken from.
+use super::collect::Gathered;
 use super::states::Guards;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
@@ -200,7 +201,7 @@ pub(super) fn ways(body: &Body<'_>, flows: &[Flow]) -> Vec<Way> {
 }
 
 /// Every value's way, from each place where one ends up back to where it was.
-pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>, guards: &Guards) -> Vec<Flow> {
+pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>, drawn: &dyn Fn(&PlaceId) -> bool, all: &BTreeSet<PlaceId>, guards: &Guards, gathered: &Gathered) -> Vec<Flow> {
     // The column a place is in: its own, or that of the smallest whole.
     let column = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(|w| drawn(w));
     // (What `?` binds its value to is a variable of its own, without a column.)
@@ -248,7 +249,9 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
             let mut back = before(read);
             while let Some(l) = back.pop() {
                 if !met.insert((l, place.clone(), within.clone())) { continue; }
-                let more = |part: &[EndProjection], of: &[EndProjection], out: bool| puts(tcx, body, l, part, &bare).into_iter().map(|t| (!t.how.lends() && inside, Taken { how: if inside && t.how.lends() { t.how } else { t.how.then(how) }, within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, out_of || out, l)).map(|(still, t, x, l)| { let mut on = on.clone(); if t.how.lends() && !t.here && !on.contains(&l) { on.push(l); } (t, x, on, l, still) }).collect::<Vec<_>>();
+                // (What comes out of `0..n` one after the other is neither 0 nor n.)
+                let struct_ = matches!(body[l.block].statements.get(l.statement_index).map(|s| &s.kind), Some(StatementKind::Assign(a)) if matches!(&a.1, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Adt(def, ..) if tcx.adt_def(def).is_struct())));
+                let more = |part: &[EndProjection], of: &[EndProjection], out: bool| if listed && struct_ { Vec::new() } else { puts(tcx, body, l, part, &bare) }.into_iter().map(|t| (!t.how.lends() && inside, Taken { how: if inside && t.how.lends() { t.how } else { t.how.then(how) }, within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, out_of || out, l)).map(|(still, t, x, l)| { let mut on = on.clone(); if t.how.lends() && !t.here && !on.contains(&l) { on.push(l); } (t, x, on, l, still) }).collect::<Vec<_>>();
                 match writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place)) {
                     Some(w) if is_part(&place, &w) => {
                         if l.statement_index == body[l.block].statements.len() && !empty(&arrives) && !inside { out.insert(Flow { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: if copies(&arrives) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
@@ -268,7 +271,9 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
         for statement_index in 0..=body[block].statements.len() {
             let into = Location { block, statement_index };
             // (It goes into the smallest column it becomes a part of.)
-            if let Some(w) = writes(tcx, body, into) {
+            // (A branch's value for a `let`: from there, not from where rustc has gathered it.)
+            if gathered.done.contains(&into) { continue; }
+            if let Some(w) = gathered.at.get(&into).map(|g| g.0.clone()).or_else(|| writes(tcx, body, into)) {
                 let found = if column(&w).is_some() { Some((w.clone(), None)) } else if result(&w) { None } else { behind(tcx, body, w.clone()).filter(|(p, _)| column(p).is_some()) };
                 if let Some((whole, lent)) = found {
                     let goes_to = |within: &[EndProjection]| Goal::Column(column(&PlaceId { local: whole.local, projection: [&whole.projection, within].concat() }).unwrap_or_else(|| whole.clone()));

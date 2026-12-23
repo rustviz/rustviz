@@ -610,11 +610,11 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     for (i, m) in c.marks.iter().enumerate() {
         // (Not the entry, which only stands for the way in.)
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
-            let gone = !held[n] && (matches!(m.what.as_str(), "scope" | "never" | "test") || m.what.starts_with("drop") && ever);
+            let gone = !held[n] && (matches!(m.what.as_str(), "scope" | "gives" | "never" | "test") || m.what.starts_with("drop") && ever);
             if gone || again(n) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             of.entry(group[n]).or_default().insert(i);
-            if !matches!(m.what.as_str(), "scope") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
+            if !matches!(m.what.as_str(), "scope" | "gives") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
         }
     }
     let start = group[0];
@@ -635,7 +635,16 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         if !goes_on { spurs.insert(group[n]); if jump.is_some() { leaves_by.insert(group[n]); } }
     }
     for &n in &spurs { marks.entry(n).or_default().insert("end".to_owned()); }
-    let event = |n: usize| marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "end" => false, "never" => c.needs_drop, _ => true }));
+    // (Where a reference's line, or that of what is behind one, just ends is told
+    // by its dot like an event. Not a loop's end, where it goes round.)
+    let mut quiet: BTreeSet<usize> = BTreeSet::new();
+    for (&n, all) in common.members.iter().filter(|(n, _)| !marks.contains_key(n)) {
+        let comes: BTreeSet<usize> = all.iter().copied().filter(|&m| u.into[m].iter().any(|&i| here(&states[i]))).collect();
+        if comes.is_empty() || c.reference == "own" && !c.places.starts_with('*') || all.iter().any(|&m| again(m)) || all.iter().any(|&m| u.out[m].iter().any(|&i| group[u.edges[i].1] != n && states[i] != State::NOTHING)) { continue; }
+        quiet.insert(n);
+        acts.entry(n).or_default().extend(comes);
+    }
+    let event = |n: usize| quiet.contains(&n) || marks.get(&n).is_some_and(|m| m.iter().any(|w| match w.as_str() { "param" | "scope" | "gives" | "end" => false, "never" => c.needs_drop, _ => true }));
     // (Around a loop both can come first. Out of it only one can.)
     let none = BTreeSet::new();
     let at_all = |n: usize| acts.get(&n).unwrap_or(&none);
@@ -681,7 +690,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
             .filter(|p| at(p.from) < at(n) && at(n) < at(p.to) && p.rows.contains(&at(n))).map(|p| p.lane).min())
             .or_else(|| kept.iter().filter(|p| at(p.from) < at(n) && at(n) < at(p.to)).map(|p| p.lane).min());
         let structure = kept.iter().any(|p| p.from == n || p.to == n);
-        let scope_only = what.iter().all(|w| w == "scope");
+        let scope_only = what.iter().all(|w| w == "scope" || w == "gives");
         if !structure && (scope_only || what.is_empty()) { continue; }
         let lane = on_line.unwrap_or(0);
         // (Its own lane goes on past the row on which that path ends.)
@@ -692,6 +701,10 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !common.run.contains(&n);
         let (falls, tick_falls) = falls(g, u, common, group, &states, c, n, spur);
+        // (A field's line ends with that of the whole: a dot there says that
+        // something of it is dropped.)
+        let field = !c.places.starts_with('*') && c.places.contains('.');
+        if field && !spur && falls == Falls::Never && what.contains("scope") && what.iter().all(|w| w == "scope" || w == "end") && !kept.iter().any(|p| p.from == n) { continue; }
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, falls, tick_falls, nodes: common.members.get(&n).into_iter().flatten().map(|&m| u.nodes[m].0).collect(),
             marks: of.remove(&n).unwrap_or_default(), unrun });
     }
