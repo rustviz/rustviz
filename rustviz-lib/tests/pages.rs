@@ -148,7 +148,13 @@ fn check(program: &str, findings: &mut Vec<Finding>) {
         let may = facts::holds(said, &Fact::MayDrop("")) || facts::holds(said, &Fact::Sometimes(&Fact::Drops("")))
             || facts::kinds(said).iter().any(|k| ["OnlyRestWhen", "LeftDropped", "LeftDroppedWhen", "TemporaryLeft", "TemporaryMaybe", "TemporaryOnly", "PartOutOfScope", "GetsAsPart", "PathEnds", "WayNeverRuns"].contains(&k.as_str()));
         let mark = n.attribute("data-rv-drop");
+        // (One answer for both: the text's words for a value that may be gone, against the triangle.)
+        let unsure = facts::kinds(said).iter().any(|k| ["DroppedIfThere", "LeftDroppedIfAny"].contains(&k.as_str()));
+        // (The dot's own and its tick's: what a way does that ends there.)
+        let of = |n: roxmltree::Node| Some((n.attribute("data-hash")?.to_owned(), n.descendants().find_map(|d| d.attribute("cy"))?.to_owned()));
+        let signs: Vec<&str> = mark.into_iter().chain(doc.descendants().filter(|t| t.attribute("class") == Some("tick") && t.has_attribute("data-rv-drop") && of(*t) == of(n)).filter_map(|t| t.attribute("data-rv-drop"))).collect();
         if mark == Some("true") && nothing && !drops && !may { found("drop", id, "a filled triangle, and the text says nothing is dropped".into()); }
+        if unsure && !signs.contains(&"maybe") { found("drop", id, format!("{}, and the text says it is dropped if it is still there", if signs.is_empty() { "no triangle" } else { "a filled triangle" })); }
         if mark == Some("maybe") && !may { found("drop", id, format!("a hollow triangle, and the text says {}", if drops { "it is dropped" } else { "nothing of a drop" })); }
     }
 }

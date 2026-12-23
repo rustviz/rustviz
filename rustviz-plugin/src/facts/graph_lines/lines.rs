@@ -100,7 +100,7 @@ pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<Stri
     /// Only code that never runs stands here.
     pub unrun: bool }
 /// On which of the ways through a dot something is dropped.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(crate) enum Falls { #[default] Never, Sometimes, Always }
 
 #[derive(Clone, Debug, Default)]

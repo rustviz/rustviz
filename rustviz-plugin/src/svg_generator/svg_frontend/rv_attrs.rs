@@ -404,7 +404,7 @@ impl Rv {
             events: i.effects.clone(),
             path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from).into(), on: cuts(&i.sites).into(), to: cuts(&i.to) },
             state: self.state.as_ref().map(shown),
-            asked: None, because: Vec::new(), gone: Vec::new(),
+            asked: None, because: Vec::new(), gone: Vec::new(), falls: None,
             without: [
                 without(Without::ParameterArrives, i.origins.contains(&Origin::Named("argument"))),
                 without(Without::FieldReady, self.events.contains(&"field_prepared")),
@@ -579,7 +579,7 @@ pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, r
     for (&row, line) in &code.0 {
         let Some(number) = printed.get(&row) else { continue };
         let mark = |kind, on: Option<End>| Mark { kind, body: on.as_ref().and_then(End::column).and_then(|c| c.body), on, to: None,
-            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), gone: Vec::new(), without: Vec::new() };
+            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), gone: Vec::new(), falls: None, without: Vec::new() };
         marks.elements.push((code_line_id(*number), marks.list.len()));
         marks.list.push(mark(MarkKind::CodeLine, None));
         for w in &line.words {

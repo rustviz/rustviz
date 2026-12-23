@@ -3,6 +3,7 @@
 //! which events it stands for, and which points a line runs between.
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
+use crate::facts::graph_lines::lines::Falls;
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
 use super::claim::{print, Claim, Drops, How, Name, Sentence, Text};
 use super::say::{Rel, Said, When};
@@ -39,7 +40,7 @@ pub(super) fn can_be(c: &Claim) -> bool {
 impl Account<'_, '_> {
     /// What several events say, in the order of the graph: what holds on
     /// more ways once, each with the ways it holds on.
-    fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize) -> Text {
+    fn tell(&self, items: Vec<(&Event<'_>, Said)>, line: usize, falls: Option<Falls>) -> Text {
         let mut groups: Vec<(Said, Vec<&Event<'_>>)> = vec![];
         for (e, mut s) in items {
             // (On a mark further down: it has happened up there.)
@@ -70,7 +71,7 @@ impl Account<'_, '_> {
             // Its ways have no name: what one of them does must not stand there alone.
             // (Ways that have met since: "may", not their old condition.)
             let met = named.as_ref().is_some_and(|n| super::meets::past(n));
-            let Some(head) = named.filter(|_| !met) else { nameless = true; let c = self.perhaps(&es, &drops, met, s); perhaps.extend(c.iter().cloned()); if !c.is_empty() { told.push((String::new(), c.into())); } continue };
+            let Some(head) = named.filter(|_| !met) else { nameless = true; let c = self.perhaps(&es, &drops, met, falls, s); perhaps.extend(c.iter().cloned()); if !c.is_empty() { told.push((String::new(), c.into())); } continue };
             // (A guard decides: it can happen, and what follows from it is the arm's.)
             let guard = self.guard_before(es[0].ev, line).is_some_and(|g| head.to_lowercase().ends_with(&g.to_lowercase()));
             if guard {
@@ -164,7 +165,7 @@ impl Account<'_, '_> {
     }
 
     /// What these events say if all that is known is that they can happen here.
-    fn perhaps(&self, es: &[&Event<'_>], drops: &[&Event<'_>], met: bool, s: Said) -> Vec<Claim> {
+    fn perhaps(&self, es: &[&Event<'_>], drops: &[&Event<'_>], met: bool, falls: Option<Falls>, s: Said) -> Vec<Claim> {
         let e = es[0];
         match (&e.ev.fact, s) {
             (Fact::BorrowEnd { .. }, Said::End { how, of, .. }) => vec![Claim::MayEnd { how, of }],
@@ -175,10 +176,15 @@ impl Account<'_, '_> {
                     let Some(p) = e.ev.place.as_ref().filter(|p| self.needs_drop(p)) else { return vec![Claim::OutOfScope { what, drops: Drops::Nothing }] };
                     let left: Vec<Option<ToDrop>> = drops.iter().filter(|d| d.ev.place.as_ref() == Some(p)).flat_map(|d| match self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row) { Some(t) => t.any().into_iter().map(|w| Some(w.0)).collect(), None => vec![None] }).collect();
                     let all = |x: ToDrop| !left.is_empty() && left.iter().all(|l| *l == Some(x));
-                    // (Does its scope end on this line on a way that has nothing left? One that ended
-                    // further up says so there.)
-                    let moved = self.events.iter().filter(|d| d.row == e.row && matches!(d.ev.fact, Fact::Drop { at_reassign: false, .. }) && d.ev.place.as_ref() == Some(p))
-                        .any(|d| self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row).is_none_or(|t| t.any().into_iter().any(|w| w.0 != ToDrop::Whole)));
+                    // (A part that needs no drop: what of the whole is dropped is told there.)
+                    if falls == Some(Falls::Never) && !drops.is_empty() && !all(ToDrop::Nothing) { return vec![]; }
+                    // (Does a way come here that has nothing left? The triangle of the dot knows
+                    // where each leads: one that jumps away further up doesn't come here.)
+                    let moved = match falls {
+                        Some(f) if f != Falls::Never => f == Falls::Sometimes,
+                        _ => self.events.iter().filter(|d| d.row == e.row && matches!(d.ev.fact, Fact::Drop { at_reassign: false, .. }) && d.ev.place.as_ref() == Some(p))
+                            .any(|d| self.to_drop(p, d.ev.occurrence.at, d.ev.occurrence.exit, d.row).is_none_or(|t| t.any().into_iter().any(|w| w.0 != ToDrop::Whole))),
+                    };
                     let noun = || self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure"));
                     if all(ToDrop::Whole) && met && !moved { return vec![Claim::OutOfScope { what, drops: noun().map_or(Drops::Value, Drops::Noun) }]; }
                     if all(ToDrop::Whole) && !met { return vec![Claim::IfScopeEnds { what, noun: self.noun(p).filter(|n| !matches!(n.as_str(), "value" | "tuple" | "array" | "closure")) }]; }
@@ -256,7 +262,7 @@ impl Account<'_, '_> {
         let whole = self.events_of(c.place.local).find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         let from = self.events_in(line).first().map(|e| e.ev.occurrence.at).or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
             .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
-        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, self.delivered(f, c, line).into())], line)).filter(|t| !t.is_empty())
+        self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, self.delivered(f, c, line).into())], line, None)).filter(|t| !t.is_empty())
     }
 }
 
@@ -364,9 +370,11 @@ impl Account<'_, '_> {
         items.retain(|(e, _)| {
             if names(n, e, false) { return true; }
             if mine.iter().any(|&i| names(i, e, false)) { return false; }
+            // (An end with nothing left that no mark has is on a way that jumped off further up, if every way that comes here drops the value.)
+            if m.falls == Some(Falls::Always) && matches!(e.ev.fact, Fact::Drop { at_reassign: false, how: crate::facts::schema::DropHow::NothingToDrop, .. }) { return false; }
             twins.iter().position(|&i| names(i, e, true)).unwrap_or(0) == me.unwrap_or(0)
         });
-        let text = self.own_side(self.tell(items, line), m, column, line);
+        let text = self.own_side(self.tell(items, line, m.falls), m, column, line);
         let is_argument = |p: &PlaceId| (1..=self.body.arg_count).contains(&p.local.as_usize()) && p.projection.is_empty();
         if let Some(p) = self.which(m, column).filter(|p| is_argument(p) && m.without.contains(&Without::ParameterArrives)) {
             return self.parameter(p, label).into_iter().map(Sentence::from).chain(text).collect();
@@ -508,7 +516,7 @@ impl Account<'_, '_> {
             self.event(e, &[p], behind.as_deref().unwrap_or(c), Rel::Is)
         };
         let items: Vec<_> = found.into_iter().filter_map(|e| Some((e, one(e)?))).collect();
-        let text = self.tell(items, line);
+        let text = self.tell(items, line, None);
         if !text.is_empty() { return text; }
         let from_call = !self.is_var(label) && !label.starts_with('(');
         if matches!(m.kind, MarkKind::Arrow | MarkKind::Function) && from_call && m.on != Some(End::Returned) {
@@ -526,11 +534,11 @@ impl Account<'_, '_> {
         // A result that arrives through a hidden step.
         let items: Vec<_> = self.events_in(line).iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. })
             && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
-        let text = self.tell(items, line);
+        let text = self.tell(items, line, None);
         if !text.is_empty() { return text; }
         let items: Vec<_> = self.events_in(line).iter().filter(|e| matches!(e.ev.fact, Fact::Borrow { loan, .. }
             if its(loan) && self.loan(loan).is_some_and(|l| self.keeper(l).is_some_and(|k| k == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
-        let text = self.tell(items, line);
+        let text = self.tell(items, line, None);
         if text.is_empty() && from_call { self.prepared(label, c, line).unwrap_or_default() } else { text }
     }
 

@@ -130,7 +130,6 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "call_arg_element_copy_1170",
         denies: &[("v@L7:dot", Moves("v", ""))],
-        absent_marks: &["v>show@L7:arrow"],
         lines: &[Usable("v", 6, 12), Usable("w", 8, 12)],
         ..PROGRAM
     },

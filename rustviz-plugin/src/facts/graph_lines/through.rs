@@ -8,7 +8,7 @@ use super::states::Guards;
 use crate::facts::left::{is_part, type_of};
 use crate::facts::schema::{EndProjection, PlaceId};
 use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, CallSource, Location, Operand, Rvalue, StatementKind, TerminatorKind};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{TyCtxt, TypeVisitableExt};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One value's way: out of a column at one instruction, into another at one.
@@ -218,14 +218,16 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
     let empty = |p: &PlaceId| type_of(tcx, body, p).is_some_and(|t| t.is_unit());
     let mut out = BTreeSet::new();
     let mut trace = |start: Vec<Taken>, into: Location, lent: Option<Location>, whole: Option<&PlaceId>, goes_to: &dyn Fn(&[EndProjection]) -> Goal| {
-        let mut open: Vec<(Taken, bool, Vec<Location>, Location)> = start.into_iter().map(|t| { let on = if t.how.lends() && !t.here { vec![into] } else { Vec::new() }; (t, false, on, into) }).collect();
+        // (`inside`: in a value without a name that is itself only lent.)
+        let mut open: Vec<(Taken, bool, Vec<Location>, Location, bool)> = start.into_iter().map(|t| { let on = if t.how.lends() && !t.here { vec![into] } else { Vec::new() }; (t, false, on, into, false) }).collect();
         let mut met = BTreeSet::new();
-        while let Some((Taken { place, how, here, within, listed, copied, again }, out_of, on, read)) = open.pop() {
+        while let Some((Taken { place, how, here, within, listed, copied, again }, out_of, on, read, inside)) = open.pop() {
             let place = guards.stands_for(place);
             let to = goes_to(&within);
             // (What a call made is what arrives of it.)
             let arrives = whole.map_or_else(|| place.clone(), |w| PlaceId { local: w.local, projection: [&w.projection[..], &within].concat() });
             if let Some(from) = column(&place) {
+                if inside { continue; }
                 // (`r.len()` of a `&` borrows it anew for the call.)
                 let how = if again && matches!(to, Goal::Call(_)) { How::Shared } else { how };
                 // (What can be copied is, also by its last use.)
@@ -235,16 +237,21 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
                 if to != Goal::Column(from.clone()) { out.insert(Flow { from: Source::Column(from), out: read, to: to.clone(), into, lent, how, taken_out: out_of, on }); }
                 continue;
             }
-            // (A reference to a copy of a reference still leads to what that is to.)
-            if here && !type_of(tcx, body, &place).is_some_and(|t| t.is_ref()) || !unnamed(&place) { continue; }
+            if !unnamed(&place) { continue; }
+            // (A reference to a copy of a reference still leads to what that is
+            // to. Of `&Some(&x)`, `&mut |y| x += y` only what is lent in it is
+            // lent on: the value itself stays there.)
+            let ty = type_of(tcx, body, &place);
+            let inside = inside || here && !ty.is_some_and(|t| t.is_ref());
+            if inside && !ty.is_some_and(|t| t.has_free_regions()) { continue; }
             // Back to where it was given its value, on every way.
             let mut back = before(read);
             while let Some(l) = back.pop() {
                 if !met.insert((l, place.clone(), within.clone())) { continue; }
-                let more = |part: &[EndProjection], of: &[EndProjection], inside: bool| puts(tcx, body, l, part, &bare).into_iter().map(|t| (Taken { how: t.how.then(how), within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, out_of || inside, l)).map(|(t, x, l)| { let mut on = on.clone(); if t.how.lends() && !t.here && !on.contains(&l) { on.push(l); } (t, x, on, l) }).collect::<Vec<_>>();
+                let more = |part: &[EndProjection], of: &[EndProjection], out: bool| puts(tcx, body, l, part, &bare).into_iter().map(|t| (!t.how.lends() && inside, Taken { how: if inside && t.how.lends() { t.how } else { t.how.then(how) }, within: [&within, of, &t.within].concat(), listed: listed || t.listed, copied: copied.or_else(|| t.listed.then(|| copies(&place))), again: again || t.again, ..t }, out_of || out, l)).map(|(still, t, x, l)| { let mut on = on.clone(); if t.how.lends() && !t.here && !on.contains(&l) { on.push(l); } (t, x, on, l, still) }).collect::<Vec<_>>();
                 match writes(tcx, body, l).filter(|w| is_part(&place, w) || is_part(w, &place)) {
                     Some(w) if is_part(&place, &w) => {
-                        if l.statement_index == body[l.block].statements.len() && !empty(&arrives) { out.insert(Flow { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: if copies(&arrives) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
+                        if l.statement_index == body[l.block].statements.len() && !empty(&arrives) && !inside { out.insert(Flow { from: if listed { Source::Listed } else { Source::Call }, out: l, to: to.clone(), into, lent, how: if copies(&arrives) { How::Copy } else { How::Move }, taken_out: false, on: Vec::new() }); }
                         let part = &place.projection[w.projection.len()..];
                         open.extend(more(part, &[], !part.is_empty() && l.statement_index == body[l.block].statements.len()));
                     }

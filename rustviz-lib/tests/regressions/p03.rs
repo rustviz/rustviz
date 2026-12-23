@@ -68,10 +68,8 @@ pub const PROGRAMS: &[Program] = &[
         id: "alias_d_replace",
         note: "the sentences about h.r stand on t's dot, and h.r's own dot is silent",
         says: &[("std::mem::replace>_old@L13:arrow", Gets("_old"))],
-        absent_marks: &["_old>x@L13", "x>_old@L13"],
+        absent_marks: &["_old>x@L13", "t>_old@L13"],
         lines: &[ReadOnly("t", 13, 15), ReadOnly("s", 14, 15), ReadOnly("s2", 11, 15), Unusable("_old", 13, 16), Usable("t", 15, 16), Told("h.r", 15)],
-        // Right, on h.r's dot: "This is the last direct use of h.r."
-        known_wrong_marks: &["t>_old@L13"],
         ..PROGRAM
     },
     // The closure in change writes &b into first when it is called; a and q
@@ -308,7 +306,7 @@ pub const PROGRAMS: &[Program] = &[
             ("value@L15:dot", Ends("value", Mutable)),
             ("value@L23:dot", MayDrop("value")),
             ("input@L53:dot", Scope("input")),
-            ("input>saved@L80:arrow", Moves("input", "saved")),
+            ("input>saved@L81:arrow", Moves("input", "saved")),
         ],
         denies: &[("input@L53:dot", Drops("input")), ("value@L18:dot", Drops("value"))],
         lines: &[Usable("value", 15, 17), Unusable("trace", 63, 65), Notch("_guard", 15), Notch("_guard", 80), Notch("_guard", 43), Unusable("value", 22, 23), NoNotch("input", 53), NoNotch("value", 23)],
@@ -758,7 +756,7 @@ pub const PROGRAMS: &[Program] = &[
         says: &[("a@L14:dot", Drops("a")), ("d@L32:dot", Ends("d", Shared)), ("p@L46:dot", Drops("p")), ("u@L55:dot", Drops("u"))],
         denies: &[("d@L31:dot", Drops("d"))],
         absent_marks: &["d@L30:dot"],
-        lines: &[Notch("a", 14), Notch("a", 17), Notch("b", 22), NoNotch("e", 38), Notch("e", 41), Notch("p", 46), Notch("u", 55), Usable("d", 28, 33), Usable("u", 53, 54)],
+        lines: &[Notch("a", 14), Notch("a", 17), NoNotch("b", 22), NoNotch("e", 38), Notch("e", 41), Notch("p", 46), Notch("u", 55), Usable("d", 28, 33), Usable("u", 53, 54)],
         // Right: "When c is false, println! borrows b immutably for formatting."
         ..PROGRAM
     },

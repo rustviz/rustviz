@@ -145,9 +145,7 @@ pub fn page(src: &str) -> Page {
 
 /// (Rendered with `RV_CLAIMS=1`.)
 pub fn page_of(rv: &Rustviz) -> Page {
-    let mut claims = rv.claims().cloned().unwrap_or_default();
-    super::facts::rooted(&mut claims);
-    Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims }
+    Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims: rv.claims().cloned().unwrap_or_default() }
 }
 
 /// Whether a mark's text states the fact. (`mark`: as in the tables; empty:
@@ -326,6 +324,10 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
             && m.line <= row && row < m.line_end
             && m.state.as_deref().is_some_and(|s| !s.ends_with("_gray"))).collect()
     };
+    // The same with its lines beside the other arm's code, which are pale.
+    let with_pale = |var: &str, row: usize| -> Vec<&Mark> {
+        marks.iter().filter(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.label == var && m.line <= row && row < m.line_end).collect()
+    };
     let state = |m: &Mark, state: &str| m.state.as_deref() == Some(state);
     let readable = |m: &Mark, row: usize| {
         (state(m, "full_privilege") || state(m, "partial_privilege")) && !m.dashed_at(row)
@@ -355,8 +357,9 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
                 && (m.tip == outer || m.tip == inner))
                 && [outer, inner].iter().all(|&text| s.iter().any(|m| m.tip == text))
         }
+        // (Its lines beside the other arm's code are pale, and are lines all the same.)
         Solid(var, a, b) => (a..b).all(|row| {
-            let s = strokes(var, row);
+            let s = with_pale(var, row);
             !s.is_empty() && !s.iter().any(|m| m.hollow)
         }),
         Notch(var, line) => on("dot", var, line).iter().any(|m| m.notch || m.drop),
@@ -398,8 +401,8 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         }
         Told(var, line) => on("dot", var, line).iter().any(|m| !m.tip.is_empty()),
         ReadOnly(var, a, b) => (a..b).all(|row| {
-            let s = strokes(var, row);
-            !s.is_empty() && s.iter().all(|m| m.hollow && readable(m, row))
+            let s = with_pale(var, row);
+            !s.is_empty() && s.iter().all(|m| m.hollow && (m.state.as_deref().is_some_and(|s| s.ends_with("_gray")) || readable(m, row)))
         }),
         NoLoneDot(var, line) => {
             let near = |(a, b): (f64, f64), at: f64| a - 6.0 <= at && at <= b + 6.0;

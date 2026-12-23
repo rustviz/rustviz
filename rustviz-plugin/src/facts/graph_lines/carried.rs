@@ -118,6 +118,23 @@ impl<'a, 'tcx> Carried<'a, 'tcx> {
         }).is_disjoint(into)
     }
 
+    /// Whether a type can have a reference to a place of this type in it. A
+    /// loan of `q: &T` is only where a `&&T` can be: what `**` reads out of it
+    /// is behind the `&`, and no loan of `q`. (Of any other type a part can
+    /// be lent on, and what a type with a lifetime of its own has isn't known.)
+    fn can_point_to(&self, held: Ty<'tcx>, lent: Ty<'tcx>) -> bool {
+        let plain = |t| self.tcx.erase_and_anonymize_regions(t);
+        if !matches!(lent.kind(), TyKind::Ref(_, _, rustc_middle::ty::Mutability::Not)) { return true; }
+        match held.kind() {
+            TyKind::Ref(_, to, _) | TyKind::RawPtr(to, _) => plain(*to) == plain(lent) || self.can_point_to(*to, lent),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) | TyKind::Str | TyKind::Never => false,
+            TyKind::Adt(_, args) => args.iter().any(|a| a.as_region().is_some() || a.as_type().is_some_and(|t| self.can_point_to(t, lent))),
+            TyKind::Tuple(all) => all.iter().any(|t| self.can_point_to(t, lent)),
+            TyKind::Array(t, _) | TyKind::Slice(t) => self.can_point_to(*t, lent),
+            _ => true,
+        }
+    }
+
     /// The places a reference goes into from the one it is stored in first. (It
     /// goes on only from where it is by then. `not`: not back into that one.)
     fn from(&self, first: PlaceId, at: Location, into: &BTreeSet<usize>, not: Option<&PlaceId>) -> Places {
@@ -221,7 +238,12 @@ impl<'a, 'tcx> Loans<'a, 'tcx> {
 
     /// The columns that hold the loan: the parts, not the whole as well.
     pub(super) fn holders(&self, loan: usize, column: &dyn Fn(&PlaceId) -> Option<PlaceId>) -> BTreeSet<PlaceId> {
-        self.of(&self.goes(loan), &self.lent(loan), column)
+        let lent = self.lent(loan);
+        let all = self.of(&self.goes(loan), &lent, column);
+        // (By their lifetimes several can have it: those that by their types can, if there are any.)
+        let ty = |p: &PlaceId| type_of(self.carried.tcx, self.carried.body, p);
+        let can: BTreeSet<PlaceId> = all.iter().filter(|h| ty(h).zip(ty(&lent)).is_none_or(|(h, l)| self.carried.can_point_to(h, l))).cloned().collect();
+        if can.is_empty() { all } else { can }
     }
 
     /// Where each of them gets it.

@@ -120,8 +120,6 @@ fn names(v: &Value, out: &mut Vec<String>) {
 /// said of `the value inside s` is said of a part of `s`.
 fn is(name: &str, place: &str) -> bool {
     let bare = |n: &str| {
-        // (`what q points to`, `what b holds`: `*q`, `*b`.)
-        let n = n.strip_prefix("what ").map_or(n, |n| n.trim_end_matches(" points to").trim_end_matches(" holds"));
         // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
         // (`the Vec behind v`, `what v points to`, `the String in b`: `*v`, `*b`.)
@@ -133,49 +131,6 @@ fn is(name: &str, place: &str) -> bool {
     let (name, place) = (bare(&name.replace('’', "'")), bare(place));
     if let Some(root) = name.strip_suffix(".?") { return place.trim_start_matches('*').split(['.', '[']).next() == Some(root); }
     place.is_empty() || name == place || name.trim_start_matches('*') == place.trim_start_matches('*')
-}
-
-/// `the value inside Some` names no variable: the place it stands for says
-/// whose it is, and here the name says it too (`the value inside Some of t.0`).
-pub fn rooted(claims: &mut Value) {
-    fn whole<'a>(v: &'a Value, out: &mut Vec<(u64, &'a str)>) {
-        match v {
-            Value::Object(o) => match (&v["text"], v["place"]["local"].as_u64()) {
-                (Value::String(text), Some(local)) => if v["place"]["projection"].as_array().is_some_and(Vec::is_empty) { out.push((local, text)) },
-                _ => o.values().for_each(|v| whole(v, out)),
-            },
-            Value::Array(a) => a.iter().for_each(|v| whole(v, out)),
-            _ => {}
-        }
-    }
-    fn say(v: &mut Value, root: &dyn Fn(u64) -> Option<String>) {
-        match v {
-            Value::Object(o) => if let (Some(Value::String(text)), Some(place)) = (o.get("text"), o.get("place")) {
-                let of_variant = ["the value inside ", "one of the values inside ", "the field "].iter().any(|s| text.starts_with(s))
-                    && text.rsplit(' ').next().is_some_and(|n| n.starts_with(char::is_uppercase));
-                let Some(root) = place["local"].as_u64().filter(|_| of_variant).and_then(root) else { return };
-                let fields = place["projection"].as_array().into_iter().flatten().take_while(|p| p.get("downcast").is_none())
-                    .filter_map(|p| p["field"].as_u64()).map(|n| format!(".{n}")).collect::<String>();
-                let text = format!("{text} of {root}{fields}");
-                o.insert("text".to_owned(), Value::String(text));
-            } else { o.values_mut().for_each(|v| say(v, root)) },
-            Value::Array(a) => a.iter_mut().for_each(|v| say(v, root)),
-            _ => {}
-        }
-    }
-    let before = claims.clone();
-    let mut page = vec![];
-    whole(&before, &mut page);
-    for (id, said) in claims.as_object_mut().into_iter().flatten() {
-        let mut here = vec![];
-        whole(&before[id], &mut here);
-        // (Functions number their variables alike: the mark's own sentences know best, then its columns.)
-        let labels: Vec<&str> = id.split('@').next().unwrap_or(id).split('>').map(|l| l.split(['.', '[']).next().unwrap_or(l)).collect();
-        say(said, &|local| {
-            let of = |all: &[(u64, &str)], ok: &dyn Fn(&str) -> bool| all.iter().find(|(l, n)| *l == local && ok(n)).map(|(_, n)| (*n).to_owned());
-            of(&here, &|_| true).or_else(|| of(&page, &|n| labels.iter().any(|l| is(n, l)))).or_else(|| of(&page, &|_| true))
-        });
-    }
 }
 
 impl Said<'_> {
@@ -215,7 +170,6 @@ pub fn holds(sentences: &Value, fact: &Fact) -> bool {
         let on: Vec<&Said> = all.iter().filter(|s| s.when.iter().any(|w| *w == "may" || w.starts_with("In this arm") || w.replace('’', "'").contains(cond))).collect();
         return any(&on, inner) || perhaps(&all, inner);
     }
-    if matches!(fact, Sometimes(Drops(x)) if holds(sentences, &MayDrop(x))) { return true; }
     if let Sometimes(inner) = fact { return any(&all.iter().filter(|s| !s.when.is_empty()).collect::<Vec<_>>(), inner) || perhaps(&all, inner); }
     any(&all.iter().collect::<Vec<_>>(), fact)
 }
