@@ -384,6 +384,15 @@ impl<'a, 'tcx> States<'a, 'tcx> {
         parts
     }
 
+    /// A reference that isn't needed any more, but is there and could be used:
+    /// its line has ended, its value hasn't.
+    pub(super) fn idle(&self, look: &Look, edge: usize, point: Point) -> bool {
+        let parts = self.parts(look, edge);
+        look.is_ref && !parts.is_empty() && parts.iter().all(|p| p.0 & THERE != 0 && (p.0 | p.1) & GONE == 0) && !self.in_use(look.place.local, point, false)
+            && !self.barred.get(&look.place.local).is_some_and(|b| self.starts(point.at).iter().any(|p| b.contains_key(p)))
+            && self.exists.get(&look.place.local).is_none_or(|there| there.contains(&match point.at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }))
+    }
+
     /// What a place shows on an edge.
     pub(super) fn of(&self, look: &Look, edge: usize, point: Point) -> State {
         crate::work::work(crate::work::Work::Line, 1);

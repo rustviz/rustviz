@@ -235,7 +235,8 @@ pub(super) fn flows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSe
                 if to != Goal::Column(from.clone()) { out.insert(Flow { from: Source::Column(from), out: read, to: to.clone(), into, lent, how, taken_out: out_of, on }); }
                 continue;
             }
-            if here || !unnamed(&place) { continue; }
+            // (A reference to a copy of a reference still leads to what that is to.)
+            if here && !type_of(tcx, body, &place).is_some_and(|t| t.is_ref()) || !unnamed(&place) { continue; }
             // Back to where it was given its value, on every way.
             let mut back = before(read);
             while let Some(l) = back.pop() {

@@ -320,7 +320,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             // (A `static` is there whenever the program runs: it has no
             // place in any body, only its row.)
             g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
-                enters: State::NOTHING, given: true, states: vec![State::NOTHING; points.len()], marks: Vec::new() });
+                enters: State::NOTHING, given: true, states: vec![State::NOTHING; points.len()], idle: BTreeSet::new(), marks: Vec::new() });
             columns.push(Behind::default());
             continue;
         };
@@ -329,6 +329,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         let looks: Vec<_> = column.iter().map(|c| states.look(c)).collect();
         let of = |edge: usize, p: Point| looks.iter().enumerate().map(|(n, c)| (n, states.of(c, edge, p))).find(|(_, s)| *s != State::NOTHING).unwrap_or((0, State::NOTHING));
         let (which, list): (Vec<usize>, Vec<State>) = points.iter().enumerate().map(|(i, &p)| of(i, p)).unzip();
+        let idle: BTreeSet<usize> = points.iter().zip(&list).enumerate().filter(|(i, (&p, s))| **s == State::NOTHING && looks.iter().any(|l| states.idle(l, *i, p))).map(|(i, _)| i).collect();
         // (A loan's holders as of that edge: who has it and still uses it. On a
         // refused line that is no one: what comes later is no use.)
         let because: BTreeMap<usize, Vec<Because>> = points.iter().zip(&list).enumerate().filter_map(|(i, (&p, state))| {
@@ -451,7 +452,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
         g.columns.push(Column { name, hash, reference: reference.to_owned(),
             places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
-            needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
+            needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, idle, marks });
         columns.push(Behind { places: column, events, which, gone, because });
     }
     let mut instruction = vec![None; g.nodes.len()];
