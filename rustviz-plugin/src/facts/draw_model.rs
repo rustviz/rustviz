@@ -1368,18 +1368,8 @@ fn records_apart(body: &Body<'_>, records: &[ArrowRecord]) -> Vec<BTreeSet<usize
     for (i, r) in records.iter().enumerate() {
         if let Some(l) = at(r) { by_row.entry(row(r)).or_default().push((i, l)); }
     }
-    // (The blocks each block reaches, computed for the blocks asked about.)
-    let mut reach: BTreeMap<rustc_middle::mir::BasicBlock, BTreeSet<rustc_middle::mir::BasicBlock>> = BTreeMap::new();
-    let mut reaches = |from: rustc_middle::mir::BasicBlock, to: rustc_middle::mir::BasicBlock| -> bool {
-        reach.entry(from).or_insert_with(|| {
-            let mut seen = BTreeSet::new();
-            let mut stack: Vec<rustc_middle::mir::BasicBlock> = crate::facts::graph::borrow_edges(body.basic_blocks[from].terminator()).collect();
-            while let Some(b) = stack.pop() {
-                if seen.insert(b) { stack.extend(crate::facts::graph::borrow_edges(body.basic_blocks[b].terminator())); }
-            }
-            seen
-        }).contains(&to)
-    };
+    let reach = std::cell::OnceCell::new();
+    let reaches = |from, to| reach.get_or_init(|| exec::Reach::any(body)).has(from, to);
     let mut out = vec![BTreeSet::new(); records.len()];
     for recs in by_row.values().filter(|v| v.len() > 1) {
         for (k, &(i, a)) in recs.iter().enumerate() {

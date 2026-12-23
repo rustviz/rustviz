@@ -178,6 +178,13 @@ impl Reach {
             crate::facts::graph::borrow_edges(body[from].terminator()).filter(|&to| !doms.dominates(to, from)).collect());
         Reach { bits, words, blocks }
     }
+    /// On all ways the borrow checker follows.
+    pub(crate) fn any(body: &Body<'_>) -> Self {
+        let blocks = body.basic_blocks.len();
+        let words = blocks.div_ceil(64);
+        let bits = compute_reach(blocks, words, &body.basic_blocks.indices().collect(), |from| crate::facts::graph::borrow_edges(body[from].terminator()).collect());
+        Reach { bits, words, blocks }
+    }
     pub(crate) fn has(&self, from: BasicBlock, to: BasicBlock) -> bool { has_bit(&self.bits, self.words, self.blocks, from.index(), to.index()) }
 }
 
