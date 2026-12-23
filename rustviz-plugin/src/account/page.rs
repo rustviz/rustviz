@@ -328,7 +328,7 @@ impl Account<'_, '_> {
         found.retain(|e| match &e.ev.fact { Fact::Borrow { loan, .. } => its(*loan), _ => true });
         found.sort_by_key(|e| e.order);
         let text = self.arrow_text(m, found, line);
-        if !text.is_empty() || m.kind != MarkKind::Arrow { return text; }
+        if !text.is_empty() || !matches!(m.kind, MarkKind::Arrow | MarkKind::Function) { return text; }
         let text = self.arrow_text(m, self.between_ends(m), line);
         if !text.is_empty() { return text; }
         self.result_text(m, line).map(Sentence::from).into_iter().collect()

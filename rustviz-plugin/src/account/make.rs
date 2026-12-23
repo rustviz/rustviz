@@ -519,6 +519,9 @@ impl<'a> Account<'a, '_> {
         let row = m.rows.map_or(0, |r| r.0.0);
         let parts = self.points.get(&row).into_iter().flatten().any(|l| *l == self.body.terminator_loc(l.block) && self.ways_on(l.block).len() > 1);
         if m.without.contains(&Without::Tested) && !parts { return vec![Claim::Reads { what: self.column_as(p, self.told(column)), only: false, also: false }.into()]; }
+        // (Lent so far, and free on one of the ways on: that is what the fork changes.)
+        let was = above.iter().find_map(|(l, _)| match shown(l) { Some(Shows::Lent) => Some(How::Mutable), Some(Shows::ReadOnly) => Some(How::Shared), _ => None });
+        if let (true, Some(how), true) = (below.len() > 1, was, below.iter().any(|(l, _)| shown(l) == Some(Shows::All))) { return vec![Claim::MayEnd { how, of: vec![self.column_as(p, self.told(column))] }.into()]; }
         if parts && (below.len() > 1 || m.without.contains(&Without::Tested)) { return vec![Claim::PathsPart { what: self.column_as(p, self.told(column)) }.into()]; }
         let below: Vec<_> = if below.len() > 1 { below.iter().filter(|(l, _)| l.state.is_some_and(|s| !s.waits)).copied().collect() } else { below.to_vec() };
         let [(line, now)] = &below[..] else {
@@ -541,6 +544,8 @@ impl<'a> Account<'a, '_> {
             let borrows = self.borrows(p, &holds, at, row).map(|b| { let sure = b.open.is_empty(); Claim::ItBorrows { many: if sure { b.sure.len() > 1 } else { b.sure.len() + b.open.len() > 1 }, sure, borrows: b, who: me } });
             return std::iter::once(gets).chain(borrows).map(Sentence::from).collect();
         }
+        // (Its line begins here without an event: what it is.)
+        if above.is_empty() { return now.to_vec(); }
         if !differs && (!now.iter().any(|s| limits(&s.claim)) || above.iter().any(|(_, t)| t == now)) { return vec![]; }
         now.iter().filter(|s| s.claim != Claim::OtherPathBeside).cloned().collect()
     }

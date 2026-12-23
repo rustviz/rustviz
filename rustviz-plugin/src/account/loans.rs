@@ -96,7 +96,7 @@ impl<'tcx> Account<'_, 'tcx> {
                 None if self.the_test_holds(l).is_some() => Then::For(super::claim::Names::All(vec![self.the_test_holds(l).unwrap().into()])),
                 None if holder.is_none() && !self.bound_from(calls.last().map(|c| c.0)).is_empty() => Then::For(super::claim::Names::All(self.bound_from(calls.last().map(|c| c.0)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect())),
                 // (Through a reference rustc follows no borrow: that nothing has it any more, nobody knows.)
-                None if holder.is_none() && !self.is_tracked(l.loan) => Then::OnlyHere,
+                None if holder.is_none() && !self.is_tracked(l.loan) => Then::For(super::claim::Names::All(vec!["something else".into()])),
                 None => match holder { Some(RETURN_PLACE) => Then::CallerGets(self.caller()), Some(v) => Then::For(super::claim::Names::All(vec![self.root(&PlaceId::local(v))])), None => Then::ResultOver },
             },
             // (Something that call was given has it now: `v.push(&mut x)`.)
@@ -112,10 +112,18 @@ impl<'tcx> Account<'_, 'tcx> {
     /// The variables a pattern makes of what this call gives (`let Some(x) = f(y) else …`).
     fn bound_from(&self, call: Option<Location>) -> BTreeSet<Local> {
         let Some(TerminatorKind::Call { destination, .. }) = call.map(|c| &self.body[c.block].terminator().kind) else { return BTreeSet::new() };
-        let from = destination.local;
-        self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) => Some(a), _ => None })
-            .filter(|a| match &a.1 { Rvalue::Use(o, ..) => o.place().is_some_and(|p| p.local == from), Rvalue::Ref(_, _, p) => p.local == from, _ => false })
-            .filter_map(|a| a.0.as_local()).filter(|v| self.facts.bindings.locals.contains_key(v) && !self.hidden(*v) && self.has_lifetime(&PlaceId::local(*v))).collect()
+        // (Through what `?` and a pattern take apart, step by step.)
+        let assigns: Vec<_> = self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).filter_map(|s| match &s.kind { StatementKind::Assign(a) => Some(a), _ => None }).collect();
+        let (mut from, mut out) = (BTreeSet::from([destination.local]), BTreeSet::new());
+        loop {
+            let mut grown = false;
+            for a in &assigns {
+                let takes = match &a.1 { Rvalue::Use(o, ..) | Rvalue::Cast(_, o, _) => o.place().is_some_and(|p| from.contains(&p.local)), Rvalue::Ref(_, _, p) => from.contains(&p.local), _ => false };
+                let Some(to) = a.0.as_local().filter(|to| takes && self.has_lifetime(&PlaceId::local(*to))) else { continue };
+                grown |= if self.facts.bindings.locals.contains_key(&to) && !self.hidden(to) { out.insert(to) } else { from.insert(to) };
+            }
+            if !grown { return out; }
+        }
     }
 
     /// The variables that still have it once the loops that hold it are over.
