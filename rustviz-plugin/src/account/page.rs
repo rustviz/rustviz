@@ -474,7 +474,8 @@ impl Account<'_, '_> {
             && at.is_some_and(|s| matches!(self.content(p, s, line), Some(super::ways::Told::One(super::ways::Content::Has)))) {
             return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
         }
-        let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        let mut claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if claims.iter().any(|c| matches!(c, Claim::NotUsedAnyMore { .. })) && !self.surely_unused(p, line, end, !m.path.arms.is_empty()) { claims = self.plainly(p).unwrap_or_default(); }
         if let Some(when) = self.of_its_way(at, m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
         }

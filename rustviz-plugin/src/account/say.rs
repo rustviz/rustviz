@@ -1984,6 +1984,18 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// Its type has a lifetime: it can have held a borrow.
     fn has_lifetime(&self, p: &PlaceId) -> bool { self.body.local_decls[p.local].ty.walk().any(|a| matches!(a.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)) || matches!(a.kind(), rustc_middle::ty::GenericArgKind::Type(t) if t.is_ref())) }
+    /// "Isn't used any more" is about everything that still comes: nothing on the
+    /// rows beside this line reads it, on no way, and no destructor of a value it
+    /// is part of (which can read its fields).
+    pub(super) fn surely_unused(&self, p: &PlaceId, line: usize, end: usize, one_way: bool) -> bool {
+        // (A read behind a new value isn't one of this value.)
+        let from: Vec<Location> = self.points.get(&line).into_iter().flatten().copied().collect();
+        let read = !one_way && self.touches(p.local, |reads, writes| reads.iter().any(|r| (line + 1..=end).contains(&self.row_at(*r))
+            && from.iter().any(|f| f != r && self.slips(*f, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>()))));
+        let destructor = (0..p.projection.len()).map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() })
+            .any(|q| self.ty(&q).and_then(|t| t.ty_adt_def()).is_some_and(|d| d.destructor(self.tcx).is_some()));
+        !read && !destructor
+    }
     /// What holds of a reference wherever it points.
     pub(super) fn plainly(&self, p: &PlaceId) -> Option<Vec<Claim>> {
         self.is_ref(p).then(|| self.noun(p)).flatten().map(|noun| vec![Claim::Is { what: self.place(Some(p), "", rustc_middle::mir::START_BLOCK.start_location()), noun }])
