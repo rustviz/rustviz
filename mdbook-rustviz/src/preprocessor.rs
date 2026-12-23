@@ -424,11 +424,10 @@ mod tests {
 	use super::*;
 	use crate::cfg::DEFAULT_PLAYGROUND_URL;
 
-	/// A book is built with V2 text when nothing is set. Runs the installed
-	/// plugin, like rustviz-lib's corpus tests.
+	/// The marks of a book's figure have their texts. Runs the installed
+	/// plugin, like rustviz-lib's tests.
 	#[test]
-	fn a_book_gets_v2_text() {
-		std::env::remove_var("RV3_TOOLTIP_V2");
+	fn a_book_gets_figures_with_texts() {
 		std::env::set_var("RV_RUNNER", "local");
 		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();
@@ -436,13 +435,12 @@ mod tests {
 		let timeline = fs::read_to_string(dir.join("example-0/vis_timeline.svg"));
 		fs::remove_dir_all(&dir).unwrap();
 		let timeline = timeline.unwrap_or_else(|e| panic!("{e}: {html}"));
-		assert!(timeline.contains("data-rv-proofs=") && timeline.contains("data-tooltip-brief="));
+		assert!(rustviz_lib::mark_text(&timeline, "s>t@L3:arrow:move").is_some(), "{timeline}");
 	}
 
 	/// What a figure leaves out is said under it, once.
 	#[test]
 	fn a_figure_of_async_code_has_a_note_under_it() {
-		std::env::remove_var("RV3_TOOLTIP_V2");
 		std::env::set_var("RV_RUNNER", "local");
 		let dir = std::env::temp_dir().join(format!("mdbook-rustviz-note-{}", std::process::id()));
 		fs::create_dir_all(&dir).unwrap();

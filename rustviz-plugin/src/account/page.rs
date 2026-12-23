@@ -12,7 +12,7 @@ use std::fmt::Write;
 
 /// Whether a mark's event is this one. `loose`: at the same place of the
 /// graph, whichever way on, and of the same kind.
-fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
+pub(super) fn matches(e: &Event<'_>, id: &EffectId, loose: bool) -> bool {
     let (mine, its) = (&e.ev.occurrence, &id.occurrence);
     let kind = EffectKind::of(&e.ev.fact);
     if loose { return mine.at == its.at && (kind == id.role || id.role == EffectKind::ValueTransfer); }
@@ -53,7 +53,8 @@ impl Account<'_, '_> {
                 if !told.iter().any(|t| t.1 == Claim::WayNeverRuns.into()) { told.push((String::new(), Claim::WayNeverRuns.into())); }
                 continue;
             }
-            let Some(mut head) = (if everywhere { Some(String::new()) } else { self.heading(&es, line) }) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+            let named = if everywhere { Some(String::new()) } else { self.heading(&es, line) };
+            let Some(mut head) = named.or_else(|| self.loose.get().then(|| "On some of the paths here, ".to_owned())) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
             if let Said::End { when, .. } = &mut s {
@@ -145,7 +146,7 @@ impl Account<'_, '_> {
 
 impl Account<'_, '_> {
     /// A field whose value is ready before its struct is.
-    fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
+    pub(super) fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
         let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         Some(Claim::Completed { what: self.column_as(&c.place, &c.name), whole: self.column_as(&PlaceId::local(c.place.local), c.name.split('.').next()?), line: self.line(whole.row)? })
     }
@@ -160,7 +161,7 @@ impl Account<'_, '_> {
 
 
 impl<'a> Account<'a, '_> {
-    fn cut_point(&self, c: SegmentPoint) -> super::paths::Point {
+    pub(super) fn cut_point(&self, c: SegmentPoint) -> super::paths::Point {
         match c { SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, None), SegmentPoint::Edge { from, to } => { let (l, n) = self.edge(from, to); if n.is_some() { (l, n) } else { (from, None) } } }
     }
     /// (An edge can also lead to the next statement of the same block.)
@@ -606,13 +607,13 @@ impl Account<'_, '_> {
     }
 
     /// A column's name in the source.
-    fn told<'c>(&'c self, column: &'c Column) -> &'c str {
+    pub(super) fn told<'c>(&'c self, column: &'c Column) -> &'c str {
         column.places.first().and_then(|p| self.facts.column(p)).map_or(&column.label, |c| c.name.as_str())
     }
 }
 
 /// A static has no owner and no end of its own.
-fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
+pub(super) fn of_a_static(tcx: TyCtxt<'_>, name: &str) -> Text {
     let own = tcx.hir_crate_items(()).foreign_items().any(|i| tcx.item_name(i.owner_id).as_str() == name && matches!(tcx.def_kind(i.owner_id), rustc_hir::def::DefKind::Static { .. }));
     vec![Claim::Static { name: name.to_owned(), outside: own }.into()]
 }
@@ -643,6 +644,13 @@ pub(crate) struct Texts {
     pub unlinked: usize,
     pub unnamed: usize,
     pub too_many: usize,
+}
+
+impl Texts {
+    /// The claims of each element that has any, by its id on the page.
+    pub(crate) fn as_data(&self, marks: &Marks) -> serde_json::Value {
+        marks.elements.iter().filter(|(_, n)| !self.claims[*n].is_empty()).map(|(id, n)| (id.clone(), serde_json::to_value(&self.claims[*n]).unwrap_or_default())).collect::<serde_json::Map<_, _>>().into()
+    }
 }
 
 /// Every mark's text. The only way in: whoever draws a page hands over its
@@ -677,26 +685,29 @@ pub(crate) fn texts<'tcx>(
         };
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
+    super::closures::tell(&accounts, &marks.list, &mut texts);
+    super::meets::tell(&accounts, &marks.list, &mut texts);
+    super::arrows::tell(&accounts, &marks.list, &mut texts);
+    // What is still silent although something happens: on ways without a short name.
+    for (n, m) in marks.list.iter().enumerate().filter(|(_, m)| !m.events.is_empty()) {
+        let (Some(a), Some((row, _)), true) = (m.body.and_then(|b| accounts.get(&b)), m.rows, texts[n].is_empty()) else { continue };
+        a.loose.set(true);
+        texts[n] = match (m.kind, m.column()) { (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, row.0), (MarkKind::Arrow | MarkKind::Call, _) => a.arrow(m, row.0), _ => vec![] };
+        a.loose.set(false);
+    }
+    super::rest::tell(&accounts, &marks.list, &mut texts);
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
-/// Writes both texts of each element into the file `RV3_ACCOUNT_OUT`.
-/// `svg`: the finished page, for today's texts alone. `suffix`: of the
-/// file's name.
-pub(crate) fn write<'tcx>(
-    tcx: TyCtxt<'tcx>, svg: Option<&str>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts,
-    rows: Option<&crate::row_space::SvgRows>, suffix: &str,
-) {
-    let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
-    path.push(suffix);
-    let Texts { of: texts, claims, unlinked, unnamed, too_many } = texts(tcx, marks, bodies, facts, rows);
+/// Writes the text of each element, long, brief and as claims, into the file
+/// `RV3_ACCOUNT_OUT`, beside what stands on the finished page (`svg`).
+pub(crate) fn write(svg: &str, marks: &Marks, all: &Texts) {
+    let Some(path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
+    let Texts { of: texts, claims, unlinked, unnamed, too_many } = all;
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
-    let elements = match svg {
-        Some(svg) => today(svg),
-        None => marks.elements.iter().map(|(id, _)| (id.clone(), String::new(), String::new())).collect(),
-    };
+    let elements = today(svg);
     let mut stateless: BTreeMap<String, (Vec<usize>, Vec<&str>)> = BTreeMap::new();
     for (id, m) in &marks.elements { stateless.entry(without_state(id)).or_default().0.push(*m); }
     for (id, ..) in &elements { stateless.entry(without_state(id)).or_default().1.push(id); }
@@ -711,9 +722,10 @@ pub(crate) fn write<'tcx>(
         if mark.is_none() { missing.push(id.as_str()); }
         let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
         // (For whoever checks what is said, not how.)
-        if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "claims: {}", serde_json::to_string(c).unwrap_or_default()); }
+        if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "brief: {}\nclaims: {}", crate::expr_visitor_utils::display_text(&super::claim::print_brief(c)).replace('\n', " "), serde_json::to_string(c).unwrap_or_default()); }
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
+    if let Some(w) = super::notes::warning(marks, all) { let _ = writeln!(out, "warning {w}"); }
     // (Drawn by today's text stage, not by the drawing.)
     if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }
     if let Err(e) = std::fs::write(&path, out) { eprintln!("rustviz: cannot write the account: {e}"); }

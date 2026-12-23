@@ -372,7 +372,7 @@ fn prepare_samples_and_transfers<'a, 'tcx>(
     // An arm that ends in a call leaves by the call's own return edge. The
     // call's effect is observed on its row (`Row`, up to `After(call)`);
     // the edge starts there, not before the call ran once more.
-    if crate::text_oracle::v2::enabled() {
+    {
         let done: BTreeSet<rustc_middle::mir::Location> = samples.iter().filter(|s| s.effect && matches!(s.boundary, LegBoundary::Row(_)))
             .filter_map(|s| match (s.input, s.output) {
                 (SegmentPoint::Before(a), SegmentPoint::After(b)) if a == b && a == body.terminator_loc(a.block)
@@ -686,9 +686,6 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                 let is_macro = macro_info.is_some() && raw_name.ends_with('!');
                 let macro_def = if is_macro { macro_info.as_ref().and_then(|(_, _, d)| *d) } else { None };
                 let kind = crate::facts::semantics::CallKind::of(tcx, func);
-                let empty_closure_args = protocol == Some("closure-call") && args.get(1).is_some_and(|a| {
-                    matches!(a.node.ty(body, tcx).kind(), rustc_middle::ty::TyKind::Tuple(ts) if ts.is_empty())
-                });
                 // Index/IndexMut and compound-assignment calls (`+=`, etc.) are named by
                 // their construct (`the indexing v[0]`, `The compound assignment total += x`)
                 // via `operator_phrase`, not as a bare operator symbol.
@@ -707,16 +704,16 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(at, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name: name.clone(), kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
                     });
                     if at != canonical {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                            callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
                         });
                     }
                 } else {
                     calls.insert(at, CallInfo {
-                        callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                        callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
                     });
                 }
             }
@@ -752,7 +749,7 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(loc, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name, kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
                     });
                 }
             }
@@ -2229,8 +2226,7 @@ fn scan_mir_block_call_return<'a, 'tcx>(
     // caller to draw a return arrow to. V2 puts this receipt on the
     // declaration and keeps ordinary calls inside the initializer.
     let initializes_static = destination.local == rustc_middle::mir::RETURN_PLACE
-        && matches!(tcx.def_kind(facts.def_id), rustc_hir::def::DefKind::Static { .. })
-        && crate::text_oracle::v2::enabled();
+        && matches!(tcx.def_kind(facts.def_id), rustc_hir::def::DefKind::Static { .. });
     if call_runs && !unit_result && !macro_internal && !initializes_static {
         if let Some(next_bb) = *target {
             let edge = Some(MirEdge { from: at, to: next_bb.start_location() });
@@ -3160,7 +3156,7 @@ fn collect_params_and_continuations<'a, 'tcx>(
             .filter(|&(from, to)| doms.dominates(to, from)).collect();
         // (Not a branch with a `break` out of a labelled block written in
         // that loop: both of its ways go on in the same pass.)
-        let stays = |branch: rustc_hir::HirId| crate::text_oracle::v2::enabled() && tcx.hir_parent_iter(branch)
+        let stays = |branch: rustc_hir::HirId| tcx.hir_parent_iter(branch)
             .find(|(_, n)| matches!(n, rustc_hir::Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Loop(..))))
             .is_some_and(|(pass, _)| arm_indices.iter().filter(|(b, _)| *b == branch).any(|&(branch, index)|
                 arm_block_target(tcx, SourceArm { branch, index }).is_some_and(|block| tcx.hir_span(pass).source_callsite().contains(block))));
@@ -3317,7 +3313,7 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
                 && facts.switches.iter().any(|s| s.branch == Some(branch) && s.edge.switch.block == at.block);
             let outside = |arm: &SourceArm| samples.iter().filter(|s| s.leg.contains(arm)).filter_map(|s| point_locations(s.input).first().copied())
                 .find(|&at| !enters(arm, at) && !crate::facts::control::enclosing_arms(tcx, body.location_to_hir_id(at), false).contains(arm));
-            let value = |a: &SourceArm| try_value(a) || crate::text_oracle::v2::enabled() && join.is_none() && outside(a).is_some_and(|at| body.source_info(at).span == tcx.hir_span(branch)
+            let value = |a: &SourceArm| try_value(a) || join.is_none() && outside(a).is_some_and(|at| body.source_info(at).span == tcx.hir_span(branch)
                 && body.stmt_at(at).right().is_some_and(|end| matches!(end.kind, rustc_middle::mir::TerminatorKind::SwitchInt { .. })));
             let leaving_here: Vec<SourceArm> = entered.iter().copied()
                 .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a) && !value(a)).collect();
@@ -3342,53 +3338,51 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
     // incoming edge starts there, on the row of the latest incoming edge
     // (the block's closing brace).
     let mut targets: Vec<(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)> = Vec::new();
-    {
-        let leaving: Vec<SourceArm> = resumes.iter().flat_map(|(resumed, _)| samples.iter()
-            .filter_map(move |s| match s.boundary { LegBoundary::ArmEntry(a) if a.branch == resumed.branch && a != *resumed => Some(a), _ => None }))
-            // (An arm that breaks out of a labelled block meets the others at
-            // the block's end, also where several arms go on in it, or the
-            // `break` leaves a loop on the way.)
-            .chain(samples.iter().filter_map(|s| match s.boundary { LegBoundary::ArmEntry(a) if crate::text_oracle::v2::enabled() && arm_block_target(tcx, a).is_some() => Some(a), _ => None }))
-            .collect();
-        // (And a branch every arm of which leaves through a `break` out
-        // of one labelled block, `'b: { if c { …; break 'b; } else {
-        // break 'b; } }`: no arm resumes the leg the branch left, and
-        // their edges meet where the block ends, on that leg.)
-        let block_breaks: Vec<SourceArm> = leaving_arms.iter().copied().filter(|a| {
-            let target = arm_block_target(tcx, *a);
-            let siblings: Vec<&SourceArm> = leaving_arms.iter().filter(|b| b.branch == a.branch).collect();
-            target.is_some() && siblings.len() == hir_arm_count(tcx, a.branch)
-                && siblings.iter().all(|b| arm_block_target(tcx, **b) == target)
-        }).collect();
-        for sample in samples {
-            let SegmentPoint::Edge { to, .. } = sample.output else { continue };
-            let block_break = sample.leg.iter().position(|a| block_breaks.contains(a));
-            if !sample.leg.iter().any(|a| leaving.contains(a)) && block_break.is_none() { continue; }
-            let incoming: Vec<&Sample> = samples.iter().filter(|o| matches!(o.output, SegmentPoint::Edge { to: t, .. } if t == to)).collect();
-            let leg = match incoming.iter().find(|o| !o.leg.iter().any(|a| leaving.contains(a) || block_breaks.contains(a))) {
-                // (A `break` that leaves a loop on the way isn't on the arm
-                // the loop itself ends by: they meet on the leg before it.)
-                Some(other) => other.leg.iter().copied().take_while(|a| !crate::text_oracle::v2::enabled() || !loop_branches.contains(&a.branch) || sample.leg.contains(a)
-                    || !sample.leg.iter().any(|b| b.branch == a.branch)).collect(),
-                // (Every edge into the target is one of the block's
-                // `break`s: the leg the branch left goes on there.)
-                None => match block_break {
-                    Some(i) if incoming.iter().all(|o| o.leg.get(i).is_some_and(|a| block_breaks.contains(a) && a.branch == sample.leg[i].branch)) => sample.leg[..i].to_vec(),
-                    _ => continue,
-                },
-            };
-            // (On the row of the latest incoming edge, or of the code its
-            // block runs before it: a storage end MIR gives the block's
-            // closing brace runs before the edge into the target.)
-            let before_edge = |o: &Sample| match o.output {
-                SegmentPoint::Edge { from, .. } => samples.iter().filter(|s| s.leg == o.leg && point_locations(s.output).first()
-                    .is_some_and(|l| l.block == from.block && l.statement_index <= from.statement_index)).map(|s| s.row).max(),
-                _ => None,
-            };
-            let row = incoming.iter().map(|o| o.row.max(before_edge(o).unwrap_or(0))).max().unwrap_or(sample.row);
-            if !targets.iter().any(|(t, _, _, _)| *t == to) {
-                targets.push((to, row, leg, incoming.iter().map(|o| o.output).collect()));
-            }
+    let leaving: Vec<SourceArm> = resumes.iter().flat_map(|(resumed, _)| samples.iter()
+        .filter_map(move |s| match s.boundary { LegBoundary::ArmEntry(a) if a.branch == resumed.branch && a != *resumed => Some(a), _ => None }))
+        // (An arm that breaks out of a labelled block meets the others at
+        // the block's end, also where several arms go on in it, or the
+        // `break` leaves a loop on the way.)
+        .chain(samples.iter().filter_map(|s| match s.boundary { LegBoundary::ArmEntry(a) if arm_block_target(tcx, a).is_some() => Some(a), _ => None }))
+        .collect();
+    // (And a branch every arm of which leaves through a `break` out
+    // of one labelled block, `'b: { if c { …; break 'b; } else {
+    // break 'b; } }`: no arm resumes the leg the branch left, and
+    // their edges meet where the block ends, on that leg.)
+    let block_breaks: Vec<SourceArm> = leaving_arms.iter().copied().filter(|a| {
+        let target = arm_block_target(tcx, *a);
+        let siblings: Vec<&SourceArm> = leaving_arms.iter().filter(|b| b.branch == a.branch).collect();
+        target.is_some() && siblings.len() == hir_arm_count(tcx, a.branch)
+            && siblings.iter().all(|b| arm_block_target(tcx, **b) == target)
+    }).collect();
+    for sample in samples {
+        let SegmentPoint::Edge { to, .. } = sample.output else { continue };
+        let block_break = sample.leg.iter().position(|a| block_breaks.contains(a));
+        if !sample.leg.iter().any(|a| leaving.contains(a)) && block_break.is_none() { continue; }
+        let incoming: Vec<&Sample> = samples.iter().filter(|o| matches!(o.output, SegmentPoint::Edge { to: t, .. } if t == to)).collect();
+        let leg = match incoming.iter().find(|o| !o.leg.iter().any(|a| leaving.contains(a) || block_breaks.contains(a))) {
+            // (A `break` that leaves a loop on the way isn't on the arm
+            // the loop itself ends by: they meet on the leg before it.)
+            Some(other) => other.leg.iter().copied().take_while(|a| !loop_branches.contains(&a.branch) || sample.leg.contains(a)
+                || !sample.leg.iter().any(|b| b.branch == a.branch)).collect(),
+            // (Every edge into the target is one of the block's
+            // `break`s: the leg the branch left goes on there.)
+            None => match block_break {
+                Some(i) if incoming.iter().all(|o| o.leg.get(i).is_some_and(|a| block_breaks.contains(a) && a.branch == sample.leg[i].branch)) => sample.leg[..i].to_vec(),
+                _ => continue,
+            },
+        };
+        // (On the row of the latest incoming edge, or of the code its
+        // block runs before it: a storage end MIR gives the block's
+        // closing brace runs before the edge into the target.)
+        let before_edge = |o: &Sample| match o.output {
+            SegmentPoint::Edge { from, .. } => samples.iter().filter(|s| s.leg == o.leg && point_locations(s.output).first()
+                .is_some_and(|l| l.block == from.block && l.statement_index <= from.statement_index)).map(|s| s.row).max(),
+            _ => None,
+        };
+        let row = incoming.iter().map(|o| o.row.max(before_edge(o).unwrap_or(0))).max().unwrap_or(sample.row);
+        if !targets.iter().any(|(t, _, _, _)| *t == to) {
+            targets.push((to, row, leg, incoming.iter().map(|o| o.output).collect()));
         }
     }
     // Leaving arms whose path ends the function: from the arm's last
@@ -3459,7 +3453,6 @@ fn collect_leaving_arms_and_targets<'a, 'tcx>(
 /// The guarded arm an edge enters: the one its dispatch block goes to.
 fn guarded_arm_entered<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, point: SegmentPoint) -> Option<SourceArm> {
     let SegmentPoint::Edge { from, to } = point else { return None };
-    if !crate::text_oracle::v2::enabled() { return None; }
     let rustc_middle::mir::TerminatorKind::FalseEdge { real_target, .. } = body[from.block].terminator().kind else { return None };
     let arm = crate::facts::control::dispatch_arm(tcx, body, from).filter(|_| real_target == to.block)?;
     let rustc_hir::Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
@@ -3486,7 +3479,7 @@ fn committed_binding_arm<'tcx>(
     match &a.1 {
         Rvalue::Use(op) => { op.place()?; }
         // (A `ref` binding's borrow.)
-        Rvalue::Ref(..) if crate::text_oracle::v2::enabled() => {}
+        Rvalue::Ref(..) => {}
         _ => return None,
     }
     let span = stmt.source_info.span;
@@ -3525,7 +3518,6 @@ fn committed_binding_arm<'tcx>(
 /// its branch: those only it leads to that go on to the join. None if it
 /// always leaves (`break`, `return`).
 fn steps_to_join(body: &Body<'_>, facts: &BodyFacts, arm: SourceArm) -> BTreeSet<rustc_middle::mir::BasicBlock> {
-    if !crate::text_oracle::v2::enabled() { return BTreeSet::new(); }
     let Some(join) = facts.legs.join(arm.branch).map(|at| at.block) else { return BTreeSet::new() };
     let doms = body.basic_blocks.dominators();
     // (`None`: this way in doesn't get there.)
@@ -3663,7 +3655,7 @@ fn populate_route_exits_and_loops<'a, 'tcx>(
         } && !is_macro_expansion(tcx.hir_span(arm.branch));
         // (And what ends on the way into it, a loan only the other path goes
         // on using: the edge from the test is the arm's own path already.)
-        let enters = |arm: &SourceArm| crate::text_oracle::v2::enabled() && matches!(sample.boundary, LegBoundary::ArmEntry(a) if a == *arm);
+        let enters = |arm: &SourceArm| matches!(sample.boundary, LegBoundary::ArmEntry(a) if a == *arm);
         let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm)
             && (enclosing.contains(arm) || enters(arm) || own_steps[&(branch_key(arm.branch), arm.index)].contains(&at.block))).collect();
         // (A guarded arm's attempt: its pattern's bindings and its guard,
@@ -3997,7 +3989,7 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
             let Some(targets) = written.iter().map(|e| e.target.map(|t| tcx.hir_span(t).source_callsite())).collect::<Option<Vec<_>>>() else { continue };
             // (Out of loops: a labelled block's are above, but for one that
             // leaves a loop too.)
-            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t) || crate::text_oracle::v2::enabled() && arm_block_target(tcx, arm).is_some_and(|b| b.source_callsite() == *t)) { continue; }
+            if !targets.iter().all(|t| routes.loops.iter().any(|lp| lp.span == *t) || arm_block_target(tcx, arm).is_some_and(|b| b.source_callsite() == *t)) { continue; }
             if let Some(end) = targets.iter().map(|t| bctx.line_of(t.shrink_to_hi())).max() {
                 if round { routes.round_ends.insert(leg_label(&[arm]), end); } else { routes.break_ends.entry(leg_label(&[arm])).or_insert(end); }
             }
@@ -4078,118 +4070,116 @@ fn populate_route_cond_falls_and_departures<'a, 'tcx>(
     // or a nested block that only some passes enter). (Not a `Drop` of
     // a place: that may be an assignment's drop of the old value, and
     // a parameter has no `StorageDead`.)
-    {
-        use rustc_middle::mir::{BasicBlock, StatementKind as Sk};
-        let doms = body.basic_blocks.dominators();
-        let mut lives: BTreeMap<Local, Vec<BasicBlock>> = BTreeMap::new();
-        for (bb, data) in body.basic_blocks.iter_enumerated() {
-            for st in &data.statements {
-                if let Sk::StorageLive(l) = st.kind { lives.entry(l).or_default().push(bb); }
-            }
+    use rustc_middle::mir::{BasicBlock, StatementKind as Sk};
+    let doms = body.basic_blocks.dominators();
+    let mut lives: BTreeMap<Local, Vec<BasicBlock>> = BTreeMap::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        for st in &data.statements {
+            if let Sk::StorageLive(l) = st.kind { lives.entry(l).or_default().push(bb); }
         }
-        // (A scope end, or the unit a block hands its enclosing block.)
-        let trivial = |stmts: &[rustc_middle::mir::Statement<'tcx>]| stmts.iter().all(|st| match &st.kind {
-            Sk::StorageDead(_) | Sk::Nop => true,
-            Sk::Assign(b) => matches!(&b.1, Rvalue::Use(rustc_middle::mir::Operand::Constant(c)) if c.const_.ty().is_unit()),
-            _ => false,
-        });
-        let mut deads: BTreeMap<Location, (Local, bool)> = BTreeMap::new();
-        for (dead_bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
-            for (at, st) in data.statements.iter().enumerate() {
-                let Sk::StorageDead(l) = st.kind else { continue };
-                if !routes.bindings.contains(&l) { continue; }
-                let Some(live) = lives.get(&l) else { continue };
-                // (Walk to the back edge, through scope ends only.)
-                let mut ends: Vec<(BasicBlock, BasicBlock)> = Vec::new();
-                let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
-                let mut stack = vec![dead_bb];
-                let mut ok = trivial(&data.statements[at + 1..]);
-                while ok {
-                    let Some(bb) = stack.pop() else { break };
-                    let blk = &body.basic_blocks[bb];
-                    if bb != dead_bb && !trivial(&blk.statements) { ok = false; break; }
-                    let next = match &blk.terminator().kind {
-                        TerminatorKind::Goto { target } => *target,
-                        TerminatorKind::Drop { target, .. } => *target,
-                        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
-                        _ => { ok = false; break; }
+    }
+    // (A scope end, or the unit a block hands its enclosing block.)
+    let trivial = |stmts: &[rustc_middle::mir::Statement<'tcx>]| stmts.iter().all(|st| match &st.kind {
+        Sk::StorageDead(_) | Sk::Nop => true,
+        Sk::Assign(b) => matches!(&b.1, Rvalue::Use(rustc_middle::mir::Operand::Constant(c)) if c.const_.ty().is_unit()),
+        _ => false,
+    });
+    let mut deads: BTreeMap<Location, (Local, bool)> = BTreeMap::new();
+    for (dead_bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
+        for (at, st) in data.statements.iter().enumerate() {
+            let Sk::StorageDead(l) = st.kind else { continue };
+            if !routes.bindings.contains(&l) { continue; }
+            let Some(live) = lives.get(&l) else { continue };
+            // (Walk to the back edge, through scope ends only.)
+            let mut ends: Vec<(BasicBlock, BasicBlock)> = Vec::new();
+            let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
+            let mut stack = vec![dead_bb];
+            let mut ok = trivial(&data.statements[at + 1..]);
+            while ok {
+                let Some(bb) = stack.pop() else { break };
+                let blk = &body.basic_blocks[bb];
+                if bb != dead_bb && !trivial(&blk.statements) { ok = false; break; }
+                let next = match &blk.terminator().kind {
+                    TerminatorKind::Goto { target } => *target,
+                    TerminatorKind::Drop { target, .. } => *target,
+                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
+                    _ => { ok = false; break; }
+                };
+                if doms.dominates(next, bb) { ends.push((bb, next)); }
+                else if body.basic_blocks[next].is_cleanup || !seen.insert(next) { continue; }
+                else { stack.push(next); }
+            }
+            // (r57k4 C1983: the back edge reached is of a loop this
+            // storage end is in, its head dominating it: not a loop
+            // the code after a block runs into, `{ let _bomb = Bomb; }
+            // loop {}`.)
+            let ends_pass = ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e)))
+                && ends.iter().all(|(_, head)| doms.dominates(*head, dead_bb));
+            deads.insert(Location { block: dead_bb, statement_index: at }, (l, ends_pass));
+            if ends_pass {
+                // (Each local's pass is judged once, at its first
+                // pass-ending storage end.)
+                if !routes.pass_locals.insert(l) { continue; }
+                // D33: does every pass create l? A pass ends at a back
+                // edge of the loop's head, or leaves the loop through
+                // a written exit; one that gets there without passing
+                // l's `StorageLive` never had l.
+                let created = |b: BasicBlock| live.iter().all(|lb| doms.dominates(*lb, b));
+                let heads: BTreeSet<BasicBlock> = ends.iter().map(|(_, h)| *h).collect();
+                let partial = heads.iter().any(|&head| {
+                    let real = |b: BasicBlock| runs.contains(&b) && !body.basic_blocks[b].is_cleanup;
+                    let sources: Vec<BasicBlock> = body.basic_blocks.iter_enumerated()
+                        .filter(|(b, d)| real(*b) && doms.dominates(head, *b) && crate::facts::graph::borrow_edges(d.terminator()).any(|s| s == head))
+                        .map(|(b, _)| b).collect();
+                    // (A written exit inside this loop that leaves the pass:
+                    // a `return`, a `?`, or a `break`/`continue` of this
+                    // loop or an enclosing one, never an inner loop's or
+                    // a labeled block's. Its blocks are those whose MIR
+                    // source spans lie in the exit expression. The
+                    // `break` a `while` or `for` head desugars to isn't
+                    // written: running out of items ends no pass.)
+                    let lp = routes.loops.iter().find(|lp| lp.head_at.map(|at| at.block) == Some(head));
+                    let in_exit = |b: BasicBlock, site: rustc_span::Span| {
+                        let data = &body.basic_blocks[b];
+                        data.statements.iter().map(|st| st.source_info.span).chain(std::iter::once(data.terminator().source_info.span))
+                            .any(|sp| site.contains(sp.source_callsite().with_parent(None)))
                     };
-                    if doms.dominates(next, bb) { ends.push((bb, next)); }
-                    else if body.basic_blocks[next].is_cleanup || !seen.insert(next) { continue; }
-                    else { stack.push(next); }
-                }
-                // (r57k4 C1983: the back edge reached is of a loop this
-                // storage end is in, its head dominating it: not a loop
-                // the code after a block runs into, `{ let _bomb = Bomb; }
-                // loop {}`.)
-                let ends_pass = ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|(e, _)| doms.dominates(*lb, *e)))
-                    && ends.iter().all(|(_, head)| doms.dominates(*head, dead_bb));
-                deads.insert(Location { block: dead_bb, statement_index: at }, (l, ends_pass));
-                if ends_pass {
-                    // (Each local's pass is judged once, at its first
-                    // pass-ending storage end.)
-                    if !routes.pass_locals.insert(l) { continue; }
-                    // D33: does every pass create l? A pass ends at a back
-                    // edge of the loop's head, or leaves the loop through
-                    // a written exit; one that gets there without passing
-                    // l's `StorageLive` never had l.
-                    let created = |b: BasicBlock| live.iter().all(|lb| doms.dominates(*lb, b));
-                    let heads: BTreeSet<BasicBlock> = ends.iter().map(|(_, h)| *h).collect();
-                    let partial = heads.iter().any(|&head| {
-                        let real = |b: BasicBlock| runs.contains(&b) && !body.basic_blocks[b].is_cleanup;
-                        let sources: Vec<BasicBlock> = body.basic_blocks.iter_enumerated()
-                            .filter(|(b, d)| real(*b) && doms.dominates(head, *b) && crate::facts::graph::borrow_edges(d.terminator()).any(|s| s == head))
-                            .map(|(b, _)| b).collect();
-                        // (A written exit inside this loop that leaves the pass:
-                        // a `return`, a `?`, or a `break`/`continue` of this
-                        // loop or an enclosing one, never an inner loop's or
-                        // a labeled block's. Its blocks are those whose MIR
-                        // source spans lie in the exit expression. The
-                        // `break` a `while` or `for` head desugars to isn't
-                        // written: running out of items ends no pass.)
-                        let lp = routes.loops.iter().find(|lp| lp.head_at.map(|at| at.block) == Some(head));
-                        let in_exit = |b: BasicBlock, site: rustc_span::Span| {
-                            let data = &body.basic_blocks[b];
-                            data.statements.iter().map(|st| st.source_info.span).chain(std::iter::once(data.terminator().source_info.span))
-                                .any(|sp| site.contains(sp.source_callsite().with_parent(None)))
+                    let leaves_by_exit = lp.is_some_and(|lp| routes.exits.iter().any(|(e, _)| {
+                        let leaves = match e.kind {
+                            ExitKind::Return | ExitKind::Try | ExitKind::Diverge => true,
+                            ExitKind::Break | ExitKind::Continue => e.target
+                                .is_some_and(|t| tcx.hir_span(t).source_callsite().with_parent(None).contains(lp.span.with_parent(None))),
                         };
-                        let leaves_by_exit = lp.is_some_and(|lp| routes.exits.iter().any(|(e, _)| {
-                            let leaves = match e.kind {
-                                ExitKind::Return | ExitKind::Try | ExitKind::Diverge => true,
-                                ExitKind::Break | ExitKind::Continue => e.target
-                                    .is_some_and(|t| tcx.hir_span(t).source_callsite().with_parent(None).contains(lp.span.with_parent(None))),
-                            };
-                            leaves && lp.body_span.with_parent(None).contains(e.site)
-                                && body.basic_blocks.indices().any(|b| real(b) && doms.dominates(head, b) && in_exit(b, e.site) && !created(b))
-                        }));
-                        leaves_by_exit || sources.iter().any(|b| !created(*b))
-                    });
-                    if partial { routes.pass_locals_partial.insert(l); }
-                }
+                        leaves && lp.body_span.with_parent(None).contains(e.site)
+                            && body.basic_blocks.indices().any(|b| real(b) && doms.dominates(head, b) && in_exit(b, e.site) && !created(b))
+                    }));
+                    leaves_by_exit || sources.iter().any(|b| !created(*b))
+                });
+                if partial { routes.pass_locals_partial.insert(l); }
             }
         }
-        // txfix2: each location that falls through (no branch, no call)
-        // to a binding's judged storage end gets that end's verdict for
-        // that binding: a scope end's `Drop` before its `StorageDead`.
-        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
-            for idx in 0..=data.statements.len() {
-                let (mut block, mut from) = (bb, idx);
-                let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
-                loop {
-                    let blk = &body.basic_blocks[block];
-                    for at in from..blk.statements.len() {
-                        if let Some(&(l, ends)) = deads.get(&Location { block, statement_index: at }) {
-                            routes.pass_deads.entry((Location { block: bb, statement_index: idx }, l)).or_insert(ends);
-                        }
+    }
+    // txfix2: each location that falls through (no branch, no call)
+    // to a binding's judged storage end gets that end's verdict for
+    // that binding: a scope end's `Drop` before its `StorageDead`.
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
+        for idx in 0..=data.statements.len() {
+            let (mut block, mut from) = (bb, idx);
+            let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
+            loop {
+                let blk = &body.basic_blocks[block];
+                for at in from..blk.statements.len() {
+                    if let Some(&(l, ends)) = deads.get(&Location { block, statement_index: at }) {
+                        routes.pass_deads.entry((Location { block: bb, statement_index: idx }, l)).or_insert(ends);
                     }
-                    let next = match &blk.terminator().kind {
-                        TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => *target,
-                        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
-                        _ => break,
-                    };
-                    if body.basic_blocks[next].is_cleanup || !seen.insert(next) || seen.len() > 16 { break; }
-                    (block, from) = (next, 0);
                 }
+                let next = match &blk.terminator().kind {
+                    TerminatorKind::Goto { target } | TerminatorKind::Drop { target, .. } => *target,
+                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
+                    _ => break,
+                };
+                if body.basic_blocks[next].is_cleanup || !seen.insert(next) || seen.len() > 16 { break; }
+                (block, from) = (next, 0);
             }
         }
     }
@@ -4350,10 +4340,8 @@ fn collect_rpo_merges_dead_and_regions<'a, 'tcx>(
             }
         }
     }
-    if crate::text_oracle::v2::enabled() {
-        nesting.sort_by_cached_key(|(b, _)| exits::branch_order(tcx, *b));
-        for (rank, (_, depth)) in nesting.iter_mut().enumerate() { *depth = rank; }
-    }
+    nesting.sort_by_cached_key(|(b, _)| exits::branch_order(tcx, *b));
+    for (rank, (_, depth)) in nesting.iter_mut().enumerate() { *depth = rank; }
     // Each arm's entry row (`arm_entry_row`).
     let mut arm_rows: Vec<(SourceArm, usize)> = Vec::new();
     for sample in samples {
@@ -4481,9 +4469,8 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
             .filter(|s| s.branch == Some(*branch) && !guards.iter().any(|g| g.contains(body.source_info(s.edge.switch).span)))
             .map(|s| s.edge.switch.block).collect();
         let runs_to: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b, true))).collect();
-        let v2 = crate::text_oracle::v2::enabled();
         let arm_runs_to = |arm: SourceArm, block: &rustc_middle::mir::BasicBlock|
-            !v2 && !branch_tests.contains(block) || runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
+            runs_to.iter().any(|(a, blocks)| *a == arm && blocks.contains(block));
         // (An arm whose body runs no MIR of its own, `Err(_) =>
         // continue`, has no entry sample, and the switch edge into it
         // commits to no arm. When it is the branch's only arm with no
@@ -4575,7 +4562,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
                 Some(arm) if crate::facts::control::guarded_arm_attempt(tcx, body.location_to_hir_id(at), body.source_info(at).span)
                     .is_some_and(|attempt| attempt.branch == *branch && attempt.index > arm.index) => {}
                 Some(arm) => { exit_paths.insert(index, arm); }
-                None => if crate::text_oracle::v2::enabled() && fork.is_some_and(|row| sample.row > row) {
+                None => if fork.is_some_and(|row| sample.row > row) {
                     if let Some(arm) = not_taken(at.block) { exit_paths.insert(index, arm); }
                 }
             }
@@ -4668,7 +4655,7 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
         // (Only where MIR has a join: when every arm returns, nothing joins.
         let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some()
             // (Or an arm goes on without a jump.)
-            || crate::text_oracle::v2::enabled() && resumes.iter().any(|(arm, _)| arm.branch == *branch) && !is_macro_expansion(tcx.hir_span(*branch)));
+            || resumes.iter().any(|(arm, _)| arm.branch == *branch) && !is_macro_expansion(tcx.hir_span(*branch)));
         // Arms in a loop's body that come together again meet at the end of
         // their own expression, as they do outside a loop. (Where one arm
         // alone goes on, the code after the join is still on its leg: its
@@ -4676,14 +4663,14 @@ fn compute_exit_paths_and_branch_rows<'a, 'tcx>(
         let one_goes_on = |end: usize, at: rustc_middle::mir::Location| samples.iter().any(|s| s.row > end
             && s.leg.iter().any(|a| a.branch == *branch)
             && point_locations(s.output).iter().any(|l| dominators.dominates(at.block, l.block)));
-        let meets = end.filter(|&end| crate::text_oracle::v2::enabled() && loop_branches.contains(branch)
+        let meets = end.filter(|&end| loop_branches.contains(branch)
             && !facts.legs.join(*branch).is_some_and(|at| one_goes_on(end, at)));
         let join = table.join_row(function.body, *branch).or(resumed_exit).or(meets).or(loop_end).or(end)
             .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
         // (A `for` loop that runs out of items goes on past that loop's own
         // last row: not past its body's `break`, nor past an outer loop a
         // `continue 'outer` in it goes round.)
-        let runs_out = routes.loop_body.get(&branch_key(*branch)).map(|(end, _)| *end).filter(|_| crate::text_oracle::v2::enabled());
+        let runs_out = routes.loop_body.get(&branch_key(*branch)).map(|(end, _)| *end);
         let join = join.map(|join| runs_out.unwrap_or(join));
         branch_rows.insert(crate::facts::draw_model::branch_key(*branch), (Some(*fork), join));
     }
@@ -6357,14 +6344,12 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &rpo);
     let record_exec = arrow_records.iter().map(|r| r.at
         .map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index))).collect();
-    let record_apart = records_apart(body, &arrow_records);
     if debug().instance_dump {
         for i in &arrow_instances {
             let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
             eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
         }
     }
-    let rows = facts.rows.iter().map(|row| row.line);
     // D53: every runtime transfer, typed; a compiler temporary's
     // destination by where the MIR takes the value.
     let param_arrivals = transfer_census::param_arrivals(tcx, body, facts);
@@ -6468,29 +6453,26 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
-        committed_arms: routes.committed_arms,
+        
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
         arrival_cfgs: facts.cfgs.clone(),
-        nll_rows: facts.nll_rows.clone(),
+        
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,
         place_phrases,
         static_words,
         sites: arena, effect_ids, exit_points: exit_points.clone(),
-        loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
+        
         column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
-        drop_notes: facts.bindings.locals.keys()
-            .map(|&l| (l, crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), body.local_decls[l].ty)))
-            .filter(|(_, note)| !note.is_empty())
-            .collect(),
-        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
-        first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
-        last_line: rows.max().unwrap_or(function.line),
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(), test_sides: routes.test_sides.clone(),
-        return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
+        
+        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(),   function: tcx.def_path_str(function.body),
+        
+        
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec,  release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
+        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,    temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
-        while_tests: routes.while_tests.clone(),
-        transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, reborrow_kills, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
+        
+        transfers,  constructions, transfer_exemptions, transfer_inventory, reborrow_kills,   union_reads: transfer_census::union_reads(tcx, body), 
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),
         shared_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
@@ -6516,12 +6498,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 _ => None,
             }
         }).collect(),
-        mentions: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| {
-            data.statements.iter().enumerate().filter_map(move |(statement_index, stmt)| {
-                let StatementKind::PlaceMention(place) = &stmt.kind else { return None };
-                Some((Location { block, statement_index }, place.as_local()?))
-            })
-        }).collect(),
+        
         stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                 let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
                 let callee = callee_name(tcx, func, *fn_span)?;
@@ -6545,19 +6522,12 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 if !stores.contains(&store) { stores.push(store); }
                 acc
             }),
-        stored_through,
+        
         tied_only,
         places_by_locals, loop_heads,
-        loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
-        loop_rows: routes.loops.iter().flat_map(|lp| [lp.head, lp.end]).collect(),
-        iterator_ready: facts.iterators.iter().flat_map(|it| {
-            // The desugaring's call site covers the whole loop.
-            // IntoIterator's MIR span is just the iterable expression.
-            let span = it.site;
-            let start = tcx.row_of(span).0;
-            let end = tcx.end_row_of(span).0;
-            it.bindings.iter().filter(move |_| start < end).map(move |b| (b.local, end))
-        }).collect(),
+        
+        
+        
         binding_rows: let_bindings.completions.iter().map(|(&l, c)| (l, c.row)).collect(),
         let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
         branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))

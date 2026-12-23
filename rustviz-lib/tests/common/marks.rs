@@ -171,8 +171,6 @@ pub struct Mark {
     pub tip: String,
     /// The tooltip split at `<br>`, each line plain (as `tooltip_lines`).
     pub lines: Vec<String>,
-    /// The Brief tooltip (`data-tooltip-brief`), plain; empty when none.
-    pub brief: String,
     /// A stroke drawn as two thin sides, not as a filled bar.
     pub hollow: bool,
     /// A header's text: its middle, its baseline and its number of letters
@@ -253,7 +251,7 @@ impl Mark {
 /// hover polygon: its paint is in its parts (`<id>/line`, `/side1`, `/side2`)
 /// or, once it was repainted, in lines without an id right after it.
 fn painted<'a, 'i>(n: roxmltree::Node<'a, 'i>, by_id: &std::collections::HashMap<&str, roxmltree::Node<'a, 'i>>) -> Vec<roxmltree::Node<'a, 'i>> {
-    let seen = |d: &roxmltree::Node| d.has_tag_name("line") && !d.attribute("style").is_some_and(|s| s.contains("stroke:transparent"));
+    let seen = |d: &roxmltree::Node| (d.has_tag_name("line") || d.has_tag_name("polyline")) && !d.attribute("style").is_some_and(|s| s.replace(' ', "").contains("stroke:transparent"));
     let mut out: Vec<_> = n.descendants().filter(seen).collect();
     if n.has_tag_name("polygon") {
         let id = n.attribute("data-rv-id").unwrap_or("");
@@ -312,9 +310,8 @@ pub fn marks(svg: &str) -> Vec<Mark> {
             drop: a("data-rv-drop") == "true",
             notch: n.descendants().any(|d| d.attribute("style").is_some_and(|s| s.contains("--rv-drop-notch"))),
             compiler_ids,
-            tip: plain(&super::contract::expand_lead_in(raw)),
+            tip: plain(raw),
             lines: raw.split("<br>").map(plain).collect(),
-            brief: plain(a("data-tooltip-brief")),
             dash: paint.iter().find_map(|d| d.attribute("style")?.split("stroke-dasharray:").nth(1)).map(|d| {
                 d.split(';').next().unwrap_or("").split_whitespace().filter_map(|w| w.parse().ok()).collect()
             }).unwrap_or_default(),
@@ -329,121 +326,6 @@ pub fn marks(svg: &str) -> Vec<Mark> {
         });
     }
     out
-}
-
-/// A selection: the marks of one place on one line (or, for strokes and
-/// brackets, the ones covering an interval), of one kind.
-#[derive(Clone, Debug)]
-pub struct Sel {
-    place: String,
-    from: usize,
-    to: usize,
-    kind: Kind,
-    target: Option<String>,
-    roles: Vec<Role>,
-    state: Option<String>,
-}
-
-/// The marks of `place` on source line `line` of `kind`. For a stroke or
-/// bracket: those covering line `line` (use [`stroke`] for an interval).
-pub fn mark(place: &str, line: usize, kind: Kind) -> Sel {
-    Sel { place: place.to_owned(), from: line, to: line, kind, target: None, roles: Vec::new(), state: None }
-}
-
-/// The strokes of `place` that cover lines `from` to `to` (a stroke from
-/// line a to line b covers the rows between them). However a renderer
-/// splits a column into segments, the stretch over those lines is drawn by
-/// the segments covering it.
-pub fn stroke(place: &str, from: usize, to: usize) -> Sel {
-    Sel { place: place.to_owned(), from, to, kind: Kind::Stroke, target: None, roles: Vec::new(), state: None }
-}
-
-/// The arrows from `from` to `to` on line `line`.
-pub fn arrow(from: &str, to: &str, line: usize) -> Sel {
-    mark(from, line, Kind::Arrow).to(to)
-}
-
-impl Sel {
-    /// Only arms (`branch_line`) or, with `Kind::Trunk`, only trunk strokes.
-    pub fn kind(mut self, kind: Kind) -> Self {
-        self.kind = kind;
-        self
-    }
-
-    /// An arrow's (or `fn` logo's) destination.
-    pub fn to(mut self, target: &str) -> Self {
-        self.target = Some(target.to_owned());
-        self
-    }
-
-    /// Only marks that state an effect of `role` (several: all of them).
-    pub fn with(mut self, role: Role) -> Self {
-        self.roles.push(role);
-        self
-    }
-
-    /// Only strokes or brackets in this `data-rv-state` (a state both
-    /// renderers name the same way, e.g. `full_privilege_gray`).
-    pub fn state(mut self, state: &str) -> Self {
-        self.state = Some(state.to_owned());
-        self
-    }
-
-    fn admits(&self, m: &Mark) -> bool {
-        if m.label != self.place || !self.kind.admits(&m.kind) {
-            return false;
-        }
-        if self.target.as_ref().is_some_and(|t| m.to_label.as_deref() != Some(t.as_str())) {
-            return false;
-        }
-        if self.state.as_ref().is_some_and(|s| m.state.as_deref() != Some(s.as_str())) {
-            return false;
-        }
-        let lines = if self.kind.spans() {
-            m.line <= self.from && m.line_end >= self.to
-        } else {
-            m.line == self.from
-        };
-        lines && self.roles.iter().all(|&r| m.states(r))
-    }
-
-    pub fn select(&self, svg: &str) -> Vec<Mark> {
-        marks(svg).into_iter().filter(|m| self.admits(m)).collect()
-    }
-
-    /// The tooltips of the selected marks.
-    pub fn tips(&self, svg: &str) -> Vec<String> {
-        self.select(svg).into_iter().map(|m| m.tip).collect()
-    }
-}
-
-impl std::fmt::Display for Sel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?} of {}", self.kind, self.place)?;
-        if let Some(t) = &self.target {
-            write!(f, "→{t}")?;
-        }
-        if self.from == self.to { write!(f, " on L{}", self.from)? } else { write!(f, " over L{}-{}", self.from, self.to)? }
-        if let Some(s) = &self.state {
-            write!(f, " ({s})")?;
-        }
-        if !self.roles.is_empty() {
-            write!(f, " stating {:?}", self.roles)?;
-        }
-        Ok(())
-    }
-}
-
-/// `check_review_tip` by identity: some selected mark states every
-/// `must_contain` text, and no selected mark states a `must_not_contain`
-/// one.
-pub fn check_tip(svg: &str, sel: &Sel, must_contain: &[&str], must_not_contain: &[&str]) {
-    let marks = sel.select(svg);
-    assert!(marks.iter().any(|m| must_contain.iter().all(|t| m.tip.contains(t))),
-        "{sel} must explain {must_contain:?}, got {:?}", marks.iter().map(|m| (&m.id, &m.tip)).collect::<Vec<_>>());
-    for m in &marks {
-        assert!(!must_not_contain.iter().any(|t| m.tip.contains(t)), "{sel} ({}): {}", m.id, m.tip);
-    }
 }
 
 /// The legacy id prefix a corpus test names (`s@L12:dot:move`,
@@ -540,11 +422,11 @@ pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
     if !exact.is_empty() || !dashed || kind.is_none() {
         return Some(exact);
     }
-    Some(all.into_iter().filter(|m| want(m, false)).collect())
+    let covering: Vec<Mark> = all.iter().filter(|m| want(m, false)).cloned().collect();
+    if !covering.is_empty() { return Some(covering); }
+    // A line has a piece from each mark on it to the next: those in the stretch.
+    let end = to_line.unwrap_or(from + 1);
+    Some(all.into_iter().filter(|m| matches!(m.kind.as_str(), "line" | "branch_line") && m.label == var && m.line < end && from < m.line_end
+        && kind == Some(Kind::Stroke) && state.as_ref().is_none_or(|s| m.state.as_deref() == Some(s.as_str()))).collect())
 }
 
-/// Whether the figure is the single-source renderer's (it writes
-/// `data-rv-site` / `data-rv-effect` compiler identities).
-pub fn has_compiler_ids(svg: &str) -> bool {
-    svg.contains("data-rv-site=\"") || svg.contains("data-rv-effect=\"")
-}

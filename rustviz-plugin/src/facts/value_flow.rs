@@ -148,38 +148,6 @@ pub(crate) struct ValueFlow {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReferenceWrite {
-    pub site: Site,
-    /// Simple MIR staging reads that feed this store before a replacement drop.
-    pub inputs: BTreeSet<Location>,
-    pub local: Local,
-    pub column: String,
-    pub reference: String,
-    pub place: String,
-    pub referent: Option<String>,
-    /// A definite whole local, from the slot contents at this store.
-    /// The loan set can also include a superseded loop item.
-    pub target_local: Option<Local>,
-    /// The resolved place is reached through an incoming reference parameter.
-    pub caller_referent: bool,
-    /// The resolved place lies behind a nested incoming reference parameter
-    /// (`**slot` for `slot: &mut &mut i32`), whose inner slot may be overwritten
-    /// while this reborrow survives (`txfix11` C041).
-    pub caller_nested_ref: bool,
-    /// The parameter whose incoming referent the store reaches, when that
-    /// parameter no longer holds it (`old = &mut *slot; slot = next;
-    /// old.left += 2` changes the caller's value passed as slot), and
-    /// whether it was repointed (rather than moved out).
-    pub passed_as: Option<(String, bool)>,
-    pub whole_referent: bool,
-    pub update: bool,
-    pub drops_old: bool,
-    /// vfix5 (NC4): the store goes through two references or more (`**r`
-    /// with `r` from `slot.as_mut()` of an `Option<&mut i32>`, `***r` of a
-    /// `&mut Box<&mut i32>`): it lands behind the reference the writer's own
-    /// borrow reaches, so the place that borrow borrows (`slot`, which
-    /// stores that reference) is not written; what the stored reference
-    /// points to is. By the MIR place's dereferences of reference types.
-    pub through_stored_reference: bool,
 }
 
 impl ValueFlow {
@@ -363,17 +331,6 @@ fn aggregate_path<'tcx>(body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<Ret
     Some(path)
 }
 
-/// Resolve a reference at this store, not from all assignments sharing a
-/// source name or lifetime: the value-flow service's one definite referent
-/// (M0). Alternatives, address-taken reference slots and cycles are
-/// inconclusive.
-fn write_referent<'tcx>(flow: &super::flow::Flow<'_, 'tcx>, place: Place<'tcx>, at: Location) -> Option<Place<'tcx>> {
-    match &flow.place_of(place, at, super::flow::Stop::Contents).definite()?.origin {
-        super::flow::Origin::Place(p) => Some(*p),
-        _ => None,
-    }
-}
-
 /// Shared compiler and pre-scanned MIR definition tables for `value_flow::collect`.
 struct ValueFlowCtx<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
@@ -381,8 +338,6 @@ struct ValueFlowCtx<'a, 'tcx> {
     names: &'a Names<'tcx>,
     rows: &'a BTreeMap<Location, usize>,
     env: TypingEnv<'tcx>,
-    flow: super::flow::Flow<'a, 'tcx>,
-    moved_slots: BTreeSet<Local>,
     writes: BTreeMap<Local, Vec<(Location, Place<'tcx>)>>,
     definitions: BTreeMap<Local, Vec<(Location, &'a Rvalue<'tcx>)>>,
     temporary_results: BTreeMap<Local, Vec<Span>>,
@@ -411,7 +366,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         rows: &'a BTreeMap<Location, usize>,
         out: &mut ValueFlow,
     ) -> Self {
-        let flow = super::flow::Flow::over(tcx, body, Some(blocks));
         // Provenance can name an incoming reference after the reference slot
         // has been moved. Its referent is still caller-provided, but that slot
         // is not a usable spelling for the target. Conservatively omit such
@@ -507,8 +461,8 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             names,
             rows,
             env,
-            flow,
-            moved_slots: moved_slots.0,
+            
+            
             writes,
             definitions,
             temporary_results,
@@ -663,39 +617,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
         // IndexMut's result denotes one element; normalization names its
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
-        let place = if indexed { format!("{reference}[_]") } else { written.label };
-        let resolved = write_referent(&self.flow, normalized, at);
-        let caller_referent = resolved.is_some_and(|p| body.args_iter().any(|arg| arg == p.local)
-            && body.local_decls[p.local].ty.is_ref() && p.projection.first() == Some(&ProjectionElem::Deref));
-        // An incoming reference is a useful target too (`self.field`).
-        // Its slot may since have been repointed: in that case the old
-        // incoming value must not be named as the slot's current referent.
-        let current_parameter = resolved.is_some_and(|p| !caller_referent ||
-            !self.moved_slots.contains(&p.local)
-                && self.flow.value(Place::from(p.local), at, super::flow::Stop::Contents).definite()
-                    .is_some_and(|t| t.origin == super::flow::Origin::Place(Place::from(p.local))));
-        // (Not named by the slot, then, but by the argument it was passed.)
-        let passed_as = resolved.filter(|_| caller_referent && !current_parameter)
-            .and_then(|p| self.names.name(tcx, body, Place::from(p.local)).map(|name| (name, !self.moved_slots.contains(&p.local))));
-        let caller_nested_ref = caller_referent && resolved.is_some_and(|p|
-            p != normalized && p.projection.iter().filter(|step| *step == ProjectionElem::Deref).count() > 1);
-        let referent = resolved.filter(|p| current_parameter
-                // Incoming nested reference slots can be overwritten
-                // through their outer reference while a reborrow of the
-                // old pointee survives. Provenance names that incoming
-                // value, not the current contents of every nested slot.
-                && (!caller_referent || *p == normalized
-                    || p.projection.iter().filter(|step| *step == ProjectionElem::Deref).count() <= 1)
-                // The generic place printer uses MIR downcast notation.
-                // Until a source-level payload display is available here,
-                // keep the written destination rather than leaking it.
-                && !p.projection.iter().any(|step| matches!(step, ProjectionElem::Downcast(..)))
-                && (caller_referent || self.names.through(tcx, body, *p).is_none()))
-            .and_then(|p| self.names.name(tcx, body, p).map(|name| {
-                if !indexed { name }
-                else if p.projection.last() == Some(&ProjectionElem::Deref) { format!("({name})[_]") }
-                else { format!("{name}[_]") }
-            }));
         // Syntax supplies only assignment-vs-update wording. The written
         // place, reference, row and old-value drop all come from MIR.
         let id = body.location_to_hir_id(at);
@@ -707,12 +628,6 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
                 _ => None,
             }
         }).unwrap_or(false);
-        let drops_old = written.needs_drop && body.basic_blocks.iter().any(|bb| {
-            !bb.is_cleanup && matches!(bb.terminator().kind,
-                TerminatorKind::Drop { place, target, .. }
-                if super::places::same_place(place, destination)
-                    && super::places::replacement_store(body, place, target) == Some(at))
-        });
         let mut inputs = BTreeSet::from([at]);
         let mut input_at = at;
         while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {
@@ -726,25 +641,11 @@ impl<'a, 'tcx> ValueFlowCtx<'a, 'tcx> {
             if !self.dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
             input_at = *defined;
         }
-        // (vfix5, NC4: the dereferences of references or raw pointers on
-        // the way to the written place, through the compiler temporaries
-        // MIR copies an inner reference into, `_42 = copy (*_10); (*_42) =
-        // …` for `**r = …`.)
-        let reference_derefs = |p: Place<'tcx>| p.iter_projections().filter(|(base, step)| *step == ProjectionElem::Deref
-            && { let ty = base.ty(body, tcx).ty; ty.is_ref() || ty.is_raw_ptr() }).count();
-        let mut derefs = reference_derefs(destination);
-        let mut staged = destination.local;
-        let mut seen_staged = BTreeSet::new();
-        while let Some([(_, Rvalue::CopyForDeref(p) | Rvalue::Use(Operand::Copy(p)))]) = self.definitions.get(&staged).map(Vec::as_slice) {
-            if !seen_staged.insert(staged) || self.names.root(Place::from(staged)).is_some() || p.projection.is_empty() { break; }
-            derefs += reference_derefs(*p);
-            staged = p.local;
-        }
-        Some(ReferenceWrite { site: self.site(at, 0), inputs, local: written.local, column: written.column,
-            reference, place, referent, caller_referent, caller_nested_ref, passed_as,
-            target_local: resolved.filter(|_| !indexed && !caller_referent).and_then(|p| p.as_local()),
-            whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old,
-            through_stored_reference: derefs >= 2 })
+        Some(ReferenceWrite {    
+                 
+            
+              
+            })
     }
 
     fn read(&self, op: &Operand<'tcx>, at: Location, operand: usize) -> Option<Read> {
@@ -1102,24 +1003,22 @@ pub(super) fn collect<'tcx>(
     rows: &BTreeMap<Location, usize>,
 ) -> ValueFlow {
     let mut out = ValueFlow::default();
-    if crate::text_oracle::v2::enabled() {
-        let bindings=body.var_debug_info.iter().filter_map(|info|{
-            let rustc_middle::mir::VarDebugInfoContents::Place(p)=info.value else{return None};
-            p.as_local()
-        }).collect::<BTreeSet<_>>();
-        for (bb,data) in body.basic_blocks.iter_enumerated(){
-            for (statement_index,step) in data.statements.iter().enumerate(){
-                if let StatementKind::StorageDead(l)=step.kind{
-                    if !bindings.contains(&l){continue}
-                    out.storage_ends.insert(Location{block:bb,statement_index},l);
-                }
-                if let StatementKind::Assign(store)=&step.kind {
-                    out.writes.insert(Location{block:bb,statement_index},(PlaceId::new(tcx,store.0),None));
-                }
+    let bindings=body.var_debug_info.iter().filter_map(|info|{
+        let rustc_middle::mir::VarDebugInfoContents::Place(p)=info.value else{return None};
+        p.as_local()
+    }).collect::<BTreeSet<_>>();
+    for (bb,data) in body.basic_blocks.iter_enumerated(){
+        for (statement_index,step) in data.statements.iter().enumerate(){
+            if let StatementKind::StorageDead(l)=step.kind{
+                if !bindings.contains(&l){continue}
+                out.storage_ends.insert(Location{block:bb,statement_index},l);
             }
-            if let TerminatorKind::Call{destination,target:Some(next),..}=data.terminator().kind{
-                out.writes.insert(body.terminator_loc(bb),(PlaceId::new(tcx,destination),Some(next.start_location())));
+            if let StatementKind::Assign(store)=&step.kind {
+                out.writes.insert(Location{block:bb,statement_index},(PlaceId::new(tcx,store.0),None));
             }
+        }
+        if let TerminatorKind::Call{destination,target:Some(next),..}=data.terminator().kind{
+            out.writes.insert(body.terminator_loc(bb),(PlaceId::new(tcx,destination),Some(next.start_location())));
         }
     }
     let ctx = ValueFlowCtx::scan_definitions(tcx, body, names, blocks, rows, &mut out);

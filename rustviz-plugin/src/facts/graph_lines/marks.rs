@@ -1,21 +1,67 @@
-//! The drawn lines as the page's list of marks (`facts::marks`): one mark
-//! per stretch of a piece, one per dot. The texts read the list; nothing of
-//! the picture is asked again.
+//! The drawn lines as the page's marks (`facts::marks`): one per stretch of
+//! a piece, one per dot. The drawing puts each on the element it paints, and
+//! the texts read the list; nothing of the picture is asked again.
 use super::lines::{seen, waits, Drawn, Graph, Piece, NOTHING};
+use super::strokes::stretches;
 use crate::expr_visitor_utils::display_text;
 use crate::facts::effects::EffectId;
-use crate::facts::marks::{Column, Cut, End, LineState, Mark, MarkKind, Marks, Path, Shows, Without};
+use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
-use rustc_middle::mir::Location;
+use rustc_middle::mir::{BasicBlock, Location};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the plain graph stands for in the compiler's terms.
 pub(super) struct Meaning {
     /// Per edge of the graph.
     pub points: Vec<SegmentPoint>,
+    /// Per edge, the arms of branches it is in, outer first.
+    pub arms: Vec<Vec<Arm>>,
+    /// Per node, the instruction it is. (A meeting point and a jump are none.)
+    pub at: Vec<Option<Location>>,
     /// Per column: its places, and the event of each of its marks. (A call
     /// that never returns is a mark, but no event of a column.)
     pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>)>,
+    pub ways: Vec<super::through::Way>,
+    /// Loans that columns hold as a part of their value: where they end, the
+    /// holder, the lender, and the loan.
+    pub back: Vec<super::ends::End>,
+    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
+}
+
+/// One column as the page draws it.
+#[derive(Clone, Debug)]
+pub(crate) struct Shown {
+    pub drawn: Drawn,
+    /// Per piece, a mark for each of its stretches (`strokes::stretches`).
+    pub lines: Vec<Vec<Mark>>,
+    pub dots: Vec<Dot>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Dot {
+    pub mark: Mark,
+    /// All that runs on its row on its paths, one after the other.
+    pub on: BTreeSet<Location>,
+    /// What of that does something to the column.
+    pub does: BTreeSet<Location>,
+    /// What of that gives the column its value, or prepares it.
+    pub gets: BTreeSet<Location>,
+    /// Where a loan of it ends.
+    pub back: BTreeSet<Location>,
+}
+
+/// What the page draws of one body.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Lines {
+    pub columns: Vec<Shown>,
+    /// The source row of each instruction.
+    pub rows: std::collections::BTreeMap<Location, usize>,
+    /// The values that go from column to column through what has none.
+    pub ways: Vec<super::through::Way>,
+    pub back: Vec<super::ends::End>,
+    /// From each block to the next ones, but for the loops' ways round.
+    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
 }
 
 impl Meaning {
@@ -24,67 +70,67 @@ impl Meaning {
     fn cut(&self, d: &Drawn, p: &Piece, edge: usize) -> Cut {
         let top = d.rows[&p.from];
         let row = d.leaves.get(&edge).and_then(|rows| rows.iter().copied().find(|r| p.rows.contains(r))).unwrap_or(top);
-        match self.points.get(edge) {
-            Some(&at) => {
-                let at = match at {
-                    SegmentPoint::Edge { from, to } if to == from.successor_within_block() => SegmentPoint::After(from),
-                    at => at,
-                };
-                Cut { at, row }
-            }
-            None => Cut { at: SegmentPoint::Before(Location::START), row },
-        }
+        let at = match self.points.get(edge) {
+            Some(&SegmentPoint::Edge { from, to }) if to == from.successor_within_block() => SegmentPoint::After(from),
+            Some(&at) => at,
+            None => SegmentPoint::Before(Location::START),
+        };
+        Cut { at, row }
     }
 }
 
 /// What a line in one of the states of `lines` shows.
 fn shows(state: &str) -> Shows {
     let state = seen(state);
-    if state == NOTHING || state == "soon" || state.starts_with("maybe") { return Shows::NoValue; }
+    if matches!(state, NOTHING | "soon") || state.starts_with("maybe") { return Shows::NoValue; }
+    if state == "barred" { return Shows::Refused; }
+    if state == "counted" { return Shows::CountedGone; }
     if state.starts_with("partly") { return Shows::Partly; }
     if state.ends_with("+mut") { Shows::Lent } else if state.ends_with("+shared") { Shows::ReadOnly } else { Shows::All }
 }
 
-pub(super) fn marks(g: &Graph, drawn: &[Drawn], meaning: &Meaning) -> Marks {
-    let mut out = Marks::default();
+pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
     let body = Some(g.body as u32);
-    for (d, (places, events)) in drawn.iter().zip(&meaning.columns) {
-        let label = display_text(&d.name);
-        let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: label.clone() }));
-        let mut add = |kind, name: String, (a, b): (usize, usize), events, path, state, without| {
-            let rows = if a == b { format!("L{a}") } else { format!("L{a}-{b}") };
-            let id = format!("{label}@{rows}:{name}");
-            let same = out.elements.iter().filter(|(x, _)| x.split('#').next() == Some(&id)).count();
-            out.elements.push((if same == 0 { id } else { format!("{id}#{}", same + 1) }, out.list.len()));
-            out.list.push(Mark { kind, body, on: on.clone(), to: None, rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without });
-        };
-        let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(d, p, e)).collect::<Vec<_>>();
-        for p in &d.pieces {
-            // A stretch that waits is drawn apart from one that doesn't.
-            let (top, end) = (d.rows[&p.from], d.rows[&p.to]);
-            let mut stops: Vec<usize> = p.rows.iter().copied().filter(|r| top < *r && *r < end).collect();
-            stops.insert(0, top);
-            stops.push(end);
+    let rows = meaning.at.iter().zip(&g.nodes).filter_map(|(l, n)| Some(((*l)?, n.row))).collect();
+    let columns = drawn.into_iter().zip(&meaning.columns).zip(&g.columns).map(|((d, (places, events)), column)| {
+        let on = Some(End::Column(Column { hash: d.hash, body, places: places.clone(), label: display_text(&d.name) }));
+        let mark = |kind, (a, b): (usize, usize), events, path, state, without| Mark { kind, body, on: on.clone(), to: None,
+            rows: Some((ModelRow(a), ModelRow(b))), events, path, state, without };
+        let cuts = |p: &Piece| p.edges.iter().map(|&e| meaning.cut(&d, p, e)).collect::<Vec<_>>();
+        let line = |p: &Piece| {
             let all = cuts(p);
-            for w in stops.windows(2) {
+            // It is in the arms that all of it is in.
+            let mut each = p.edges.iter().filter_map(|&e| meaning.arms.get(e));
+            let arms: Vec<Arm> = each.next().map_or(Vec::new(), |first| each.fold(first.clone(), |mut have, more| { have.retain(|a| more.contains(a)); have }));
+            stretches(&d, p).into_iter().map(|(top, end)| {
                 // It starts with what leaves its first row; where nothing
                 // does, with what came down to it.
-                let above = all.iter().map(|c| c.row).filter(|r| *r <= w[0]).max();
-                let (from, on) = all.iter().filter(|c| c.row < w[1] || c.row == w[0]).partition(|c| Some(c.row) == above);
-                let state = LineState { shows: shows(&p.state), waits: waits(d, p, w[0], w[1]) };
-                add(MarkKind::Line { beside: p.lane > 0 }, format!("line:{}", p.state), (w[0], w[1]), Vec::new(), Path { from, on, ..Default::default() }, Some(state), Vec::new());
-            }
-        }
-        for dot in &d.dots {
+                let above = all.iter().map(|c| c.row).filter(|r| *r <= top).max();
+                let (from, on) = all.iter().filter(|c| c.row < end || c.row == top).partition(|c| Some(c.row) == above);
+                let state = LineState { shows: shows(&p.state), waits: waits(&d, p.from, top, end), runs: !p.state.starts_with(super::lines::UNRUN) };
+                mark(MarkKind::Line { beside: p.lane > 0 }, (top, end), Vec::new(), Path { arms: arms.clone(), from, on, ..Default::default() }, Some(state), Vec::new())
+            }).collect()
+        };
+        let lines = d.pieces.iter().map(line).collect();
+        let dots = d.dots.iter().map(|dot| {
             let events: Vec<EffectId> = dot.marks.iter().filter_map(|&i| events[i].clone()).collect();
             // It stands where the lines below it start, else where those above end.
             let below: Vec<Cut> = d.pieces.iter().filter(|p| p.from == dot.node).flat_map(cuts).filter(|c| c.row == dot.row).collect();
             let on = if below.is_empty() { d.pieces.iter().filter(|p| p.to == dot.node).filter_map(|p| cuts(p).into_iter().max_by_key(|c| c.row)).collect() } else { below };
-            let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope")].into_iter()
+            let without = [(Without::ParameterArrives, "param"), (Without::ScopeEnds, "scope"), (Without::GuardReads, "guard"),
+                (Without::Tested, "test"), (Without::PathEnds, "end"), (Without::NeverReturns, "never")].into_iter()
                 .filter(|(_, what)| dot.what.contains(*what)).map(|(w, _)| w).collect();
-            let name = if dot.what.is_empty() { "dot".to_owned() } else { format!("dot:{}", dot.what.iter().cloned().collect::<Vec<_>>().join("+")) };
-            add(MarkKind::Dot, name, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without);
-        }
-    }
-    out
+            let at = |n: usize| meaning.at.get(n).copied().flatten();
+            let marked = |what: &[&str]| -> BTreeSet<Location> { dot.marks.iter().filter(|&&i| what.contains(&column.marks[i].what.as_str())).filter_map(|&i| at(column.marks[i].node)).collect() };
+            let all: BTreeSet<Location> = dot.nodes.iter().filter_map(|&n| at(n)).collect();
+            let mut gets = marked(&["init", "change"]);
+            // (A value that is made here, but goes into its whole further down.)
+            if d.pieces.iter().any(|p| p.from == dot.node && p.state == "soon") { gets.extend(&all); }
+            Dot { on: all, gets, back: marked(&["back"]), does: dot.marks.iter().filter_map(|&i| at(column.marks[i].node)).collect(),
+                mark: mark(MarkKind::Dot, (dot.row, dot.row), events, Path { on, ..Default::default() }, None, without) }
+        }).collect();
+        Shown { lines, dots, drawn: d }
+    }).collect();
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: BTreeMap::new() }
 }
+

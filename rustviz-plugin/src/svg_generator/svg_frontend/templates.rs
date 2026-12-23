@@ -145,6 +145,11 @@ pub static CSS_TEMPLATE: &'static str =
         stroke-width: 1.5;
     }
     
+    /* a part of the value is left */
+    .part {
+        stroke-width: 1.8px;
+    }
+
     .dotted {
         stroke-width: 5px;
         stroke-dasharray: \"2 1\";

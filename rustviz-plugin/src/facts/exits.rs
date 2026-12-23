@@ -149,12 +149,7 @@ pub(crate) fn branch_order(tcx: TyCtxt<'_>, branch: HirId) -> Vec<usize> {
 
 /// The arms' canonical order in a leg: outer first, then by HIR id.
 pub(crate) fn sort_leg(tcx: TyCtxt<'_>, leg: &mut Vec<SourceArm>) {
-    if crate::text_oracle::v2::enabled() {
-        leg.sort_by_cached_key(|arm| (branch_order(tcx, arm.branch), arm.index));
-        leg.dedup();
-        return;
-    }
-    leg.sort_by_key(|arm| (tcx.hir_parent_iter(arm.branch).count(), arm.branch.local_id.as_usize(), arm.index));
+    leg.sort_by_cached_key(|arm| (branch_order(tcx, arm.branch), arm.index));
     leg.dedup();
 }
 

@@ -114,7 +114,7 @@ impl<'tcx> Account<'_, 'tcx> {
             },
         })
     }
-    fn test_row(&self, s: Step) -> Option<usize> {
+    pub(super) fn test_row(&self, s: Step) -> Option<usize> {
         use crate::row_space::RowOf;
         Some(self.tcx.row_of(self.test_span(s)?.source_callsite()).0)
     }
@@ -871,7 +871,7 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(text)
     }
 
-    fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
+    pub(super) fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
         let tcx = self.tcx;
         let tested = self.test_row(step)?;
         let here = tested == row;

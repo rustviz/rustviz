@@ -139,6 +139,7 @@ def judge(r, a):
     # code isn't drawn: such a page isn't silent.)
     notes = doc.get('notes') or []
     kind = ('left-out' if any("RustViz couldn't draw" in n for n in notes) else
+            'refusal' if any("RustViz doesn't draw this function yet" in n or "RustViz doesn't draw these functions yet" in n for n in notes) else
             'too-large' if any('too large for RustViz' in n for n in notes) else 'ok')
     # (A function left out after a panic is a failure; its reason is on stderr.)
     why = [l for l in err.splitlines() if l.startswith('rustviz: left out')]
@@ -184,6 +185,10 @@ def main():
     if a.group:
         rows.sort(key=lambda r: a.group.index(r[1]))
     rows = rows[:a.limit]
+    # (rustc fails on a missing file as on a wrong program: `rejected`.)
+    missing = [r[0] for r in rows if not (a.index.parent / r[3]).exists()]
+    if missing:
+        sys.exit(f'{len(missing)} programs of the index have no file, e.g. {missing[0]}')
     procs, lock, start, counts = Procs(a.mem * 1024 * 1.25, a.cpu), threading.Lock(), time.monotonic(), {}
 
     def one(row):

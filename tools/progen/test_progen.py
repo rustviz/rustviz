@@ -147,7 +147,7 @@ Snippets the plugin failed on: [
 
     def test_a_drawing_run_names_the_programs_that_failed(self):
         out = """thread 'x' panicked at rustviz-lib/tests/drawing.rs:1:5:
-programs the plugin failed on: [
+programs that could not be checked: [
     "/w/p2: RustViz can't visualize this program yet (internal error at timeline_panel.rs:5080: no column). Please report it at https://x.",
 ]
 """
@@ -157,21 +157,39 @@ programs the plugin failed on: [
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "f.tsv")
             with open(path, "w", encoding="utf-8") as f:
-                f.write("check\tkind\tprogram\tmark\tmessage\n"
-                        "lone-dots\tdot-without-line\t/w/p1\ts@L5:dot:note\ts@L5:dot:note at (1.0, 2.0)\n")
-            self.assertEqual(list(progen.read_findings(path)), [("/w/p1", "dot-without-line", "s@L5:dot:note at (1.0, 2.0)")])
+                f.write("rule\tprogram\tmark\tmessage\n"
+                        "line-loose\t/w/p1\ts@L4-5:line:full_privilege\tends at (1.0, 2.0)\n"
+                        "mark-without-text\t/w/p1\tline\ts@L4-5:line:full_privilege\n")
+            found = ("/w/p1", "line-loose", "s@L4-5:line:full_privilege: ends at (1.0, 2.0)")
+            self.assertEqual(list(progen.read_findings(path, {("mark-without-text", "line")})), [found])
+            self.assertEqual(list(progen.read_findings(path, {("mark-without-text", "*")})), [found])
+            self.assertEqual(len(list(progen.read_findings(path))), 2)
+
+    def test_shared_flaws(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "known.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# rule\tprogram\tmark\thow many\tcause\n"
+                        "mark-without-text\t*\tline\t3\tnot written yet\nline-loose\tp\ts@L4\t1\twhy\n")
+            self.assertEqual(progen.shared_flaws(path), {("mark-without-text", "line")})
+
+    def test_read_page_findings(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.tsv")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("page\t/w/p1\t\tdoes not draw\nline\t/w/p2\ts@L5-6:line\tdrawn not usable, the text says it is free\n")
+            self.assertEqual(list(progen.read_page_findings(path)),
+                             [("/w/p2", "text-line", "s@L5-6:line: drawn not usable, the text says it is free")])
 
     def test_signatures(self):
         types = {"r": "RS", "s": "S", "s2": "S", "w": "P"}
         sig = progen.signature
         self.assertEqual(sig("event-on-dead-column", "r@L5:dot:static_die: r's borrow ends", types), "RS:dot:static_die")
         self.assertEqual(sig("crash", "timeline_panel.rs:5080: no layout column for event 116", types), "timeline_panel.rs:5080")
-        self.assertEqual(sig("outside-figure", "s@L36:dot:owner_go_out_of_scope: y = 1205 outside 0..1175", types), "y")
-        self.assertEqual(sig("line-through-fork", "s@L4-7:line:full_privilege runs from (1, 2) to (3, 4), through "
-                             "s@L5:dot:branch_join at (1, 3)", types), "line / dot")
-        self.assertEqual(sig("invalid-state", "s@L3 r@L4-5 s2@L9", types), "RS S")
-        self.assertEqual(sig("field-outlives-moved-struct", "w.a@L30-41:line:partial_privilege after w@L31:dot:move: x",
-                             types), "P.a:line:partial_privilege / P:dot:move")
+        self.assertEqual(sig("lines-on-one-another", "s@L4-7:line:full_privilege: runs on r@L5-6:branch_line:full_privilege", types),
+                         "line / branch_line")
+        self.assertEqual(sig("way-broken", "w.a@L30-31:line:partial_privilege: runs on to w@L31:dot:move", types),
+                         "P.a:line:partial_privilege / P:dot:move")
 
     def test_one_key_per_check(self):
         keys = progen.program_keys([("outside-figure", "y"), ("outside-figure", "x"), ("crash", "a.rs:1")])

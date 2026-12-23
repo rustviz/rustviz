@@ -48,8 +48,6 @@ pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
-mod holders;
-mod text_oracle;
 mod account;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
@@ -207,11 +205,30 @@ const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 /// A construct RustViz declines to draw on purpose
 /// (`body_columns::check_unsupported`, an `async` body nothing explains):
 /// `reason` says which ("or-patterns that … aren't supported yet"). The
-/// render fails with "RustViz can't visualize this program yet: <reason>.",
+/// function it is in is left out and the page gives the reason; with
+/// `RV3_STRICT`, or where it is in none, the render fails with
+/// "RustViz can't visualize this program yet: <reason>.",
 /// not with a crash's "internal error at …" and "Please report it"
 /// (walkthrough item 7): the limitation is known and has its issue.
 #[derive(Debug)]
 pub struct Refusal(pub String);
+
+/// Leave out the function being worked on: it turned out too large
+/// (`portable::too_large` is the bound known beforehand).
+pub(crate) struct TooLarge;
+
+/// How many cells, columns times rows, a function's figure may have. The
+/// drawing model takes 20 to 30 KB for each: 1 GB at this size, before
+/// anything is drawn. RustViz's own largest program has 22,143.
+const MAX_CELLS: usize = 40_000;
+
+/// Leave the function out if its figure would have more than `MAX_CELLS`.
+/// Asked as soon as its columns and rows are known. (`RV3_MAX_CELLS`: a
+/// smaller bound, for tests.)
+pub(crate) fn bound_cells(columns: usize, rows: usize) {
+  let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
+  if columns * rows > bound { std::panic::panic_any(TooLarge) }
+}
 
 /// Refuse the program (see `Refusal`).
 pub fn refuse(reason: String) -> ! {
@@ -252,10 +269,9 @@ impl BodyFailure {
   }
 
   /// The failure behind the panic that ended a render, if it can be told
-  /// which body it was in. (A refusal is meant for the whole program.)
+  /// which body it was in.
   fn of_render(tcx: rustc_middle::ty::TyCtxt<'_>, payload: &(dyn std::any::Any + Send)) -> Option<Self> {
     if let Some(failure) = payload.downcast_ref::<BodyFailure>() { return Some(failure.clone()); }
-    if payload.is::<Refusal>() { return None; }
     let def = WORKING_ON.get()?;
     Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
@@ -318,11 +334,18 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
       Ok(done) => return done,
       Err(payload) => payload,
     };
-    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| !strict && !f.is_the_programs(tcx));
+    let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
-    if !portable::leave_out(tcx, def) { std::panic::resume_unwind(payload) }
+    let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
+      portable::WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
+    } else if payload.is::<TooLarge>() {
+      portable::WhyLeftOut::TooLarge
+    } else {
+      eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
+      portable::WhyLeftOut::Failed
+    };
+    if !portable::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
     forget_last_panic();
-    eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
     // (rustc's `bug!` counts as an error of the program, which has none: the
     // render starts after the analysis went through.)
     tcx.dcx().reset_err_count();
@@ -562,7 +585,7 @@ mod body_failure_tests {
           .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
         if let Some(name) = name {
           let d = names.iter().find(|(n, _)| n == name).unwrap().1;
-          assert!(portable::leave_out(tcx, d));
+          assert!(portable::leave_out(tcx, d, portable::WhyLeftOut::Failed));
         }
         let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
         let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));
@@ -679,125 +702,7 @@ mod render_ctx_tests {
     render_and_log(fixture, extra_env).0
   }
 
-  /// A panel whose V2 text can't be written is drawn with no captions. The
-  /// user is told by a compiler warning, even under `-Awarnings` (which the
-  /// driver always gets), and by `warnings` in the output, for the front ends.
-  #[test]
-  fn a_failed_emit_is_a_visible_warning() {
-    let fixture = "book/c4_04_move_let_plain";
-    let (bytes, log) = render_and_log(fixture, &[]);
-    let good: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert!(good.get("warnings").is_none() && !log.contains("This figure isn't complete"), "{log}");
-    for panel in ["code", "timeline"] {
-      let (bytes, log) = render_and_log(fixture, &[("RV3_STR7_FAIL", panel)]);
-      let out: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-      // (Captions are on the timeline's marks.)
-      let captions = |v: &serde_json::Value| v["timeline_panel"].as_str().unwrap().matches("data-tooltip-text=").count();
-      assert_eq!(captions(&out), if panel == "timeline" { 0 } else { captions(&good) }, "{panel}");
-      assert!(captions(&good) > 0);
-      let said = out["warnings"][0].as_str().unwrap_or_else(|| panic!("{panel}: no warning in the output"));
-      let which = if panel == "timeline" { "the" } else { "some of the" };
-      assert!(said.starts_with(&format!("This figure isn't complete: {which} explanations that appear when you hover over it are missing, ")) && said.contains(&format!("{panel} panel: injected failure")), "{said}");
-      assert!(log.contains(&format!("warning: {said}")), "{panel}: rustc printed no warning:\n{log}");
-    }
-    // The driver couldn't make its dump directory: nothing fails, but no
-    // caption passes its check.
-    let (bytes, log) = render_and_log(fixture, &[("RV3_STR7_NO_DUMP", "1")]);
-    let out: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let said = out["warnings"][0].as_str().expect("no warning in the output");
-    assert!(said.contains("the compiler's borrow regions are missing; timeline panel: no caption could be checked"), "{said}");
-    assert!(log.contains(&format!("warning: {said}")), "{log}");
-  }
 
-  /// Damage a single physical occurrence, then a separate proof used
-  /// by another occurrence. Compare the survivors with the clean
-  /// render in both styles, including their XML attachments.
-  #[test]
-  fn a_failed_mark_keeps_independent_explanations() {
-    use serde_json::Value;
-    use std::collections::BTreeSet;
-    const FIXTURE: &str = "book/c6_05_match_on_ref";
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("proofs.json");
-    let run = |fault: &str| {
-      let mut env = vec![("RV3_TOOLTIP_LOG", path.to_str().unwrap())];
-      if !fault.is_empty() { env.push(("RV3_STR7_FAIL", fault)); }
-      let (bytes, log) = render_and_log(FIXTURE, &env);
-      let out: Value = serde_json::from_slice(&bytes).unwrap();
-      let side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-      std::fs::remove_file(&path).unwrap();
-      let xml = out["timeline_panel"].as_str().unwrap().to_owned();
-      (out, side, log, xml)
-    };
-    let (ok, clean, _, xml) = run("");
-    assert!(ok.get("warnings").is_none());
-    let old = roxmltree::Document::parse(&xml).unwrap();
-    let before: Vec<_> = old.descendants().filter(|n| n.is_element()).collect();
-    let rows = clean["records"].as_array().unwrap();
-    let node = |r: &Value| r["node"].as_u64().unwrap() as usize;
-    let intro = rows.iter().find(|r| r["phrase"] == "PatternReference").unwrap();
-    let end = rows.iter().find(|r| r["phrase"] == "PatternEnds").unwrap();
-    let input = rows.iter().find(|r| r["fact"]["kind"] == "Borrow"
-        && r["fact"]["loan"] == end["fact"]["loan"]).unwrap();
-    assert_ne!(node(intro), node(input));
-    let link = |r: &Value| r["fact"]["label"]["Related"]["original"].as_u64();
-    let original = rows.iter().find_map(link).unwrap();
-    let mut linked = BTreeSet::from([node(&rows[original as usize])]);
-    linked.extend(rows.iter().filter(|r| link(r) == Some(original)).map(node));
-    assert!(linked.len() > 1);
-    for (fault, lost) in [
-      ("mark", BTreeSet::from([node(intro)])),
-      ("formatting", BTreeSet::from([node(input), node(intro)])),
-      ("related", linked),
-    ] {
-      let (out, side, log, xml) = run(fault);
-      let warning = out["warnings"][0].as_str().unwrap();
-      assert!(warning.contains(&format!("could not check {} mark", lost.len())), "{warning}");
-      assert!(log.contains(warning), "{log}");
-      let doc = roxmltree::Document::parse(&xml).unwrap();
-      let after: Vec<_> = doc.descendants().filter(|n| n.is_element()).collect();
-      assert_eq!(before.len(), after.len());
-      let errors = side["errors"].as_array().unwrap();
-      assert_eq!(errors.len(), lost.len(), "{fault}: {errors:?}");
-      for (i, (a, b)) in before.iter().zip(&after).enumerate() {
-        assert_eq!(a.tag_name(), b.tag_name());
-        for key in ["data-rv-id", "data-rv-kind", "x", "y", "cx", "cy", "d", "transform"] {
-          assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
-        }
-        if lost.contains(&i) {
-          assert!(errors.iter().any(|e| e.as_str().unwrap().starts_with(&format!(
-              "timeline node {i} ({}):", a.attribute("data-rv-id").unwrap()))));
-          for key in ["data-tooltip-text", "data-tooltip-brief", "data-rv-proofs", "data-rv-before"] {
-            assert!(!b.has_attribute(key), "{fault} {i} {key}");
-          }
-          assert!(!b.attribute("class").unwrap_or_default().split_whitespace()
-              .any(|v| matches!(v, "tooltip-trigger" | "fn-trigger")));
-        } else {
-          for key in ["data-tooltip-text", "data-tooltip-brief", "class"] {
-            assert_eq!(a.attribute(key), b.attribute(key), "{fault} {i} {key}");
-          }
-        }
-      }
-      let kept = side["records"].as_array().unwrap();
-      let expected: Vec<_> = rows.iter().filter(|r| !lost.contains(&node(r))).collect();
-      assert!(!kept.is_empty());
-      assert_eq!(kept.len(), expected.len());
-      for (id, (a, b)) in expected.iter().zip(kept).enumerate() {
-        assert_eq!(b["id"], id);
-        for key in ["node", "witness", "mark", "explain", "brief", "range", "brief_range"] {
-          assert_eq!(a[key], b[key], "{fault} {id} {key}");
-        }
-        if let Some(old) = link(a) {
-          let new = link(b).unwrap();
-          assert_eq!(node(&rows[old as usize]), node(&kept[new as usize]));
-        }
-      }
-    }
-    let (out, side, log, xml) = run("structure");
-    assert!(out["warnings"][0].as_str().unwrap().contains("invalid V2 XML"), "{log}");
-    assert!(!xml.contains("data-tooltip-text="));
-    assert!(!side["records"].as_array().unwrap().iter().any(|r| r["panel"] == "timeline"));
-  }
 
   /// `render_in_separate_process`, with what the child wrote to stderr.
   fn render_and_log(fixture: &str, extra_env: &[(&str, &str)]) -> (Vec<u8>, String) {
@@ -949,10 +854,7 @@ mod render_ctx_tests {
               let without = portable::full_polonius(id.to_def_id(), &changed);
               assert!(!without.loan_live_at.values().any(|live| live.contains(&loan)));
               let again = portable::full_polonius(id.to_def_id(), input);
-              assert_eq!(std::rc::Rc::ptr_eq(&full, &again), crate::text_oracle::v2::enabled());
-              if !crate::text_oracle::v2::enabled() {
-                assert_eq!(std::rc::Rc::strong_count(&full), 1);
-              }
+              assert!(std::rc::Rc::ptr_eq(&full, &again));
               checked = true;
               break;
             }

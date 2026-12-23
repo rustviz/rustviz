@@ -9,6 +9,11 @@
 //! `ways`: a question about the graph, answered with the paths it holds on.
 //! `say`: what there is to say about an event or a state, as claims.
 //! `claim`: a sentence as a value, and the one place that words it.
+//! `closures`: what a closure's body does, told on the variables around it.
+//! `brief`: the claims in fewer words.
+//! `arrows`: arrows and call signs without an event of their own.
+//! `rest`: the plainest sentence for what is left.
+//! `meets`: a dot at which only the line changes. `notes`: what a page says of itself.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_index::bit_set::DenseBitSet;
@@ -16,16 +21,22 @@ use rustc_middle::mir::{BasicBlock, Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
+mod arrows;
+mod brief;
 mod claim;
+mod closures;
 mod page;
 mod keepers;
+mod meets;
+pub(crate) mod notes;
 mod paths;
 mod place;
 mod points;
+mod rest;
 mod say;
+mod shared;
 mod ways;
 pub(crate) use page::write;
-#[expect(unused_imports, reason = "for the page of the new lines (j5624, j5967)")]
 pub(crate) use page::{texts, Texts};
 
 pub(crate) fn enabled() -> bool {
@@ -69,6 +80,8 @@ pub(crate) struct Account<'a, 'tcx> {
     pub unnamed: std::cell::Cell<usize>,
     /// Questions with too many different paths: the mark stays silent.
     pub gave_up: std::cell::Cell<usize>,
+    /// Ways without a short name are told as "some paths" (a mark would be silent else).
+    pub loose: std::cell::Cell<bool>,
     /// What is left of each value, as the drawing asks it.
     left: crate::facts::left::Left<'a, 'tcx>,
     moves: &'a rustc_mir_dataflow::move_paths::MoveData<'tcx>,
@@ -86,7 +99,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         bindings.sort_by_key(|b| b.0);
         // (Of two bindings with one variable the first counts.)
         let declared = bindings.into_iter().rev().map(|(_, id, l)| (l, id)).collect();
-        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
+        let mut a = Self { tcx, body, facts, printed, declared, moves, points: Default::default(), events: vec![], unnamed: Default::default(), gave_up: Default::default(), loose: Default::default(), left: crate::facts::left::Left::new(tcx, body, moves, &|b| crate::facts::graph::executable(body, b)), alive: keepers::Alive::new(raw), touched: Default::default(), kept: Default::default(), memo: Default::default() };
         for row in &facts.rows {
             for ev in &row.facts {
                 // What unwinding does isn't told; what never runs has its own sentence.

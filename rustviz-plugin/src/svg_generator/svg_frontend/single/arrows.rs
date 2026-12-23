@@ -58,9 +58,10 @@ pub(super) fn model_arrow_events(
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: &SiteDots,
+    doers: &Doers,
     contract: &mut contract::ContractState,
 ) -> ModelArrows {
-    let mut st = ArrowEmitState::new(vd, body_cols, y_of, col_dots, site_dots, contract);
+    let mut st = ArrowEmitState::new(vd, body_cols, y_of, col_dots, site_dots, doers, contract);
     for body in bodies {
         collect_body_arrows(body, &mut st);
     }
@@ -77,6 +78,7 @@ struct ArrowEmitState<'a> {
     y_of: &'a dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &'a BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
     site_dots: &'a SiteDots,
+    doers: &'a Doers,
     contract: &'a mut contract::ContractState,
     next_hash: u64,
     made: std::collections::HashMap<MadeFnKey, u64>,
@@ -113,6 +115,7 @@ impl<'a> ArrowEmitState<'a> {
         y_of: &'a dyn Fn(usize) -> Option<(usize, i64)>,
         col_dots: &'a BTreeMap<(rustc_hir::def_id::DefIndex, DotColumn, i64), Vec<(i64, i64)>>,
         site_dots: &'a SiteDots,
+        doers: &'a Doers,
         contract: &'a mut contract::ContractState,
     ) -> Self {
         let next_hash = vd.timelines.keys().copied()
@@ -121,7 +124,7 @@ impl<'a> ArrowEmitState<'a> {
             .chain(vd.macro_raps.values().map(|f| *f.hash()))
             .max().unwrap_or(0) + 1;
         Self {
-            vd, body_cols, y_of, col_dots, site_dots, contract, next_hash,
+            vd, body_cols, y_of, col_dots, site_dots, doers, contract, next_hash,
             made: std::collections::HashMap::new(),
             out: Vec::new(),
             ends: BTreeMap::new(),
@@ -170,12 +173,17 @@ impl<'a> ArrowEmitState<'a> {
             returns: self.returns,
             caller_arrows: self.caller_arrows,
             logo_notes: self.logo_notes,
-            unhomed: self.unhomed,
-            handoffs: self.handoffs,
+            
+            
             census: self.census,
         }
     }
 }
+
+/// Where an arrow arrives, and the dots it leaves and arrives at. (None: it
+/// comes from a call's ƒ.)
+#[derive(Clone, Copy)]
+struct OnItsWay { into: Location, tail: Option<(i64, i64)>, head: (i64, i64) }
 
 /// Per-body state and lookup tables used while emitting model arrows for one `SingleBody`.
 struct BodyArrowCtx<'b> {
@@ -193,6 +201,9 @@ struct BodyArrowCtx<'b> {
     synth: Vec<(Arrow, String)>,
     synth_parts: Vec<(Arrow, String)>,
     part_arrows: Vec<(Arrow, PlaceId)>,
+    /// The way of the arrow at hand, where no record of the model has it
+    /// (`values_on_their_way`).
+    way: Option<OnItsWay>,
 }
 
 impl<'b> BodyArrowCtx<'b> {
@@ -343,7 +354,153 @@ fn collect_body_arrows(body: &SingleBody, st: &mut ArrowEmitState<'_>) {
         };
         process_arrow_instance(&mut bctx, st, arrow, &indices, alternatives, exec);
     }
+    values_on_their_way(&mut bctx, st);
     attach_folded_logo_notes(&mut bctx, st);
+}
+
+/// The values that go from column to column through temporaries without one
+/// (`graph_lines::through`): an arrow each, from the dot that lets the value go
+/// to the dot that gets it, where no arrow takes it on already.
+fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>) {
+    use crate::facts::graph_lines::ends::leads;
+    use crate::facts::graph_lines::through::{How, Source};
+    use crate::facts::left::is_part;
+    let body = bctx.body;
+    let ix = body.function.body.index;
+    let body_cols = st.body_cols;
+    let place = |p: &PlaceId| if body_cols.column_for_synthetic(body.function.body, p).is_some() { Endpoint::Temporary(p.clone()) } else { Endpoint::Place(p.clone()) };
+    let gone: BTreeSet<(u64, i64, i64)> = st.out.iter().filter_map(|(row, e)| {
+        let (from, to) = e.endpoints();
+        if !matches!(rv_attrs::given_arrow_event_name(e), rv_attrs::MOVE | "copy") && !to.extract_rap().is_some_and(|r| r.is_fn()) && !matches!(to, ResourceTy::Caller) || matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { return None; }
+        let hash = *from.extract_rap()?.hash();
+        let y = st.end_ys.get(&(e.id(), hash)).copied().unwrap_or(get_y_axis_pos(*row));
+        Some((hash, *st.ends.get(&(e.id(), hash))?, y))
+    }).collect();
+    // (And what is lent to whom: from each dot, and to each.)
+    let lent: BTreeSet<(u64, u64, i64)> = st.out.iter().flat_map(|(row, e)| {
+        let (from, to) = e.endpoints();
+        let (Some(from), Some(to)) = (from.extract_rap(), to.extract_rap()) else { return Vec::new() };
+        let y = |hash: u64| st.end_ys.get(&(e.id(), hash)).copied().unwrap_or(get_y_axis_pos(*row));
+        vec![(*from.hash(), *to.hash(), y(*from.hash())), (*from.hash(), *to.hash(), y(*to.hash()))]
+    }).collect();
+    let mut have: BTreeSet<(u64, (i64, i64), u64, (i64, i64))> = BTreeSet::new();
+    let end = |bctx: &BodyArrowCtx<'_>, st: &ArrowEmitState<'_>, ep: &Endpoint, at: Location, what: super::Does| {
+        let n = bctx.dot_key_ep(st.vd, st.body_cols, ep)?;
+        let (_, x, y, _) = *st.doers.get(&(ix, n.clone()))?.iter().find(|d| d.0 == at && d.3 == what)?;
+        Some((n.1, (x, y)))
+    };
+    for w in &body.graph.ways {
+        use super::Does;
+        let Source::Column(from) = &w.from else { continue };
+        let (from, to) = (place(from), place(&w.to));
+        let (Some(tail), Some(head)) = (end(bctx, st, &from, w.out, Does::Something), end(bctx, st, &to, w.into, Does::Gets).or_else(|| end(bctx, st, &to, w.lent?, Does::Something))) else { continue };
+        let Some(&row) = body.graph.rows.get(&w.into) else { continue };
+        let known = if w.how.lends() { lent.contains(&(tail.0, head.0, tail.1.1)) || lent.contains(&(tail.0, head.0, head.1.1)) } else { gone.contains(&(tail.0, tail.1.0, tail.1.1)) };
+        if tail.0 == head.0 || known || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
+        let arrow = match w.how {
+            How::Move => Arrow::Move { from, to, row },
+            How::Copy => Arrow::Copy { from, to, row },
+            How::Shared => Arrow::Borrow { lender: from, holder: to, kind: "shared", row },
+            How::Mut => Arrow::Borrow { lender: from, holder: to, kind: "mut", row },
+        };
+        bctx.way = Some(OnItsWay { into: w.into, tail: Some(tail.1), head: head.1 });
+        process_arrow_instance(bctx, st, &arrow, &[], false, None);
+        bctx.way = None;
+    }
+    // A call's result that goes into a value being built: from the call's ƒ.
+    let signs: BTreeSet<(Location, u64)> = st.logos.iter().filter(|l| l.0 == ix).flat_map(|l| {
+        let to: Vec<u64> = st.out.iter().filter(|e| e.1.id() == l.2).filter_map(|e| Some(*e.1.endpoints().1.extract_rap()?.hash())).collect();
+        l.3.endpoint.iter().chain(&l.3.records).flat_map(|at| to.iter().map(|h| (*at, *h))).collect::<Vec<_>>()
+    }).collect();
+    for w in body.graph.ways.iter().filter(|w| w.from == Source::Call && w.lent.is_none()) {
+        let to = place(&w.to);
+        let Some(call) = body.model.calls.get(&w.out).filter(|c| c.protocol.is_none() && !c.is_macro) else { continue };
+        let (Some(head), Some(&row)) = (end(bctx, st, &to, w.into, super::Does::Gets), body.graph.rows.get(&w.out)) else { continue };
+        if call.name.is_empty() || body.model.macro_sites.contains_key(&w.out) || signs.contains(&(w.out, head.0)) || !have.insert((0, (w.out.block.as_u32().into(), w.out.statement_index as i64), head.0, head.1)) { continue; }
+        bctx.way = Some(OnItsWay { into: w.into, tail: None, head: head.1 });
+        process_arrow_instance(bctx, st, &Arrow::Move { from: body.model.call_endpoint(w.out), to, row }, &[], false, None);
+        bctx.way = None;
+    }
+    // Their loans end where the value that holds them is used last: the one
+    // it went into first, or one it was handed on to.
+    let handed: Vec<(u64, u64)> = st.out.iter().filter_map(|(_, e)| { let (f, t) = e.endpoints(); (!matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. })).then_some((*f.extract_rap()?.hash(), *t.extract_rap()?.hash())) }).collect();
+    for crate::facts::graph_lines::ends::End { at, by, holder, lender, loan, .. } in &body.graph.back {
+        let (from, to) = (place(holder), place(lender));
+        let Some(head) = end(bctx, st, &to, *at, super::Does::GetsBack) else { continue };
+        let mut holds: Vec<u64> = bctx.dot_key_ep(st.vd, st.body_cols, &from).map(|n| n.1).into_iter().collect();
+        let mut i = 0;
+        while i < holds.len() {
+            let on = holds[i];
+            for &(_, t) in handed.iter().filter(|x| x.0 == on) { if t != head.0 && !holds.contains(&t) { holds.push(t); } }
+            i += 1;
+        }
+        let used = holds.iter().find_map(|h| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == *h)
+            .find_map(|(k, all)| all.iter().find(|d| d.0 == *by && d.3 == super::Does::Something).map(|d| (k.1.0, (*h, (d.1, d.2))))));
+        let Some((from, tail)) = used.and_then(|(ix, tail)| Some((place(body.model.sites.places[ix.0 as usize].typed.first()?), tail))) else { continue };
+        let Some(&row) = body.graph.rows.get(at) else { continue };
+        if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
+        bctx.way = Some(OnItsWay { into: *at, tail: Some(tail.1), head: head.1 });
+        process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
+        bctx.way = None;
+    }
+    // Who gives a loan back has got it. Where no way of arrows leads from where
+    // the loan starts to the holder, one goes from there to who gets it on that
+    // row, and if no one does, to where the holder itself gets it: from the
+    // column that had it last before.
+    // (A call is one step on a way, by its row. One that only borrows has no
+    // arrow in: its ƒ is on the lender's dot. What it borrows mutably it can
+    // put something into: `list.push(x)`.)
+    let arrows = |st: &ArrowEmitState<'_>, back: bool| -> Vec<((u64, usize), (u64, usize), i64)> {
+        st.out.iter().filter(|(_, e)| matches!(e, GivenArrow::StaticDie { .. } | GivenArrow::MutableDie { .. }) == back && !matches!(e, GivenArrow::PassByStaticReference { .. })).filter_map(|(row, e)| {
+            let (from, to) = e.endpoints();
+            let (from, to) = (from.extract_rap()?, to.extract_rap()?);
+            let node = |r: &ResourceAccessPoint| (*r.hash(), if r.is_fn() { *row } else { usize::MAX });
+            let y = st.end_ys.get(&(e.id(), *from.hash())).copied().unwrap_or(get_y_axis_pos(*row));
+            Some(if matches!(e, GivenArrow::PassByMutableReference { .. }) { (node(to), node(from), y) } else { (node(from), node(to), y) })
+        }).collect()
+    };
+    let returned = arrows(st, true);
+    let hash = |bctx: &BodyArrowCtx<'_>, st: &ArrowEmitState<'_>, p: &PlaceId| bctx.dot_key_ep(st.vd, st.body_cols, &place(p)).map(|n| n.1);
+    for own_row in [true, false] {
+        for e in &body.graph.back {
+            let Some(tail) = end(bctx, st, &place(&e.lender), e.made, super::Does::Something) else { continue };
+            if !hash(bctx, st, &e.holder).is_some_and(|h| returned.iter().any(|r| r.0.0 == h && r.1.0 == tail.0)) { continue; }
+            // (The part that holds it before the whole.)
+            let mut held: Vec<&PlaceId> = e.held.iter().filter(|h| own_row || **h == e.holder).collect();
+            held.sort_by_key(|p| std::cmp::Reverse(p.projection.len()));
+            for holder in held {
+                let Some(to) = hash(bctx, st, holder) else { continue };
+                let on = arrows(st, false);
+                let mut met = vec![(tail.0, usize::MAX)];
+                let mut i = 0;
+                while i < met.len() {
+                    for (from, to, y) in &on { if *from == met[i] && (i > 0 || *y == tail.1.1) && !met.contains(to) { met.push(*to); } }
+                    i += 1;
+                }
+                let has = |bctx: &BodyArrowCtx<'_>, st: &ArrowEmitState<'_>, p: &PlaceId| hash(bctx, st, p).is_some_and(|h| h != tail.0 && met.contains(&(h, usize::MAX)));
+                // (Or to a part of it, or to what it is a part of.)
+                if e.held.iter().filter(|p| is_part(p, holder) || is_part(holder, p)).chain([holder]).any(|p| has(bctx, st, p)) { continue; }
+                // (The first it gets from there on: `*x += 1` further down
+                // changes what it points to.)
+                // (Or where a call puts it in.)
+                let first = |what: super::Does| st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == to).flat_map(|(_, all)| all)
+                    .filter(|d| d.3 == what && d.2 >= tail.1.1 && leads(&body.graph.onward, e.made, d.0)).min_by_key(|d| (d.2, d.1, d.0)).copied();
+                let into = first(super::Does::Gets).filter(|d| !own_row || d.2 == tail.1.1).or_else(|| first(super::Does::Something).filter(|_| !own_row));
+                let Some((into, &row)) = into.and_then(|l| Some((l, body.graph.rows.get(&l.0)?))) else { continue };
+                let before = e.held.iter().filter(|p| !own_row && has(bctx, st, p)).filter_map(|p| {
+                    let h = hash(bctx, st, p)?;
+                    let does = || st.doers.iter().filter(|(k, _)| k.0 == ix && k.1.1 == h).flat_map(|(_, all)| all);
+                    // (Not one that got it together with it.)
+                    if !does().any(|d| d.3 == super::Does::Gets && d.2 < into.2 && leads(&body.graph.onward, d.0, into.0)) { return None; }
+                    does().filter(|d| d.3 == super::Does::Something && d.2 <= into.2 && leads(&body.graph.onward, d.0, into.0)).max_by_key(|d| (d.2, d.0)).map(|d| (d.2, d.1, p))
+                }).max();
+                let (out, lender) = before.map_or((tail.1, &e.lender), |(y, x, p)| ((x, y), p));
+                bctx.way = Some(OnItsWay { into: into.0, tail: Some(out), head: (into.1, into.2) });
+                process_arrow_instance(bctx, st, &Arrow::Borrow { lender: place(lender), holder: place(holder), kind: if e.mutable { "mut" } else { "shared" }, row }, &[], false, None);
+                bctx.way = None;
+            }
+        }
+    }
 }
 
 /// Stage 1: emits parameter entry arrows from the caller, builds per-body read/move/temp
@@ -489,15 +646,13 @@ fn prepare_body_arrow_inputs<'b>(
             // a result arrow. Anchor that arrow to the call's own Init,
             // even when the enclosing expression ends at a later drop.
             let mut row = t.row;
-            if crate::text_oracle::v2::enabled() {
-                if !t.created_at.contains(&call_at) { return None; }
-                if let Some(place) = column {
-                    let mut receipts = place.boundaries.iter()
-                        .filter(|b| b.at == Some(call_at) && b.effects.contains(&Fx::Init))
-                        .map(|b| b.row);
-                    if let Some(first) = receipts.next().filter(|r| receipts.all(|s| s == *r)) {
-                        row = first;
-                    }
+            if !t.created_at.contains(&call_at) { return None; }
+            if let Some(place) = column {
+                let mut receipts = place.boundaries.iter()
+                    .filter(|b| b.at == Some(call_at) && b.effects.contains(&Fx::Init))
+                    .map(|b| b.row);
+                if let Some(first) = receipts.next().filter(|r| receipts.all(|s| s == *r)) {
+                    row = first;
                 }
             }
             Some((Arrow::Move { from: body.model.call_endpoint(call_at), to: Endpoint::Temporary(temp_place), row }, c.clone()))
@@ -551,9 +706,7 @@ fn prepare_body_arrow_inputs<'b>(
         }
         model_instances.push((InstanceArrow::Model(instance.arrow), instance.records.clone(), instance.folded, instance.exec));
     }
-    if crate::text_oracle::v2::enabled() {
-        call_input::combine(body,&mut model_instances);
-    }
+    call_input::combine(body,&mut model_instances);
     model_instances.sort_by(|(a, ..), (b, ..)| {
         let a = match a { InstanceArrow::Model(i) => &body.model.arrows[*i], InstanceArrow::Derived(a) => a };
         let b = match b { InstanceArrow::Model(i) => &body.model.arrows[*i], InstanceArrow::Derived(b) => b };
@@ -567,7 +720,7 @@ fn prepare_body_arrow_inputs<'b>(
     }));
     let bctx = BodyArrowCtx {
         body, drawn, skipped, return_arms, folded, from_call, into_call,
-        moved_into_call, named_parts, place_reads, call_moves, synth, synth_parts, part_arrows,
+        moved_into_call, named_parts, place_reads, call_moves, synth, synth_parts, part_arrows, way: None,
     };
     (bctx, model_instances)
 }
@@ -760,7 +913,8 @@ fn resolve_arrow_raw_endpoints<'b>(
         Arrow::Return { from, .. } => (from.clone(), Endpoint::Caller),
         Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
         Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
-            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.clone()),
+            if matches!(l, Endpoint::Place(_)) => (holder.clone(), l.place().zip(holder.place())
+                .and_then(|(l, h)| body.model.lent_part(l, h)).map_or_else(|| l.clone(), Endpoint::Place)),
         _ => return None,
     };
     let is_release = matches!(arrow, Arrow::Release { .. });
@@ -910,8 +1064,8 @@ fn resolve_arrow_raw_endpoints<'b>(
     let own_column_place = |p: &PlaceId| !p.projection.contains(&crate::facts::schema::EndProjection::Deref)
         && !p.projection.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_)))
         && bctx.bound_endpoint(vd, body_cols, &Endpoint::Place(p.clone())).is_some()
-        && (rec.is_none_or(|r| r.via.is_none())
-            || bctx.dot_key_ep(vd, body_cols, &Endpoint::Place(p.clone())).is_some_and(|n| col_dots.contains_key(&(body.function.body.index, n, y))));
+        // (What a call lends out of the whole it was given comes from the whole.)
+        && rec.is_none_or(|r| r.via.is_none());
     let mut t2_projected = false;
     let mut contract_from: Option<String> = None;
     let from = match rec.filter(|_| named.is_some()).and_then(|r| r.source_place.as_ref()) {
@@ -976,7 +1130,6 @@ fn aggregate_receipt(
     to: &Endpoint,
     y: i64,
 ) -> Option<(Endpoint, SiteId)> {
-    if !crate::text_oracle::v2::enabled() { return None; }
     let body = bctx.body;
     let model = &body.model;
     let at_receipt = |endpoint: Endpoint, receipt| {
@@ -1153,8 +1306,11 @@ fn resolve_arrow_dots_and_types<'b>(
             // projections through Deref (`(*slot).0`) or enum Downcast.
             let mut proj = p.projection.clone();
             while proj.last() == Some(&crate::facts::schema::EndProjection::Deref) { proj.pop(); }
+            // (A copied number that a value is made of: its text says so.)
+            let lines = (matches!(arrow, Arrow::Move { .. })
+                || bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some_and(|(r, _)| r.is_ref()));
             let valid = !proj.is_empty()
-                && !proj.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_)));
+                && (lines || !proj.iter().any(|e| matches!(e, crate::facts::schema::EndProjection::Downcast(_))));
             let mut container = None;
             if valid {
                 while !proj.is_empty() {
@@ -1170,7 +1326,7 @@ fn resolve_arrow_dots_and_types<'b>(
             let builds = |c: &Endpoint| recs.iter().any(|r| r.staged_binding.is_some()) || bctx.bound_endpoint(st.vd, st.body_cols, c).and_then(|(_, p)| p)
                 .is_some_and(|p| p.boundaries.iter().any(|o| o.row == arrow_row(arrow) && o.effects.contains(&Fx::Init) && o.assigned_part.is_none()
                     && !matches!(o.structure, "fn_entry" | "fn_entry_field")));
-            match container.filter(|c| !builds(c)) {
+            match container.filter(|c| lines || !builds(c)) {
                 Some(c) => {
                     into_part = body.model.place_phrase(p).cloned().map(|mut ph| {
                         if let Some(crate::facts::place_wording::PhrasePart::Code(first)) = ph.parts.first_mut() {
@@ -1238,7 +1394,7 @@ fn resolve_arrow_dots_and_types<'b>(
             && body.branch_hirs.get(k).and_then(|h| body.branch_keywords.get(h)) == Some(&"match"))
         || recs.iter().filter_map(|r| r.loan).any(|l| body.scrutinee_loans.contains_key(&l))
         || bctx.column_local_ep(st.vd, st.body_cols, &to).is_some_and(|l| body.let_else_stores.iter().any(|s| s.local == l)));
-    if bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none() || bctx.bound_endpoint(st.vd, st.body_cols, &to).is_some() && to_dots.is_none() { bctx.skip(arrow, if bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none() { "no_source_dot" } else { "no_destination_dot" }); return None; }
+    let no_dot = (bctx.bound_endpoint(st.vd, st.body_cols, &from).is_some() && from_dots.is_none(), bctx.bound_endpoint(st.vd, st.body_cols, &to).is_some() && to_dots.is_none());
     let from_ty = bctx.column_endpoint(st.vd, st.body_cols, &from).or_else(|| (!is_release).then(|| bctx.function_endpoint(st, &from, true, inline_at)).flatten());
     // (agg2, RESULT-WRAP: where inside the returned value a returned
     // call's result goes, `Some(m())`, from the value flow.)
@@ -1387,10 +1543,32 @@ fn resolve_arrow_dots_and_types<'b>(
     let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
         bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))), bctx.bound_endpoint(st.vd, st.body_cols, &to_ep).and_then(|(r, p)| Some((r.name().as_str(), p?))),
         matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function, receipt);
+    // (A call's result taken out of the temporary that holds it leaves there,
+    // not where the call put it in.)
+    let from_sites = if contract_from.is_some() {
+        let left: BTreeSet<Location> = recs.iter().flat_map(|r| r.destination_stores.iter().copied()).collect();
+        let taken: Vec<SiteId> = bctx.bound_endpoint(st.vd, st.body_cols, &from_ep).and_then(|(_, p)| p).into_iter()
+            .flat_map(|p| body.model.sites.of_place(p.place_ix)).map(|s| s.id).filter(|&s| site_location(&body.model, s).is_some_and(|l| left.contains(&l))).collect();
+        [vec![taken], from_sites].concat().into_iter().filter(|t| !t.is_empty()).collect()
+    } else { from_sites };
+    // (An end can stand on another row than the arrow's: a value made in an
+    // arm arrives where the arms meet.)
+    let elsewhere = |ep: &Endpoint, sites: &[Vec<SiteId>]| bctx.dot_key_ep(st.vd, st.body_cols, ep)
+        .is_some_and(|n| painted_end(&body.model, site_dots.get(&(body.function.body.index, n)), sites, y).is_ok());
+    // (A loan goes back to a lender whose line goes on. Where that has ended
+    // there is nothing to go back to.)
+    if matches!(arrow, Arrow::Release { .. }) {
+        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).chain(bctx.way.map(|w| w.into)).collect();
+        let goes_on = bctx.dot_key_ep(st.vd, st.body_cols, &to_ep).and_then(|n| st.doers.get(&(body.function.body.index, n)))
+            .is_some_and(|all| all.iter().any(|d| at.contains(&d.0) && d.3 == super::Does::GetsBack));
+        if !goes_on { bctx.skip(arrow, "lender_ended"); return None; }
+    }
+    if no_dot.0 && bctx.way.is_none() && !elsewhere(&from_ep, &from_sites) { bctx.skip(arrow, "no_source_dot"); return None; }
+    if no_dot.1 && bctx.way.is_none() && !elsewhere(&to_ep, &to_sites) { bctx.skip(arrow, "no_destination_dot"); return None; }
     // Synthesized temporary arrows have no model ArrowRecord.
     // Retain their drawing identity only. The checker verifies the
     // actual call, destination and return edge from MIR.
-    let identity = if crate::text_oracle::v2::enabled() && recs.is_empty() {
+    let identity = if recs.is_empty() {
         match (&from_ep, &to_ep) {
             (from, Endpoint::Temporary(p)) if p.projection.is_empty() && from.call_at().is_some()
                 && body.model.temporaries.get(&p.local.index()).is_some_and(|t| t.returned_by_call == from.call_at()) => {
@@ -1431,6 +1609,8 @@ fn prepare_arrow_call_titles_and_sites<'b>(
     let body_cols = st.body_cols;
     let col_dots = st.col_dots;
     let site_dots = st.site_dots;
+    let st_doers = st.doers;
+    let way = bctx.way;
     let recs = &res.recs;
     let copied = res.copied;
     let named = &res.named;
@@ -1756,6 +1936,50 @@ fn prepare_arrow_call_titles_and_sites<'b>(
         let call_row_dot = (side == "from" && matches!(arrow, Arrow::Borrow { .. }) && to_ep.is_call())
             .then(|| col_dots.get(&(body.function.body.index, n.clone(), y)))
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
+        // (With the lines from rustc's graph a dot knows its instructions:
+        // the value goes where the one that stores it is.)
+        if let Some(w) = way {
+            let Some((x, dy)) = (if side == "from" { w.tail } else { Some(w.head) }) else { continue };
+            ends.insert((id, *rap.hash()), x);
+            if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+            continue;
+        }
+        if !matches!(arrow, Arrow::Borrow { .. }) {
+            use super::Does;
+            let does = |at: &BTreeSet<Location>, what: Does| -> Option<(i64, i64)> {
+                let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0) && d.3 == what).map(|d| (d.1, d.2)).collect();
+                match found.into_iter().collect::<Vec<_>>()[..] { [one] => Some(one), _ => None }
+            };
+            let set = |f: &dyn Fn(&crate::facts::draw_model::ArrowRecord) -> Vec<Location>| -> BTreeSet<Location> { recs.iter().flat_map(|r| f(r)).collect() };
+            let found = match side {
+                "to" if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
+                "to" => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)
+                    .or_else(|| does(&set(&|r| r.destination_stores.iter().copied().chain(r.result_store).collect()), Does::Gets))
+                    .or_else(|| {
+                        // (Through what has no column: where the arms meet.)
+                        let made = set(&|r| r.producer_at().copied().into_iter().collect());
+                        let to = res.to_ep.place()?;
+                        does(&body.graph.ways.iter().filter(|w| !matches!(w.from, crate::facts::graph_lines::through::Source::Column(_)) && made.contains(&w.out) && w.to == *to).map(|w| w.into).collect(), Does::Gets)
+                    }),
+                _ => None,
+            };
+            if let Some((x, dy)) = found {
+                ends.insert((id, *rap.hash()), x);
+                if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                continue;
+            }
+        }
+        // (It leaves its source where the instruction that takes it acts on
+        // the source.)
+        if side == "from" && res.from_ep.call_at().is_none() && recs.iter().all(|r| r.from_call.is_none()) {
+            let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).collect();
+            let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0)).map(|d| (d.1, d.2)).collect();
+            if let [(x, dy)] = found.into_iter().collect::<Vec<_>>()[..] {
+                ends.insert((id, *rap.hash()), x);
+                if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                continue;
+            }
+        }
         match painted_end(&body.model, site_dots.get(&(body.function.body.index, n.clone())), sites, y)
             .map(|(x, dy)| match call_row_dot { Some((cx, cy)) if dy < y => (cx, cy), _ => (x, dy) }) {
             Ok((x, dy)) => {
@@ -1909,7 +2133,7 @@ fn build_transfer_or_borrow_event<'b>(
         // The legacy Return drawing uses a Copy arrow even when
         // every transfer behind it is a borrow. Keep it only for a
         // bare immutable reference copied to the return place.
-        Arrow::Return{..} if crate::text_oracle::v2::enabled() && res.return_reborrow
+        Arrow::Return{..} if res.return_reborrow
             && body.model.return_is_ref
             && !recs.iter().all(|r|r.at.is_some_and(|at|body.named_shared_returns.contains(&at)))
             && rec.is_some_and(|head|recs.iter().all(|other|
@@ -3407,9 +3631,7 @@ fn finalize_arrow_event_and_notes<'b>(
             }
         }
     }
-    // The optional coverage export cannot decide whether V2 knows
-    // the endpoints of a visible arrow.
-    if (contract.enabled() || crate::text_oracle::v2::enabled()) && !call_to_call {
+    if !call_to_call {
         let (f, t) = ev.endpoints();
         // (S5d: the arrow's contract handle, `data-rv-mark`.)
         let handle = contract::MarkHandle::Arrow { body: body.function.body.index.as_u32(),
@@ -3423,7 +3645,7 @@ fn finalize_arrow_event_and_notes<'b>(
         if let Some(identity) = identities.get_mut(&id) { identity.also("mark", handle.token()); }
         if contract.enabled() {
             bctx.drawn.insert(arrow.clone());
-            if matches!(arrow, Arrow::Release { .. }) || crate::text_oracle::v2::enabled() && matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
+            if matches!(arrow, Arrow::Release { .. }) || matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) { bctx.drawn.extend(recs.iter().map(|r| r.arrow.clone())); }
         }
     }
     // G3: a transfer on one outcome of a boolean test (an
@@ -4019,8 +4241,8 @@ fn finalize_arrow_event_and_notes<'b>(
         return;
     }
     instances.insert(id, InstanceKey { body: body.function.body.index, exec,
-        records: indices.iter().copied().collect(),
-        apart: indices.iter().filter_map(|&i| body.model.record_apart.get(i)).flatten().copied().collect() });
+        
+        });
     if to_ep.is_caller() && !from_fn {
         // (d46r1: a column's arrow to the caller, by the MIR locations of
         // its stores into the return place: that return's own mark.)
@@ -4138,9 +4360,8 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
             at = next.clone();
         }
         if !homed {
-            let row = arrow_row(arrow);
-            unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), qualifier: qual.clone(), arrow: arrow.clone(),
-                producers: ats.clone(), receivers: consumers.clone() });
+            unhomed.push(UnhomedResult {     
+                 });
         }
     }
     for (id, mut entries) in staged_logo_notes {

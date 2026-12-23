@@ -155,7 +155,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             _ => "value".into(),
         })
     }
-    fn needs_drop(&self, p: &PlaceId) -> bool {
+    pub(super) fn needs_drop(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| t.needs_drop(self.tcx, self.body.typing_env(self.tcx)))
     }
     fn generic(&self, p: &PlaceId) -> bool {
@@ -251,11 +251,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         let Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) = &a.1 else { return None };
         Some(PlaceId::new(self.tcx, *p))
     }
-    fn is_copy(&self, p: &PlaceId) -> bool {
+    pub(super) fn is_copy(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| self.tcx.type_is_copy_modulo_regions(self.body.typing_env(self.tcx), t))
     }
     /// Its content can change behind an immutable reference (`Cell`, `RefCell`).
-    fn cell(&self, p: &PlaceId) -> bool {
+    pub(super) fn cell(&self, p: &PlaceId) -> bool {
         !self.ty(p).is_some_and(|t| type_parts::is_freeze(self.tcx, self.body, t))
     }
     pub(super) fn is_ref(&self, p: &PlaceId) -> bool { self.ty(p).is_some_and(|t| t.is_ref()) }

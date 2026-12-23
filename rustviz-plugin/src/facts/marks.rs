@@ -12,8 +12,9 @@
 use super::effects::EffectId;
 use super::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum MarkKind {
     Dot,
     /// A piece of a column's line: one state, from one mark to the next.
@@ -40,7 +41,7 @@ pub(crate) enum MarkKind {
 }
 
 /// A variable's column.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Column {
     /// Its number on this page (its color, and `data-hash`).
     pub hash: u64,
@@ -53,7 +54,7 @@ pub(crate) struct Column {
 }
 
 /// Where a mark stands, or where an arrow starts or ends.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum End {
     Column(Column),
     /// A function that is called, by its name.
@@ -77,7 +78,7 @@ impl End {
 
 /// A point of the graph a mark is drawn at. An `Edge` joins two blocks;
 /// between two statements of one block, the point is `After` the first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Cut {
     pub at: SegmentPoint,
     /// The source row it is drawn on.
@@ -86,7 +87,7 @@ pub(crate) struct Cut {
 
 /// One arm of a branch: the branch by its HIR id within the body's owner
 /// (`SourceArm::branch.local_id`), the arm by its index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Arm {
     pub branch: u32,
     pub index: usize,
@@ -95,7 +96,7 @@ pub(crate) struct Arm {
 /// The part of the graph a mark stands for. A dot has only `on`; a line
 /// comes `from` a point, passes others (`on`), and goes `to` one; an arrow
 /// has its two ends.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Path {
     /// The arms it is in where a branch divides its column, outer first.
     pub arms: Vec<Arm>,
@@ -105,7 +106,7 @@ pub(crate) struct Path {
 }
 
 /// What a line shows of its value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Shows {
     /// It can be read and changed as its declaration allows.
     All,
@@ -120,20 +121,27 @@ pub(crate) enum Shows {
     /// It has its value, but rustc refuses any use of it: what it borrows
     /// was moved, dropped or changed.
     Refused,
+    /// It has its value, but rustc refuses any use of it: code that never
+    /// runs would have moved it out, or would have given it no value, and the
+    /// borrow checker counts that code.
+    CountedGone,
     /// A `ManuallyDrop` whose contents were taken out by hand; and what
     /// the wrapper itself is lent out for.
     TakenOut { lent: bool, read: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct LineState {
     pub shows: Shows,
     /// The rows beside it run another path's code: this path waits.
     pub waits: bool,
+    /// Whether any path that runs goes along it. (One that never runs is
+    /// drawn pale.)
+    pub runs: bool,
 }
 
 /// What a dot shows that no statement of the MIR does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Without {
     /// A parameter has its value when the function starts.
     ParameterArrives,
@@ -141,9 +149,18 @@ pub(crate) enum Without {
     FieldReady,
     /// The variable's scope ends.
     ScopeEnds,
+    /// A pattern's variable can be read by its guard; it gets its value
+    /// only after that.
+    GuardReads,
+    /// A `match`, `if let` or `let … else` looks at it.
+    Tested,
+    /// Its path ends here, that of others goes on (a `return`, a `break`).
+    PathEnds,
+    /// A call that never comes back ends the path.
+    NeverReturns,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Mark {
     pub kind: MarkKind,
     /// The function it is about (its `DefIndex`), if the drawing knows it.
@@ -165,7 +182,7 @@ impl Mark {
 }
 
 /// The marks of one page, and the elements that draw them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub(crate) struct Marks {
     pub list: Vec<Mark>,
     /// Each element's id on the page, in the page's order, and its mark's
@@ -175,10 +192,4 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
-    /// Another body's marks.
-    pub(crate) fn add(&mut self, more: Marks) {
-        let n = self.list.len();
-        self.list.extend(more.list);
-        self.elements.extend(more.elements.into_iter().map(|(id, m)| (id, m + n)));
-    }
 }

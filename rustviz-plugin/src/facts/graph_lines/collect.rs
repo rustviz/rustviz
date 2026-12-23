@@ -1,260 +1,125 @@
 //! A body as a plain graph, for `lines`.
-use super::lines::{Column, Graph, Kind, Mark, Node};
+use super::lines::{Column, Graph, Mark, Node};
+use super::rows::Kind;
+use crate::facts::left::{is_part, type_of, ToDrop};
+use super::ends::End;
+use super::states::{accesses, behind, unnamed, until, writable, Act, Guards, Made, Point, States};
+use crate::body_columns::DrawingColumns;
 use super::marks::Meaning;
 use crate::facts::effects::{BodyId, EffectId};
 use crate::facts::exits::{ExitPoint, ExitTarget};
-use crate::facts::permission::Drawn;
 use crate::facts::graph::View;
-use crate::facts::rows::Rows;
-use crate::facts::schema::{EndProjection, Fact, PlaceId, SegmentPoint};
-use crate::body_columns::DrawingColumns;
-use crate::facts::table::{FunctionStart, Init, RowPlanColumn, StateTable};
+use crate::facts::marks::Arm;
+use crate::facts::rows::{points::Points, Rows};
+use crate::facts::schema::{DropHow, EndProjection, Fact, PlaceId, SegmentPoint, TempValue};
 use crate::facts::BodyFacts;
 use crate::row_space::RowOf;
 use crate::svg_generator::data::ResourceAccessPoint;
-use rustc_borrowck::consumers::{BodyWithBorrowckFacts, Borrows, TwoPhaseActivation};
-use rustc_mir_dataflow::Analysis;
-use rustc_middle::mir::{BasicBlock, Body, FakeReadCause, Local, Location, StatementKind, TerminatorKind};
+use rustc_borrowck::consumers::BodyWithBorrowckFacts;
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, Local, Location, Operand, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
+use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn write<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> crate::facts::marks::Marks {
-    let (graph, meaning) = graph(tcx, bwf, facts, table, function, jumps, drawing);
-    let dir = std::env::var_os("RV3_GRAPH_LINES_OUT").map_or_else(|| ".".into(), std::path::PathBuf::from);
-    let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-    let name = format!("{name}.b{}", graph.body);
+/// A body's columns, ready to be drawn.
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
+    let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, loan_ends, unheld, drawing);
+    meaning.arms = meaning.points.iter().map(|p| match *p {
+        SegmentPoint::Edge { from, to } => { let mut all = arms(from.block); for a in arms(to.block) { if !all.contains(&a) { all.push(a); } } all }
+        SegmentPoint::Before(l) | SegmentPoint::After(l) => arms(l.block),
+    }).collect();
     let drawn = super::lines::draw(&graph);
-    let out = |ext: &str, text: String| if let Err(e) = std::fs::write(dir.join(format!("{name}.{ext}")), text) {
-        eprintln!("rustviz: couldn't write {name}.{ext}: {e}");
-    };
-    out("graph", graph.to_text());
-    out("lines", super::lines::to_text(&drawn));
-    let dashes = if std::env::var_os("RV3_GRAPH_LINES_DASH").is_some_and(|v| v == "one") { super::svg::Dashes::One } else { super::svg::Dashes::Two };
-    out("svg", super::svg::render(&graph, &drawn, dashes).text);
-    super::marks::marks(&graph, &drawn, &meaning)
+    if let Some(dir) = std::env::var_os("RV3_GRAPH_LINES_OUT").map(std::path::PathBuf::from) {
+        let name: String = facts.func.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+        let name = format!("{name}.b{}", graph.body);
+        let out = |ext: &str, text: String| if let Err(e) = std::fs::write(dir.join(format!("{name}.{ext}")), text) {
+            eprintln!("rustviz: couldn't write {name}.{ext}: {e}");
+        };
+        out("graph", graph.to_text());
+        out("lines", super::lines::to_text(&drawn));
+        out("svg", super::svg::render(&graph, &drawn));
+    }
+    let mut lines = super::marks::shown(&graph, drawn, &meaning);
+    lines.ways = meaning.ways;
+    lines.back = meaning.back;
+    lines.onward = meaning.onward;
+    lines
 }
 
-/// What the drawing's column stands for: the variables of one name in scopes
-/// apart, or a temporary.
-struct Shown { places: Vec<PlaceId>, temporary: bool }
+/// A part of a value that is put together at a point.
+enum Part { Made(Local), Written(rustc_span::Span) }
 
-struct States<'a> { table: &'a StateTable, function: FunctionStart, exists: BTreeMap<Local, BTreeSet<Location>>, reads: BTreeSet<(Local, Location)>, loans: BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>>, made: Vec<Made> }
-
-/// A value made for a part of a struct or tuple that is put together later:
-/// the part, where the value is made, and the points from there on.
-struct Made { place: PlaceId, at: Location, after: BTreeSet<Location> }
-
-fn made<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Vec<Made> {
-    use rustc_middle::mir::{AggregateKind, Operand, Rvalue};
-    let mut stores: BTreeMap<Local, Vec<Location>> = BTreeMap::new();
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        for (statement_index, s) in data.statements.iter().enumerate() {
-            if let StatementKind::Assign(a) = &s.kind { if let Some(l) = a.0.as_local() { stores.entry(l).or_default().push(Location { block, statement_index }); } }
-        }
-        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
-            if let Some(l) = destination.as_local() { stores.entry(l).or_default().push(body.terminator_loc(block)); }
-        }
-    }
+/// Each struct or tuple a body puts together: where, and its parts with their
+/// places, in the order they are written.
+fn wholes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, stores: &BTreeMap<Local, Vec<Location>>) -> Vec<(Location, Vec<(PlaceId, Part)>)> {
     let mut out = Vec::new();
     for (block, data) in body.basic_blocks.iter_enumerated() {
         for (statement_index, s) in data.statements.iter().enumerate() {
             let StatementKind::Assign(a) = &s.kind else { continue };
-            let Rvalue::Aggregate(kind, parts) = &a.1 else { continue };
+            let Rvalue::Aggregate(kind, operands) = &a.1 else { continue };
             let whole = match &**kind { AggregateKind::Tuple => true, AggregateKind::Adt(def, .., None) => tcx.adt_def(*def).is_struct(), _ => false };
             if !whole { continue; }
-            let done = Location { block, statement_index };
-            for (i, part) in parts.iter_enumerated() {
-                let Operand::Move(from) = part else { continue };
-                let Some(value) = from.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count) else { continue };
+            let mut parts = Vec::new();
+            for (i, operand) in operands.iter_enumerated() {
                 let mut place = PlaceId::new(tcx, a.0);
                 place.projection.push(EndProjection::Field(i.index()));
-                for &at in stores.get(&value).into_iter().flatten() {
-                    let (mut after, mut work) = (BTreeSet::new(), vec![at]);
-                    while let Some(l) = work.pop() {
-                        if l == done || !after.insert(l) { continue; }
-                        if l.statement_index < body[l.block].statements.len() { work.push(l.successor_within_block()); }
-                        else { work.extend(View::RuntimeNormal.successors(body, l.block).into_iter().map(|b| b.start_location())); }
+                match operand {
+                    Operand::Move(from) => {
+                        let Some(l) = from.as_local().filter(|&l| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count) else { continue };
+                        let Some(first) = stores.get(&l).and_then(|s| s.first()) else { continue };
+                        parts.push((body.source_info(*first).span.source_callsite().lo(), place, Part::Made(l)));
                     }
-                    out.push(Made { place: place.clone(), at, after });
+                    Operand::Constant(c) => parts.push((c.span.source_callsite().lo(), place, Part::Written(c.span.source_callsite()))),
+                    _ => {}
                 }
             }
+            parts.sort_by_key(|p| p.0);
+            out.push((Location { block, statement_index }, parts.into_iter().map(|p| (p.1, p.2)).collect()));
         }
     }
     out
 }
 
-impl States<'_> {
-    fn cell(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> Option<crate::facts::table::ObservedCell<'_>> {
-        let places = if temporary { &[][..] } else { std::slice::from_ref(place) };
-        self.table.row_plan_cell(self.function, RowPlanColumn { places, synthetic: temporary.then_some(place) }, at)
-    }
-
-    /// What a column shows on one side of an edge. `-`: nothing.
-    fn of(&self, column: &Shown, at: SegmentPoint) -> String {
-        column.places.iter().map(|p| self.of_place(p, column.temporary, at)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned())
-    }
-
-    fn of_place(&self, place: &PlaceId, temporary: bool, at: SegmentPoint) -> String {
-        let none = || "-".to_owned();
-        // Its value is made already, but the whole it goes into isn't yet.
-        let coming = || self.made.iter().any(|m| place.local == m.place.local && place.projection.starts_with(&m.place.projection)
-            && match at { SegmentPoint::Edge { from, .. } => m.after.contains(&from), SegmentPoint::Before(l) | SegmentPoint::After(l) => m.after.contains(&l) && l != m.at });
-        let Some(seen) = self.cell(place, temporary, at) else { return if coming() { "soon".to_owned() } else { none() } };
-        let p = Drawn::of(seen.cell).permission();
-        if !p.has_value() && coming() { return "soon".to_owned(); }
-        // A place behind a reference is reached through it: past the
-        // reference's last use there is no way to it.
-        let behind_dead = place.projection.iter().enumerate().filter(|(_, step)| matches!(step, EndProjection::Deref))
-            .any(|(i, _)| self.cell(&PlaceId { local: place.local, projection: place.projection[..i].to_vec() }, temporary, at)
-                .is_some_and(|base| Drawn::of(base.cell).permission().reference_live == Some(false)));
-        let loans: Vec<bool> = self.loans.get(&at).into_iter().flatten().filter(|(lent, _)| lent.local == place.local
-            && (lent.projection.starts_with(&place.projection) || place.projection.starts_with(&lent.projection))).map(|l| l.1).collect();
-        // (A dead reference that is itself borrowed stays lent.)
-        let held = !loans.is_empty();
-        if !p.has_value() || (p.reference_live == Some(false) || behind_dead) && !held { return none(); }
-        // Emptied field by field, it holds nothing any more.
-        if p.init == Init::Partly && self.table.emptied_by_fields(self.function, place,
-            &|field| self.cell(field, false, at).and_then(|c| c.cell.ok())) { return none(); }
-        // A value stored for a variable whose `let` isn't done yet.
-        let here = match at { SegmentPoint::Edge { from, .. } => from, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
-        let begun = |there: &BTreeSet<Location>| there.contains(&here) && !(matches!(at, SegmentPoint::Before(_)) && self.reads.contains(&(place.local, here)));
-        if self.exists.get(&place.local).is_some_and(|there| !begun(there)) { return "soon".to_owned(); }
-        let mut s = match p.init { Init::Maybe => "maybe", Init::Partly => "partly", _ if p.partial => "partly", _ => "own" }.to_owned();
-        // (What restricts a part restricts the whole.)
-        if loans.contains(&true) { s.push_str("+mut"); } else if !loans.is_empty() { s.push_str("+shared"); }
-        s
-    }
-}
-
-/// The loans the borrow checker has on each edge: the place that is lent, and
-/// whether nothing else may use it (a `&mut` whose call hasn't begun yet only
-/// keeps the place from being changed).
-fn loans<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, points: &[SegmentPoint]) -> BTreeMap<SegmentPoint, Vec<(PlaceId, bool)>> {
-    use rustc_middle::mir::BorrowKind;
-    let body = &bwf.body;
-    let doms = body.basic_blocks.dominators();
-    let mut on = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set).iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
-    points.iter().map(|&point| {
-        let (from, to) = match point { SegmentPoint::Edge { from, to } => (Some(from), to), SegmentPoint::Before(l) | SegmentPoint::After(l) => (None, l) };
-        on.seek_before_primary_effect(to);
-        let mut active: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-        if let Some(from) = from {
-            on.seek_after_primary_effect(from);
-            let out: BTreeSet<usize> = on.get().iter().map(|l| l.index()).collect();
-            active.retain(|l| out.contains(l));
-        }
-        let lent = active.into_iter().filter_map(|l| {
-            let loan = &bwf.borrow_set.location_map()[l];
-            let exclusive = match loan.kind() { BorrowKind::Fake(_) => return None, BorrowKind::Shared => false, BorrowKind::Mut { .. } => true };
-            let begun = match loan.activation_location() {
-                TwoPhaseActivation::NotTwoPhase => true,
-                TwoPhaseActivation::NotActivated => false,
-                TwoPhaseActivation::ActivatedAt(at) => from.is_some_and(|f| at.dominates(f, doms)),
-            };
-            Some((PlaceId::new(tcx, loan.borrowed_place()), exclusive && begun))
-        }).collect();
-        (point, lent)
-    }).collect()
-}
-
-/// Where each `let` variable exists: from rustc's read of the finished
-/// binding on, until its storage ends.
-fn existence(body: &Body<'_>) -> BTreeMap<Local, BTreeSet<Location>> {
-    let mut out: BTreeMap<Local, BTreeSet<Location>> = BTreeMap::new();
+/// Where each compiler temporary gets its value.
+fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
+    let mut out: BTreeMap<Local, Vec<Location>> = BTreeMap::new();
     for (block, data) in body.basic_blocks.iter_enumerated() {
-        for (statement_index, st) in data.statements.iter().enumerate() {
-            let StatementKind::FakeRead(read) = &st.kind else { continue };
-            let (FakeReadCause::ForLet(_), Some(local)) = (&read.0, read.1.as_local()) else { continue };
-            let there = out.entry(local).or_default();
-            let mut work = vec![Location { block, statement_index }];
-            while let Some(at) = work.pop() {
-                if !there.insert(at) { continue; }
-                match body[at.block].statements.get(at.statement_index) {
-                    Some(s) if matches!(s.kind, StatementKind::StorageDead(l) if l == local) => {}
-                    Some(_) => work.push(at.successor_within_block()),
-                    None => work.extend(View::CheckedNormal.successors(body, at.block).into_iter().map(|b| b.start_location())),
-                }
-            }
+        for (statement_index, s) in data.statements.iter().enumerate() {
+            if let StatementKind::Assign(a) = &s.kind { if let Some(l) = a.0.as_local() { out.entry(l).or_default().push(Location { block, statement_index }); } }
+        }
+        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
+            if let Some(l) = destination.as_local() { out.entry(l).or_default().push(body.terminator_loc(block)); }
         }
     }
     out
 }
 
-/// The row each `let`'s pattern gets its value on: the last one of what is
-/// right of the `=`. (MIR writes it on the pattern's own row.)
-/// (And where every expression is written.)
-fn let_rows<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> (Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>) {
-    struct Lets<'tcx>(TyCtxt<'tcx>, Vec<(rustc_span::Span, usize)>, Vec<rustc_span::Span>);
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Lets<'tcx> {
-        fn visit_local(&mut self, l: &'tcx rustc_hir::LetStmt<'tcx>) {
-            if let (Some(init), None, false) = (l.init, l.els, l.span.from_expansion()) {
-                self.1.push((l.pat.span, self.0.end_row_of(init.span.source_callsite()).0));
-            }
-            rustc_hir::intravisit::walk_local(self, l);
-        }
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            self.2.push(e.span.source_callsite());
-            rustc_hir::intravisit::walk_expr(self, e);
+/// The edges that lead back to a block the path came through: each loop's way
+/// round. (A `#[loop_match]` can go from any arm to any other. Such a loop has
+/// no one start that all ways in lead through.)
+fn rounds(blocks: &BTreeSet<BasicBlock>, next: &dyn Fn(BasicBlock) -> Vec<BasicBlock>) -> BTreeSet<(BasicBlock, BasicBlock)> {
+    let mut back = BTreeSet::new();
+    let mut met = BTreeSet::new();
+    for &from in blocks {
+        if !met.insert(from) { continue; }
+        // The path, and what each block on it has still to go to.
+        let mut path = vec![(from, next(from))];
+        while let Some((at, left)) = path.last_mut() {
+            let at = *at;
+            let Some(to) = left.pop() else { path.pop(); continue };
+            if path.iter().any(|p| p.0 == to) { back.insert((at, to)); } else if met.insert(to) { path.push((to, next(to))); }
         }
     }
-    let mut lets = Lets(tcx, Vec::new(), Vec::new());
-    if let Some(def) = body.source.def_id().as_local() { rustc_hir::intravisit::Visitor::visit_body(&mut lets, tcx.hir_body_owned_by(def)); }
-    (lets.1, lets.2)
+    back
 }
 
-/// Whether the place can be changed when nothing restricts it. (A `&` keeps
-/// today's look: what it points to is read only.)
-fn writable<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &PlaceId) -> bool {
-    use rustc_middle::ty::TyKind;
-    let decl = &body.local_decls[place.local];
-    let mut ty = decl.ty;
-    let mut variant = rustc_abi::FIRST_VARIANT;
-    let mut can = decl.mutability.is_mut();
-    for step in &place.projection {
-        match step {
-            EndProjection::Deref => {
-                if let TyKind::Ref(_, _, m) = ty.kind() { can = m.is_mut(); }
-                let Some(inner) = ty.builtin_deref(true) else { return can };
-                ty = inner;
-            }
-            EndProjection::Field(i) => ty = match ty.kind() {
-                TyKind::Adt(adt, args) => match adt.variant(variant).fields.get(rustc_abi::FieldIdx::from_usize(*i)) { Some(f) => f.ty(tcx, args), None => return can },
-                TyKind::Tuple(parts) => match parts.get(*i) { Some(t) => *t, None => return can },
-                TyKind::Closure(_, args) => match args.as_closure().upvar_tys().get(*i) { Some(t) => *t, None => return can },
-                _ => return can,
-            },
-            EndProjection::Downcast(v) => { variant = rustc_abi::VariantIdx::from_usize(*v); continue; }
-            _ => match ty.builtin_index() { Some(t) => ty = t, None => return can },
-        }
-        variant = rustc_abi::FIRST_VARIANT;
-    }
-    match ty.kind() { TyKind::Ref(_, _, m) if m.is_mut() => true, _ => can }
-}
-
-/// A block's own `()`: nothing of it is written anywhere.
-fn unit_value(body: &Body<'_>, at: Location) -> bool {
-    use rustc_middle::mir::{Operand, Rvalue};
-    matches!(body[at.block].statements.get(at.statement_index).map(|s| &s.kind), Some(StatementKind::Assign(a))
-        if matches!(&a.1, Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_unit()))
-}
-
-/// A reborrow or a conversion rustc adds to a value just made. (Its span can
-/// be another arm's: the one that decided the common type.)
-fn adjustment(body: &Body<'_>, at: Location) -> bool {
-    use rustc_middle::mir::{CastKind, Rvalue};
-    let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return false };
-    let made = |l: Local| !body.local_decls[l].is_user_variable() && l.index() > body.arg_count;
-    match &a.1 {
-        Rvalue::Ref(_, _, p) => p.projection.len() == 1 && matches!(p.projection[0], rustc_middle::mir::ProjectionElem::Deref) && made(p.local) && made(a.0.local),
-        Rvalue::Cast(CastKind::PointerCoercion(..), op, _) => op.place().is_some_and(|p| made(p.local)),
-        _ => false,
-    }
-}
-
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, table: &StateTable, function: FunctionStart, jumps: &[ExitPoint], drawing: &DrawingColumns) -> (Graph, Meaning) {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
-    let runs = View::RuntimeNormal.visible(body);
+    // (A function no path of which can run still begins: it has its
+    // parameters.)
+    let mut runs = View::RuntimeNormal.visible(body);
+    runs.insert(rustc_middle::mir::START_BLOCK);
     // Code no path runs, but the borrow checker goes through.
     let dead: BTreeSet<BasicBlock> = View::CheckedNormal.visible(body).difference(&runs).copied().collect();
     let seen: BTreeSet<BasicBlock> = runs.union(&dead).copied().collect();
@@ -266,78 +131,71 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         to.retain(|b| seen.contains(b));
         to
     };
-    let (lets, exprs) = let_rows(tcx, body);
+    let places = Points::new(&rows, &facts.floor_exempt);
     let doms = body.basic_blocks.dominators();
+    let round = rounds(&seen, &next);
+    let onward = seen.iter().map(|&b| (b, next(b).into_iter().filter(|&to| !round.contains(&(b, to))).collect())).collect();
     let mut g = Graph { name: facts.func.clone(), body: facts.def_id.index.as_usize(), ..Graph::default() };
     let whole = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(facts.def_id.expect_local())).source_callsite();
     let (first, last) = (tcx.row_of(whole).0, tcx.end_row_of(whole).0);
     let file = tcx.sess.source_map().lookup_source_file(whole.lo());
-    for row in first..=last { g.source.push((row, file.get_line(row - 1).map_or(String::new(), |l| l.into_owned()))); }
+    for row in first..=last { g.source.push((row, crate::row_space::shown_line(row), crate::utils::xml_chars(file.get_line(row - 1).map_or(String::new(), |l| l.into_owned())))); }
 
     // One node per location, and one before each block several paths enter.
     let mut at: BTreeMap<Location, usize> = BTreeMap::new();
     let mut entry: BTreeMap<BasicBlock, usize> = BTreeMap::new();
+    // A call begins where its arguments are done and ends on its last row.
+    let mut begin: BTreeMap<Location, usize> = BTreeMap::new();
     for &bb in &seen {
         let incoming: Vec<_> = seen.iter().copied().filter(|&p| next(p).contains(&bb)).collect();
-        if incoming.len() > 1 || incoming.iter().any(|&p| doms.dominates(bb, p)) {
-            // Paths meet where the smallest expression that holds them all
-            // ends; a loop goes round where its jumps back end.
-            let spans = |back: bool| incoming.iter().filter(move |&&p| doms.dominates(bb, p) == back)
-                .map(|&p| body[p].terminator().source_info.span.source_callsite()).filter(|s| !s.is_dummy());
-            let ends = |back: bool| incoming.iter().filter(|&&p| doms.dominates(bb, p) == back
-                    && matches!(body[p].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseUnwind { .. }))
-                .map(|&p| body[p].terminator().source_info.span).filter(|s| !s.is_dummy()).map(|s| tcx.end_row_of(s.source_callsite()).0).max().unwrap_or(0);
-            let all = spans(false).reduce(|a, b| a.with_lo(a.lo().min(b.lo())).with_hi(a.hi().max(b.hi())));
-            let whole = all.and_then(|all| exprs.iter().filter(|e| e.contains(all)).min_by_key(|e| e.hi().0 - e.lo().0)).map_or(0, |e| tcx.end_row_of(*e).0);
-            let meets = if whole > 0 { whole } else { ends(false) };
+        if incoming.len() > 1 || incoming.iter().any(|&p| round.contains(&(p, bb))) {
+            let from = |back: bool| { let round = &round; incoming.iter().copied().filter(move |&p| round.contains(&(p, bb)) == back) };
             entry.insert(bb, g.nodes.len());
-            g.nodes.push(Node { row: meets.min(last), loop_end: ends(true).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
+            g.nodes.push(Node { row: places.meet(from(false)).min(last), loop_end: places.round(from(true)).min(last), kind: Kind::Meet, label: format!("{bb:?}") });
         }
         for i in 0..=body[bb].statements.len() {
             let loc = Location { block: bb, statement_index: i };
-            let ends_scope = match body[bb].statements.get(i) {
-                Some(s) => matches!(s.kind, StatementKind::StorageDead(_)),
-                None => matches!(body[bb].terminator().kind, TerminatorKind::Drop { .. } | TerminatorKind::Return),
-            };
-            let kind = if ends_scope { Kind::ScopeEnd } else if facts.floor_exempt.contains(&loc) || unit_value(body, loc) || adjustment(body, loc) || body[bb].statements.get(i)
-                .is_some_and(|s| !matches!(s.kind, StatementKind::Assign(_))) { Kind::Silent } else { Kind::Code };
-            // (Where a `let` binds, its variable begins.)
-            let binds = body[bb].statements.get(i).filter(|s| matches!(&s.kind, StatementKind::Assign(_))
-                    || matches!(&s.kind, StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_))))
-                .and_then(|s| lets.iter().find(|(pat, _)| pat.contains(s.source_info.span)).map(|l| l.1));
-            // (A loop's own scope ends are spanned where they run, at its end;
-            // their call site is the whole loop.)
-            let sp = rows.span_of(loc);
-            let looped = ends_scope && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop);
-            let own = if looped { tcx.end_row_of(sp).0 } else { rows.own_row(loc) };
-            let (row, kind) = match binds { Some(row) => (row, Kind::Code), None => (own, kind) };
+            let (row, kind) = places.of(loc);
+            if i == body[bb].statements.len() && matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) {
+                begin.insert(loc, g.nodes.len());
+                g.nodes.push(Node { row, loop_end: 0, kind: Kind::Silent, label: format!("{loc:?} begins") });
+            }
             at.insert(loc, g.nodes.len());
             g.nodes.push(Node { row, loop_end: 0, kind, label: format!("{loc:?}") });
         }
     }
-    let mut points: Vec<SegmentPoint> = Vec::new();
-    let start = |bb: BasicBlock| entry.get(&bb).copied().unwrap_or_else(|| at[&bb.start_location()]);
+    let mut points: Vec<Point> = Vec::new();
+    let into = |l: Location| begin.get(&l).copied().unwrap_or_else(|| at[&l]);
+    let start = |bb: BasicBlock| entry.get(&bb).copied().unwrap_or_else(|| into(bb.start_location()));
+    let mut edge = |g: &mut Graph, from: usize, to: usize, back: bool, at: SegmentPoint, during: Option<Location>| {
+        g.edges.push((from, to, back));
+        points.push(Point { at, during, from });
+    };
     for (&loc, &n) in &at {
+        if let Some(&b) = begin.get(&loc) {
+            let before = match loc.statement_index.checked_sub(1) {
+                Some(i) => SegmentPoint::Edge { from: Location { statement_index: i, ..loc }, to: loc },
+                None => SegmentPoint::Before(loc),
+            };
+            edge(&mut g, b, n, false, before, Some(loc));
+        }
         if loc.statement_index < body[loc.block].statements.len() {
             let to = loc.successor_within_block();
-            g.edges.push((n, at[&to], false));
-            points.push(SegmentPoint::Edge { from: loc, to });
+            edge(&mut g, n, into(to), false, SegmentPoint::Edge { from: loc, to }, None);
             continue;
         }
         for bb in next(loc.block) {
-            g.edges.push((n, start(bb), doms.dominates(bb, loc.block)));
-            points.push(SegmentPoint::Edge { from: loc, to: bb.start_location() });
+            edge(&mut g, n, start(bb), round.contains(&(loc.block, bb)), SegmentPoint::Edge { from: loc, to: bb.start_location() }, None);
         }
     }
-    for (&bb, &n) in &entry {
-        g.edges.push((n, at[&bb.start_location()], false));
-        points.push(SegmentPoint::Before(bb.start_location()));
-    }
+    for (&bb, &n) in &entry { edge(&mut g, n, into(bb.start_location()), false, SegmentPoint::Before(bb.start_location()), None); }
     g.start = start(rustc_middle::mir::START_BLOCK);
     // A jump is where the source has it; MIR may have no code for it.
     for exit in jumps.iter().filter(|e| e.target != ExitTarget::Diverge) {
         for (from, to) in &exit.departure {
-            let (Some(&from), Some(&to)) = (at.get(from), at.get(to)) else { continue };
+            // (`break if stop { return x; } else { 1 }`: no way out starts on another.)
+            if jumps.iter().any(|o| !std::ptr::eq(o, exit) && o.tail.contains(from) && o.tail.contains(to) && !o.departure.contains(&(*from, *to))) { continue; }
+            let (Some(&from), Some(to)) = (at.get(from), at.get(to).map(|_| into(*to))) else { continue };
             let Some(e) = (0..g.edges.len()).find(|&e| g.edges[e].0 == from
                 && (g.edges[e].1 == to || g.nodes[g.edges[e].1].kind == Kind::Meet && g.edges.iter().any(|x| x.0 == g.edges[e].1 && x.1 == to))) else { continue };
             let jump = g.nodes.len();
@@ -345,75 +203,222 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             let (_, next, back) = g.edges[e];
             g.edges[e] = (from, jump, false);
             g.edges.push((jump, next, back));
-            points.push(points[e]);
-            g.tails.extend(exit.tail.iter().filter_map(|t| Some((*at.get(t)?, jump))));
+            points.push(Point { from: jump, ..points[e] });
+            g.tails.extend(exit.tail.iter().flat_map(|t| at.get(t).into_iter().chain(begin.get(t))).map(|&t| (t, jump)));
             g.jumps.push(jump);
         }
     }
 
+    let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
+    hashes.sort_unstable();
+    let shown: BTreeSet<&PlaceId> = hashes.iter().flat_map(|h| drawing.column_places.get(h).into_iter().flatten()).collect();
+    let stores = stores(body);
+    let mut made: Vec<Made> = Vec::new();
+    for (done, parts) in wholes(tcx, body, &stores) {
+        // Its first point: back through what runs on every way to it. (The
+        // other parts can have calls and branches of their own.)
+        let whole = body.source_info(done).span.source_callsite();
+        let mut first = done;
+        while let Some(prior) = first.statement_index.checked_sub(1).map(|i| Location { statement_index: i, ..first })
+            .or_else(|| doms.immediate_dominator(first.block).map(|b| body.terminator_loc(b))) {
+            if !whole.contains(body.source_info(prior).span.source_callsite()) { break; }
+            first = prior;
+        }
+        // A part written as a constant comes after the part before it; the
+        // first one before all that runs of the whole.
+        let mut last: Option<usize> = None;
+        let mut lost = false;
+        for (place, part) in parts {
+            match part {
+                Part::Made(l) => {
+                    let at_all = &stores[&l];
+                    for &from in at_all { made.push(Made { place: place.clone(), at: Some(from), node: None, after: until(body, from, done) }); }
+                    last = if let [one] = at_all.as_slice() { at.get(one).copied() } else { None };
+                    lost = last.is_none();
+                }
+                Part::Written(span) => {
+                    let row = tcx.end_row_of(span).0;
+                    if lost || !shown.contains(&place) || row >= places.of(done).0 { continue; }
+                    let before = into(first);
+                    let mut there = (0..g.edges.len()).filter(|&e| match last { Some(n) => g.edges[e].0 == n, None => g.edges[e].1 == before });
+                    let e = match (there.next(), there.next()) {
+                        (Some(e), None) => e,
+                        // (Nothing runs before it: the body begins with it.)
+                        (None, None) if before == g.start => {
+                            let node = g.nodes.len();
+                            g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
+                            g.edges.push((node, g.start, false));
+                            points.push(Point { at: SegmentPoint::Before(Location::START), during: None, from: node });
+                            g.start = node;
+                            made.push(Made { place, at: None, node: Some(node), after: until(body, Location::START, done) });
+                            last = Some(node);
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    let node = g.nodes.len();
+                    g.nodes.push(Node { row, loop_end: 0, kind: Kind::Code, label: "written".to_owned() });
+                    let (from, to, back) = g.edges[e];
+                    g.edges[e] = (from, node, false);
+                    g.edges.push((node, to, back));
+                    points.push(Point { from: node, ..points[e] });
+                    let next = match points[e].at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l };
+                    made.push(Made { place, at: None, node: Some(node), after: until(body, next, done) });
+                    last = Some(node);
+                }
+            }
+        }
+    }
+
     // The edges into code that never runs, inside it and out of it.
-    let unrun: BTreeSet<usize> = at.iter().filter(|(l, _)| dead.contains(&l.block)).map(|(_, &n)| n)
+    let unrun: BTreeSet<usize> = at.iter().chain(&begin).filter(|(l, _)| dead.contains(&l.block)).map(|(_, &n)| n)
         .chain(entry.iter().filter(|(b, _)| dead.contains(b)).map(|(_, &n)| n)).collect();
     g.dead = g.edges.iter().map(|e| unrun.contains(&e.0) || unrun.contains(&e.1)).collect();
 
-    let states = States { table, function, exists: existence(body),
-        reads: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
-            .filter_map(move |(statement_index, s)| match &s.kind {
-                StatementKind::FakeRead(r) if matches!(r.0, FakeReadCause::ForLet(_)) => Some((r.1.as_local()?, Location { block, statement_index })),
-                _ => None,
-            })).collect(),
-        loans: loans(tcx, bwf, &points), made: made(tcx, body) };
-    let mut hashes: Vec<u64> = drawing.timelines.keys().copied().filter(|h| drawing.fn_source_lines.get(h).is_some_and(|f| f.body == facts.def_id)).collect();
-    hashes.sort_unstable();
+    let guards = Guards::new(body);
+    let accesses = accesses(tcx, body, &guards);
+    let drawn = |p: &PlaceId| shown.contains(p) || drawing.synthetic_places.values().any(|s| s == p);
+    let moves = MoveData::gather_moves(body, tcx, |_| true);
+    let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
+    let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
+    let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
+    // A loan that a column holds as a part of its value ends with that value.
+    let column_of = |p: &PlaceId| (0..=p.projection.len()).rev().map(|n| PlaceId { local: p.local, projection: p.projection[..n].to_vec() }).find(&drawn);
+    let names = unnamed(tcx, body);
+    let back: Vec<End> = super::ends::ends(tcx, bwf, &onward, &accesses, &column_of, &|l| at.get(&l).map(|&n| g.nodes[n].row)).into_iter().filter(|e| runs.contains(&e.at.block))
+        .chain(unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
+            .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some(End { made: w.out, mutable: w.how == super::through::How::Mut, at: *l, by: *l, holder: w.to.clone(), lender: from.clone(), loan: *loan, held: BTreeSet::new() }) } else { None }))).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {
         let rap = &drawing.timelines[&hash].resource_access_point;
         if matches!(rap, ResourceAccessPoint::Function(_)) { continue; }
-        let temporary = drawing.synthetic_places.get(&hash);
-        let column = match temporary {
-            Some(p) => Shown { places: vec![p.clone()], temporary: true },
-            None => Shown { places: drawing.column_places.get(&hash).cloned().unwrap_or_default(), temporary: false },
+        // The variables of one name in scopes apart, or a temporary.
+        let column: Vec<PlaceId> = match drawing.synthetic_places.get(&hash) {
+            Some(p) => vec![p.clone()],
+            None => drawing.column_places.get(&hash).cloned().unwrap_or_default(),
         };
-        let Some(first) = column.places.first() else { continue };
-        let info = facts.columns.iter().find(|c| c.place == *first);
-        let needs_drop = info.map_or(!rap.never_drops(), |i| i.needs_drop);
+        // (Without the marker that tells two of one name apart.)
+        let name: String = rap.name().chars().filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c)).collect();
+        let Some(first) = column.first() else {
+            // (A `static` is there whenever the program runs: it has no
+            // place in any body, only its row.)
+            g.columns.push(Column { name, hash, reference: "own".to_owned(), places: String::new(), needs_drop: false, writable: false,
+                enters: "-".to_owned(), given: true, states: vec!["-".to_owned(); points.len()], marks: Vec::new() });
+            columns.push((Vec::new(), Vec::new()));
+            continue;
+        };
+        let needs_drop = type_of(tcx, body, first).map_or(!rap.never_drops(), |t| tcx.erase_and_anonymize_regions(t).needs_drop(tcx, body.typing_env(tcx)));
         let reference = match rap { ResourceAccessPoint::MutRef(_) => "mut", ResourceAccessPoint::StaticRef(_) => "ref", _ => "own" };
-        let list: Vec<String> = points.iter().map(|&p| states.of(&column, p)).collect();
-        let enters = if column.places.iter().any(|p| p.local.index() <= body.arg_count) { states.of(&column, SegmentPoint::Before(Location::START)) } else { "-".to_owned() };
-        let mut marks = Vec::new();
-        let mut events = Vec::new();
-        for ev in facts.rows.iter().flat_map(|r| &r.facts) {
-            if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
-            let own = ev.place.as_ref().is_some_and(|p| column.places.contains(p))
-                || matches!(&ev.fact, Fact::TempDrop { place, .. } if column.places.contains(place));
-            // (A move out of a part is seen on the whole as well.)
-            let part = !own && matches!(&ev.fact, Fact::Move { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
-                c.local == p.local && p.projection.starts_with(&c.projection)));
-            // (The drop of the whole drops each part.)
-            let within = !own && matches!(&ev.fact, Fact::Drop { .. }) && ev.place.as_ref().is_some_and(|p| column.places.iter().any(|c|
-                c.local == p.local && c.projection.starts_with(&p.projection)));
-            if !own && !part && !within { continue; }
-            let Some(&node) = at.get(&ev.occurrence.at) else { continue };
-            let what = match &ev.fact {
-                _ if part => "part",
-                Fact::Init { .. } => "init", Fact::Move { .. } => "move", Fact::Copy { .. } => "copy", Fact::Borrow { .. } => "borrow",
-                Fact::Repoint { .. } => "repoint", Fact::Drop { .. } | Fact::TempDrop { .. } => "drop", Fact::ScopeEnd { .. } => "scope", _ => continue,
-            };
-            marks.push(Mark { node, what: what.to_owned() });
-            events.push(Some(EffectId::of(tcx, body, facts, ev, &id)));
+        let of = |edge: usize, p: Point| column.iter().map(|c| states.of(c, edge, p)).find(|s| s != "-").unwrap_or_else(|| "-".to_owned());
+        let list: Vec<String> = points.iter().enumerate().map(|(i, &p)| of(i, p)).collect();
+        let argument = |p: &PlaceId| p.local.index() > 0 && p.local.index() <= body.arg_count;
+        let from_start = Point { at: SegmentPoint::Before(Location::START), during: None, from: usize::MAX };
+        let enters = if column.iter().any(argument) { of(usize::MAX, from_start) } else { "-".to_owned() };
+        let given = column.iter().any(|p| argument(p) && p.projection.is_empty());
+        let mut marks: Vec<Mark> = Vec::new();
+        let mut mark = |node: usize, what: &str| marks.push(Mark { node, what: what.to_owned(), exit: None });
+        for (local, l) in &guards.begins {
+            if let (true, Some(&node)) = (column.iter().any(|c| c.local == *local), at.get(l)) { mark(node, "guard"); }
         }
-        // (A call that never comes back ends the path with what it holds.)
-        for &bb in runs.iter().filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Call { .. }) && View::RuntimeNormal.successors(body, bb).is_empty()) {
-            if needs_drop {
-                marks.push(Mark { node: at[&body.terminator_loc(bb)], what: "never".to_owned() });
-                events.push(None);
+        // A loan of it ends, whatever others still hold. (Where it has no
+        // line any more, there is nothing to give back to.)
+        for l in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)).map(|x| x.0).chain(back.iter().filter(|x| column.contains(&x.lender)).map(|x| x.at)) {
+            let Some(&node) = at.get(&l) else { continue };
+            let has = |s: &String| s != "-" && s != "soon";
+            if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }
+        }
+        // An event belongs to its place, to all that place is a part of, and
+        // to each of its parts. (Not to what a reference points to: that
+        // stays where it is.)
+        for a in &accesses {
+            let Some(&node) = at.get(&a.at) else { continue };
+            for c in &column {
+                let inside = is_part(&a.place, c) && a.place != *c;
+                let around = is_part(c, &a.place);
+                if !inside && !around { continue; }
+                let behind = |whole: &PlaceId, part: &PlaceId| (whole.projection.len()..part.projection.len()).any(|n| matches!(part.projection[n], EndProjection::Deref)
+                    && type_of(tcx, body, &PlaceId { local: part.local, projection: part.projection[..n].to_vec() }).is_some_and(|t| t.is_ref()));
+                if around && behind(&a.place, c) { continue; }
+                mark(node, match (a.act, inside) {
+                    (Act::Store, false) => "init", (Act::Store, true) => "change",
+                    (Act::Move, false) => "move", (Act::Move, true) => if behind(c, &a.place) { "use" } else { "part" },
+                    (Act::Copy, false) => "copy", (Act::Borrow, false) => "borrow", (Act::Copy | Act::Borrow, true) => "use",
+                    (Act::Test, _) => "test",
+                });
             }
         }
-        g.columns.push(Column { name: rap.name().clone(), hash, reference: reference.to_owned(),
-            places: column.places.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
-            needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, states: list, marks });
-        columns.push((column.places, events));
+        // What a drop does is worked out already, as rustc's own elaboration
+        // has it: a drop instruction may find nothing left. (The texts read
+        // the same.) An exit that shares the instruction has its own answer.
+        for ev in facts.rows.iter().flat_map(|r| &r.facts) {
+            if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
+            let (what, exit) = match &ev.fact {
+                Fact::Drop { how: DropHow::NothingToDrop, at_reassign: true, .. } => continue,
+                Fact::Drop { how, early_exit, .. } => (match how { DropHow::Drops | DropHow::DropsRest => "drop", DropHow::DropsIfInit => "drop-if", DropHow::NothingToDrop => "scope" }, *early_exit),
+                Fact::TempDrop { remainder, early_exit, .. } => (match remainder.value { TempValue::Whole | TempValue::Remaining => "drop", TempValue::Conditional => "drop-if", TempValue::Empty => "scope" }, *early_exit),
+                Fact::ScopeEnd { .. } => ("scope", None),
+                _ => continue,
+            };
+            let place = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
+            let Some(&node) = at.get(&ev.occurrence.at) else { continue };
+            // (A new value for a part without a column of its own, `*b = x`:
+            // the old one is dropped there.)
+            if let (Fact::Drop { at_reassign: true, how, .. }, Some(p)) = (&ev.fact, place) {
+                let within = |whole: &PlaceId| is_part(p, whole) && whole != p;
+                if column.iter().any(within) && !shown.iter().any(|s| is_part(s, p) || within(s) && column.iter().all(|c| !within(c) || s.projection.len() > c.projection.len())) {
+                    let finds = (0..g.edges.len()).filter(|&e| g.edges[e].1 == node).map(|e| states.to_drop(p, e)).max().unwrap_or(ToDrop::Whole);
+                    let what = match (finds, how) { (ToDrop::Nothing, _) => None, (ToDrop::Perhaps, _) | (_, DropHow::DropsIfInit) => Some("old-if"), _ => Some("old") };
+                    marks.extend(what.map(|what| Mark { node, what: what.to_owned(), exit: None }));
+                }
+            }
+            if !place.is_some_and(|p| column.iter().any(|c| is_part(c, p))) { continue; }
+            // (What the value itself has there: another variant may hold
+            // what could be dropped, or only some ways bring it. An exit of
+            // its own is asked where it jumps.)
+            let asked = exit.and_then(|row| g.jumps.iter().copied().find(|&j| g.nodes[j].row == row && g.tails.contains(&(node, j)))).unwrap_or(node);
+            let finds = (0..g.edges.len()).filter(|&e| g.edges[e].1 == asked).flat_map(|e| column.iter().map(move |c| (c, e))).map(|(c, e)| states.to_drop(c, e)).max().unwrap_or(ToDrop::Whole);
+            let what = match finds { ToDrop::Nothing => "scope", ToDrop::Perhaps if what == "drop" => "drop-if", _ => what };
+            marks.push(Mark { node, what: what.to_owned(), exit });
+        }
+        // (A call that never comes back ends the path with what it holds. A
+        // panic drops that on its way out. The way out of a failed `assert!`
+        // isn't told.)
+        for &bb in runs.iter().filter(|&&bb| View::RuntimeNormal.successors(body, bb).is_empty()) {
+            let TerminatorKind::Call { func, .. } = &body[bb].terminator().kind else { continue };
+            let asserts = body[bb].terminator().source_info.span.macro_backtrace().any(|m| m.macro_def_id.and_then(|d| tcx.get_diagnostic_name(d))
+                .is_some_and(|n| ["assert_macro", "assert_eq_macro", "assert_ne_macro", "debug_assert_macro", "debug_assert_eq_macro", "debug_assert_ne_macro"].contains(&n.as_str())));
+            if asserts { let n = at[&body.terminator_loc(bb)]; if !g.fails.contains(&n) { g.fails.push(n); } continue; }
+            let l = body.terminator_loc(bb);
+            let mut mark = |what: &str| marks.push(Mark { node: at[&l], what: what.to_owned(), exit: None });
+            mark("never");
+            if !needs_drop || crate::facts::callee_divergence(tcx, func) != Some(crate::facts::Divergence::Panics) { continue; }
+            if let Some((_, whole)) = facts.diverging_scope.get(&l).into_iter().flatten().find(|(p, _)| column.iter().any(|c| is_part(c, p))) {
+                mark(if *whole { "drop" } else { "drop-if" });
+            }
+        }
+        // Which event each mark is, by the compiler's identity: what the facts
+        // have at its point, on its place or a part of one of them.
+        let mut events: Vec<Option<EffectId>> = vec![None; marks.len()];
+        for ev in facts.rows.iter().flat_map(|r| &r.facts) {
+            if ev.drop_route == crate::facts::DropRoute::Unwind { continue; }
+            let of = if let Fact::TempDrop { place, .. } = &ev.fact { Some(place) } else { ev.place.as_ref() };
+            let (Some(place), Some(&node)) = (of, at.get(&ev.occurrence.at)) else { continue };
+            if !column.iter().any(|c| is_part(c, place) || is_part(place, c)) { continue; }
+            let what: &[&str] = match &ev.fact {
+                Fact::Init { .. } | Fact::Repoint { .. } => &["init", "change"], Fact::Move { .. } => &["move", "part", "use"], Fact::Copy { .. } => &["copy", "use"],
+                Fact::Borrow { .. } => &["borrow", "use"], Fact::BorrowEnd { .. } => &["back"], Fact::Drop { .. } | Fact::TempDrop { .. } | Fact::ScopeEnd { .. } => &["drop", "drop-if", "scope", "old", "old-if"], _ => continue,
+            };
+            let own = EffectId::of(tcx, body, facts, ev, &id);
+            if events.iter().flatten().any(|e| *e == own) { continue; }
+            if let Some(i) = (0..marks.len()).find(|&i| marks[i].node == node && events[i].is_none() && what.contains(&marks[i].what.as_str())) { events[i] = Some(own); }
+        }
+        g.columns.push(Column { name, hash, reference: reference.to_owned(),
+            places: column.iter().map(crate::facts::draw_model::synthetic_name).collect::<Vec<_>>().join(","),
+            needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
+        columns.push((column, events));
     }
-    (g, Meaning { points, columns })
+    let mut instruction = vec![None; g.nodes.len()];
+    for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
+    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways, back, onward })
 }

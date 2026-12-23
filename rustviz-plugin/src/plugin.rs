@@ -132,7 +132,6 @@ pub(crate) fn render_crate(
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut approx_notes: Vec<ApproxNote> = Vec::new();
   // The marks of the trial's lines (`RV3_GRAPH_LINES`).
-  let mut graph_marks = crate::facts::marks::Marks::default();
   // #135: the async fns and blocks whose omitted body a note explains.
   let mut async_explained: HashSet<rustc_hir::def_id::DefId> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
@@ -142,7 +141,7 @@ pub(crate) fn render_crate(
   // RustViz 3 fact layer: feeds the state table, single-source renderer, and
   // (when `RV3_FACTS` asks for them) the JSON dump.
   crate::rustc_events::dump(tcx, &in_target);
-  let mut crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
+  let crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
   // A body the fact layer failed on would be drawn without its facts (or
   // not at all): fail the render instead, naming it.
   if let Some(failure) = crate_facts.errors.first() {
@@ -164,7 +163,7 @@ pub(crate) fn render_crate(
   // V2 leaves async code out and says so (`body_columns::omits_async`).
   let mut drawn: HashSet<rustc_hir::def_id::LocalDefId> = owners.iter().copied()
     .filter(|d| !tcx.is_closure_like(d.to_def_id()))
-    .filter(|d| !crate::text_oracle::v2::enabled() || !crate::facts::in_async(tcx, *d)).collect();
+    .filter(|d| !crate::facts::in_async(tcx, *d)).collect();
   // clos1: a closure written directly in a drawn body (not an `async`
   // block's or closure's coroutine) is drawn inline, right after that body:
   // its own locals get columns on its rows, and its captures' effects are
@@ -226,7 +225,7 @@ pub(crate) fn render_crate(
     match &item.kind {
       ItemKind::Struct(_ident, _generics, rustc_hir::VariantData::Struct { fields, .. }) => steps.push(Step::Fields(fields)),
       ItemKind::Fn { .. } => steps.push(Step::Body(item.owner_id.def_id)),
-      _ if crate::text_oracle::v2::enabled() && drawn.contains(&item.owner_id.def_id) => steps.push(Step::Body(item.owner_id.def_id)),
+      _ if drawn.contains(&item.owner_id.def_id) => steps.push(Step::Body(item.owner_id.def_id)),
       ItemKind::Impl(imp) => steps.extend(imp.items.iter().map(|i| Step::Body(i.owner_id.def_id))),
       ItemKind::Trait { items, .. } => steps.extend(items.iter().map(|i| Step::Body(i.owner_id.def_id))),
       _ => {}
@@ -290,8 +289,7 @@ pub(crate) fn render_crate(
     let hir_body = tcx.hir_body_owned_by(def_id);
     let fn_start_line = match tcx.hir_node_by_def_id(def_id).fn_sig() {
       Some(fn_sig) => tcx.row_of(fn_sig.span).0,
-      None if closure || crate::text_oracle::v2::enabled() &&
-        matches!(tcx.def_kind(def_id),rustc_hir::def::DefKind::Const{..}|rustc_hir::def::DefKind::AssocConst{..}|rustc_hir::def::DefKind::Static{..}) =>
+      None if closure || matches!(tcx.def_kind(def_id),rustc_hir::def::DefKind::Const{..}|rustc_hir::def::DefKind::AssocConst{..}|rustc_hir::def::DefKind::Static{..}) =>
           tcx.row_of(tcx.def_span(def_id)).0,
       None => continue,
     };
@@ -312,8 +310,7 @@ pub(crate) fn render_crate(
       if let Some(&parent_line) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).and_then(|p| body_lines.get(&p)) {
         // (A closure in a closure: the columns of both follow those of the
         // function around them, whose lines run on past their code.)
-        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied())
-          .filter(|_| crate::text_oracle::v2::enabled());
+        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied());
         drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
       }
     }
@@ -338,23 +335,21 @@ pub(crate) fn render_crate(
         let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
           tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, &ctx.bindings);
         single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
-        {
-          use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
-          single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
-            .into_iter().filter(|m| !m.local).collect();
-          if closure {
-            single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
-            single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
-            if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
-              single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
-                .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
-              single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
-            }
+        use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
+        single_body.capture_marks = closure_inline::capture_marks(tcx, def_id, &crate_facts.bodies, &ctx.bindings, Some(&single_body.model))
+          .into_iter().filter(|m| !m.local).collect();
+        if closure {
+          single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
+          single_body.capture_marks.extend(crate::svg_generator::svg_frontend::timeline_panel::single::closure_param_marks(tcx, def_id, facts));
+          if let Some(parent) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()) {
+            single_body.capture_marks.extend(closure_inline::capture_marks(tcx, parent, &crate_facts.bodies, &ctx.bindings, None)
+              .into_iter().filter(|m| m.local && m.closure == Some(def_id.to_def_id())));
+            single_body.never_created = closure_inline::never_created(def_id, parent, &crate_facts.bodies);
           }
         }
         single_body
       }));
-      let single_body = match built {
+      let mut single_body = match built {
         Ok(sb) => sb,
         Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
       };
@@ -363,11 +358,8 @@ pub(crate) fn render_crate(
         def_id, fn_start_line, &mut rap_hash_num,
         &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
       );
-      if crate::facts::graph_lines::enabled() {
-        let lines = crate::facts::graph_lines::write(tcx, bwf, facts, &state_table, crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line },
-          &single_body.model.exit_points, &drawing_columns);
-        graph_marks.add(lines);
-      }
+      single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &single_body.model.loan_ends(), &single_body.model.unheld_ends(), &|b| single_body.required_arms.get(&b).into_iter()
+        .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(), &drawing_columns);
       let col_lookup = body_cols.column_lookup(&drawing_columns);
       let (notes, explained) = crate::approx_notes::collect(tcx, body, hir_body, facts, &col_lookup);
       approx_notes.extend(notes);
@@ -387,9 +379,7 @@ pub(crate) fn render_crate(
   // saying so is refused, never drawn as an empty or partial figure. V2
   // says it once, beside the figure.
   let mut reader_notes: Vec<String> = Vec::new();
-  if !crate::text_oracle::v2::enabled() {
-    crate::body_columns::check_async(tcx, &async_explained, &|span| in_target(span), &skip_lines);
-  } else {
+  {
     // (Not for a fn the author hid or asked RustViz to skip.)
     let line = |d: rustc_hir::def_id::DefId| crate::expr_visitor_utils::span_to_line(&tcx.def_span(d), &tcx);
     let shown = |d: rustc_hir::def_id::LocalDefId| !hidden_source_lines.contains(&line(d.to_def_id()))
@@ -399,17 +389,22 @@ pub(crate) fn render_crate(
     }
     let missing: Vec<_> = crate::facts::written_bodies(tcx, &in_target).into_iter()
       .filter(|d| !tcx.is_closure_like(d.to_def_id()) && shown(*d)).collect();
-    let names = |which: &dyn Fn(rustc_hir::def_id::LocalDefId) -> bool| missing.iter().filter(|d| which(**d))
-      .map(|d| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect::<Vec<_>>();
-    match &names(&|d| crate::portable::left_out(tcx, d))[..] {
-      [] => {}
-      [one] => reader_notes.push(format!("RustViz couldn't draw this function: {one}. Please report it at {}.", crate::ISSUES_URL)),
-      all => reader_notes.push(format!("RustViz couldn't draw these functions: {}. Please report it at {}.", all.join(", "), crate::ISSUES_URL)),
+    // One sentence for each reason, with all the functions it is about.
+    let mut why: Vec<(portable::WhyLeftOut, Vec<String>)> = Vec::new();
+    for &d in &missing {
+      let Some(reason) = portable::left_out(tcx, d) else { continue };
+      let name = format!("`{}`", tcx.def_path_str(d.to_def_id()));
+      match why.iter_mut().find(|(r, _)| *r == reason) { Some((_, names)) => names.push(name), None => why.push((reason, vec![name])) }
     }
-    match &names(&|d| !crate::portable::left_out(tcx, d) && crate::portable::too_large(tcx, d))[..] {
-      [] => {}
-      [one] => reader_notes.push(format!("This function is too large for RustViz to draw: {one}.")),
-      all => reader_notes.push(format!("These functions are too large for RustViz to draw: {}.", all.join(", "))),
+    for (reason, names) in why {
+      let one = names.len() == 1;
+      let (these, names) = (if one { "this function" } else { "these functions" }, names.join(", "));
+      reader_notes.push(match reason {
+        portable::WhyLeftOut::Failed => format!("RustViz couldn't draw {these}: {names}. Please report it at {}.", crate::ISSUES_URL),
+        portable::WhyLeftOut::TooLarge if one => format!("This function is too large for RustViz to draw (the code its macros make counts too): {names}."),
+        portable::WhyLeftOut::TooLarge => format!("These functions are too large for RustViz to draw (the code their macros make counts too): {names}."),
+        portable::WhyLeftOut::Refused(reason) => format!("RustViz doesn't draw {these} yet: {names}. The reason: {}.", reason.trim_end_matches('.')),
+      });
     }
     if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
       reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
@@ -474,54 +469,31 @@ pub(crate) fn render_crate(
   }
 
   let facts = crate::facts::dump(&crate_facts);
-  // A failed optional facts serialization must never bypass the V2 audit.
-  let v2 = crate::text_oracle::v2::enabled();
-  let facts = facts.or_else(|| v2.then(|| serde_json::json!({})));
+  let facts = facts.or_else(|| Some(serde_json::json!({})));
 
   // Pass information to svg-generator via explicit RenderCtx
-  if v2 { drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns); }
+  drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
   ctx.columns = drawing_columns.places();
   ctx.bodies = std::rc::Rc::new(single_bodies);
   ctx.contract.set_facts(tcx, &crate_facts, &ctx.bindings);
     match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, approx_notes, facts, state_table, &mut ctx) {
     Ok(mut rv) => {
       rv.notes = reader_notes;
+      if std::env::var_os("RV3_CHECKS").is_some_and(|v| v == "1") {
+        rv.checks = Some(serde_json::json!({ "marks": ctx.marks, "rustc": crate::rustc_events::records(tcx, &in_target) }));
+      }
       if let Some(facts) = &mut rv.facts {
-        // Rendering has released its temporary Rc. Only materialize
-        // graphs for drawn bodies that actually produced requests.
-        // The borrowck bodies are still in this compiler session.
-        for body in std::rc::Rc::get_mut(&mut ctx.bodies).expect("finished rendering") {
-          if v2 || body.claims.as_ref().is_some_and(|r| r.requested()) {
-            let id = body.function.body;
-            let f = crate_facts.bodies.iter_mut().find(|f| f.def_id == id).unwrap();
-            let mir = &portable::get_body_with_borrowck_facts(tcx, id.expect_local()).body;
-            f.cfgs = crate::facts::claims::freeze(tcx, mir);
-            body.model.arrival_cfgs.clone_from(&f.cfgs);
-          }
+        let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
+        let mut texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
+        texts.share(&crate::svg_generator::svg_frontend::page_texts::on_one_spot(&rv.timeline_panel, &ctx.marks));
+        if let Some(warning) = crate::account::notes::warning(&ctx.marks, &texts) {
+          rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, warning.clone()).emit();
+          rv.notes.push(warning);
         }
-        if v2 {
-          let export = ctx.contract.enabled();
-          let (audit, warning) = crate::text_oracle::v2::finish(tcx, &mut rv.code_panel, &mut rv.timeline_panel,
-            &ctx.bodies, &crate_facts, export.then(|| &facts["contract"]), &crate::text_oracle::v2::marks::rows(ctx.rows.as_ref()), &ctx.columns);
-          if export { facts["tooltip_v2"] = audit; }
-          if crate::account::enabled() {
-            let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
-            crate::account::write(tcx, Some(&rv.timeline_panel), &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref(), "");
-            // (The same texts on the trial's lines.)
-            if crate::facts::graph_lines::enabled() { crate::account::write(tcx, None, &graph_marks, &bodies, &crate_facts, ctx.rows.as_ref(), ".lines"); }
-          }
-          if let Some(warning) = warning {
-            // The driver runs with `--allow warnings`, which drops a plain `warn`.
-            rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::ForceWarning, warning.clone()).emit();
-            rv.warnings.push(warning);
-          }
-        } else {
-          let compiler: Vec<_> = ctx.bodies.iter().filter(|b| b.claims.as_ref().is_some_and(|r| r.requested()))
-              .filter_map(|b| crate::holders::Body::read(tcx,b.function.body.expect_local())).collect();
-          let checker = crate::text_oracle::Checker::new(&compiler);
-          let side = crate::svg_generator::svg_frontend::text_claims::finish(
-              &mut rv.code_panel, &mut rv.timeline_panel, &ctx.bodies, &crate_facts, &checker);
-          if crate::facts::claims::export() { facts["text_claims"] = side; }
+        if std::env::var_os("RV_CLAIMS").is_some_and(|v| v == "1") { rv.claims = Some(texts.as_data(&ctx.marks)); }
+        rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
+        if crate::account::enabled() {
+          crate::account::write(&rv.timeline_panel, &ctx.marks, &texts);
         }
         crate::facts::write_dump(facts);
       }

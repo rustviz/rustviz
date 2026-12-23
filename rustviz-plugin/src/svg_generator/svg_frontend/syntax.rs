@@ -169,7 +169,7 @@ fn highlight_line(line: &str, mut at: usize, spans: &[(Range<usize>, Class)]) ->
 // The spans stay flat: a variable captured by a format string has its own
 // colour, and the literal around it keeps the string colour.
 fn emit(out: &mut String, mut source: &str, class: Class) {
-    if class == Class::Str && crate::text_oracle::v2::enabled() {
+    if class == Class::Str {
         while let Some(pos) = source.find("<tspan data-hash=") {
             let Some(len) = find_close_tspan(&source[pos..]) else { break };
             if pos > 0 {
@@ -323,7 +323,6 @@ mod tests {
 
     #[test]
     fn a_variable_in_a_format_string_keeps_its_own_span() {
-        if !crate::text_oracle::v2::enabled() { return; }
         assert_eq!(hl(r#""a {<tspan data-hash="1">t</tspan>}";"#),
             r#"<tspan class="string">"a {</tspan><tspan data-hash="1">t</tspan><tspan class="string">}"</tspan>;"#);
     }

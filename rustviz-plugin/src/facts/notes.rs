@@ -155,29 +155,6 @@ fn edge_cause<'tcx>(_tcx: TyCtxt<'tcx>, body: &Body<'tcx>, from: BasicBlock, to:
     }
 }
 
-/// Why no edge into a join only the borrow checker reaches runs: each
-/// edge's source walked back through the blocks that never run (one
-/// predecessor each) to the edge out of a block that does.
-pub(crate) fn join_cause<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, executes: &dyn Fn(BasicBlock) -> bool, join: BasicBlock, incoming: &[Location],
-    line_of: &dyn Fn(rustc_span::Span) -> usize,
-) -> DeadCause {
-    let preds = crate::facts::graph::Inputs(body);
-    let mut causes = BTreeSet::new();
-    for from in incoming {
-        let (mut p, mut to, mut seen) = (from.block, join, BTreeSet::new());
-        let cause = loop {
-            if executes(p) { break edge_cause(tcx, body, p, to, line_of); }
-            match &preds[p] {
-                [only] if seen.insert(p) => { to = p; p = *only; }
-                _ => break DeadCause::Unknown,
-            }
-        };
-        causes.insert(cause);
-    }
-    match causes.len() { 1 => *causes.first().expect("one cause"), _ => DeadCause::Unknown }
-}
-
 /// A loop as written (`loop`, `while`, `for`), for its one-pass note: the
 /// rows it spans, the rows a pass draws, the MIR locals of the variables it
 /// declares (and of a `for` pattern's, bound on its head row each pass),

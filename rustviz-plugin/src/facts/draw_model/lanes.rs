@@ -87,7 +87,6 @@ fn arm_of(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg) -> Option<Place
 /// listed after it.)
 fn leaving_arm(branches: &BTreeMap<BranchId, PlaceBranch>, leg: &Leg, row: usize) -> Option<PlaceArm> {
     arm_of(branches, leg).filter(PlaceArm::leaves_branch).or_else(|| leg_arm_list(leg).iter()
-        .filter(|_| crate::text_oracle::v2::enabled())
         .filter_map(|(key, index)| branches.get(key)?.arms.iter().find(|a| a.index == *index))
         .find(|a| a.leaves_branch() && a.exits.contains(&row)).cloned())
 }
@@ -214,8 +213,7 @@ fn normalize_leg_observations(
 /// `end` is its alone: `loop { if c { t = ..; break; } .. }`. The rows between
 /// run without it. (An initializer's value waits on the binding's own line.)
 fn only_here(ctx: &LanePlanCtx<'_>, leg: &Leg, a: usize, end: usize) -> bool {
-    crate::text_oracle::v2::enabled()
-        && !ctx.per_leg.iter().any(|(l, ps)| l != leg && ps.iter()
+    !ctx.per_leg.iter().any(|(l, ps)| l != leg && ps.iter()
             .any(|o| a < o.row && o.row < end && o.state.as_ref().is_some_and(live_value)))
         && !ctx.boundaries.iter().any(|x| x.staged.is_some_and(|init| x.row <= a && init.row == end))
 }
@@ -337,8 +335,7 @@ fn collect_leg_step_runs<'a>(
         // uses has no such end. One that gets a new value on the way is live
         // again by that: the old value's line stops at its last use.)
         let has = |x: &ModelBoundary, kinds: &[EffectKind]| x.effects.iter().any(|e| kinds.contains(e));
-        let goes_on_live = live_again && crate::text_oracle::v2::enabled()
-            && boundaries.iter().any(|x| has(x, &[EffectKind::Borrow, EffectKind::Copy, EffectKind::Move, EffectKind::ValueTransfer]))
+        let goes_on_live = live_again && boundaries.iter().any(|x| has(x, &[EffectKind::Borrow, EffectKind::Copy, EffectKind::Move, EffectKind::ValueTransfer]))
             && !boundaries.iter().any(|x| x.row > a && x.row <= b && has(x, &[EffectKind::Init, EffectKind::Repoint]));
         let state = if ended_here || merges || joined_here || checked_loan || goes_on_live { arrives } else { state };
         // (Across a branch the leg's path enters from here: one whose
@@ -379,7 +376,7 @@ fn collect_leg_step_runs<'a>(
         // paths returning: its leg goes on there. The rows in between are
         // the other paths'. Where the last of them holds nothing any more,
         // the lane is free again and the leg's own line takes it.)
-        let out_to = leaving_arm(branches, leg, a).filter(|arm| crate::text_oracle::v2::enabled() && arm.exits.contains(&a))
+        let out_to = leaving_arm(branches, leg, a).filter(|arm| arm.exits.contains(&a))
             .and_then(|arm| arm.breaks_to).filter(|&end| a < end && end <= b && lane_here != lane_of(branches, leg, end, true)
                 && per_leg.iter().filter(|(l, _)| !extends(l, leg) && *l != leg)
                     .flat_map(|(l, ps)| ps.iter().filter(move |o2| o2.row > a && o2.row < end
@@ -399,7 +396,7 @@ fn collect_leg_step_runs<'a>(
         // (No path runs beside a fork every arm of which leaves: the leg
         // goes on where the first `break` among them lands, and those
         // arms' own lines reach it there.)
-        let parted = branches.values().filter(|br| crate::text_oracle::v2::enabled() && arrives == state
+        let parted = branches.values().filter(|br| arrives == state
             && br.parent == *leg && br.divides() && br.arms.iter().all(PlaceArm::leaves_branch))
             .filter_map(|br| Some((br.split.filter(|&f| a <= f)?, br.arms.iter().filter_map(|arm| arm.breaks_to).min()?)))
             .find(|&(f, end)| f < end && end <= b && goes_on(ctx, o, end, state));
@@ -479,7 +476,7 @@ fn collect_leg_edge_runs<'a>(
     if let Some(prev) = ancs.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
         // (From one arm's rows into a later arm's: a guard with a `?` in it
         // failed. The way to the next arm isn't the `?`'s arm's own line.)
-        let past_guard = crate::text_oracle::v2::enabled() && branches.values().any(|b| {
+        let past_guard = branches.values().any(|b| {
             let at = |row: usize| b.arms.iter().find(|a| a.rows.is_some_and(|(lo, hi)| lo <= row && row <= hi)).map(|a| a.index);
             matches!((at(prev.row), at(first.row)), (Some(x), Some(y)) if x != y)
         });
@@ -525,7 +522,7 @@ fn collect_leg_edge_runs<'a>(
                 break_jumps.push((lane, last.row, lp.end, state.clone(), leg.clone(),
                     RowSites { from: Some(last.site), to: Some(next.site), rule: "loop_exit" }));
                 // (From there on, what the exits leave together.)
-                if let Some(merged) = next.state.as_ref().filter(|_| crate::text_oracle::v2::enabled() && lp.end < next.row) {
+                if let Some(merged) = next.state.as_ref().filter(|_| lp.end < next.row) {
                     runs.push(Run { leg, kind: RunKind::Break, from: lp.end, to: next.row, state: merged.clone(),
                         sites: RowSites { from: Some(next.site), to: Some(next.site), rule: "merge" } });
                 }
@@ -556,7 +553,7 @@ fn collect_leg_edge_runs<'a>(
                     // the place doesn't divide at, whose other path keeps
                     // the same line.)
                     let own = arm_of(branches, &lane).is_some_and(|a| a.leaves_branch());
-                    (crate::text_oracle::v2::enabled() && kept && own && goes_on(ctx, last, end, s) && last.row < end
+                    (kept && own && goes_on(ctx, last, end, s) && last.row < end
                         && lane != lane_of(branches, anc, end, true)).then(|| (s.clone(), end, next.site))
                 })
             }).map(|(s, j, site)| ((s, site), j)).map(|(x, j)| { join_row = j; x }) {
@@ -578,7 +575,7 @@ fn collect_leg_edge_runs<'a>(
                 // loop's end. One it had before is on the line already.)
                 let given = !ancs.iter().find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= first.row))
                     .and_then(|o| o.state.as_ref()).is_some_and(live_value) && !first.state.as_ref().is_some_and(live_value);
-                let beside = crate::text_oracle::v2::enabled() && last.row + 1 < end && at_break && given && live_value(state)
+                let beside = last.row + 1 < end && at_break && given && live_value(state)
                     && ctx.loops.iter().any(|lp| lp.end == end && lp.head <= last.row) && lane == lane_of(branches, anc, end, true)
                     && (end < next.row || only_here(ctx, leg, last.row, end));
                 let from = if last.row + 1 < end && (end < next.row || beside && end == next.row) { end } else { last.row };
@@ -599,7 +596,7 @@ fn collect_leg_edge_runs<'a>(
     // the pass that goes on is drawn on. (A value of the loop's own body
     // runs to its drop, where that is drawn on the brace for every pass.)
     // (What the pass does at the brace on its way round can be on this leg.)
-    let gone = leaving.as_ref().filter(|_| crate::text_oracle::v2::enabled())
+    let gone = leaving.as_ref()
         // (An arm that is only its `continue` was last seen where it begins.)
         .and_then(|arm| Some((arm.goes_to?, points.iter().rfind(|o| arm.exits.contains(&o.row))
             .map(|o| (o, o.row)).or_else(|| points.last().zip(arm.exits.first().copied()).filter(|(o, exit)| o.row < *exit))?)));
@@ -633,7 +630,7 @@ fn collect_leg_edge_runs<'a>(
     }
     // (A failed guard's way into a later arm, `k.0/k.1`, goes on as that
     // arm's own path where that one is still observed.)
-    let taken_over = through_sibling && crate::text_oracle::v2::enabled() && {
+    let taken_over = through_sibling && {
         let mut own = leg_arm_list(leg);
         let arm = own.pop();
         own.retain(|(b, _)| *b != key);
@@ -695,7 +692,7 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
         // the future gave: nothing of its own follows, and its path goes on
         // on the leg the branch left.)
         let unwritten = leg_arm_list(&b.leg).last().and_then(|(key, _)| branches.get(key)).is_some_and(|br|
-            crate::text_oracle::v2::enabled() && br.fork.is_none() && br.join.is_none() && br.compiler_join.is_none());
+            br.fork.is_none() && br.join.is_none() && br.compiler_join.is_none());
         if let (None, None, true) = (&own, &into_arm, unwritten) {
             let stored = points.iter().find(|o| b.sites.contains(&o.site) && o.state.as_ref().is_some_and(live_value));
             let next = ancestors(&b.leg).iter().find_map(|anc| per_leg.get(anc)?.iter().find(|o| o.row > b.row));
@@ -724,7 +721,7 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
     let rejoins = |leg: &Leg, last: usize| leg_arm_list(leg).iter().any(|(key, index)| branches.get(key)
         .and_then(|b| b.arms.iter().find(|a| a.index == *index)).is_some_and(|a| !a.leaves_branch())
         && ctx.join_sites.get(key).is_some_and(|sites| ancestors(leg).iter().any(|anc| per_leg.get(anc).is_some_and(|ps| ps.iter().any(|o| sites.contains(&o.site)
-            && (o.row >= last || !crate::text_oracle::v2::enabled()))))));
+            && o.row >= last)))));
     let inner_pass = |leg: &Leg, lp: &LoopSpan| leg_arm_list(leg).iter().any(|(k, i)|
         ctx.loop_body.get(k).is_some_and(|(end, body)| body == i && *end < lp.end)
             || branches.get(k).is_some_and(|b| b.arms.iter().any(|a| a.index == *i && (a.latch_row.is_some_and(|r| r < lp.end)
@@ -748,7 +745,7 @@ fn collect_receipt_latch_and_tail_runs<'a>(ctx: &LanePlanCtx<'a>, runs: &mut Vec
             if rejoins(leg, last.row) { continue; }
             let Some(state) = last.state.as_ref().filter(|s| live_value(s)) else { continue };
             // (A join on the row the `match` ends that no arm brings it to.)
-            if crate::text_oracle::v2::enabled() && state.init != Init::Maybe && !brought(last) { continue; }
+            if state.init != Init::Maybe && !brought(last) { continue; }
             let maybe_join = state.init == Init::Maybe && ctx.join_sites.values().any(|sites| sites.contains(&last.site))
                 && !runs.iter().any(|r| r.leg == leg && r.from <= last.row && r.to > last.row);
             if left_by(leg, last.row) || points.iter().any(|o| o.row > last.row && o.row <= lp.end) && !maybe_join { continue; }
@@ -806,7 +803,7 @@ fn resolve_lane_rows(
     // its arm's row. Between two such tests the lane is that path's.)
     let tested_at = |leg: &Leg, row: usize| boundaries.iter().any(|b| b.leg == *leg && b.row == row && b.selection.is_dot()
         && !b.effects.is_empty() && b.effects.iter().all(|e| matches!(e, EffectKind::Borrow | EffectKind::BorrowEnd)));
-    let still_deciding = |lane: &Leg, run: &Run<'_>| crate::text_oracle::v2::enabled() && matches!(run.kind, RunKind::Step | RunKind::Over)
+    let still_deciding = |lane: &Leg, run: &Run<'_>| matches!(run.kind, RunKind::Step | RunKind::Over)
         && !leg_arm_list(run.leg).iter().any(|(k, _)| ctx.lanes_of.iter().any(|(b, l)| b == k && *l == *lane) && branches[k].divides())
         && run.from < run.to && tested_at(run.leg, run.from) && tested_at(run.leg, run.to) && ctx.lanes_of.iter().filter(|(_, l)| *l == *lane).map(|(key, _)| &branches[key])
             .filter(|b| b.divides() && b.fork.is_some_and(|f| f < run.to) && b.join.is_some_and(|j| run.from < j))
@@ -818,7 +815,7 @@ fn resolve_lane_rows(
     });
     // The way past a `while` loop, taken when its test is false, runs none
     // of the body's rows: the lane is grey beside them, as a `for`'s is.
-    let skips_body = |lane: &Leg, row: usize| crate::text_oracle::v2::enabled() && leg_arm_list(lane).iter().any(|(key, index)|
+    let skips_body = |lane: &Leg, row: usize| leg_arm_list(lane).iter().any(|(key, index)|
         *index == 1 && ctx.while_tests.contains(key) && branches.get(key)
             .is_some_and(|b| b.fork.zip(b.join).is_some_and(|(fork, join)| fork <= row && row < join)));
     let depth = |leg: &Leg| leg_arm_list(leg).len();
@@ -838,7 +835,7 @@ fn resolve_lane_rows(
         if cells::exit_of_arm_key(key).is_some() { return None; }
         // (`return if c { s } else { t };`: the arms meet, and the `return`
         // comes after that. What is left goes on to the function's end.)
-        if crate::text_oracle::v2::enabled() && b.arms.iter().all(|a| !a.leaves_branch()) && b.compiler_join.is_some_and(|j| boundaries.iter()
+        if b.arms.iter().all(|a| !a.leaves_branch()) && b.compiler_join.is_some_and(|j| boundaries.iter()
             .any(|x| x.leg == b.parent && x.row > j && x.effects.contains(&EffectKind::Drop))) { return None; }
         let arms: Vec<&PlaceArm> = b.arms.iter().filter(|a| b.live_arm.is_none_or(|i| a.index == i)).collect();
         let mut last: Option<usize> = None;
@@ -1007,19 +1004,19 @@ fn build_lane_spans(
     }
     // (`break 'out Some(if b { x } else { y })`: the inner arms meet again
     // before the `break`. What it carries on is the state they meet in.)
-    let met: Vec<(Leg, usize, usize)> = break_jumps.iter().filter(|j| crate::text_oracle::v2::enabled() && j.5.rule == "break_port")
+    let met: Vec<(Leg, usize, usize)> = break_jumps.iter().filter(|j| j.5.rule == "break_port")
         .map(|j| (j.4.clone(), j.1, j.2)).collect();
     let break_jumps: Vec<BreakJump> = break_jumps.into_iter().filter(|j| j.5.rule != "break_port"
         || !arm_of(branches, &j.4).is_some_and(|a| !a.leaves_branch())
         || !met.iter().any(|(l, a, b)| (*a, *b) == (j.1, j.2) && extends(&j.4, l))).collect();
     // (One line for one `break`: the route from the arm's own lane also
     // stands for the arms' common leg going on past the loop.)
-    let own_route: Vec<(Leg, usize, usize)> = break_jumps.iter().filter(|j| crate::text_oracle::v2::enabled() && j.5.rule == "break_port")
+    let own_route: Vec<(Leg, usize, usize)> = break_jumps.iter().filter(|j| j.5.rule == "break_port")
         .map(|j| (j.4.clone(), j.1, j.2)).collect();
     for (lane, from, to, state, leg, sites) in break_jumps {
         // (Two legs that part at a fork the place isn't divided at take
         // the same way out.)
-        if sites.rule == "break_port" && crate::text_oracle::v2::enabled() && jumps.get(&lane).is_some_and(|js| js.iter()
+        if sites.rule == "break_port" && jumps.get(&lane).is_some_and(|js| js.iter()
             .any(|(a, b, s, _, r)| r.rule == "break_port" && (*a, *b) == (from, to) && *s == state)) { continue; }
         // (Nor twice where the arm's path is read both by itself and as
         // nested in the arms before it.)

@@ -20,7 +20,7 @@ use rustc_span::source_map::SourceMap;
 use rustc_span::{BytePos, Span};
 
 /// A line of the user's file, as rustc's source map numbers it (1-based).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
 pub struct ModelRow(pub usize);
 
 /// A row of the drawn figure, counting the rows the renderer adds.

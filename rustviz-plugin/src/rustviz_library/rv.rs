@@ -20,6 +20,15 @@ pub struct Rustviz {
   /// RustViz 3 facts (`RV3_FACTS`, see `crate::facts`); absent otherwise.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub facts: Option<serde_json::Value>,
+  /// What each mark says, as data (`RV_CLAIMS`): its id and its sentences,
+  /// with their kind, places, lines and conditions. For tests and checks.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub claims: Option<serde_json::Value>,
+  /// What the drawing tests judge the figure by (`RV3_CHECKS=1`): `marks`,
+  /// its marks as a typed list, and `rustc`, the compiler's own events, read
+  /// apart from everything the figure is made of. Absent otherwise.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub checks: Option<serde_json::Value>,
   /// What the reader of this figure must be told: its text is missing.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub warnings: Vec<String>,
@@ -65,6 +74,6 @@ impl Rustviz {
     let (code_panel, timeline_panel, height) =
       svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, ctx);
     let (code_panel, timeline_panel) = (crate::utils::xml_chars(code_panel), crate::utils::xml_chars(timeline_panel));
-    Ok(Rustviz { code_panel, timeline_panel, height, facts: None, warnings: Vec::new(), notes: Vec::new() })
+    Ok(Rustviz { code_panel, timeline_panel, height, facts: None, claims: None, checks: None, warnings: Vec::new(), notes: Vec::new() })
   }
 }

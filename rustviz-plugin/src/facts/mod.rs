@@ -25,7 +25,7 @@
 //! write them to as well.
 
 mod body;
-pub(crate) use body::{box_allocates, drop_input};
+pub(crate) use body::{drop_input};
 pub(crate) mod availability;
 pub mod claims;
 pub(crate) mod semantics;
@@ -40,6 +40,7 @@ pub(crate) mod loops;
 pub(crate) mod permission;
 pub(crate) mod flow;
 pub(crate) mod graph_lines;
+pub(crate) mod left;
 pub(crate) mod marks;
 pub use control::SourceArm;
 pub(crate) use control::{enclosing_arms, guarded_arm_attempt, iterator_exhaustion, location_arms};
@@ -48,7 +49,6 @@ mod call_stores;
 pub(crate) mod call_wording;
 mod holder_path;
 mod iterators;
-pub(crate) mod left;
 pub(crate) mod legs;
 pub(crate) mod liveness;
 pub(crate) mod notes;
@@ -86,8 +86,7 @@ pub fn enabled() -> bool {
 /// A written static item owns the result of its own initializer. The
 /// address temporaries in methods that refer to it have other owners.
 pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId) -> Option<rustc_span::Ident> {
-    if !crate::text_oracle::v2::enabled() ||
-        !matches!(tcx.def_kind(d), DefKind::Static { nested: false, .. }) ||
+    if !matches!(tcx.def_kind(d), DefKind::Static { nested: false, .. }) ||
         tcx.def_span(d).from_expansion() {
         return None;
     }
@@ -101,19 +100,18 @@ pub(crate) fn declared_static(tcx: TyCtxt<'_>, d: rustc_span::def_id::LocalDefId
 /// The drawing (`plugin.rs`) draws the same bodies, minus closures.
 pub fn body_owners(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners = written_bodies(tcx, in_target);
-    owners.retain(|d| !crate::portable::left_out(tcx, *d) && !crate::portable::too_large(tcx, *d));
+    owners.retain(|d| crate::portable::left_out(tcx, *d).is_none());
     owners
 }
 
-/// `body_owners` and the functions too large to draw (`portable::too_large`)
-/// or left out because RustViz panicked on them (`portable::left_out`).
+/// `body_owners` and the functions left out of the page (`portable::left_out`).
 pub(crate) fn written_bodies(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Vec<rustc_span::def_id::LocalDefId> {
     let mut owners: Vec<_> = tcx
         .hir_body_owners()
         .filter(|d| crate::portable::has_body(tcx, *d))
         .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) ||
             declared_static(tcx, *d).is_some() ||
-            crate::text_oracle::v2::enabled() && matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
+            matches!(tcx.def_kind(*d),DefKind::Const{..}|DefKind::AssocConst{..}|DefKind::Static{..}) &&
                 crate::portable::get_body_with_borrowck_facts(tcx,*d).body.local_decls.iter().any(|decl|
                     decl.is_user_variable() && !decl.source_info.span.from_expansion()))
         .filter(|d| {
@@ -173,7 +171,7 @@ pub(crate) fn in_async(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) 
 /// draws closures nested in those. Each frame keeps its own body identity.
 pub(crate) fn draws_inline(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> bool {
     let d = def_id.to_def_id();
-    if crate::text_oracle::v2::enabled() && tcx.def_kind(d)==DefKind::Closure {
+    if tcx.def_kind(d)==DefKind::Closure {
         if in_async(tcx,def_id) {return false}
         if tcx.opt_parent(d).is_some_and(|parent|tcx.def_kind(parent)==DefKind::Closure){
             return matches!(tcx.hir_node_by_def_id(def_id),rustc_hir::Node::Expr(rustc_hir::Expr{kind:rustc_hir::ExprKind::Closure(c),..})
@@ -207,6 +205,8 @@ pub fn collect_crate(
         }));
         match r {
             Ok(b) => bodies.push(b),
+            // (No failure: the function is left out, `leaving_out_failures`.)
+            Err(e) if e.is::<crate::TooLarge>() => std::panic::resume_unwind(e),
             Err(e) => errors.push(crate::BodyFailure::caught(&func, &*e)),
         }
     }

@@ -28,6 +28,8 @@
 //! 5. **Several arms on one row** (`if c { a } else { b }`): each arm's
 //!    locations and exits are recorded with its source columns.
 
+pub(crate) mod points;
+
 use crate::row_space::RowOf;
 use rustc_hir as hir;
 use rustc_middle::mir::{BasicBlock, Body, Location, Place, StatementKind, Terminator, TerminatorKind};
@@ -117,9 +119,6 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         (Some(boxed.did()) == self.tcx.lang_items().maybe_uninit()
             && super::is_vec_expansion(self.tcx, term.source_info.span.ctxt().outer_expn())).then_some(destination)
     }
-
-    /// The row a location's code is written on, whatever ran before it.
-    pub(crate) fn own_row(&self, l: Location) -> usize { self.raw_row(l) }
 
     /// Rule 2, before rule 1 is applied.
     fn raw_row(&self, l: Location) -> usize {

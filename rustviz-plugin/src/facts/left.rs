@@ -8,7 +8,7 @@ use super::schema::{EndProjection, PlaceId};
 use super::type_parts::field_ty;
 use rustc_abi::{FieldIdx, VariantIdx, FIRST_VARIANT};
 use rustc_index::IndexVec;
-use rustc_middle::mir::{BasicBlock, Body, BorrowKind, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
+use rustc_middle::mir::{AggregateKind, BasicBlock, Body, BorrowKind, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind, START_BLOCK};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 use rustc_mir_dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
 use rustc_mir_dataflow::{drop_flag_effects_for_function_entry, drop_flag_effects_for_location, on_all_children_bits, on_lookup_result_bits, DropFlagState};
@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const THERE: u8 = 1;
 pub(crate) const GONE: u8 = 2;
 pub(crate) const OTHER: u8 = 4;
+/// There, and a variant that has nothing to drop (`None`).
+const EMPTY: u8 = 8;
 
 pub(crate) type Parts = IndexVec<MovePathIndex, u8>;
 
@@ -102,7 +104,7 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
                     let can = here.contains(&Some(*v)) || otherwise && !named.iter().any(|(n, _)| *n == Some(*v));
                     let only = here.len() == 1 && !otherwise;
                     on_all_children_bits(self.moves, c, |p| {
-                        if !can { if parts[p] & THERE != 0 { parts[p] = parts[p] & !THERE | OTHER; } }
+                        if !can { if parts[p] & (THERE | EMPTY) != 0 { parts[p] = parts[p] & !(THERE | EMPTY) | OTHER; } }
                         else if only && parts[p] != OTHER { parts[p] &= !OTHER; }
                     });
                 }
@@ -126,8 +128,8 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
     }
 
     /// The smallest parts of a place that rustc moves apart, each with what is
-    /// left of it and whether its type needs a drop. One, if nothing was ever
-    /// taken out of it.
+    /// left of it (0: it is a part of another variant and says nothing) and
+    /// whether its type needs a drop. One, if nothing was ever taken out of it.
     pub(crate) fn parts(&self, place: &PlaceId, bits: &Parts) -> Vec<(u8, bool)> {
         let mut out = Vec::new();
         self.parts_of(place, type_of(self.tcx, self.body, place), bits, &mut out);
@@ -137,13 +139,16 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
     fn parts_of(&self, place: &PlaceId, ty: Option<Ty<'tcx>>, bits: &Parts, out: &mut Vec<(u8, bool)>) {
         let whole = (0..=place.projection.len()).rev().find_map(|n| self.paths.get(&PlaceId { local: place.local, projection: place.projection[..n].to_vec() }));
         let needs = ty.is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx)));
-        let own = (whole.map_or(THERE, |&i| bits[i]), needs);
-        let steps: BTreeSet<&EndProjection> = self.paths.keys().filter(|p| is_part(p, place) && **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
+        // (Empty on some ways only: its drop runs as for any value.)
+        let own = whole.map_or((THERE, needs), |&i| if bits[i] & EMPTY != 0 { (bits[i] & !EMPTY | THERE, needs && bits[i] & THERE != 0) } else { (bits[i], needs) });
+        let steps: BTreeSet<&EndProjection> = self.paths.range(place..).map(|x| x.0).take_while(|p| is_part(p, place)).filter(|p| **p != *place).map(|p| &p.projection[place.projection.len()]).collect();
         let Some(ty) = ty.filter(|t| !steps.is_empty() && !t.is_ref() && !t.is_raw_ptr()) else { out.push(own); return };
         let with = |step: EndProjection| { let mut p = place.clone(); p.projection.push(step); p };
         let n = out.len();
         match ty.kind() {
-            TyKind::Adt(adt, _) if adt.is_enum() => for step in steps {
+            TyKind::Adt(adt, _) if adt.is_enum() => {
+                let known: BTreeSet<usize> = steps.iter().filter_map(|s| if let EndProjection::Downcast(v) = s { Some(*v) } else { None }).collect();
+                for step in steps {
                 let EndProjection::Downcast(v) = step else { continue };
                 let inside = with(step.clone());
                 for f in 0..adt.variant(VariantIdx::from_usize(*v)).fields.len() {
@@ -151,7 +156,18 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
                     p.projection.push(EndProjection::Field(f));
                     self.parts_of(&p, field(self.tcx, self.body, ty, VariantIdx::from_usize(*v), f), bits, out);
                 }
-            },
+                }
+                // Only what the variant it is has says something. If it is
+                // none of those something was taken out of, it is whole.
+                if out.len() > n && out[n..].iter().all(|p| p.0 == OTHER) {
+                    let rest = (0..adt.variants().len()).filter(|v| !known.contains(v)).any(|v| (0..adt.variant(VariantIdx::from_usize(v)).fields.len())
+                        .any(|f| field(self.tcx, self.body, ty, VariantIdx::from_usize(v), f).is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx)))));
+                    out[n..].fill((0, false));
+                    out[n] = (THERE, rest);
+                } else {
+                    for p in &mut out[n..] { if p.0 == OTHER { *p = (0, false); } }
+                }
+            }
             _ if ty.is_box() => self.parts_of(&with(EndProjection::Deref), ty.boxed_ty(), bits, out),
             TyKind::Adt(adt, _) if adt.is_struct() => for f in 0..adt.non_enum_variant().fields.len() { self.parts_of(&with(EndProjection::Field(f)), field(self.tcx, self.body, ty, FIRST_VARIANT, f), bits, out); },
             TyKind::Tuple(fields) => for (f, t) in fields.iter().enumerate() { self.parts_of(&with(EndProjection::Field(f)), Some(t), bits, out); },
@@ -181,15 +197,33 @@ impl<'a, 'tcx> Left<'a, 'tcx> {
         on_lookup_result_bits(self.moves, self.moves.rev_lookup.find(place.as_ref()), |p| parts[p] = to);
     }
 
+    /// A value that is written as one variant of an enum.
+    fn built(&self, p: MovePathIndex, def: rustc_hir::def_id::DefId, variant: VariantIdx, args: rustc_middle::ty::GenericArgsRef<'tcx>, parts: &mut Parts) {
+        let adt = self.tcx.adt_def(def);
+        if !adt.is_enum() { return; }
+        let ty = Ty::new_adt(self.tcx, adt, args);
+        let holds = (0..adt.variant(variant).fields.len()).any(|f| field(self.tcx, self.body, ty, variant, f)
+            .is_none_or(|t| self.tcx.erase_and_anonymize_regions(t).needs_drop(self.tcx, self.body.typing_env(self.tcx))));
+        if !holds { parts[p] = EMPTY; }
+        let mut child = self.moves.move_paths[p].first_child;
+        while let Some(c) = child {
+            child = self.moves.move_paths[c].next_sibling;
+            if matches!(self.moves.move_paths[c].place.projection.last(), Some(ProjectionElem::Downcast(_, v)) if *v != variant) { on_all_children_bits(self.moves, c, |c| parts[c] = OTHER); }
+        }
+    }
+
     /// One statement or terminator.
     pub(crate) fn pass(&self, at: Location, parts: &mut Parts) {
         let statement = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind);
         drop_flag_effects_for_location(self.body, self.moves, at, |p, state| parts[p] = match state { DropFlagState::Present => THERE, DropFlagState::Absent => GONE });
         // (What a `&mut` reaches can become another variant.)
         if let Some(StatementKind::Assign(a)) = statement {
+            if let Rvalue::Aggregate(kind, _) = &a.1 {
+                if let (AggregateKind::Adt(def, variant, args, ..), LookupResult::Exact(p)) = (&**kind, self.moves.rev_lookup.find(a.0.as_ref())) { self.built(p, *def, *variant, args, parts); }
+            }
             if let Rvalue::Ref(_, BorrowKind::Mut { .. }, place) | Rvalue::RawPtr(_, place) = &a.1 {
                 if let LookupResult::Exact(p) = self.moves.rev_lookup.find(place.as_ref()) {
-                    on_all_children_bits(self.moves, p, |p| if parts[p] & OTHER != 0 { parts[p] |= THERE; });
+                    on_all_children_bits(self.moves, p, |p| if parts[p] & (OTHER | EMPTY) != 0 { parts[p] = parts[p] & !EMPTY | THERE; });
                 }
             }
         }

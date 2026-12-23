@@ -1,19 +1,18 @@
-# progen: feature-combination programs for the corpus checks
+# progen: feature-combination programs for the checks of the pages
 
 Most RustViz bugs live in **combinations** of features that no fixture
 has: a `&mut` moved into a generic call, a let-else that moves, a holder
 moved by a pattern inside a match arm. `progen` writes such programs at
-random, keeps the ones rustc accepts, runs RustViz's corpus checks on
+random, keeps the ones rustc accepts, runs RustViz's checks on
 them, shrinks every failure to a small program and groups the failures so
 that one root cause is one bucket (#1218).
 
 It adds no checking code of its own. The checks are the ones every
-fixture already goes through on the pages users get (V2 text):
-`rustviz-lib/tests/drawing.rs`, i.e. the ownership invariants in
-`rustviz-lib/tests/common/invariants.rs` (including `State::Invalid`,
-`data-rv-invalid`), the drawing checks in `geometry.rs`, `well_formed.rs`
-and `lone_dots.rs`, and the lanes against the cell table (`cells.rs`),
-pointed at the generated files with `RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
+fixture already goes through: `rustviz-lib/tests/drawing.rs` (a page's
+marks, arrows and texts), `drawing_routes.rs` (what the page says, against
+rustc) and `pages.rs` (a mark without a text, a line or a drop its text
+contradicts; buckets `text-…`), pointed at the generated files with
+`RV_INVARIANTS_EXTRA=<dir> RV_INVARIANTS_ONLY=<dir>`.
 A plugin panic comes back from that test as a failed snippet and is
 bucketed as `crash` by the panic's `file:line`.
 
@@ -25,7 +24,7 @@ PROGEN_PLUGIN_ROOT=/tmp/rv tools/progen/run.sh 3000 42 /tmp/progen-42
 ```
 
 `run.sh N SEED [OUT]` generates programs `0..N` of seed `SEED` (the same
-seed always gives the same programs), builds the drawing test binary,
+seed always gives the same programs), builds the two test binaries,
 and writes to `OUT` (default `progen-out/SEED`):
 
 | File | What |
@@ -48,23 +47,19 @@ Environment:
   found so far.
 - `PROGEN_JOBS`: how many `rustc`s at once (default: one per core).
 - `PROGEN_TEST_BIN`: a prebuilt `drawing` test binary, to skip the build
-  (`PROGEN_ORACLE_BIN`: a prebuilt `corpus` one, for `--oracle`).
+  (`PROGEN_ROUTES_BIN`: `drawing_routes`; `PROGEN_PAGES_BIN`: `pages`).
 
-A flaw of the drawing that is known (`rustviz-lib/tests/drawing_known.tsv`)
-shows up here too, in a bucket of its own: compare a bucket's check and
-smallest program with that list's causes first.
+A flaw that many programs share (`*` in
+`rustviz-lib/tests/page/known.tsv`) is left out. Another known one shows
+up here in a bucket of its own: compare a bucket's check and smallest
+program with that list's causes first.
 
 `progen.py gen --count N --seed S --out DIR` only writes programs, and
 `progen.py check DIR` runs the checks on a directory of `.rs` files (any
 programs, e.g. a batch of bug repros).
 
-`--oracle` (on `run` and `check`) also runs `corpus_oracle_holds`, which
-compares each variable's drawn state with rustc's borrow checker (see
-"Checking drawings against rustc" in the top-level README). Its failures
-are bucketed as `oracle-usable` / `oracle-readable` / `oracle-borrowed` /
-`oracle-moved` by the variable's type, the drawn state and rustc's error
-code. It compiles a few probe programs per generated program, so a run
-takes about twice as long.
+Whether the texts are true is another question, which
+`scripts/text_truth.py DIR/*.rs` puts to rustc.
 
 Needs Python 3.8+ (standard library only) and the toolchain from
 `rust-toolchain.toml` (rustc's borrow checker is the filter). 3,000

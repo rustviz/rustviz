@@ -1,6 +1,7 @@
 pub mod svg_generation;
 pub mod timeline_panel;
 pub mod arrow_cost;
+mod arrow_layout;
 pub mod code_panel;
 pub mod line_styles;
 pub mod templates;
@@ -15,3 +16,4 @@ pub(crate) mod render_ctx;
 pub(crate) use render_ctx::RenderCtx;
 
 pub(crate) mod text_claims;
+pub(crate) mod page_texts;

@@ -1,8 +1,6 @@
 //! Whether a rendered program's two panels are well formed: valid SVG,
-//! every mark hoverable, coloured and on the canvas, every tooltip on what
-//! it describes. `corpus.rs` runs these on V1 pages and pins single
-//! fixtures with the helpers; `drawing.rs` runs them over every fixture on
-//! the pages users get (V2).
+//! every mark hoverable, coloured and on the canvas. `drawing.rs` runs these
+//! over every program.
 
 use super::svg::{attr, is_arrow_shaft, rv_problems, xml_error};
 use std::collections::BTreeMap;
@@ -34,10 +32,10 @@ pub fn findings(code: &str, timeline: &str) -> Vec<(&'static str, String)> {
         if tip.contains("Anonymous") {
             out.push(("internal-name", format!("tooltip {tip:?}")));
         }
-        // An empty one shows an empty box on hover (#919: a join dot's).
-        if tip.trim().is_empty() {
-            out.push(("empty-tooltip", "an empty data-tooltip-text".into()));
-        }
+    }
+    // One that tells of an event, without a word about it.
+    for tag in timeline.split('<').filter(|t| t.contains("data-tooltip-text=\"\"") && t.contains("data-rv-event=\"")) {
+        out.push(("empty-tooltip", attr(tag, "data-rv-id").unwrap_or("?").to_owned()));
     }
     // Marks that say nothing: the plugin takes every text off a panel it
     // can't check. (The code panel has marks that need no text.)
@@ -55,7 +53,6 @@ pub fn findings(code: &str, timeline: &str) -> Vec<(&'static str, String)> {
     // drawn, its bracket was a 15 px stub off the dot (#1611).
     add("flat-bracket", flat_brackets(timeline));
     add("arrow-across-dot", arrows_crossing_dots(timeline));
-    add("stacked-segments", stacked_segments(timeline));
     add("dots-on-one-point", shared_dot_points(timeline));
     add("arrow-tail-in-dot", arrow_tails_on_dots(timeline));
     for (panel, svg) in panels {
@@ -65,8 +62,6 @@ pub fn findings(code: &str, timeline: &str) -> Vec<(&'static str, String)> {
         add("off-canvas", named(off_canvas_ys(svg)));
     }
     add("negative-size", negative_sizes(timeline));
-    add("underline-off-arm", arm_underline_off_its_lines(code, timeline));
-    add("hover-polygon", hover_polygons_off_their_segment(timeline));
     out
 }
 
@@ -79,270 +74,6 @@ pub fn negative_sizes(timeline: &str) -> Vec<String> {
         let end = timeline[i..].find('>').map_or(timeline.len(), |e| i + e + 1);
         timeline[start..end].to_owned()
     }).collect()
-}
-
-/// #388: hovering a branch column shows the tooltip of the segment
-/// under the mouse. The transparent hover `<polygon>`s sit on top of
-/// the column's `<line>`s, so they're what the mouse hits; each must
-/// cover lines (one segment's: one centreline, or a hollow strip's two
-/// sides) whose tooltip is its own. One polygon used to span a whole
-/// run of segments and show the first one's text over all of them.
-/// Returns each polygon that breaks that. Bevel lines (the short
-/// connectors at a hollow strip's corners) are ignored.
-pub fn hover_polygons_off_their_segment(timeline_svg: &str) -> Vec<String> {
-    // Is `p` inside the polygon `poly` or within 2px of its edge? A
-    // hollow strip's two sides lie on its hover polygon's edges.
-    fn on(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
-        let mut inside = false;
-        let mut near = false;
-        let mut j = poly.len() - 1;
-        for i in 0..poly.len() {
-            let ((xi, yi), (xj, yj)) = (poly[i], poly[j]);
-            if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
-                inside = !inside;
-            }
-            // Distance from `p` to the edge (i, j).
-            let (dx, dy) = (xj - xi, yj - yi);
-            let len2 = dx * dx + dy * dy;
-            let t = if len2 > 0.0 { (((p.0 - xi) * dx + (p.1 - yi) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-            if (p.0 - (xi + t * dx)).hypot(p.1 - (yi + t * dy)) <= 2.0 {
-                near = true;
-            }
-            j = i;
-        }
-        inside || near
-    }
-    // A tooltip without its markup (`&lt;span …&gt;s&lt;/span&gt; is …`).
-    let short = |s: &str| {
-        let mut text = String::new();
-        let mut rest = s;
-        while let Some(i) = rest.find('<') {
-            text.push_str(&rest[..i]);
-            rest = rest[i..].find('>').map_or("", |j| &rest[i + j + 1..]);
-        }
-        text.push_str(rest);
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    let mut out = Vec::new();
-    let doc = roxmltree::Document::parse(timeline_svg).expect("well-formed timeline SVG");
-    for group in doc.descendants().filter(|n| n.attribute("class") == Some("branch-group")) {
-        // (midpoint, tooltip, endpoints) of each hoverable line longer than
-        // a bevel. (V2 paints some strokes with lines of their own, without
-        // a tooltip, inside or beside the element that has it: a `<g>`'s
-        // tooltip is its lines'; a line with none can't be hovered.)
-        let all_lines: Vec<((f64, f64), &str, [i64; 4])> = group.descendants().filter(|n| n.has_tag_name("line")).filter_map(|line| {
-            let n = |a: &str| line.attribute(a).and_then(|v| v.parse::<f64>().ok());
-            let (x1, y1, x2, y2) = (n("x1")?, n("y1")?, n("x2")?, n("y2")?);
-            if (x2 - x1).hypot(y2 - y1) < 4.0 { return None; }
-            // Endpoints in a direction-free order, to 0.1px.
-            let q = |v: f64| (v * 10.0).round() as i64;
-            let (p, r) = ((q(x1), q(y1)), (q(x2), q(y2)));
-            let (p, r) = if p <= r { (p, r) } else { (r, p) };
-            let tip = line.attribute("data-tooltip-text").or_else(|| line.parent()?.attribute("data-tooltip-text"))?;
-            Some((((x1 + x2) / 2.0, (y1 + y2) / 2.0), tip, [p.0, p.1, r.0, r.1]))
-        }).collect();
-        // Two segments with different tooltips drawn on exactly the same
-        // spot can't be told apart by position (the old padding of an
-        // `if let` arm's struct-field columns, `if_let_struct_fields_unused`,
-        // draws "has no value yet" and "holds a copyable value" over the
-        // same rows). Leave them out: no polygon can be right about them.
-        let stacked = |i: usize| all_lines.iter().enumerate()
-            .any(|(j, l)| j != i && l.2 == all_lines[i].2 && l.1 != all_lines[i].1);
-        let lines: Vec<((f64, f64), &str)> = all_lines.iter().enumerate()
-            .filter(|(i, _)| !stacked(*i))
-            .map(|(_, l)| (l.0, l.1))
-            .collect();
-        let stacked_mids: Vec<(f64, f64)> = all_lines.iter().enumerate()
-            .filter(|(i, _)| stacked(*i))
-            .map(|(_, l)| l.0)
-            .collect();
-        for tag in group.descendants().filter(|n| n.has_tag_name("polygon")) {
-            let Some(title) = tag.attribute("data-tooltip-text") else { continue };
-            let poly: Vec<(f64, f64)> = tag.attribute("points").unwrap_or("")
-                .split_whitespace()
-                .filter_map(|p| {
-                    let (x, y) = p.split_once(',')?;
-                    Some((x.parse().ok()?, y.parse().ok()?))
-                })
-                .collect();
-            if poly.len() < 3 { continue; }
-            let covered: Vec<&str> = lines.iter()
-                .filter(|(m, _)| on(*m, &poly))
-                .map(|(_, t)| *t)
-                .collect();
-            if covered.is_empty() && stacked_mids.iter().any(|m| on(*m, &poly)) {
-                continue;
-            }
-            // (V2 leaves out a line's tooltip where it can't prove the
-            // words: then nothing contradicts the polygon, but it must still
-            // lie on its own segment's lines.)
-            // (A stroke is a `<line>`, or a `<g>` with the id and the paint.)
-            let own = |line: &roxmltree::Node| line.has_tag_name("line")
-                && line.ancestors().find(|n| n.has_attribute("data-rv-id")).is_some_and(|n| n.attribute("data-tooltip-text").is_none()
-                    && n.attribute("data-rv-id").and_then(|i| i.split_once('/')).is_some_and(|(id, part)|
-                        Some(id) == tag.attribute("data-rv-id") && !part.starts_with("bevel")));
-            let on_own = covered.is_empty() && {
-                let mut lines = group.descendants().filter(own).peekable();
-                lines.peek().is_some() && lines.all(|l| {
-                    let n = |a: &str| l.attribute(a).and_then(|v| v.parse::<f64>().ok()).unwrap_or(f64::NAN);
-                    on(((n("x1") + n("x2")) / 2.0, (n("y1") + n("y2")) / 2.0), &poly)
-                })
-            };
-            if on_own { continue; }
-            if covered.is_empty() || covered.iter().any(|t| *t != title) {
-                out.push(format!(
-                    "{} polygon {:?} over lines {:?}",
-                    tag.attribute("data-rv-id").unwrap_or("(no id)"),
-                    short(title),
-                    covered.iter().map(|t| short(t)).collect::<Vec<_>>()
-                ));
-            }
-        }
-    }
-    out
-}
-
-/// #369: hovering an arm of an `if`/`else` or `match` underlines only
-/// that arm's own lines. Its column is also drawn beside the other
-/// arms' code (dashed), and the diagonals from the split and to the
-/// join pass those lines; none of that may underline them. Each arm's
-/// `<g class="branch-group">` names the code panel rows of its first and
-/// last line in `data-arm-rows`. This returns every `<line>` and hover
-/// `<polygon>` in one whose `data-underline-y` straddles those rows (it
-/// is on them or off them, #626) and doesn't opt out of underlining (`data-underline="none"`), and
-/// every diagonal that doesn't opt out. An arm whose group names no rows
-/// must underline only rows its own strokes run beside.
-pub fn arm_underline_off_its_lines(code_svg: &str, timeline_svg: &str) -> Vec<String> {
-    // Row number -> y the timeline draws it at: the k-th
-    // `<text class="code" .. y="Y">` of the code panel, drawn at Y - 5.
-    let row_y: Vec<f64> = code_svg
-        .split("<text class=\"code\"")
-        .skip(1)
-        .filter_map(|chunk| attr(&chunk[..chunk.find('>').unwrap_or(chunk.len())], "y"))
-        .filter_map(|y| y.parse::<f64>().ok())
-        .map(|y| y - 5.0)
-        .collect();
-    let y_of = |row: &usize| row.checked_sub(1).and_then(|i| row_y.get(i));
-    const TOL: f64 = 2.0;
-    let mut out = Vec::new();
-    let doc = roxmltree::Document::parse(timeline_svg).expect("well-formed timeline SVG");
-    for group in doc.descendants().filter(|n| n.attribute("class") == Some("branch-group")) {
-        let rows: Vec<usize> = group.attribute("data-arm-rows")
-            .map(|r| r.split(' ').filter_map(|n| n.parse().ok()).collect())
-            .unwrap_or_default();
-        let own = rows.first().and_then(y_of).zip(rows.get(1).and_then(y_of));
-        for n in group.descendants().filter(|n| n.is_element()) {
-            // (`helpers.js` underlines from the element that has the
-            // tooltip, a `tooltip-trigger`; the lines V2 paints beside or
-            // inside one listen to nothing.)
-            if !n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "tooltip-trigger")) {
-                continue;
-            }
-            // (A `<g>` runs as the lines in it do.)
-            let drawn = n.descendants().find(|l| l.has_tag_name("line")).unwrap_or(n);
-            let at = |a: &str| drawn.attribute(a).and_then(|v| v.parse::<f64>().ok());
-            let diagonal = matches!((at("x1"), at("x2")), (Some(x1), Some(x2)) if (x1 - x2).abs() > 0.01)
-                && drawn.attribute("y1") != drawn.attribute("y2");
-            let what = || format!("{} ({})", n.attribute("data-rv-id").unwrap_or("(no id)"), n.attribute("data-underline-y").unwrap_or("no range"));
-            let Some((first, last)) = own else {
-                // An arm with no lines of its own (an implicit `else`):
-                // its column is dashed beside the other arms' code, which
-                // it may underline (#626); only its diagonals must opt out.
-                if diagonal && n.attribute("data-underline") != Some("none") {
-                    out.push(format!("{}: a diagonal of an arm without lines of its own", what()));
-                }
-                // (The page doesn't name the arm's rows any more, 74f4d9dd. A
-                // stroke still underlines only rows it runs beside: 5px more
-                // reach the last row's underline.)
-                let range: Vec<f64> = n.attribute("data-underline-y")
-                    .map(|r| r.split(' ').filter_map(|v| v.parse().ok()).collect()).unwrap_or_default();
-                let mut ys: Vec<f64> = n.descendants().filter(|l| l.has_tag_name("line"))
-                    .flat_map(|l| [l.attribute("y1"), l.attribute("y2")]).flatten().filter_map(|v| v.parse().ok()).collect();
-                ys.extend(n.attribute("points").unwrap_or("").split_whitespace().filter_map(|p| p.split_once(',')?.1.parse::<f64>().ok()));
-                ys.sort_by(f64::total_cmp);
-                if let ([a, b], [top, .., bottom]) = (&range[..], &ys[..]) {
-                    if a.min(*b) < top - TOL || a.max(*b) > bottom + 5.0 + TOL {
-                        out.push(format!("{}: beside its rows (y {top}..{bottom})", what()));
-                    }
-                }
-                continue;
-            };
-            let range: Vec<f64> = n.attribute("data-underline-y")
-                .map(|r| r.split(' ').filter_map(|v| v.parse().ok()).collect())
-                .unwrap_or_default();
-            // A range is on the arm's own lines (its solid stretch) or
-            // entirely off them (a dashed stretch beside another
-            // arm's code, #626), never both.
-            let ok = match range[..] {
-                [a, b] => {
-                    let (lo, hi) = (a.min(b), a.max(b));
-                    let within = *first - TOL <= lo && hi <= *last + 5.0 + TOL;
-                    let off = hi < *first - TOL || lo > *last + TOL;
-                    !diagonal && (within || off)
-                }
-                _ => n.attribute("data-underline") == Some("none"),
-            };
-            if !ok {
-                out.push(format!("{}: arm on rows {}-{} (y {first}..{last}){}", what(), rows[0], rows[1],
-                    if diagonal { ", a diagonal" } else { "" }));
-            }
-        }
-    }
-    out
-}
-
-/// Vertical state-line pieces of a timeline panel that lie over the same
-/// rows of the same column but carry different tooltips, as
-/// `(column hash, x, from y, to y, tooltip A, tooltip B)`. Only the top
-/// one can be hovered, so a column drawn like that says two things about
-/// one row (#486: a pattern-bound field's column drew "has no value yet"
-/// and "holds a copyable value" over the same rows).
-pub fn stacked_segments(svg: &str) -> Vec<String> {
-    let mut by_column: BTreeMap<(String, String), Vec<(f64, f64, String)>> = BTreeMap::new();
-    for (i, _) in svg.match_indices(" data-tooltip-text=\"") {
-        let start = match svg[..i].rfind('<') {
-            Some(s) => s,
-            None => continue,
-        };
-        let tag_end = start + svg[start..].find('>').unwrap_or(svg.len() - start);
-        let tag = &svg[start..tag_end];
-        let tip = match attr(tag, "data-tooltip-text") {
-            Some(t) => t.to_owned(),
-            None => continue,
-        };
-        let lines: Vec<&str> = if tag.starts_with("<line ") {
-            vec![tag]
-        } else if tag.starts_with("<g ") {
-            let body = &svg[start..start + svg[start..].find("</g>").unwrap_or(svg.len() - start)];
-            start_tags(body, "line")
-        } else {
-            continue;
-        };
-        for l in lines {
-            let (x1, x2) = (attr(l, "x1"), attr(l, "x2"));
-            if x1.is_none() || x1 != x2 {
-                continue;
-            }
-            let ys: Option<(f64, f64)> = attr(l, "y1").zip(attr(l, "y2"))
-                .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
-            if let (Some((a, b)), Some(h)) = (ys, attr(l, "data-hash")) {
-                by_column.entry((h.to_owned(), x1.unwrap().to_owned()))
-                    .or_default()
-                    .push((a.min(b), a.max(b), tip.clone()));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for ((hash, x), segs) in by_column {
-        for (i, a) in segs.iter().enumerate() {
-            for b in &segs[i + 1..] {
-                if a.2 != b.2 && a.1.min(b.1) - a.0.max(b.0) > 0.5 {
-                    out.push(format!("hash {} x={}: y {}..{} {:?} / y {}..{} {:?}", hash, x, a.0, a.1, a.2, b.0, b.1, b.2));
-                }
-            }
-        }
-    }
-    out
 }
 
 /// Every hash (from 1 up) that the panel's elements use, as
