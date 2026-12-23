@@ -319,6 +319,7 @@ pub(crate) enum Claim {
     /// `sure`: on every run, or on every one with `when`. Else: on some.
     ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
     // ---- a mark of the page
+    PathsMeet,
     Skips { from: usize, to: usize },
     FromLine { line: usize, claim: Box<Claim> },
     /// On these ways only.
@@ -580,6 +581,7 @@ impl Claim {
                 let when = when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()));
                 if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
             }
+            Claim::PathsMeet => "The paths meet here".into(),
             Claim::Skips { from, to } => if from == to { format!("This path skips L{from}") } else { format!("This path skips L{from} to L{to}") },
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::When { when, claim } => format!("{}{}", when.0, low(&claim.long())),

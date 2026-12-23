@@ -532,6 +532,7 @@ pub(crate) fn texts<'tcx>(
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
     super::closures::tell(&accounts, &marks.list, &mut texts);
+    super::meets::tell(&accounts, &marks.list, &mut texts);
     Texts { of: texts.iter().map(|t| crate::expr_visitor_utils::display_text(&print(t))).collect(), claims: texts, unlinked, unnamed: accounts.values().map(|a| a.unnamed.get()).sum(), too_many }
 }
 
@@ -544,7 +545,8 @@ pub(crate) fn write<'tcx>(
 ) {
     let Some(mut path) = std::env::var_os("RV3_ACCOUNT_OUT") else { return };
     path.push(suffix);
-    let Texts { of: texts, claims, unlinked, unnamed, too_many } = texts(tcx, marks, bodies, facts, rows);
+    let all = texts(tcx, marks, bodies, facts, rows);
+    let Texts { of: texts, claims, unlinked, unnamed, too_many } = &all;
     let mine: BTreeMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     // (Today's text stage gives a few lines another state, and with it
     // another id: those are told by their order.)
@@ -569,6 +571,7 @@ pub(crate) fn write<'tcx>(
         if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "claims: {}", serde_json::to_string(c).unwrap_or_default()); }
     }
     let _ = writeln!(out, "## summary\nmarks {} unlinked {unlinked} left_out_for_lack_of_a_name {unnamed} marks_with_too_many_paths {too_many}", elements.len());
+    if let Some(w) = super::notes::warning(marks, &all) { let _ = writeln!(out, "warning {w}"); }
     // (Drawn by today's text stage, not by the drawing.)
     if !missing.is_empty() { let _ = writeln!(out, "not_in_the_list {} {}", missing.len(), missing.join(" ")); }
     if let Err(e) = std::fs::write(&path, out) { eprintln!("rustviz: cannot write the account: {e}"); }

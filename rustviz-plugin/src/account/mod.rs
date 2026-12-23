@@ -10,6 +10,7 @@
 //! `say`: what there is to say about an event or a state, as claims.
 //! `claim`: a sentence as a value, and the one place that words it.
 //! `closures`: what a closure's body does, told on the variables around it.
+//! `meets`: a dot where paths only meet. `notes`: what a page says of itself.
 //! `page`: joins marks to events and writes the page.
 use crate::facts::{SourceArm, BodyFacts, Ev, PlaceId, State};
 use rustc_middle::mir::{Body, Location};
@@ -20,6 +21,8 @@ mod claim;
 mod closures;
 mod page;
 mod keepers;
+mod meets;
+pub(crate) mod notes;
 mod paths;
 mod place;
 mod points;
