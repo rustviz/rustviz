@@ -8,8 +8,8 @@ use crate::facts::effects::EffectId;
 use crate::facts::marks::{Arm, Column, Cut, End, LineState, Mark, MarkKind, Path, Shows, Without};
 use crate::facts::{PlaceId, SegmentPoint};
 use crate::row_space::ModelRow;
-use rustc_middle::mir::Location;
-use std::collections::BTreeSet;
+use rustc_middle::mir::{BasicBlock, Location};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the plain graph stands for in the compiler's terms.
 pub(super) struct Meaning {
@@ -26,6 +26,7 @@ pub(super) struct Meaning {
     /// Loans that columns hold as a part of their value: where they end, the
     /// holder, the lender, and the loan.
     pub back: Vec<super::ends::End>,
+    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
 }
 
 /// One column as the page draws it.
@@ -59,6 +60,8 @@ pub(crate) struct Lines {
     /// The values that go from column to column through what has none.
     pub ways: Vec<super::through::Way>,
     pub back: Vec<super::ends::End>,
+    /// From each block to the next ones, but for the loops' ways round.
+    pub onward: BTreeMap<BasicBlock, Vec<BasicBlock>>,
 }
 
 impl Meaning {
@@ -128,6 +131,6 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows, ways: Vec::new(), back: Vec::new() }
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new(), onward: BTreeMap::new() }
 }
 
