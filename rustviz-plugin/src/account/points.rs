@@ -122,9 +122,12 @@ impl<'tcx> Account<'_, 'tcx> {
                 for (_, s) in &value { m.entry((l, k.clone())).or_default().extend(s.iter().cloned()); }
                 continue;
             }
+            // (Through what a function gave back: perhaps here.)
+            if let To::Via(q) = &t { if !value.is_empty() { m.entry(key(q)).or_default().insert(To::Unknown); } continue; }
             let To::At(q) = t else { continue };
             let (l, k) = key(&q);
-            if sure && !k.contains(&K::Any) { m.retain(|(o, e), _| !(*o == l && covers(&k, e))); }
+            // (Only what lies in this very place: of `[r; 3]` one element is written.)
+            if sure && !k.contains(&K::Any) { m.retain(|(o, e), _| !(*o == l && e.starts_with(&k))); }
             for (more, s) in &value {
                 let mut e = k.clone();
                 e.extend(more);
@@ -149,9 +152,9 @@ impl<'tcx> Account<'_, 'tcx> {
             Rvalue::Ref(_, kind, p) => {
                 let q = self.fixed(*p);
                 let to = self.resolve(m, &q);
-                // From here on others can give what lies there a new value.
-                // (If a call gets it at once, `called` knows more.)
-                if matches!(kind, BorrowKind::Mut { .. }) && refers(p.ty(&self.body.local_decls, self.tcx).ty) && !self.only_for_a_call(a.0.local) {
+                // Through a raw pointer others can give what lies there a new
+                // value unseen. (Every other write comes by here.)
+                if matches!(kind, BorrowKind::Mut { .. }) && refers(p.ty(&self.body.local_decls, self.tcx).ty) && self.becomes_raw(a.0.local) {
                     for t in &to { if let To::At(t) | To::In(t) = t { m.entry(key(t)).or_default().insert(To::Unknown); } }
                 }
                 vec![(vec![], to)]
@@ -173,16 +176,14 @@ impl<'tcx> Account<'_, 'tcx> {
         };
         self.put(m, &dest, value);
     }
-    /// This temporary is only an argument.
-    fn only_for_a_call(&self, l: Local) -> bool {
-        if self.facts.bindings.locals.contains_key(&l) { return false; }
-        !self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).any(|s| match &s.kind {
+    /// The reference, or one made from it, becomes a raw pointer.
+    fn becomes_raw(&self, l: Local) -> bool {
+        self.body.basic_blocks.iter().filter(|b| !b.is_cleanup).flat_map(|b| &b.statements).any(|s| match &s.kind {
             StatementKind::Assign(a) => match &a.1 {
-                Rvalue::Use(op, ..) | Rvalue::Cast(_, op, _) | Rvalue::Repeat(op, _) => op.place().is_some_and(|p| p.local == l),
-                Rvalue::Aggregate(_, ops) => ops.iter().any(|o| o.place().is_some_and(|p| p.local == l)),
-                // (`&mut *tmp`: where that one goes counts.)
-                Rvalue::Ref(_, _, p) => p.local == l && !self.only_for_a_call(a.0.local),
                 Rvalue::RawPtr(_, p) => p.local == l,
+                Rvalue::Cast(_, op, t) => op.place().is_some_and(|p| p.local == l) && t.is_raw_ptr(),
+                Rvalue::Ref(_, _, p) => p.local == l && a.0.local != l && self.becomes_raw(a.0.local),
+                Rvalue::Use(op, ..) => op.place().is_some_and(|p| p.local == l) && a.0.local != l && a.0.projection.is_empty() && self.becomes_raw(a.0.local),
                 _ => false,
             },
             _ => false,
@@ -205,6 +206,18 @@ impl<'tcx> Account<'_, 'tcx> {
         let library = self.library(func, args);
         for (i, a) in args.iter().enumerate() {
             let t = a.node.ty(&self.body.local_decls, self.tcx);
+            // (A closure or a struct with mutable references in it: what they
+            // reach can change.)
+            if !t.is_ref() || matches!(t.peel_refs().kind(), TyKind::Closure(..)) {
+                let writes = matches!(t.peel_refs().kind(), TyKind::Closure(..)) || library.is_none() && t.walk().any(|g| matches!(g.kind(), GenericArgKind::Type(x) if x.ref_mutability().is_some_and(|m| m.is_mut())));
+                if writes {
+                    let mut to: Vec<To> = self.value(m, &a.node).into_iter().flat_map(|v| v.1).collect();
+                    // (`&mut closure`: what it captured.)
+                    for x in to.clone() { if let To::At(q) = x { to.extend(self.contents(m, &q).into_iter().flatten()); } }
+                    for x in to { if let To::At(q) | To::In(q) | To::Via(q) = x { if self.ty(&q).is_some_and(refers) && !matches!(self.ty(&q).map(|t| *t.kind()), Some(TyKind::Closure(..))) { m.entry(key(&q)).or_default().insert(To::Unknown); } } }
+                }
+                continue;
+            }
             if t.ref_mutability().is_none_or(|x| x.is_not()) || !t.builtin_deref(true).is_some_and(refers) { continue; }
             let to: Vec<To> = self.value(m, &a.node).into_iter().flat_map(|v| v.1).collect();
             let brings: BTreeSet<To> = match library {
@@ -298,6 +311,9 @@ impl<'tcx> Account<'_, 'tcx> {
                     }
                 }
                 if let TerminatorKind::Call { args, destination, .. } = &b.terminator().kind {
+                    // (What `index_mut` gives back writes into what it got.)
+                    let written = |l: Local, t: Ty<'tcx>| s.contains(&l) && t.ref_mutability().is_some_and(|m| m.is_mut());
+                    if args.iter().any(|a| a.node.place().is_some_and(|p| written(p.local, a.node.ty(&self.body.local_decls, self.tcx)))) && destination.ty(&self.body.local_decls, self.tcx).ty.ref_mutability().is_some_and(|m| m.is_mut()) { s.insert(destination.local); }
                     if s.contains(&destination.local) || args.iter().any(|a| a.node.place().is_some_and(|p| a.node.ty(&self.body.local_decls, self.tcx).ref_mutability().is_some_and(|m| m.is_mut()) && s.contains(&p.local))) { for a in args { if let Some(p) = a.node.place() { if refers(a.node.ty(&self.body.local_decls, self.tcx)) { s.insert(p.local); } } } }
                 }
             }

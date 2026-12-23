@@ -4,7 +4,7 @@
 use super::*;
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::marks::{Column, Cut, End, Mark, MarkKind, Marks, Shows, Without};
-use super::claim::{print, Claim, Drops, Sentence, Text};
+use super::claim::{print, Claim, Drops, How, Name, Sentence, Text};
 use super::say::{Rel, Said, When};
 use super::ways::{Case, Spot};
 use crate::facts::{Fact, SegmentPoint};
@@ -34,9 +34,24 @@ impl Account<'_, '_> {
         for (e, s) in items {
             match groups.iter_mut().find(|g| g.0 == s) { Some(g) => g.1.push(e), None => groups.push((s, vec![e])) }
         }
+        // A borrow that ends on every way over the row, on each for its own
+        // reason, ends here whatever way is taken, on each of the marks.
+        let mut everywhere = vec![false; groups.len()];
+        for (i, (s, es)) in groups.iter_mut().enumerate() {
+            let (Said::End { why, still, when: When::Every, .. }, Fact::BorrowEnd { loan, .. }) = (s, &es[0].ev.fact) else { continue };
+            if !es.iter().all(|e| matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)) || self.heading(es, line).as_deref() == Some("") { continue; }
+            let all: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == es[0].row && matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)).collect();
+            if all.len() < 2 || self.heading(&all, line).as_deref() != Some("") { continue; }
+            if !self.same_end(&all) { *why = None; still.clear(); }
+            everywhere[i] = true;
+        }
         let mut told: Vec<(String, Said)> = vec![];
-        for (s, es) in groups {
-            let Some(mut head) = self.heading(&es, line) else { self.unnamed.set(self.unnamed.get() + 1); continue };
+        for ((s, es), everywhere) in groups.into_iter().zip(everywhere) {
+            if es.iter().all(|e| self.never_comes(e)) {
+                if !told.iter().any(|t| t.1 == Claim::WayNeverRuns.into()) { told.push((String::new(), Claim::WayNeverRuns.into())); }
+                continue;
+            }
+            let Some(mut head) = (if everywhere { Some(String::new()) } else { self.heading(&es, line) }) else { self.unnamed.set(self.unnamed.get() + 1); continue };
             // A borrow from before the loop ends once, not on each pass.
             let mut s = s;
             if let Said::End { when, .. } = &mut s {
@@ -56,9 +71,20 @@ impl Account<'_, '_> {
             }
             told.push((head, s));
         }
+        // (Two borrows of one place that end together: the reason says it for both.)
+        let reasons: Vec<(String, How, Vec<Name>)> = told.iter().filter_map(|(h, s)| match s { Said::End { why: Some(_), how, of, .. } => Some((h.clone(), *how, of.clone())), _ => None }).collect();
+        told.retain(|(h, s)| !matches!(s, Said::End { why: None, how, of, .. } if reasons.iter().any(|r| r.0 == *h && r.1 == *how && of.iter().all(|o| r.2.contains(o)))));
         let mut out: Text = told.into_iter().flat_map(|(head, s)| {
             let when = (!head.is_empty()).then_some(Case(head));
-            s.claims().into_iter().map(move |claim| Sentence { when: when.clone(), claim })
+            s.claims().into_iter().map(move |claim| {
+                // (The way it happens on is the sentence's own already.)
+                let claim = match claim {
+                    Claim::DroppedWhen { noun, when: w } if w.is_some() && w == when => Claim::DroppedWhen { noun, when: None },
+                    Claim::LeftDroppedWhen { when: w } if Some(&w) == when.as_ref() => Claim::LeftDropped,
+                    c => c,
+                };
+                Sentence { when: when.clone(), claim }
+            })
         }).collect();
         // Two fields leave together: what that means for the whole, once.
         let after = |s: &Sentence| s.when.is_none() && matches!(s.claim, Claim::CantUseAfter { .. });
@@ -148,7 +174,7 @@ impl<'a> Account<'a, '_> {
             let at = match now {
                 (_, Some(b)) => {
                     // (Where ways meet, the line would stand for the others too.)
-                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| crate::facts::graph::executable(self.body, **p).contains(&b)).count();
+                    let ways = self.body.basic_blocks.predecessors()[b].iter().filter(|p| self.executable(**p).contains(&b)).count();
                     if ways > 1 {
                         // (Unless they meet where the line's own arm begins: `else` after `a && b`.)
                         let arms = |l| self.bodies_around(l);
@@ -181,7 +207,7 @@ impl<'a> Account<'a, '_> {
                 here |= e.row == line;
             }
             now = if at.statement_index < self.body[at.block].statements.len() { (at.successor_within_block(), None) } else {
-                match crate::facts::graph::executable(self.body, at.block)[..] {
+                match self.executable(at.block)[..] {
                     [one] => {
                         (at, Some(one))
                     }
@@ -199,7 +225,7 @@ impl<'a> Account<'a, '_> {
                         // where the borrow checker also sees the next arm.)
                         while let (_, Some(b)) = best {
                             if !self.body[b].statements.is_empty() || !matches!(self.body[b].terminator().kind, rustc_middle::mir::TerminatorKind::FalseEdge { .. }) { break; }
-                            let [real] = crate::facts::graph::executable(self.body, b)[..] else { break };
+                            let [real] = self.executable(b)[..] else { break };
                             best = (self.body.terminator_loc(b), Some(real));
                         }
                         now = best;
@@ -216,7 +242,7 @@ impl<'a> Account<'a, '_> {
         for _ in 0..400 {
             if self.points.range(line + 1..=to).any(|(_, l)| l.contains(&at)) { return Some(at); }
             at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return None };
+                let [one] = self.executable(at.block)[..] else { return None };
                 one.start_location()
             };
         }
@@ -227,7 +253,7 @@ impl<'a> Account<'a, '_> {
         for _ in 0..400 {
             if let Some(r) = self.points.range(line + 1..).find(|(_, l)| l.contains(&at)).map(|p| *p.0) { return Some(r); }
             at = if at.statement_index < self.body[at.block].statements.len() { at.successor_within_block() } else {
-                let [one] = crate::facts::graph::executable(self.body, at.block)[..] else { return None };
+                let [one] = self.executable(at.block)[..] else { return None };
                 one.start_location()
             };
         }
@@ -244,7 +270,7 @@ impl<'a> Account<'a, '_> {
         let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         // (An end on a loop's way out lies behind the loop.)
         let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
-        let backs: Vec<super::paths::Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let backs: Vec<super::paths::Point> = self.backs().iter().map(|&(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
         for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
             if row > line { continue; }
@@ -255,6 +281,12 @@ impl<'a> Account<'a, '_> {
             let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
             let later = best.as_ref().is_none_or(|b| {
+                // (The line begins on this row: a point of it counts before one above.)
+                // (But not one in a loop that is closed on it: the line comes out of the loop.)
+                let straight = |p: Spot| !self.closed_by(p.0, line) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, &backs));
+                let rank = |c: SegmentPoint, r: usize| (straight(self.cut_point(c)), r == line);
+                let (mine, its) = (rank(c, row), rank(b.3, b.0));
+                if mine != its && (mine.1 || its.1) { return mine > its; }
                 if b.1.block == at.block { return (at.statement_index, after) >= (b.1.statement_index, b.2); }
                 match (self.goes_on(self.cut_point(b.3), at, &[]), self.goes_on(self.cut_point(c), b.1, &[])) {
                     (true, false) => true,
@@ -281,7 +313,13 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::Before(l) => (l, None),
             SegmentPoint::Edge { from, to } => self.edge(from, to),
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
-            SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
+            SegmentPoint::After(l) => {
+                // (Behind a test: the way that goes by this line's rows.)
+                let ways = self.executable(l.block);
+                let by = |r: &usize, b: &rustc_middle::mir::BasicBlock| self.points.get(r).into_iter().flatten().any(|p| self.goes_on((l, Some(*b)), *p, &backs));
+                let ends_by = |b: &rustc_middle::mir::BasicBlock| ends.iter().any(|e| self.goes_on((l, Some(*b)), *e, &backs));
+                (l, ways.iter().find(|b| ends_by(b) && !ways.iter().all(ends_by)).copied().or_else(|| (line..=to).find_map(|r| ways.iter().find(|b| by(&r, b) && !ways.iter().all(|o| by(&r, o)))).copied()).or(ways.first().copied()))
+            }
         };
         let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
         // (The row's own events can lie on either side of a point the drawing
@@ -289,7 +327,11 @@ impl<'a> Account<'a, '_> {
         let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
         let mut sides = vec![short, far];
         if start.is_some() { sides.push(near); }
-        if sides.iter().any(entered) { sides.retain(entered); }
+        if sides.iter().any(entered) { sides.retain(entered); } else if let Some(l) = leg {
+            // (The piece ends before the test: its arm begins on the test's own way out.)
+            let edges: Vec<Spot> = self.facts.switches.iter().filter(|s| s.branch.is_some_and(|b| b.local_id.as_u32() == l.branch) && s.arm == Some(l.index)).map(|s| (s.edge.switch, Some(s.edge.successor))).collect();
+            if !edges.is_empty() { sides = edges.into_iter().flat_map(|e| [self.behind_row(e, line, to, leg, column, &[]), e]).collect(); }
+        }
         let spot = if short == far && start.is_none() && leg.is_none() { short } else {
             // (A lane that leaves by a jump is drawn to the jump: what it shows
             // is so before the way's own end of it.)
@@ -322,7 +364,7 @@ impl<'a> Account<'a, '_> {
             if touched { break; }
             if let Some(s) = sampled(SegmentPoint::After(at)) { return (Some(spot), Some(s)); }
             if at.statement_index < self.body[at.block].statements.len() { at = at.successor_within_block(); continue; }
-            let next = crate::facts::graph::executable(self.body, at.block);
+            let next = self.executable(at.block);
             let [one] = next[..] else { break };
             at = one.start_location();
         }
@@ -386,7 +428,16 @@ impl Account<'_, '_> {
         }
         if self.facts.dead_lines.contains(&line) && self.facts.dead_lines.contains(&(line + 1)) { return vec![Claim::NeverRuns.into()]; }
         let name = known.map_or(self.told(column), |c| c.name.as_str());
+        // (It has its value on every way that runs, and rustc refuses it all the
+        // same: that is what the line shows.)
+        if m.state.is_some_and(|s| s.shows == Shows::NoValue) && p.projection.is_empty() && self.let_ends(p.local).is_none_or(|r| r <= line)
+            && at.is_some_and(|s| matches!(self.content(p, s, line), Some(super::ways::Told::One(super::ways::Content::Has)))) {
+            return vec![Claim::DeadCodeCounts { what: self.column_as(p, name) }.into()];
+        }
         let claims = self.state(state, p, name, line, at, end).unwrap_or_default();
+        if let Some(when) = self.of_its_way(m, p, name, line, end, state, &claims) {
+            return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
+        }
         if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.is_some()); }
         if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.
@@ -414,12 +465,37 @@ impl Account<'_, '_> {
         out
     }
 
+    /// A lane's text that isn't true on the ways beside it, where the reader
+    /// can't see whose lane it is: the way it holds on (`None`: it has no
+    /// short name). Nothing if the text needs none.
+    fn of_its_way(&self, m: &Mark, p: &PlaceId, name: &str, line: usize, end: usize, state: Option<&State>, claims: &[Claim]) -> Option<Option<super::ways::Case>> {
+        if !matches!(m.kind, MarkKind::Line { beside: true }) || claims.is_empty() { return None; }
+        // (These say already on which ways.)
+        if claims.iter().any(|c| matches!(c, Claim::LacksWhen { .. } | Claim::Unclear { .. } | Claim::When { .. })) { return None; }
+        let own = m.path.arms.last()?;
+        let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
+        // (Beside its own arm's code the reader is in that arm.)
+        let mine = |r: usize| self.arm_rows(branch).iter().any(|(i, rows)| *i == own.index && rows.contains(&r));
+        let tested = self.points.get(&line).into_iter().flatten().any(|l| self.facts.switches.iter().any(|s| s.branch == Some(branch) && s.edge.switch == *l));
+        if (mine(line) && !tested || (line + 1..=end).any(mine)) && (line + 1..end).all(mine) { return None; }
+        let same = self.facts.switches.iter().filter(|s| s.branch == Some(branch) && s.arm.is_some_and(|a| a != own.index)).all(|s| {
+            let spot = (s.edge.switch, Some(s.edge.successor));
+            self.state(state, p, name, line, Some(spot), end).is_none_or(|t| t == claims)
+        });
+        if same { return None; }
+        let at = self.facts.switches.iter().find(|s| s.branch == Some(branch) && s.arm == Some(own.index)).map(|s| s.edge.switch)?;
+        let name = self.arms_name(branch, &std::collections::BTreeSet::from([own.index]), line, at);
+        // (Inside a loop every line is one pass's.)
+        if name.as_ref().is_some_and(|n| n.starts_with("On ")) { return None; }
+        Some(name.map(super::ways::Case))
+    }
+
     /// A line that goes on beside another arm's code: which rows it skips.
     fn waiting(&self, m: &Mark, line: usize, end: usize) -> Option<Claim> {
         let own = m.path.arms.last()?;
         let branch = rustc_hir::HirId { owner: self.tcx.local_def_id_to_hir_id(self.facts.def_id.as_local()?).owner, local_id: rustc_hir::ItemLocalId::from_u32(own.branch) };
         let rows: Vec<usize> = self.arm_rows(branch).into_iter().filter(|(i, _)| *i != own.index).flat_map(|(_, r)| r).filter(|r| (line..=end).contains(r)).collect();
-        let tested = rows.iter().any(|r| self.runs_before(*r, super::paths::arm(branch, own.index)));
+        let tested = rows.iter().any(|r| self.guard_on(branch, *r));
         let (a, b) = (self.line(*rows.iter().min()?)?, self.line(*rows.iter().max()?)?);
         Some(Claim::Skips { from: a, to: b, tested })
     }
@@ -526,12 +602,11 @@ pub(crate) fn texts<'tcx>(
     tcx: TyCtxt<'tcx>, marks: &Marks, bodies: &[rustc_hir::def_id::DefId], facts: &crate::facts::CrateFacts, rows: Option<&crate::row_space::SvgRows>,
 ) -> Texts {
     let printed = rows.map(crate::row_space::SvgRows::printed).unwrap_or_default();
-    let mut accounts = BTreeMap::new();
-    for &id in bodies {
-        let (Some(f), Some(local)) = (facts.bodies.iter().find(|f| f.def_id == id), id.as_local()) else { continue };
-        let raw = crate::portable::get_body_with_borrowck_facts(tcx, local);
-        accounts.insert(id.index.as_u32(), Account::new(tcx, raw, f, printed.clone()));
-    }
+    let known: Vec<_> = bodies.iter().filter_map(|&id| {
+        let raw = crate::portable::get_body_with_borrowck_facts(tcx, id.as_local()?);
+        Some((id, raw, facts.bodies.iter().find(|f| f.def_id == id)?, rustc_mir_dataflow::move_paths::MoveData::gather_moves(&raw.body, tcx, |_| true)))
+    }).collect();
+    let accounts: BTreeMap<u32, Account<'_, '_>> = known.iter().map(|(id, raw, f, moves)| (id.index.as_u32(), Account::new(tcx, raw, f, moves, printed.clone()))).collect();
     let (mut unlinked, mut too_many) = (0, 0);
     let mut texts: Vec<Text> = vec![vec![]; marks.list.len()];
     for (n, m) in marks.list.iter().enumerate() {
