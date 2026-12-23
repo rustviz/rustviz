@@ -38,6 +38,7 @@ pub(crate) struct Type {
     pub needs_drop: bool,
     pub generic: bool,
     pub has_destructor: bool,
+    pub nameable_parts: bool,
     pub is_box: bool,
     pub unit: bool,
     pub regions: Vec<usize>,
@@ -86,6 +87,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let mut reference = None;
     let mut outer = None;
     let mut has_destructor = false;
+    let mut nameable_parts = false;
     let noun = match *ty.kind() {
         ty::Ref(r, _, m) => {
             if let ty::ReVar(v) = r.kind() { outer = Some(v.index()); }
@@ -95,6 +97,9 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
         }
         ty::Adt(def, _) => {
             has_destructor = def.has_dtor(tcx);
+            if has_destructor {
+                nameable_parts = def.all_fields().any(|f| f.vis.is_accessible_from(body.source.def_id(),tcx));
+            }
             Some(tcx.item_name(def.did()).to_string())
         }
         ty::Tuple(parts) if parts.is_empty() => Some("unit value".into()),
@@ -120,7 +125,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     };
     let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
     Type {
-        pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,
+        pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !t.is_freeze(tcx, env),
         needs_drop: traits && t.needs_drop(tcx, env),

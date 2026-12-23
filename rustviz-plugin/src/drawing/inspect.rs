@@ -36,6 +36,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         for fact in &picture.unpaired { unknown.push((t.name.clone(),format!("missing endpoint {fact:?}"))); }
         for (r,&n) in &picture.hidden.by { *counts.entry(format!("hidden.{r:?}")).or_default()+=n; }
         let mut marks=vec![];
+        let mut positions=vec![];
         let mut record = |label:String,kind:&str,first:usize,last:usize,mark:&Mark| {
             let text=mark.text();
             if text.is_empty() { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
@@ -59,6 +60,13 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             for (piece,ms) in d.pieces.iter().zip(&col.lines) {
                 for ((first,last),m) in stretches(d,piece).into_iter().zip(ms) {
                     record(d.name.clone(),"line",first,last,m);
+                    if full {
+                        let r=&m.causes[0];
+                        let slot=col.slot;
+                        let st=t.state(slot,checker::At::Before(r.at));
+                        positions.push(json!([first,last,slot,t.vars[slot].label,t.vars[slot].row,r.at,r.way,
+                            [st.readable,st.writable,st.movable,st.assignable],r.text[0],piece.edges]));
+                    }
                 }
             }
         }
@@ -74,7 +82,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         if full {
             let drawn:Vec<_> = picture.columns.into_iter().map(|c| c.drawn).collect();
             bodies.push(json!({"name":t.name,"ledger":p.ledger,"arrows":picture.arrows,
-                "graph":p.graph.to_text(),"lines":lines::to_text(&drawn),"marks":marks,
+                "positions":positions,"graph":p.graph.to_text(),"lines":lines::to_text(&drawn),"marks":marks,
                 "svg":svg::render(&p.graph,&drawn),"hidden":picture.hidden}));
         }
     }

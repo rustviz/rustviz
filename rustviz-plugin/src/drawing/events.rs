@@ -27,11 +27,6 @@ fn destination(t:&Table, r:&Route) -> (To,Option<Tip>) {
     }
 }
 
-fn call_only(t:&Table,b:&Borrow,n:Point) -> bool {
-    t.relations.ends.iter().any(|r| r.loan==b.id && r.at==n && r.certain)
-        && !t.relations.assigned[n].contains(&b.id)
-}
-
 fn borrow(t:&Table,b:&Borrow,r:&Route) -> Claim {
     if b.guard.is_some() { return Claim::Guard { what:name(t,b.place) }; }
     let loan = b.words(name(t,b.place)).unwrap();
@@ -40,10 +35,10 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> Claim {
         Sink::Call(n) if t.source.sites[n].generated==Written::For => By::ForLoop,
         Sink::Call(n) => {
             let by = By::Call(call_name(t,n));
-            if b.two_phase && b.activation.is_some() && t.vars[b.place].behind_ref.is_none() && t.vars[b.place].ty.regions.is_empty() {
+            if t.limits.read_during.contains(&b.id) && b.two_phase && b.activation.is_some() && t.vars[b.place].behind_ref.is_none() && t.vars[b.place].ty.regions.is_empty() {
                 return Claim::Reserved { by,loan };
             }
-            if call_only(t,b,n) { then = Then::OnlyHere; }
+            if t.limits.contained.get(&b.id)==Some(&n) { then = Then::OnlyHere; }
             else if let Some(Sink::Place(s)) = t.routes.result[n] {
                 if !t.vars[s].temporary() { then = Then::For(vec![Keeper(name(t,s))]); }
             }
@@ -92,9 +87,24 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
         Operation::Move => ("move",Claim::Moves { what,to },Some(What::Move)),
         _ => unreachable!(),
     };
-    let why = e.reason(t).with(t,event);
+    let mut why = e.reason(t).with(t,event);
     if let (Some(what),Some(to)) = (kind,tip) {
         e.link = Some(Link { from:Tip::Column(s,n),to,what,why:why.clone(),via:r.via.clone() });
+    }
+    if let Some(id)=step.loan.filter(|_|operand.op==Operation::Borrow) {
+        // A later drop that may read the loan explains its duration
+        // at the event. A line states just the restriction.
+        let ends=t.limits.future[n].get(&id);
+        if let Some(&i)=ends.and_then(|es|es.first().filter(|_|es.len()==1)) {
+            let reason=&t.limits.ends[i];
+            if reason.by_drop && t.relations.ends[i].certain {
+                if let [holder]=reason.last[..] {
+                    let line=t.source.sites[t.relations.ends[i].at].row;
+                    why.say(t,Claim::UntilDrop { loan:t.borrows[id].words(name(t,s)).unwrap(),
+                        holder:Keeper(name(t,holder)),line });
+                }
+            }
+        }
     }
     e.pin(s,tag,why);
 }
@@ -193,8 +203,9 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let n = r.at;
     let mut e = Entry::new(Fact::End(i),n,s);
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) { return e; }
-    if t.steps[n].call.is_some() && call_only(t,b,n) && t.graph.id(b.made).is_some_and(|p|
-        t.routes.result[p]==Some(Sink::Call(n))) { return e; }
+    // An untracked Ref has a lifetime, but there is no restriction
+    // on the source binding to give back.
+    if !b.tracked || t.limits.contained.contains_key(&b.id) { return e; }
     let reason = &t.limits.ends[i];
     let last = match reason.last.as_slice() {
         [l] if reason.unused_after && !reason.by_drop && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),

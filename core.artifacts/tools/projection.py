@@ -11,6 +11,7 @@ d=args.directory
 out=d/'look'
 out.mkdir(exist_ok=True)
 lost=collections.Counter()
+count=collections.Counter()
 for p in sorted((d/'tables').rglob("*.rs.json")):
     src=p.name[:-8]
     if args.show and src not in args.show: continue
@@ -22,10 +23,15 @@ for p in sorted((d/'tables').rglob("*.rs.json")):
             subprocess.run(['rsvg-convert','-o',stem.with_suffix('.png'),stem.with_suffix('.svg')],check=True)
         table=[f'# {src}  {b["name"]}']
         for a,z,label,kind,text,why in sorted(b['marks'],key=lambda m:m[:4]):
+            count[kind]+=1
+            if kind=='line':
+                sentences=[s for c in why["causes"] for s in c["text"]]
+                if len(sentences)!=1: count["extra_state"]+=1
+                if any(s.get("when") for s in sentences): count["condition"]+=1
             where=f'L{a}-{z}' if a!=z else f'L{a}'
             table.append(f'{where}\t{kind}\t{label}\t{text}')
         facts=lambda a: json.dumps(a,sort_keys=True)
-        arrows=collections.Counter(facts(a['mark']['causes'][0]['fact']) for a in b['arrows'])
+        arrows=collections.Counter(facts(c['fact']) for a in b['arrows'] for c in a['mark']['causes'])
         for e in b['ledger']['entries']:
             if e['hidden'] or not e['link']: continue
             if not arrows[facts(e['fact'])]:
@@ -35,4 +41,5 @@ for p in sorted((d/'tables').rglob("*.rs.json")):
                 table.append('NO ARROW\t'+str(e['fact'])+' '+str(ln['from'])+' -> '+str(ln['to']))
         if args.show: print('\n'.join(table))
         stem.with_suffix('.tsv').write_text('\n'.join(table)+'\n')
-print('Unpaired endpoints',lost)
+print('Marks',count,'unpaired endpoints',lost)
+if lost or count['extra_state'] or count['condition']:raise SystemExit(1)

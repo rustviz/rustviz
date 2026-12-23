@@ -18,27 +18,24 @@ impl Mark {
         for reason in &self.causes {
             for sentence in &reason.text {
                 if let Some(group) = groups.iter_mut().find(|g|g[0].when==sentence.when) {
+                    if let Claim::BorrowEnds { last,loans,branch }=&sentence.claim {
+                        if let Some(to)=group.iter_mut().find_map(|s|match &mut s.claim {
+                            Claim::BorrowEnds { last:k,loans:v,branch:b }
+                                if k==last && b==branch && v.how()==loans.how() => Some(v),
+                            _=>None,
+                        }) {
+                            for l in loans.iter() {
+                                if !to.iter().any(|p|p.what()==l.what()) { to.push(l.clone()); }
+                            }
+                            continue;
+                        }
+                    }
                     if !group.contains(sentence) { group.push(sentence.clone()); }
                 } else { groups.push(vec![sentence.clone()]); }
             }
         }
         for group in groups { out.extend(group); }
         out
-    }
-    /// If all incident edges support the very same state, its
-    /// condition is the common enclosing source arm. Only a distinct
-    /// restriction on a shared row needs its own condition.
-    fn conditions(&mut self,t:&Table,row:usize) {
-        let mut common=self.causes.first().map(|r|r.arms.clone()).unwrap_or_default();
-        let same=self.causes.windows(2).all(|p|
-            p[0].text.iter().map(|s|&s.claim).eq(p[1].text.iter().map(|s|&s.claim)));
-        if same {
-            for r in &self.causes { common.retain(|a|r.arms.contains(a)); }
-        }
-        for r in &mut self.causes {
-            let case=t.source.case(if same { &common } else { &r.arms },row);
-            for s in &mut r.text { s.when=case.clone(); }
-        }
     }
     fn add(&mut self, reason:Reason) {
         if !self.causes.contains(&reason) { self.causes.push(reason); }
@@ -192,36 +189,28 @@ impl Plan {
     fn boundary(&self,t:&Table,c:usize,e:Way) -> Reason {
         let s = self.slots[c];
         let v = &t.vars[s];
-        let (n,way,claims) = if let Some(i) = self.intervals[c].get(e) {
-            let edge = t.graph.edges[e];
-            (edge.from,Some(e),explain::edge(t,s,e,i))
+        let (n,way,claim)=if e<t.graph.edges.len() {
+            let at=t.graph.edges[e].to;
+            let i=t.entering(s,e,&self.intervals[c]);
+            (at,Some(e),explain::edge(t,s,at,&i))
         } else {
-            (0,None,vec![Claim::Holds { what:v.name.clone(),owns:!v.ty.copy && v.ty.reference.is_none(),noun:explain::noun(v) }])
+            (0,None,Claim::Holds { what:v.name.clone(),owns:!v.ty.copy && v.ty.reference.is_none(),noun:explain::noun(v) })
         };
-        let mut r = Reason::new(t,Fact::Line(s,e),n,way);
+        let mut r=Reason::new(t,Fact::Line(s,e),n,way);
         if way.is_none() { r.row=t.source.first; r.arms.clear(); }
-        for claim in claims { r.say(t,claim); }
+        r.text.push(claim.into());
         r
     }
 
     fn piece(&self,t:&Table,c:usize,d:&l::Drawn,p:&l::Piece,a:usize,b:usize) -> Mark {
-        let mut mark = Mark::default();
-        let s = self.slots[c];
-        // The edges have been carried through contraction. The cut
-        // consists of those leaving this stretch's upper boundary.
-        let cut: Vec<_> = p.edges.iter().copied().filter(|&e| d.leaves.get(e).contains(&a)).collect();
-        let edges = if cut.is_empty() { p.edges.iter().copied().collect() } else { cut };
-        for e in edges {
-            let mut r = self.boundary(t,c,e);
-            if l::waits(d,p.from,a,b) || (p.state==l::NOTHING && e<t.graph.edges.len() &&
-                !self.intervals[c][e].state.value.stored) {
-                r.text = vec![Claim::OtherPathBeside.into()];
-            }
-            mark.add(r);
-        }
-        mark.conditions(t,a);
-        assert!(!mark.causes.is_empty(),"unidentified stroke for {} place {s} at {a}..{b}",t.name);
-        mark
+        let e=d.leaves.entering(p,a,b);
+        let r=if l::waits(d,p.from,a,b) {
+            let mut r=Reason::new(t,Fact::Line(self.slots[c],e),
+                t.graph.edges.get(e).map_or(0,|x|x.to),(e<t.graph.edges.len()).then_some(e));
+            r.text.push(Claim::OtherPathBeside.into());
+            r
+        } else { self.boundary(t,c,e) };
+        Mark { causes:vec![r] }
     }
 
     fn shown(&self,t:&Table,c:usize,d:l::Drawn) -> Shown {
@@ -244,14 +233,25 @@ impl Plan {
                     .flat_map(|q| &q.after).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].to));
                 let incoming = dot.nodes.iter().filter_map(|&n| t.graph.nodes.get(n))
                     .flat_map(|q| &q.before).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].from));
-                let mut out = outgoing.peekable();
-                if out.peek().is_some() {
-                    for e in out { mark.add(self.boundary(t,c,e)); }
-                } else {
-                    for e in incoming { mark.add(self.boundary(t,c,e)); }
+                let outside=outgoing.collect::<Vec<_>>();
+                // A fork describes its common input. A join describes
+                // the first point after it on its single outgoing way.
+                let edge=if outside.len()==1 { outside.first().copied() }
+                    else { incoming.into_iter().next().or_else(|| outside.first().copied()) };
+                if let Some(e)=edge {
+                    let mut r=self.boundary(t,c,e);
+                    if matches!(r.text[0].claim,Claim::NoValue { may:true,.. }) && !t.vars[s].writable
+                        && t.flow.value(&t.graph,s,At::Before(r.at)).ever {
+                        r.text.push(Claim::Declared { what:t.vars[s].name.clone(),rule:rustviz_words::Declaration::AlreadyAssigned }.into());
+                    }
+                    mark.add(r);
                 }
             }
-            if dot.marks.is_empty() { mark.conditions(t,dot.row); }
+            if !dot.marks.is_empty() {
+                for r in &mut mark.causes {
+                    for s in &mut r.text { s.when=t.source.case(&r.arms,dot.row); }
+                }
+            }
             mark.causes.sort_by_key(|r| match r.text.first().map(|s| &s.claim) {
                 Some(Claim::OutOfScope { .. }) => 1,
                 Some(Claim::ItsDropped { .. }|Claim::DroppedIfThere|Claim::ItMovedOut { .. }) => 2,
@@ -282,12 +282,20 @@ impl Plan {
             Tip::Call(n) => Some(End::Call(n)),
             Tip::Caller => Some(End::Caller),
         };
-        let mut arrows = Vec::new();
+        let mut arrows = Vec::<Arrow>::new();
+        let mut backs = BTreeMap::<(End,End,bool),usize>::new();
         let mut unpaired = Vec::new();
         for e in self.ledger.entries.iter().filter(|e| e.hidden.is_none()) {
             let Some(a)=&e.link else { continue };
             if let (Some(from),Some(to)) = (resolve(a.from),resolve(a.to)) {
                 if from!=to {
+                    if let What::Back { mutable }=a.what {
+                        let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
+                        if let Some(previous)=arrows.get_mut(k) {
+                            previous.mark.add(a.why.clone());
+                            continue;
+                        }
+                    }
                     arrows.push(Arrow { from,to,what:a.what,at:a.why.at,via:a.via.clone(),mark:Mark { causes:vec![a.why.clone()] } });
                 }
             } else { unpaired.push(e.fact); }

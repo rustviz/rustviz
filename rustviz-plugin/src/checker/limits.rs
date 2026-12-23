@@ -45,6 +45,11 @@ pub(crate) struct EndReason {
 pub(crate) struct Limits {
     pub(super) certain: Vec<Rc<intervals::Must>>,
     pub ends: Vec<EndReason>,
+    pub read_during: BTreeSet<usize>,
+    /// All normal exits of this loan coincide with the call which
+    /// consumes it. Macro expansion can spread a single written call
+    /// over several calls to the implementation.
+    pub contained: BTreeMap<usize,Point>,
     pub future: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub by: Vec<Rc<BTreeMap<usize,BTreeSet<Slot>>>>,
 }
@@ -54,7 +59,7 @@ fn binder(v: &Variable) -> bool {
 }
 
 pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
-                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>) -> Limits {
+                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>, routes:&Routes) -> Limits {
     // Follow each origin along the MIR. Keep the binding at a handoff
     // through unnamed values, e.g. a formatting argument's reference.
     type Carriers = BTreeMap<usize,BTreeSet<Slot>>;
@@ -101,7 +106,30 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             steps[n].loan != Some(id)
         });
     }
-    Limits { certain:intervals::certain(g,flow,steps), ends, future, by }
+    // A two-phase reservation is worth distinguishing only if the
+    // interval before activation actually includes a read of the place.
+    let mut read_during=BTreeSet::new();
+    for (n,step) in steps.iter().enumerate().filter(|(_,s)| !s.check()) {
+        for l in flow.borrows[n].iter().filter(|l| !l.active) {
+            if step.uses.iter().any(|u| matches!(u.op,Operation::Copy|Operation::Read|Operation::Borrow|Operation::Inspect)
+                && flow.conflicts(u.slot,l.id)) { read_during.insert(l.id); }
+        }
+    }
+    let mut contained=BTreeMap::new();
+    let mut endpoints=vec![Vec::new();borrows.len()];
+    for e in &rel.ends { endpoints[e.loan].push(e); }
+    for loan in borrows {
+        let Some(at)=g.id(loan.made) else { continue };
+        let Some(Sink::Call(n))=routes.result[at] else { continue };
+        let call=steps[n].call.as_ref().unwrap();
+        let same=|to:Point| n==to || call.macro_def.is_some() && steps[to].call.as_ref().is_some_and(|other|
+            call.macro_def==other.macro_def && call.span.source_callsite()==other.span.source_callsite());
+        let ends=&endpoints[loan.id];
+        if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {
+            contained.insert(loan.id,n);
+        }
+    }
+    Limits { certain:intervals::certain(g,flow,steps), ends, future, by,read_during,contained }
 }
 
 impl Table {

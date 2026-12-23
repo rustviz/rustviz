@@ -95,6 +95,7 @@ pub struct Loans(Vec<Loan>);
 impl From<Loan> for Loans { fn from(l: Loan) -> Self { Self(vec![l]) } }
 impl Loans {
     pub fn how(&self) -> How { self.0[0].how }
+    pub fn iter(&self) -> impl Iterator<Item=&Loan> { self.0.iter() }
     pub fn names(&self) -> Vec<&Name> { self.0.iter().map(Loan::what).collect() }
     pub fn push(&mut self, loan: Loan) {
         assert_eq!(loan.how, self.how());

@@ -50,3 +50,6 @@
 2026-12-23T23:53:24Z Keep all address alternatives, follow aggregate results and label the actual switch operands
 2026-12-23T23:53:24Z 93012f13562f401f449808471d5833a1d0c6fddd Keep all address alternatives, follow aggregate results and label the actual switch operands
 2026-12-23T23:53:24Z Compare statement boundaries with all 712580 independent rustc answers
+2026-12-23T23:53:24Z bdc185fa2f8e084079b0a0fb7189a03a8a4bd788 Compare statement boundaries with all 712580 independent rustc answers
+2026-12-23T23:58:02Z proj6, proj-book6, proj-read6. 35/35 accepted + 127/127 Book + 220/220 reader projections now. 9490 lines (343+938+8209), zero multiple states, zero conditions. 3665 arrows (159+525+2981), every endpoint and every fact ID paired incl grouped releases. Corrected 01,11 and the wording cases in 15. A remaining error at closing braces in 03 and 08: join one row too soon. Comparing every piece against the probes in parallel with integration. Not yet full SVG.
+2026-12-23T23:58:02Z Give each stretch one state and distinguish call-local loans from later restrictions

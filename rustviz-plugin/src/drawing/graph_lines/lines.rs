@@ -130,11 +130,21 @@ pub(crate) struct Drawn {
 /// Where each edge starts: its nodes in every column's own groups. A line's
 /// beginning can stand above the row its node has for the others.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Leaves { of: Rc<Vec<Vec<(usize, usize)>>>, begins: BTreeMap<usize, usize> }
+pub(crate) struct Leaves { of: Rc<Vec<Vec<(usize, usize, usize)>>>, begins: BTreeMap<usize, usize> }
 impl Leaves {
+    /// The place of the next row in this piece. Retain both row
+    /// coordinates through contraction, including copies of loop tests.
+    /// An edge spanning another way's rows yields to the edge entering
+    /// the code beside this stretch.
+    pub(crate) fn entering(&self,p:&Piece,above:usize,below:usize) -> usize {
+        p.edges.iter().flat_map(|&e| self.of[e].iter().map(move |&(g,start,end)| {
+            let start=self.begins.get(&g).copied().unwrap_or(start);
+            (end.abs_diff(below),start.abs_diff(above),e)
+        })).min().expect("a piece has an input edge").2
+    }
     /// The rows an edge leaves from, from above.
     pub(crate) fn get(&self, edge: usize) -> Vec<usize> {
-        let mut rows: Vec<usize> = self.of.get(edge).into_iter().flatten().map(|(group, row)| self.begins.get(group).copied().unwrap_or(*row)).collect();
+        let mut rows: Vec<usize> = self.of.get(edge).into_iter().flatten().map(|(group, row, _)| self.begins.get(group).copied().unwrap_or(*row)).collect();
         rows.sort_unstable();
         rows.dedup();
         rows
@@ -548,7 +558,7 @@ struct Common {
     /// The row nodes with code that runs, and the rows with code.
     run: BTreeSet<usize>,
     code: Rc<BTreeSet<usize>>,
-    leaves: Rc<Vec<Vec<(usize, usize)>>>,
+    leaves: Rc<Vec<Vec<(usize, usize, usize)>>>,
     /// Asked for a line's start: the rows all of whose code ran before.
     before: std::cell::RefCell<BTreeMap<usize, Rc<BTreeSet<usize>>>>,
 }
@@ -560,7 +570,7 @@ impl Common {
         let mut copies_of = vec![Vec::new(); g.nodes.len()];
         for (n, x) in u.nodes.iter().enumerate() { copies_of[x.0].push(n); }
         let mut leaves = vec![Vec::new(); g.edges.len() + 1];
-        for &(a, _, e) in &u.edges { leaves[e].push((group[a], row[a])); }
+        for &(a, b, e) in &u.edges { leaves[e].push((group[a], row[a], row[b])); }
         Common { order: order(u.nodes.len(), &pairs), heads: g.edges.iter().filter(|x| x.2).map(|x| x.1).collect(), members, copies_of,
             run: u.edges.iter().filter(|x| g.dead.get(x.2) != Some(&true)).flat_map(|x| [group[x.0], group[x.1]]).collect(),
             code: Rc::new(u.kinds.iter().zip(row).filter(|(k, _)| k.1 == Kind::Code).map(|(_, &r)| r).collect()), leaves: Rc::new(leaves), before: Default::default() }

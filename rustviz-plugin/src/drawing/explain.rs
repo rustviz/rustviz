@@ -19,18 +19,18 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Claim> {
     let v = &t.vars[s];
     let what = &v.name;
     let mut rules = Vec::new();
-    if !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {
+    if v.ty.reference.is_none() && !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {
         rules.push(Claim::NotMut { what:what.clone() });
     }
     let mut add = |rule| rules.push(Claim::Declared { what:what.clone(),rule });
     if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
         add(Declaration::ImmutableReference { target:point_to(v) });
     }
-    if v.ty.reference.is_some() && !v.ty.pointee_copy {
+    else if v.ty.reference.is_some() && !v.ty.pointee_copy {
         add(Declaration::BehindReference { target:point_to(v) });
     }
     if v.ty.indexed_noncopy { add(Declaration::ThroughIndex { index:"i".into() }); }
-    if v.ty.has_destructor && !v.ty.is_box { add(Declaration::HasDrop { noun:noun(v) }); }
+    if v.ty.nameable_parts && v.ty.has_destructor && !v.ty.is_box { add(Declaration::HasDrop { noun:noun(v) }); }
     rules
 }
 
@@ -105,56 +105,42 @@ pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
     lost.iter().map(|m| t.source.sites[m.at].row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-pub(super) fn edge(t:&Table,s:Slot,e:Way,interval:&Interval) -> Vec<Claim> {
-    let at = t.graph.edges[e].to;
-    let v = &t.vars[s];
-    let state = &interval.state;
-    let value = state.value;
-    let mut why = Vec::new();
+pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Claim {
+    let state=&interval.state;
+    let value=state.value;
     if !value.whole() {
         if state.lost.is_empty() {
-            why.push(Claim::NoValue { what:name(t,s),may:value.present });
-            if !v.writable && value.ever && value.present {
-                why.push(Claim::Declared { what:name(t,s),rule:Declaration::AlreadyAssigned });
-            }
-        } else {
-            let mut seen = BTreeSet::new();
-            for m in &state.lost {
-                let part = m.place;
-                if !seen.insert(part) { continue; }
-                let times:Vec<_> = state.lost.iter().filter(|other| other.place==part).copied().collect();
-                let partial = part!=s && v.key.contains(&t.vars[part].key);
-                let may = t.flow.value(&t.graph,part,At::Along(e)).present;
-                why.push(Claim::MovedOut { what:vec![name(t,if partial { part } else { s })],
-                    lines:rows(t,&times),may,whole:partial.then(||name(t,s)),until_new:interval.until_new && !partial });
-            }
+            return Claim::NoValue { what:name(t,s),may:value.present };
         }
+        let v=&t.vars[s];
+        let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
+        let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
+        let may=if partial {
+            parts.iter().any(|&p| t.flow.value(&t.graph,p,At::Before(at)).present)
+        } else { value.present };
+        let what=if partial { parts.iter().map(|&p|name(t,p)).collect() } else { vec![name(t,s)] };
+        return Claim::MovedOut { what,lines:rows(t,&state.lost),may,whole:partial.then(||name(t,s)),
+            until_new:interval.until_new && !partial };
     }
-    let group:Vec<_> = state.limits.iter().filter(|l| Some(l.mode)==interval.mode).collect();
-    if let Some(first) = group.first() {
-        let borrow = &t.borrows[first.loan];
-        let lo = || borrow.words(name(t,s)).unwrap();
+    let group:Vec<_>=state.limits.iter().filter(|l| Some(l.mode)==interval.mode).collect();
+    if let Some(first)=group.first() {
+        let borrow=&t.borrows[first.loan];
+        let lo=|| borrow.words(name(t,s)).unwrap();
         match first.mode {
-            Mode::Fixed => why.push(Claim::Guard { what:name(t,s) }),
+            Mode::Fixed => return Claim::Guard { what:name(t,s) },
             Mode::Reserved => {
-                if let Some(n) = borrow.activation.and_then(|l| t.graph.id(l)) {
-                    if t.steps[n].call.is_some() {
-                        why.push(Claim::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() });
+                if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
+                    if t.steps[n].call.is_some() && t.limits.read_during.contains(&first.loan) {
+                        return Claim::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
                     }
                 }
             }
-            Mode::Shared | Mode::Exclusive if value.whole() && (first.mode==Mode::Exclusive || state.readable && state.direct_read_known) => {
-                let by = keepers(t,at,&group);
-                if first.for_drop && by.len()==1 {
-                    if let Some(line) = interval.until {
-                        why.push(Claim::UntilDrop { loan:lo(),holder:by[0].clone(),line });
-                    }
-                }
-                why.push(Claim::Borrowed { loan:lo(), by, may:interval.may, line:interval.until });
+            Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable && state.direct_read_known => {
+                let by=keepers(t,at,&group);
+                return Claim::Borrowed { loan:lo(), by, may:interval.may, line:interval.until };
             }
-            _ => {}
+            _=>{}
         }
     }
-    if why.is_empty() { why.push(resource(t,s,state,at)); }
-    why
+    resource(t,s,state,at)
 }

@@ -62,6 +62,23 @@ impl State {
 }
 
 impl Table {
+    /// The state just before a statement. A point with several
+    /// predecessors has rustc's *joined* answer. In particular this
+    /// is not the state of an arbitrary one of its incoming edges.
+    pub fn entering<'a>(&self, slot: Slot, edge: Way, on: &'a [Interval]) -> std::borrow::Cow<'a,Interval> {
+        let n=self.graph.edges[edge].to;
+        let before=&self.graph.nodes[n].before;
+        if before.len()==1 { return std::borrow::Cow::Borrowed(&on[edge]); }
+        let state=self.state(slot,At::Before(n));
+        let mode=state.mode();
+        let may=mode.is_some() && !state.limits.iter().any(|l| Some(l.mode)==mode &&
+            before.iter().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
+                .is_some_and(|s|s.contains(&l.loan))));
+        let until=before.iter().find_map(|&e| on[e].until.filter(|_|on[e].mode==mode));
+        let until_new=!state.value.whole() && before.iter().any(|&e|on[e].until_new);
+        std::borrow::Cow::Owned(Interval { state,mode,may,until,until_new })
+    }
+
     /// One answer per edge. Compute the next assignment and the common
     /// last row of a restriction in one backward pass for the whole place.
     pub fn intervals(&self, slot: Slot) -> Vec<Interval> {
@@ -89,8 +106,11 @@ impl Table {
 
                 let node = &g.nodes[n];
                 let mut incoming = node.before.iter().map(|&e| intervals[e].mode);
-                let mode = incoming.next().flatten();
-                if mode.is_none() || incoming.any(|m| m != mode) {
+                let first = incoming.next().flatten();
+                let mode = if incoming.any(|m| m!=first) {
+                    self.state(slot,At::Before(n)).mode()
+                } else { first };
+                if mode.is_none() {
                     a.last = Last::Split;
                 } else {
                     let same = node.after.iter().filter(|&&e| intervals[e].mode==mode).count();

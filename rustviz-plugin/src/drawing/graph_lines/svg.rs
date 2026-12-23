@@ -41,7 +41,7 @@ pub(crate) fn render(g: &Graph, drawn: &[Drawn]) -> String {
     for d in drawn {
         if d.pieces.is_empty() && d.dots.is_empty() { continue; }
         let color = COLORS[(d.hash.max(1) as usize - 1) % COLORS.len()];
-        let label = if d.reference == "own" { d.name.clone() } else { format!("{0}|*{0}", d.name) };
+        let label = d.name.clone();
         let half = label.chars().count() as f64 * 4.6;
         let rail = if d.reference == "own" { 0.0 } else { 15.0 };
         let center = x0 + half.max(8.0);

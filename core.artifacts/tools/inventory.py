@@ -15,6 +15,7 @@ parser.add_argument('--limit',type=int)
 parser.add_argument('--again',action='append')
 parser.add_argument('--projection',action='store_true')
 parser.add_argument('--full',action='store_true')
+parser.add_argument('--suite',type=Path)
 parser.add_argument('--sources',type=Path,nargs='+')
 args = parser.parse_args()
 tc = args.toolchain.resolve()
@@ -28,6 +29,8 @@ env = dict(base, CARGO_PRIMARY_PACKAGE='1',PLUGIN_ARGS='{"write_to_cwd":false,"f
 if args.projection: env['RV3_PROJECTION']=env.pop('RV3_INVENTORY')
 rows = [line.split('\t') for line in args.index.read_text().splitlines()] if not args.sources else [
     [p.name, 'source','2024',str(p.resolve())] for p in args.sources]
+if args.suite: rows=[[str(p.relative_to(ROOT)), 'test','2024', str(p.resolve())]
+    for p in sorted(args.suite.resolve().rglob('*.rs'))]
 last = {}
 if table.is_file():
     for line in table.read_text().splitlines():
