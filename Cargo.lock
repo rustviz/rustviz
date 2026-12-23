@@ -1951,10 +1951,19 @@ dependencies = [
  "roxmltree",
  "rustc_plugin",
  "rustc_utils",
+ "rustviz-words",
  "serde",
  "serde_json",
  "simplelog",
  "tempfile",
+]
+
+[[package]]
+name = "rustviz-words"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
