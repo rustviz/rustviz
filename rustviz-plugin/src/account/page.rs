@@ -238,13 +238,19 @@ impl<'a> Account<'a, '_> {
     fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
         // (Of a line along one way: a point from which its end can come only on
-        // the next pass of a loop is on another way.)
+        // the next pass of a loop is on another way. A lane's points lie on its
+        // arm's way, wherever the next piece begins.)
+        let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
+        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
+        // (An end on a loop's way out lies behind the loop.)
+        let again = |p: Location| m.path.to.iter().any(|c| self.can_reach(match c.at { SegmentPoint::Edge { to, .. } => to, SegmentPoint::Before(l) | SegmentPoint::After(l) => l }, p));
         let backs: Vec<super::paths::Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
         let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
         for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
             if row > line { continue; }
             let p = self.cut_point(c);
-            if !ends.is_empty() && !ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if self.can_reach(*e, p.0) { &backs } else { &[] })) { continue; }
+            let fits = leg.is_some() && entered(&p) || ends.is_empty() || ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if again(p.0) { &backs } else { &[] }));
+            if !fits { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
             let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
@@ -277,13 +283,10 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
-        let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
         let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
         // (The row's own events can lie on either side of a point the drawing
         // took: what the line shows says which side is meant.)
         let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
-        // (A lane lies on its arm's way.)
-        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
         let mut sides = vec![short, far];
         if start.is_some() { sides.push(near); }
         if sides.iter().any(entered) { sides.retain(entered); }
