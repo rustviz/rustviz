@@ -1,5 +1,5 @@
-//! Trial (`RV3_GRAPH_LINES=1`): a variable's lines straight from the
-//! control-flow graph. Nothing of the present drawing reads this.
+//! The lines, dots and arrows of every variable, straight from the
+//! control-flow graph. The page is drawn from this.
 //!
 //! - `barred`: where rustc would refuse any use of a variable.
 //! - `states`: what a place holds on each edge, and what code does to it.
@@ -12,7 +12,7 @@
 //! - `ends`: where each loan ends, and the column that used it last.
 //! - `through`: a value's way through temporaries without a column.
 //! - `strokes`: pieces as strokes, in the page's own x and y.
-//! - `svg`: the trial's own picture, lines and dots alone.
+//! - `svg`: a picture of its own for debugging, lines and dots alone.
 //! - `marks`: the same lines as the page's list of marks (`facts::marks`).
 //!
 //! `RV3_GRAPH_LINES_OUT=DIR` says where the files go (default: the current

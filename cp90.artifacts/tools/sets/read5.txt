@@ -1,0 +1,12 @@
+copy_write_contract_1966.rs
+known_bugs/call_slot_transfers_1898.rs
+borrow_stored_through_local_ref.rs
+borrow_into_element.rs
+branch_local_ref_value_1453.rs
+book/c8_03_vec_get_match.rs
+edition2024/chain_assigns_ref_603.rs
+box_deref_assign.rs
+call_arg_before_try_1195.rs
+boxed_closure_borrow_1104.rs
+shapes/cr_n19_oneline_loop.rs
+break_join_boundaries_1966.rs
