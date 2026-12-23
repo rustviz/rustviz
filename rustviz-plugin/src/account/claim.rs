@@ -5,7 +5,6 @@
 //! else it doesn't compile: so none can lose a holder or a line unnoticed.
 //!
 //! The same values go as data to whoever checks the texts (`Serialize`).
-use super::closures::Does;
 use super::ways::Case;
 use crate::facts::PlaceId;
 use serde::Serialize;
@@ -179,6 +178,8 @@ pub(crate) enum To {
     ClosureFor(String),
     Match,
     Building,
+    /// Into a struct, tuple or variant that is made here, by its name in the source.
+    New(Option<String>),
     /// Its parts go to several variables (`let [s, t] = …`).
     Out,
     Caller(Caller),
@@ -235,9 +236,6 @@ pub(crate) enum While { Line(usize), LoopOn(usize), Loop, Dropped(Name), Used(Na
 /// if it isn't the place itself.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Limits { NoUse { what: Option<Names> }, NoMove, Read { what: Option<Names>, copy: bool } }
-/// Which runs of a closure's body.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Runs { Each(Name), Once(Name), Closure, ThisCall }
 /// What a closure does with a variable around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Catches { Owns(Name), Borrows(Name, How) }
@@ -307,7 +305,7 @@ pub(crate) enum Claim {
     GoesWithIt { what: Name },
     // ---- a value arrives
     Arrives { noun: Option<String>, inside: String, copied: bool, to: Name },
-    Gets { what: Name, from: Name },
+    Gets { what: Name, noun: Option<String>, from: Name },
     NextElement { what: Name, of: String },
     NextMoves { noun: String, to: Name },
     GetsNext { what: Name, noun: Option<String> },
@@ -378,6 +376,10 @@ pub(crate) enum Claim {
     /// Only on some of the ways here its scope ends, and there it always has its value.
     IfScopeEnds { what: Name, noun: Option<String> },
     DroppedIfNeeded,
+    ItsDropped { noun: Option<String> },
+    /// With the value it is a part of.
+    PartDropped { what: Name, whole: Name },
+    PartMoves { what: Name, whole: Name },
     DroppedIfThere,
     MovedBefore { moved: Vec<Name> },
     RestDropped { of: Name },
@@ -400,7 +402,7 @@ pub(crate) enum Claim {
     // ---- a state
     NotInScope { what: Name, line: usize },
     LoopItems,
-    MovedOut { what: Name, line: Option<usize> },
+    MovedOut { what: Name, line: Option<usize>, until_new: bool },
     CantUse { what: Name, until_new: bool },
     DeadCodeCounts { what: Name },
     NoValue { what: Name, yet: bool },
@@ -444,9 +446,6 @@ pub(crate) enum Claim {
     IsntMut { what: Name },
     /// It isn't `mut` itself, but what it points to can be changed.
     OnlyHoldsMut { what: Name },
-    // ---- a closure's body, told outside of it
-    /// `sure`: on every run, or on every one with `when`. Else: on some.
-    ClosureDoes { runs: Runs, does: Does, what: Name, when: Option<Case>, sure: bool },
     // ---- a mark of the page
     /// `lender` is used on this line (`None`: the mark's own), so what still borrows it is lost.
     Barred { what: Name, how: How, lender: Name, does: Next, line: Option<usize> },
@@ -456,7 +455,7 @@ pub(crate) enum Claim {
     Tested { what: Name },
     CallerGetsThis { caller: Caller, noun: Option<String> },
     PathsMeet,
-    PathsPart,
+    PathsPart { what: Name },
     PathEnds,
     /// A part of a parameter, where the parameter arrives.
     CameWith { caller: Caller, what: Name, whole: Name },
@@ -466,7 +465,7 @@ pub(crate) enum Claim {
     FromLine { line: usize, claim: Box<Claim> },
     CallerGetsResult { caller: Caller, of: String },
     ResultGoesOn { caller: Caller, of: String },
-    ResultIsTemporary { of: String },
+    ResultIsTemporary { of: String, noun: Option<String> },
     Static { name: String, outside: bool },
     /// A dashed line: its way goes by code of another one.
     OtherPathBeside,
@@ -551,8 +550,9 @@ impl Claim {
                 To::Closure(Some(f)) => format!("{what} moves into the closure {f}"),
                 To::Closure(None) => format!("{what} moves into the closure"),
                 To::ClosureFor(f) => format!("{what} moves into the closure, and {f} gets the closure"),
-                To::Match => format!("The match takes the value of {what}"),
-                To::Building => format!("{what} moves into a new value"),
+                To::Match => format!("{what} moves into the match"),
+                To::Building | To::New(None) => format!("{what} moves here"),
+                To::New(Some(n)) => format!("{what} moves into the new {n}"),
                 To::Caller(c) => format!("{what} moves to {c}"),
                 To::ClosureForCaller(c) => format!("{what} moves into the closure that {c} gets"),
                 To::ValueForCaller(_) | To::Out => format!("{what} moves out"),
@@ -572,14 +572,14 @@ impl Claim {
             },
             Claim::OtherPathBeside => "The lines beside this belong to another path".into(),
             Claim::CopiedIntoNew { what, noun: None } => format!("{what} is copied"),
-            Claim::CopiedIntoNew { what, noun } => format!("{what} is copied into {}", new(noun)),
+            Claim::CopiedIntoNew { what, noun: Some(n) } => format!("{what} is copied into the new {n}"),
             Claim::Reads { what, only, also } => format!("This {}{}reads {what}", if *only { "only " } else { "line " }, if *also { "also " } else { "" }),
             Claim::NotUsedAfter { what } => format!("{what} isn’t used after this"),
             Claim::GoesAlong { whole, from, copied, what } => format!("{from} {} to {whole}, and {what} with it", if *copied { "is copied" } else { "moves" }),
             Claim::GoesWithIt { what } => format!("{what} goes with it"),
 
             Claim::Arrives { noun, inside, copied, to } => format!("The {} inside {inside} {} to {to}", noun.as_deref().unwrap_or("value"), if *copied { "is copied" } else { "moves" }),
-            Claim::Gets { what, from } => format!("{what} gets {from}"),
+            Claim::Gets { what, noun, from } => format!("{what} gets {} from {from}", some(noun, "its value")),
             Claim::NextElement { what, of } => format!("{what} points to the next element of {of}"),
             Claim::NextMoves { noun, to } => format!("The next {noun} moves to {to}"),
             Claim::GetsNext { what, noun } => format!("{what} gets the next {}", noun.as_deref().unwrap_or("value")),
@@ -587,7 +587,7 @@ impl Claim {
             Claim::Goes { what, to, copied } => format!("{what} {} to {to}", if *copied { "is copied" } else { "moves" }),
             Claim::OwnsNow { who, noun } => format!("{who} owns {} now", noun.as_ref().map_or("it".to_owned(), |t| format!("the {t}"))),
             Claim::WaitsForLet { arm, to, line } => format!("This {} goes into {to} when the let ends on L{line}", if *arm { "arm’s value" } else { "value" }),
-            Claim::GetsAsPart { what, new, whole } => format!("{what} gets {} value as part of {whole}", if *new { "a new" } else { "its" }),
+            Claim::GetsAsPart { what, new, whole } => format!("{what} gets {} value with {whole}", if *new { "a new" } else { "its" }),
             Claim::ChangesBehind { through } => format!("This line changes the value that {through} points to"),
             Claim::HolderBorrows { who, borrows } => format!("{who} {borrows}"),
             Claim::Changes { what, needs_mut } => format!("This line changes {what}{}", needs_mut.as_ref().map_or(String::new(), |r| format!(", so {r} must be mut"))),
@@ -596,7 +596,7 @@ impl Claim {
             Claim::PointsTo { what, to, into } => format!("{what} now points {} {to}", if *into { "into" } else { "to" }),
             Claim::NewReference { what } => format!("{what} gets a new reference"),
             Claim::KeepsBorrowed { what } => format!("It keeps {} borrowed", list(what, "and")),
-            Claim::GetsNew { what, noun } => format!("{what} gets {}", new(noun)),
+            Claim::GetsNew { what, noun } => format!("{what} gets {}", some(noun, "a value")),
             Claim::Old(o) => match o {
                 OldOne::Dropped => "The old one is dropped".into(),
                 OldOne::Value => "The old value is dropped".into(),
@@ -605,7 +605,7 @@ impl Claim {
                 OldOne::Then => "Then the old one is dropped".into(),
                 OldOne::IfAny => "If it still had its old one, that is dropped".into(),
                 OldOne::Rest => "What was left of the old one is dropped".into(),
-                OldOne::MovedOut { line } => format!("The old one moved out{}, so there is nothing to drop", on(line)),
+                OldOne::MovedOut { line } => format!("Its old value moved{}, so nothing is dropped", on(line)),
                 OldOne::HadNone => "It had no value left, so nothing is dropped".into(),
                 OldOne::PartsMoved { parts } => format!("{} moved out before, and what was left needs no drop", list(parts, "and")),
                 OldOne::NoNeed => "There is nothing to drop".into(),
@@ -615,13 +615,13 @@ impl Claim {
             Claim::HoldsNow { what, owns, noun } => format!("{what} now {} {}", verb(*owns), some(noun, "a value")),
             Claim::OneMore { what, noun } => format!("{what} is one more {noun} for the same value"),
             Claim::NotCloned => "The value itself isn’t cloned".into(),
-            Claim::GetsResult { what, noun, of } => format!("{what} gets the {noun} that {of} returns"),
-            Claim::ResultMovesInto { noun, of, to } => format!("The {noun} that {of} returns moves into {to}"),
+            Claim::GetsResult { what, noun, of } => format!("{what} gets {} from {of}", article(noun)),
+            Claim::ResultMovesInto { noun, of, to } => format!("The {noun} from {of} moves into {to}"),
             Claim::GetsFromResult { what, of } => format!("{what} gets its value from what {of} returns"),
             Claim::GetsValueOf { what, of } => format!("{what} gets the value of the {of}"),
             Claim::ClosureAt { what, line } => format!("{what} gets this closure when the let ends on L{line}"),
             Claim::ItCatches { what } => format!("It {}", list(what, "and")),
-            Claim::HoldsClosure { what, catches } => format!("{what} now holds a closure{}", if catches.is_empty() { String::new() } else { format!(" that {}", list(catches, "and")) }),
+            Claim::HoldsClosure { what, catches } => format!("{what} gets a closure{}", if catches.is_empty() { String::new() } else { format!(" that {}", list(catches, "and")) }),
             Claim::RunsWhenCalled { what } => format!("Its body runs only when {what} is called"),
             Claim::Completed { what, whole, line } => format!("{what} gets its value when {whole} is complete, on L{line}"),
             Claim::Passed { caller, moves, noun, to } => format!("{caller} {} {} {} {to}",
@@ -668,7 +668,7 @@ impl Claim {
             Claim::IfReturned { caller, what } => format!("If {caller} gets it, {what} stays borrowed while the result is used"),
             Claim::CallerGetsFrom { caller, held, from, root } => format!("{} a reference that comes from {from}, so {root} stays borrowed while the result is used", if *held { format!("What {caller} gets back holds") } else { format!("{caller} gets back") }),
             Claim::CallerGetsRef { caller, to } => format!("{caller} gets back an immutable reference to {to}"),
-            Claim::ResultBorrows { caller, what, how, root } => format!("What {caller} gets back borrows {what} {}, so {root} stays borrowed while the result is used", how.adverb()),
+            Claim::ResultBorrows { caller, what, how, root } => format!("What {caller} gets borrows {what} {}, so {} stays borrowed while it is used", how.adverb(), if what == root { "that" } else { root }),
             Claim::ResultInto { caller, how, what, root } => format!("{caller} gets back {} reference into {what}, so {root} stays borrowed while the result is used", article(how.adjective())),
 
             Claim::BorrowEnds { why, how, of, line: Some(l) } => {
@@ -682,7 +682,7 @@ impl Claim {
             }
             Claim::MayEnd { how, of } => format!("The {} borrow{} of {} may end here", how.adjective(), if of.len() == 1 { "" } else { "s" }, list(of, "and")),
             Claim::NotBorrowedAfter { of } => format!("{} {} borrowed any more after this", list(of, "and"), if of.len() == 1 { "isn’t" } else { "aren’t" }),
-            Claim::StaysBorrowed { what, through, sure } => format!("{what} {} borrowed through {}", if *sure { "stays" } else { "may stay" }, list(through, if *sure { "and" } else { "or" })),
+            Claim::StaysBorrowed { what, through, sure } => format!("{what} {} still borrowed by {}", if *sure { "is" } else { "may be" }, list(through, if *sure { "and" } else { "or" })),
             Claim::Happens(why) => why.to_string(),
 
             Claim::OutOfScope { what, drops } => match drops {
@@ -692,6 +692,9 @@ impl Claim {
                 Drops::With(part) => format!("{what} goes out of scope and {part} is dropped with it"),
             },
             Claim::IfScopeEnds { what, noun } => format!("If {what} goes out of scope here, {} is dropped", noun.as_ref().map_or("it".to_owned(), |n| format!("its {n}"))),
+            Claim::ItsDropped { noun } => format!("Its {} is dropped here", noun.as_deref().unwrap_or("value")),
+            Claim::PartDropped { what, whole } => format!("{what} is dropped with {whole}"),
+            Claim::PartMoves { what, whole } => format!("{what} moves with {whole}"),
             Claim::DroppedIfNeeded => "If its value needs a drop, it is dropped here".into(),
             Claim::DroppedIfThere => "If it still has its value, that is dropped here".into(),
             Claim::MovedBefore { moved } => format!("{} moved out before", list(moved, "and")),
@@ -706,10 +709,10 @@ impl Claim {
             }
             Claim::AllEnd { many: 2 } => "Neither is used after this line, so both borrows end here".into(),
             Claim::AllEnd { .. } => "None of them is used after this line, so all of these borrows end here".into(),
-            Claim::LeftDropped => "What is left of it is dropped".into(),
+            Claim::LeftDropped => "What is left of it is dropped here".into(),
             Claim::LeftDroppedIfAny => "If anything is left of it, that is dropped here".into(),
             Claim::NothingLeft => "Nothing is left to drop".into(),
-            Claim::ItMovedOut { line, nothing_dropped } => format!("Its value moved out{}{}", on(line), if *nothing_dropped { ", so nothing is dropped here" } else { "" }),
+            Claim::ItMovedOut { line, nothing_dropped } => format!("Its value moved{}{}", on(line), if *nothing_dropped { ", so nothing is dropped here" } else { "" }),
             Claim::NeverGetsValue { what } => format!("{what} never gets a value"),
             Claim::TemporaryEmpty { noun } => format!("Everything in the temporary {noun} has moved out, so nothing is dropped"),
             Claim::TemporaryLeft { noun } => format!("If anything is left of the temporary {noun}, that is dropped here"),
@@ -717,7 +720,7 @@ impl Claim {
             Claim::ThisIs { noun } => format!("This is a temporary {noun}"),
             Claim::TemporaryDropped { noun, rest, when } => format!("{} temporary {noun} is dropped here{}", if *rest { "What is left of the" } else { "The" }, when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()))),
             Claim::TemporaryMaybe { noun } => format!("If this line has a temporary {noun}, that is dropped here"),
-            Claim::PartMovedBefore { what, line } => format!("{what} moved out{} before, so it isn’t dropped here", on(line)),
+            Claim::PartMovedBefore { what, line } => format!("{what} moved{}, so nothing is dropped here", on(line)),
             Claim::PartOutOfScope { what, whole } => format!("{what} goes out of scope with {whole}"),
             Claim::OnlyThisEnds { what } => format!("Only {what} goes out of scope"),
             Claim::BelongsTo { what, whole: Some(w) } => format!("{what} belongs to the value that {w} points to now"),
@@ -725,12 +728,12 @@ impl Claim {
 
             Claim::NotInScope { what, line } => format!("{what} isn’t in scope until its let ends on L{line}"),
             Claim::LoopItems => "The loop takes its items from this iterator".into(),
-            Claim::MovedOut { what, line } => format!("{what}’s value moved out{}", on(line)),
+            Claim::MovedOut { what, line, until_new } => format!("{what} moved{}, so you can’t use {what}{}", on(line), if *until_new { " until it gets a new value" } else { "" }),
             Claim::CantUse { what, until_new } => format!("You can’t use {what}{}", if *until_new { " until it gets a new value" } else { "" }),
             Claim::DeadCodeCounts { what } => format!("You can’t use {what} here, because Rust also counts code that never runs"),
             Claim::NoValue { what, yet: true } => format!("{what} has no value yet"),
             Claim::NoValue { what, yet: false } => format!("{what} has no value here, so you can’t use it"),
-            Claim::PartsMovedOut { parts, whole } => format!("{} moved out, so you can’t use {whole} as a whole", list(parts, "and")),
+            Claim::PartsMovedOut { parts, whole } => format!("{} moved, so you can’t use {whole} as a whole", list(parts, "and")),
             Claim::StillUsable { what } => format!("You can still use {}", list(what, "and")),
             Claim::ClosureBorrows { what, how } => format!("The closure borrows {what} {}", how.adverb()),
             Claim::Borrowed { what, how, sure, by, more, reads } => {
@@ -794,16 +797,6 @@ impl Claim {
             Claim::OnlyHoldsMut { what } => format!("{what} isn’t mut; it holds a mutable reference"),
             Claim::NotMut { what, cell } => format!("{what} isn’t mut, so you can’t {}", if *cell { "assign to it" } else { "change it" }),
 
-            Claim::ClosureDoes { runs, does, what, when, sure } => {
-                let who = match runs { Runs::Each(f) => format!("Each call of {f}"), Runs::Once(f) => format!("The call of {f}"), Runs::Closure => "When the closure runs, it".into(), Runs::ThisCall => "This call".into() };
-                let (verb, end) = match does {
-                    Does::Changes => ("change", ""), Does::CanChange => ("change", ""), Does::OnlyReads => ("only read", ""), Does::Borrows => ("borrow", " immutably"),
-                    Does::Returns => ("return", ""), Does::Moves => ("move", " out of the closure"), Does::Drops => ("drop", " at its end"),
-                };
-                let when = when.as_ref().map_or(String::new(), |c| format!(" {}", c.clause()));
-                if *does == Does::CanChange { format!("{who} can {verb} {what}{end}{when}") }
-                else if *sure { format!("{who} {verb}s {what}{end}{when}") } else { format!("{who} may {verb} {what}{end}{when}") }
-            }
             Claim::CameWith { caller, what, whole } => format!("{what} is a part of {whole}, which {caller} passes"),
             Claim::Barred { what, how, lender, does, line } => {
                 let how = how.adjective();
@@ -818,10 +811,10 @@ impl Claim {
             }
             Claim::GuardReads { what } => format!("The guard can already read {what}, but {what} gets its value only if the guard is true"),
             Claim::Tested { what } => format!("This line checks which pattern {what} matches"),
-            Claim::CallerGetsThis { caller, noun } => format!("{caller} gets {} from this line", some(noun, "the value")),
+            Claim::CallerGetsThis { caller, noun } => format!("{caller} gets {}", some(noun, "a value")),
             Claim::PathsMeet => "The paths meet here".into(),
-            Claim::PathEnds => "The program never gets past this line, so this path ends here".into(),
-            Claim::PathsPart => "The paths part here".into(),
+            Claim::PathEnds => "This path ends here".into(),
+            Claim::PathsPart { what } => format!("The paths of {what} part here"),
             Claim::Next { what, does, line, sure } => {
                 let (it, can) = match does {
                     Next::Moves => ("moves out", "move out"), Next::Gets => ("gets a new value", "get a new value"),
@@ -833,7 +826,7 @@ impl Claim {
             Claim::FromLine { line, claim } => format!("From L{line} on: {}", claim.long()),
             Claim::CallerGetsResult { caller, of } => format!("{caller} gets what {of} returns"),
             Claim::ResultGoesOn { caller, of } => format!("What {of} returns goes into the value that {caller} gets"),
-            Claim::ResultIsTemporary { of } => format!("What {of} returns is a temporary value"),
+            Claim::ResultIsTemporary { of, noun } => format!("The result of {of} is a temporary {}", noun.as_deref().unwrap_or("value")),
             Claim::Static { name, outside: true } => format!("{name} is a static from outside this program, so reading it needs unsafe"),
             Claim::Static { name, outside: false } => format!("{name} is a static. It lives as long as the program"),
             Claim::WayNeverRuns => "This way never runs".into(),
@@ -878,8 +871,6 @@ impl Claim {
 
 /// A mark's text: what holds on the same ways is one sentence with them.
 pub(crate) fn print(text: &Text) -> String { join(text, Claim::long) }
-/// The same in fewer words: every claim, with its ways.
-pub(crate) fn print_brief(text: &Text) -> String { join(text, Claim::brief) }
 fn join(text: &Text, say: impl Fn(&Claim) -> String) -> String {
     let mut out = String::new();
     let mut now: Option<&Case> = None;

@@ -296,7 +296,15 @@ impl<'tcx> Account<'_, 'tcx> {
     /// Every way that has code on this row passes one of these points: what
     /// happens there is certain on it. (A `continue` alone has no code.)
     pub(super) fn whoever_comes(&self, row: usize, these: &[Point]) -> bool {
-        !these.is_empty() && self.points.get(&row).is_none_or(|l| l.iter().filter(|l| !self.facts.dead_blocks.contains(&l.block)).all(|l| these.iter().any(|e| e.0.block == l.block) || self.reaches_always(*l, these) || self.passed(*l, these)))
+        !these.is_empty() && self.points.get(&row).is_none_or(|l| l.iter().filter(|l| !self.facts.dead_blocks.contains(&l.block) && self.is_code(**l)).all(|l| these.iter().any(|e| e.0.block == l.block) || self.reaches_always(*l, these) || self.passed(*l, these)))
+    }
+    /// Something the source says is done here, not what rustc adds where ways meet.
+    fn is_code(&self, l: Location) -> bool {
+        use rustc_middle::mir::StatementKind as S;
+        match self.body[l.block].statements.get(l.statement_index) {
+            Some(s) => !matches!(s.kind, S::StorageLive(_) | S::StorageDead(_) | S::FakeRead(..) | S::PlaceMention(_) | S::Nop | S::AscribeUserType(..) | S::Coverage(_)),
+            None => !matches!(self.body[l.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }),
+        }
     }
     pub(super) fn can_reach(&self, from: Location, to: Location) -> bool { self.slips(from, to, &[]) }
     /// Every normal way on from `from` passes one of these.

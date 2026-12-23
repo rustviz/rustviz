@@ -93,8 +93,15 @@ impl<'tcx> Account<'_, 'tcx> {
             Some((a, true)) => match calls.iter().find(|c| !c.1).and_then(|c| shown(c.0)) {
                 Some(f) if f.ends_with('!') && shown(*a).as_ref() == Some(&f) => Then::OnlyHere,
                 Some(f) => Then::ResultKeeps(f),
+                None if self.the_test_holds(l).is_some() => Then::For(super::claim::Names::All(vec![self.the_test_holds(l).unwrap().into()])),
                 None => match holder { Some(RETURN_PLACE) => Then::CallerGets(self.caller()), Some(v) => Then::For(super::claim::Names::All(vec![self.root(&PlaceId::local(v))])), None => Then::ResultOver },
             },
+            // (Something that call was given has it now: `v.push(&mut x)`.)
+            Some((a, false)) if self.is_tracked(l.loan) && matches!(&self.body[a.block].terminator().kind, TerminatorKind::Call { target: Some(t), .. } if self.in_force(l.loan, (t.start_location(), None))) => {
+                let TerminatorKind::Call { target: Some(t), .. } = &self.body[a.block].terminator().kind else { return Then::OnlyHere };
+                let who: Vec<_> = self.named_keepers(l.loan, (t.start_location(), None)).into_iter().map(|v| self.root(&PlaceId::local(v))).collect();
+                Then::For(super::claim::Names::All(if who.is_empty() { vec!["something else".into()] } else { who }))
+            }
             _ => Then::OnlyHere,
         }
     }
@@ -119,8 +126,24 @@ impl<'tcx> Account<'_, 'tcx> {
         self.points.values().flatten().flat_map(|p| self.named_keepers(l.loan, (*p, None))).filter(|k| *k == v || same.contains(k)).chain([v]).collect()
     }
 
-    /// The borrow this variable has from that one, if rustc has one.
-    pub(super) fn loan_between(&self, lender: Local, holder: Local) -> Option<&LoanInfo> {
-        self.facts.loans.iter().find(|l| l.lender_place.as_ref().is_some_and(|p| p.local == lender) && self.keeper(l).is_some_and(|k| k.local == holder))
+    /// No variable has it, and it goes on below its line: what a `match`, an `if
+    /// let` or a `while let` looks at.
+    pub(super) fn the_test_holds(&self, l: &LoanInfo) -> Option<&'static str> {
+        use crate::row_space::RowOf;
+        use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
+        let (at, _) = self.issue_point(l)?;
+        let row = self.row_at(at);
+        if self.ends_of(l.loan).all(|e| e.row <= row) { return None; }
+        let span = self.body.source_info(at).span.source_callsite();
+        let id = rustc_utils::BodyExt::location_to_hir_id(self.body, at);
+        std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n {
+            Node::Expr(e) => match e.kind {
+                ExprKind::Match(on, _, MatchSource::Normal) if on.span.source_callsite().contains(span) && self.tcx.row_of(e.span.source_callsite()).0 <= row => Some("the match"),
+                ExprKind::If(c, ..) if c.span.source_callsite().contains(span) => Some("the if"),
+                ExprKind::Loop(_, _, LoopSource::While, _) => Some("the while"),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 }

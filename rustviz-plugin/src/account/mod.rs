@@ -23,10 +23,8 @@ use rustc_middle::mir::{BasicBlock, Body, Location};
 use rustc_middle::ty::TyCtxt;
 use std::collections::BTreeMap;
 
-mod arrows;
-mod brief;
+mod make;
 mod claim;
-mod closures;
 mod page;
 mod index;
 mod keepers;

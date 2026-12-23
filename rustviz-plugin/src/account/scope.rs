@@ -30,7 +30,7 @@ fn unnamed(when: &Case) -> bool { ["On some of the paths here, ", "On one of the
 pub(super) fn keep(texts: &mut [Text]) {
     for text in texts {
         // (That ways meet or part says nothing about the variable: such a dot can stay silent.)
-        text.retain(|s| !s.when.as_ref().is_some_and(unnamed) && !matches!(s.claim, Claim::PathsMeet | Claim::PathsPart));
+        text.retain(|s| !s.when.as_ref().is_some_and(unnamed) && !matches!(s.claim, Claim::PathsMeet));
         // (Why a line is dashed comes before what holds on it, and is no part of that.)
         let lead = text.first().filter(|s| s.claim == Claim::OtherPathBeside).cloned();
         if lead.is_some() { text.remove(0); }

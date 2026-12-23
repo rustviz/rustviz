@@ -117,7 +117,7 @@ def to(j):
     """Where a value goes, as a name `Moves.matches` knows."""
     t, v = tagged(j)
     return {"Place": lambda: name(v), "Call": lambda: v, "ArgumentFor": lambda: v, "ThisCall": lambda: "this call", "Drop": lambda: "drop", "DropHere": lambda: "drop",
-            "Closure": lambda: "the closure", "ClosureFor": lambda: "the closure", "Match": lambda: "the match", "Building": lambda: "?", "Out": lambda: "?", "Caller": lambda: "the caller",
+            "Closure": lambda: "the closure", "ClosureFor": lambda: "the closure", "Match": lambda: "the match", "New": lambda: "?", "Building": lambda: "?", "Out": lambda: "?", "Caller": lambda: "the caller",
             "ClosureForCaller": lambda: "the closure", "ValueForCaller": lambda: "the caller"}[t]()
 
 
@@ -142,7 +142,7 @@ def one(t, v, ctx):
         where = tagged(v["to"])[0]
         ctx["into"] = to(v["to"]) if where == "Place" else None
         if where == "Match": return q("move", "taken", x=n("what"))
-        if where in ("Building", "Out"): return q("move", "building", x=n("what"), how="moves")
+        if where in ("Building", "Out", "New"): return q("move", "building", x=n("what"), how="moves")
         if where == "DropHere": return q("move", "dropcall", x=n("what"))
         return q("move", "moves", x=n("what"), y=to(v["to"]), how="moves", inside=where in ("ArgumentFor", "ValueForCaller"))
     if t in ("CopiedTo", "CopiedToCaller", "CopiedToCallerBorrowed", "CopiedIntoClosure"):
@@ -161,6 +161,9 @@ def one(t, v, ctx):
     # ---- a value arrives
     if t == "Arrives": return q("move", "inside", v=v["inside"], y=n("to"), how="copied" if v["copied"] else "moves", t=v["noun"])
     if t == "Gets": return q("move", "moves", x=n("from"), y=n("what"), how="either")
+    if t == "ItsDropped": return q("drop", "dropped", x=ctx.get("scope"), t=v["noun"])
+    if t == "PartDropped": return q("drop", "dropped", x=n("whole"), parts=several([v["what"]]))
+    if t == "PartMoves": return q("move", "with", y=n("what"), it=n("whole"))
     if t == "NextElement": return q("holder", "next", h=n("what"), of=v["of"])
     if t == "NextMoves": return q("move", "next", y=n("to"), t=v["noun"], how="moves")
     if t == "GetsNext": return q("move", "next", y=n("what"), t=v["noun"], how="either")
