@@ -1,0 +1,94 @@
+  1 | struct Rectangle {
+  2 |     width: u32,
+  3 |     height: u32,
+  4 | }
+  5 | 
+  6 | impl Rectangle {
+  7 |     fn square(size: u32) -> Self {
+      size@L7-8:line:full_privilege
+        T size holds a u32 here.
+        N size holds a u32. size isn’t mut, so you can’t change it.
+      caller>size@L7:arrow:init_ref_param
+        T size receives a value from the caller.
+        N The caller passes a u32 as size.
+      size@L7:dot:init_ref_param
+        T size receives a value from the caller.
+        N The caller passes a u32 as size.
+  8 |         Self { width: size, height: size }
+      size@L8-9:line:full_privilege
+        T size holds a u32 here.
+        N size holds a u32. size isn’t mut, so you can’t change it.
+      size>caller@L8:arrow:copy
+        T Copy from size to field width of the return value. size’s type is Copy, so you can still use size.
+        N The caller gets a copy of size.
+      size>caller@L8:arrow:copy#2
+        T Copy from size to field height of the return value.
+        N The caller gets a copy of size.
+      size@L8:dot:duplicate
+        T Copy from size to field width of the return value. Copy from size to field height of the return value.
+        N The caller gets a copy of size.
+  9 |     }
+      size@L9:dot:owner_go_out_of_scope
+        T Parameter size goes out of scope when the function returns.
+        N size goes out of scope.
+ 10 | }
+ 11 | 
+ 12 | fn main() {
+ 13 |     let sq = Rectangle::square(3);
+      Rectangle::square>sq@L13:arrow:move
+        T sq receives the value returned by Rectangle::square.
+        N sq gets the Rectangle that Rectangle::square returns.
+      sq@L13-14:line:full_privilege
+        T sq owns its Rectangle.
+        N sq holds a Rectangle. sq isn’t mut, so you can’t change it.
+      sq@L13:dot:acquire
+        T sq now owns a Rectangle.
+        N sq gets the Rectangle that Rectangle::square returns.
+      Rectangle::square>sq@L13:fn:move
+        T Rectangle::square
+        N sq gets the Rectangle that Rectangle::square returns.
+      sq.width@L13-14:line:full_privilege
+        T sq.width holds a u32 here.
+        N sq.width holds a u32. sq isn’t mut, so you can’t change it.
+      sq.height@L13-14:line:full_privilege
+        T sq.height holds a u32 here.
+        N sq.height holds a u32. sq isn’t mut, so you can’t change it.
+      sq.width@L13:dot:acquire
+        T sq now owns a Rectangle.
+        N sq.width gets its value as part of sq.
+      sq.height@L13:dot:acquire
+        T sq now owns a Rectangle.
+        N sq.height gets its value as part of sq.
+ 14 |     println!("{} {}", sq.width, sq.height);
+      sq@L14-15:line:full_privilege
+        T sq owns its Rectangle.
+        N sq holds a Rectangle. sq isn’t mut, so you can’t change it.
+      sq.width@L14-15:line:full_privilege
+        T sq.width holds a u32 here.
+        N sq.width holds a u32. sq isn’t mut, so you can’t change it.
+      sq.height@L14-15:line:full_privilege
+        T sq.height holds a u32 here.
+        N sq.height holds a u32. sq isn’t mut, so you can’t change it.
+      sq.width@L14:dot:static_lend+static_reacquire
+        T The immutable borrow of sq.width ends when the call in println! returns.
+        N println! borrows sq.width immutably, only on this line.
+      sq.height@L14:dot:static_lend+static_reacquire
+        T println! borrows sq.height immutably for formatting. The immutable borrow of sq.height ends when the call in println! returns.
+        N println! borrows sq.height immutably, only on this line.
+      sq.height@L14:call:pass_by_static_reference
+        T println! borrows sq.height immutably for formatting.
+        N println! borrows sq.height immutably, only on this line.
+      sq.width@L14:call:pass_by_static_reference
+        T println! borrows sq.width immutably for formatting.
+        N println! borrows sq.width immutably, only on this line.
+ 15 | }
+      sq@L15:dot:owner_go_out_of_scope
+        T sq goes out of scope.
+        N sq goes out of scope.
+      sq.width@L15:dot:owner_go_out_of_scope
+        T sq.width goes out of scope with sq.
+        N sq.width goes out of scope with sq.
+      sq.height@L15:dot:owner_go_out_of_scope
+        T sq.height goes out of scope with sq.
+        N sq.height goes out of scope with sq.
+ 16 | 

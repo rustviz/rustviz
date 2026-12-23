@@ -1,0 +1,51 @@
+  1 | fn main() {
+  2 |     let t = (1, 2);
+      t@L2-5:line:full_privilege
+        T t holds a value of a Copy type.
+        N t holds a tuple. t isn’t mut, so you can’t change it.
+      t@L2:dot:acquire
+        T t now holds a tuple with 2 fields. t.1 receives a constant.
+        N t now holds a tuple.
+      t.0@L2-3:line:full_privilege
+        T t.0 holds an i32 here.
+        N t.0 holds an i32. t isn’t mut, so you can’t change it.
+      t.0@L2:dot:acquire
+        T t.0 now holds an i32.
+        N t.0 gets its value as part of t.
+  3 |     let a = t.0;
+      a@L3-4:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@L3:dot:acquire+copy
+        T a now holds a copy of t.0.
+        N a gets a copy of t.0.
+      t.0@L3-5:line:full_privilege
+        T t.0 holds an i32 here.
+        N t.0 holds an i32. t isn’t mut, so you can’t change it.
+      t.0>a@L3:arrow:copy
+        T Copy from t.0 to a. t.0’s type is Copy, so you can still use t.0.
+        N a gets a copy of t.0.
+      t.0@L3:dot:duplicate
+        T Copy from t.0 to a.
+        N a gets a copy of t.0.
+  4 |     println!("{}", a);
+      a@L4-5:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of a ends when the call in println! returns.
+        N println! borrows a immutably, only on this line.
+      a@L4:call:pass_by_static_reference
+        T println! borrows a immutably for formatting.
+        N println! borrows a immutably, only on this line.
+  5 | }
+      a@L5:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      t@L5:dot:owner_go_out_of_scope
+        T t goes out of scope.
+        N t goes out of scope.
+      t.0@L5:dot:owner_go_out_of_scope
+        T t.0 goes out of scope with t.
+        N t.0 goes out of scope with t.
+  6 | 

@@ -1,0 +1,2172 @@
+  1 | enum Choice<'a> { M(&'a mut i32), S(&'a i32) }
+  2 | enum Pair<'a> { Values(&'a mut i32, i32) }
+  3 | 
+  4 | 
+  5 | fn arms(flag: bool) {
+      flag@b17_p0@L5-6:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b17_p0@L5:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b17_p0@L5:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+  6 |     let mut x = 0;
+      flag@b17_p0@L6-8:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@b17_p0@L6-7:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b17_p0@L6:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  7 |     let p = &mut x;
+      x@b17_p0@L7-8:line:revoked_privilege
+        T x is mutably borrowed through p. You can’t use x directly here.
+        N x is borrowed mutably by p. Until L13, you can’t use x.
+      p@b17_p0@L7-8:line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L7-8:bracket:full_privilege
+        T p is a mutable reference to x. You can read and change x through p.
+        N p is a mutable reference to x.
+      x@b17_p0>p@b17_p0@L7:arrow:mutable_borrow
+        T p receives a mutable reference to x (requires mut on x).
+        N p borrows x mutably until h’s last use on L13.
+      x@b17_p0@L7:dot:mutable_lend
+        T p receives a mutable reference to x (requires mut on x).
+        N p borrows x mutably until h’s last use on L13.
+      p@b17_p0@L7:dot:acquire+mutable_borrow
+        T p now holds a mutable reference.
+        N p borrows x mutably until h’s last use on L13.
+  8 |     let h = if flag {
+      flag@b17_p0@L8-10:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@b17_p0@L8-10:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by p. Until L13, you can’t use x.
+      p@b17_p0@L8-9:branch_line:full_privilege/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege#2/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege#2/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege/bevel1
+        T This line tracks p in the if branch.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege/bevel2
+        T This line tracks p in the if branch.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-9:branch_line:full_privilege#2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L8-10:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b17_p0@L8-10:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      h@L8-9:line:full_privilege_uninit
+        T h has no value yet. Rust is still evaluating its initializer.
+        N 
+      h@L8-9:line:full_privilege_uninit#2
+        T h has no value yet. Rust is still evaluating its initializer.
+        N 
+      h@L8-11:line:full_privilege_uninit
+        T h has no value yet. Rust is still evaluating its initializer.
+        N 
+      h@L8-11:line:full_privilege_uninit#2
+        T h has no value yet. Rust is still evaluating its initializer.
+        N 
+      flag@b17_p0@L8:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+  9 |         Choice::M(p)
+      p@b17_p0@L9-10:branch_line:revoked_privilege/line
+        T While the mutable reborrow from L9 lasts, you can’t use *p through p.
+        N *p is borrowed mutably by h. Until L13, you can’t use p.
+      p@b17_p0@L9-10:branch_line:revoked_privilege
+        T While the mutable reborrow from L9 lasts, you can’t use *p through p.
+        N *p is borrowed mutably by h. Until L13, you can’t use p.
+      h@L9-10:branch_line:full_privilege_uninit/side1
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L9-10:branch_line:full_privilege_uninit/side2
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L9-10:branch_line:full_privilege_uninit
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      p@b17_p0@L9:dot:mutable_lend+hold_end
+        T When flag is true, this is the last direct use of the reference in p. Rust borrows *p mutably as the reference enters the new value.
+        N h borrows *p mutably until h’s last use on L13.
+      h@L9:dot:staged_init
+        T When flag is true, h holds the M variant with 1 field once the let ends on L12. When flag is true, this prepares a mutable reference to *p for the M payload of h.
+        N h now holds a Choice. It borrows x, so that stays borrowed while h is used.
+ 10 |     } else {
+      flag@b17_p0@L10-12:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@b17_p0@L10-12:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by p. Until L13, you can’t use x.
+      p@b17_p0@L10-12:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-12:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      p@b17_p0@L10-11:branch_line:full_privilege/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L10-11:branch_line:full_privilege/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b17_p0@L10-11:branch_line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      h@L10-12:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      h@L10-12:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+ 11 |         Choice::S(&*p)
+      p@b17_p0@L11-12:branch_line:partial_privilege/side1
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege/side2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege#2/side1
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege#2/side2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege/bevel1
+        T This line tracks p in the else branch.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege/bevel2
+        T This line tracks p in the else branch.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b17_p0@L11-12:branch_line:partial_privilege#2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      h@L11-12:branch_line:full_privilege_uninit/side1
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit/side2
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit#2/side1
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit#2/side2
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit/bevel1
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit/bevel2
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      h@L11-12:branch_line:full_privilege_uninit#2
+        T h isn’t in scope until its let ends.
+        N h holds a Choice that borrows x.
+      p@b17_p0@L11:dot:static_lend+hold_end
+        T In the else branch, this is the last direct use of the reference in p. The immutable borrow of *p starts here. Rust reborrows *p through the temporary immutable reference.
+        N h borrows *p immutably until h’s last use on L13.
+      h@L11:dot:staged_init
+        T In the else branch, h holds the S variant with 1 field once the let ends on L12. In the else branch, this prepares an immutable reference to *p for the S payload of h.
+        N h now holds a Choice. It borrows x, so that stays borrowed while h is used.
+ 12 |     };
+      flag@b17_p0@L12-14:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@b17_p0@L12-13:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by h. Until L13, you can’t use x.
+      p@b17_p0@L12-13:line:revoked_privilege
+        T While the mutable borrow of *p lasts, you can’t use *p through p.
+        N *p is borrowed mutably by h. Until L13, you can’t use p.
+      h@L12-13:line:full_privilege
+        T h owns its Choice.
+        N h holds a Choice that borrows x.
+      p@b17_p0@L12-13:bracket:revoked_privilege
+        T p is a mutable reference to x.
+        N *p is borrowed mutably by h. Until L13, you can’t use p.
+ 13 |     std::hint::black_box(h);
+      x@b17_p0@L13-14:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. You can read and change it.
+      h>std::hint::black_box@L13:arrow:move
+        T Move from h to black_box.
+        N h moves into std::hint::black_box. You can’t use h after this.
+      x@b17_p0@L13:dot:mutable_reacquire
+        T The mutable borrow of x created for p ends when black_box returns.
+        N h isn’t used after this, so the mutable borrow of x ends here.
+      p@b17_p0@L13:dot:mutable_reacquire+static_reacquire
+        T The checker stops tracking a possible mutable borrow of *p here. The checker stops tracking a possible immutable borrow of *p here. On paths that reborrowed *p through the temporary, that immutable reborrow ends here.
+        N h isn’t used after this, so the mutable borrow of *p ends here. h isn’t used after this, so the immutable borrow of *p ends here.
+      h@L13:dot:last_use+move
+        T h’s value has moved into black_box. You can’t use h. This Choice value isn’t Copy.
+        N h moves into std::hint::black_box. You can’t use h after this. h isn’t used after this, so the mutable borrows of x and *p end here. h isn’t used after this, so the immutable borrow of *p ends here.
+      h>std::hint::black_box@L13:fn:move
+        T std::hint::black_box
+        N h moves into std::hint::black_box. You can’t use h after this.
+ 14 | }
+      flag@b17_p0@L14:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      x@b17_p0@L14:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      p@b17_p0@L14:dot:ref_go_out_of_scope
+        T p goes out of scope.
+        N p goes out of scope.
+      h@L14:dot:owner_go_out_of_scope
+        T h goes out of scope.
+        N h goes out of scope. Its value moved out on L13.
+ 15 | 
+ 16 | fn mixed_arms(flag: bool) {
+      flag@b18_p1@L16-17:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b18_p1@L16:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b18_p1@L16:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 17 |     let a = 1;
+      flag@b18_p1@L17-22:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b18_p0@L17-22:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L17:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+ 18 |     let mut x = 2;
+      x@b18_p1@L18-20:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b18_p1@L18:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 19 |     let mut y = 3;
+      y@b18_p0@L19-21:line:full_privilege
+        T You can read, copy, borrow or change y here.
+        N y holds an i32. You can read and change it.
+      y@b18_p0@L19:dot:acquire
+        T y now holds an i32.
+        N y now holds an i32.
+ 20 |     let p = &mut x;
+      x@b18_p1@L20-22:line:revoked_privilege
+        T x is mutably borrowed through p. You can’t use x directly here.
+        N x is borrowed mutably by p. Until L27, you can’t use x.
+      p@b18_p1@L20-22:line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L20-22:bracket:full_privilege
+        T p is a mutable reference to x. You can read and change x through p.
+        N p is a mutable reference to x.
+      x@b18_p1>p@b18_p1@L20:arrow:mutable_borrow
+        T p receives a mutable reference to x (requires mut on x).
+        N p borrows x mutably until bag’s last use on L27.
+      x@b18_p1@L20:dot:mutable_lend
+        T p receives a mutable reference to x (requires mut on x).
+        N p borrows x mutably until bag’s last use on L27.
+      p@b18_p1@L20:dot:acquire+mutable_borrow
+        T p now holds a mutable reference.
+        N p borrows x mutably until bag’s last use on L27.
+ 21 |     let q = &mut y;
+      y@b18_p0@L21-22:line:revoked_privilege
+        T y is mutably borrowed through q. You can’t use y directly here.
+        N y is borrowed mutably by q. While q is used, you can’t use y.
+      q@b18_p0@L21-22:line:full_privilege
+        T q holds a mutable reference here.
+        N q is a mutable reference to y.
+      q@b18_p0@L21-22:bracket:full_privilege
+        T q is a mutable reference to y. You can read and change y through q.
+        N q is a mutable reference to y.
+      y@b18_p0>q@b18_p0@L21:arrow:mutable_borrow
+        T q receives a mutable reference to y (requires mut on y).
+        N q borrows y mutably for as long as q uses it.
+      y@b18_p0@L21:dot:mutable_lend
+        T q receives a mutable reference to y (requires mut on y).
+        N q borrows y mutably for as long as q uses it.
+      q@b18_p0@L21:dot:acquire+mutable_borrow
+        T q now holds a mutable reference.
+        N q borrows y mutably for as long as q uses it.
+ 22 |     let bag: Option<(&i32, &mut i32)> = if flag {
+      flag@b18_p1@L22-24:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege/side1
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege/side2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege#2/side1
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege#2/side2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege/bevel1
+        T This line tracks a in the if branch.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege/bevel2
+        T This line tracks a in the if branch.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-23:branch_line:full_privilege#2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L22-24:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      a@b18_p0@L22-24:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      x@b18_p1@L22-24:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by p. Until L27, you can’t use x.
+      y@b18_p0@L22:branch_line:revoked_privilege/line
+        T The mutable borrow of y reaches this test, before the paths split.
+        N 
+      y@b18_p0@L22-24:branch_line:full_privilege/line
+        T y holds an i32 here.
+        N y holds an i32. You can read and change it.
+      y@b18_p0@L22:branch_line:revoked_privilege
+        T The mutable borrow of y reaches this test, before the paths split.
+        N 
+      y@b18_p0@L22-24:branch_line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. You can read and change it.
+      y@b18_p0@L22-24:branch_line:full_privilege_gray/line
+        T This path skips the if body.
+        N 
+      y@b18_p0@L22-24:branch_line:full_privilege_gray#2/line
+        T This path skips the if body.
+        N 
+      y@b18_p0@L22-24:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      y@b18_p0@L22-24:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-23:branch_line:full_privilege/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege#2/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege#2/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege/bevel1
+        T This line tracks p in the if branch.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege/bevel2
+        T This line tracks p in the if branch.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-23:branch_line:full_privilege#2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L22-24:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      p@b18_p1@L22-24:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22:branch_line:full_privilege/side1
+        T In the if branch, q holds a mutable reference.
+        N 
+      q@b18_p0@L22:branch_line:full_privilege/side2
+        T In the if branch, q holds a mutable reference.
+        N 
+      q@b18_p0@L22:branch_line:full_privilege
+        T In the if branch, q holds a mutable reference.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      q@b18_p0@L22-24:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      bag@L22-23:line:full_privilege_uninit
+        T bag has no value yet. Rust is still evaluating its initializer.
+        N 
+      bag@L22-23:line:full_privilege_uninit#2
+        T bag has no value yet. Rust is still evaluating its initializer.
+        N 
+      bag@L22-25:line:full_privilege_uninit
+        T bag has no value yet. Rust is still evaluating its initializer.
+        N 
+      bag@L22-25:line:full_privilege_uninit#2
+        T bag has no value yet. Rust is still evaluating its initializer.
+        N 
+      flag@b18_p1@L22:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      y@b18_p0@L22:dot:mutable_reacquire
+        T When flag is true, the mutable borrow of y created for q ends here.
+        N When flag is true, q isn’t used after this, so the mutable borrow of y ends here.
+      q@b18_p0@L22:dot:mutable_die
+        T When flag is true, there are no more direct uses of the current reference in q.
+        N When flag is true, q isn’t used after this, so the mutable borrow of y ends here.
+ 23 |         Some((&a, p))
+      a@b18_p0@L23-24:branch_line:partial_privilege/side1
+        T While the immutable borrow of a from L23 lasts, you can’t change a or borrow it mutably.
+        N a is borrowed immutably by bag. Until L27, you can read a but not change it.
+      a@b18_p0@L23-24:branch_line:partial_privilege/side2
+        T While the immutable borrow of a from L23 lasts, you can’t change a or borrow it mutably.
+        N a is borrowed immutably by bag. Until L27, you can read a but not change it.
+      a@b18_p0@L23-24:branch_line:partial_privilege
+        T While the immutable borrow of a from L23 lasts, you can’t change a or borrow it mutably.
+        N a is borrowed immutably by bag. Until L27, you can read a but not change it.
+      p@b18_p1@L23-24:branch_line:revoked_privilege/line
+        T While the mutable reborrow from L23 lasts, you can’t use *p through p.
+        N *p is borrowed mutably by bag. Until L27, you can’t use p.
+      p@b18_p1@L23-24:branch_line:revoked_privilege
+        T While the mutable reborrow from L23 lasts, you can’t use *p through p.
+        N *p is borrowed mutably by bag. Until L27, you can’t use p.
+      bag@L23-24:branch_line:full_privilege_uninit/side1
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and a.
+      bag@L23-24:branch_line:full_privilege_uninit/side2
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and a.
+      bag@L23-24:branch_line:full_privilege_uninit
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and a.
+      a@b18_p0@L23:dot:static_lend
+        T When flag is true, the immutable borrow of a starts here.
+        N bag borrows a immutably until bag’s last use on L27.
+      p@b18_p1@L23:dot:mutable_lend+hold_end
+        T When flag is true, this is the last direct use of the reference in p. The mutable borrow of *p starts here.
+        N bag borrows *p mutably until bag’s last use on L27.
+      bag@L23:dot:staged_init
+        T When flag is true, bag holds the Some variant with 1 field once the let ends on L26. When flag is true, this prepares an immutable reference to a for the first field of the Some payload of bag. When flag is true, this prepares a mutable reference to *p for the second field of the Some payload of bag.
+        N bag now holds an Option. It borrows x and a, so they stay borrowed while bag is used.
+ 24 |     } else {
+      flag@b18_p1@L24-26:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:partial_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      a@b18_p0@L24-26:branch_line:full_privilege/side1
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege/side2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege#2/side1
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege#2/side2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege/bevel1
+        T This line tracks a in the else branch.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege/bevel2
+        T This line tracks a in the else branch.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b18_p0@L24-26:branch_line:full_privilege#2
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      x@b18_p1@L24-26:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by p. Until L27, you can’t use x.
+      y@b18_p0@L24-26:branch_line:full_privilege_gray/line
+        T This path skips the else branch.
+        N 
+      y@b18_p0@L24-26:branch_line:full_privilege_gray#2/line
+        T This path skips the else branch.
+        N 
+      y@b18_p0@L24-26:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      y@b18_p0@L24-26:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      y@b18_p0@L24-25:branch_line:revoked_privilege/line
+        T y is mutably borrowed through q. You can’t use y directly here.
+        N y is borrowed mutably by q. While q is used, you can’t use y.
+      y@b18_p0@L24-25:branch_line:revoked_privilege
+        T y is mutably borrowed through q. You can’t use y directly here.
+        N y is borrowed mutably by q. While q is used, you can’t use y.
+      p@b18_p1@L24-26:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-26:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      p@b18_p1@L24-25:branch_line:full_privilege/side1
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L24-25:branch_line:full_privilege/side2
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      p@b18_p1@L24-25:branch_line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to x.
+      q@b18_p0@L24-25:branch_line:full_privilege/side1
+        T q holds a mutable reference here.
+        N q is a mutable reference to y.
+      q@b18_p0@L24-25:branch_line:full_privilege/side2
+        T q holds a mutable reference here.
+        N q is a mutable reference to y.
+      q@b18_p0@L24-25:branch_line:full_privilege
+        T q holds a mutable reference here.
+        N q is a mutable reference to y.
+      bag@L24-26:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      bag@L24-26:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+ 25 |         Some((&*p, &mut *q))
+      y@b18_p0@L25-26:branch_line:revoked_privilege/line
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably by bag. While bag is used, you can’t use y.
+      y@b18_p0@L25-26:branch_line:revoked_privilege#2/line
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably by bag. While bag is used, you can’t use y.
+      y@b18_p0@L25-26:branch_line:revoked_privilege
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably by bag. While bag is used, you can’t use y.
+      y@b18_p0@L25-26:branch_line:revoked_privilege#2
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably by bag. While bag is used, you can’t use y.
+      p@b18_p1@L25-26:branch_line:partial_privilege/side1
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege/side2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege#2/side1
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege#2/side2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege/bevel1
+        T This line tracks p in the else branch.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege/bevel2
+        T This line tracks p in the else branch.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b18_p1@L25-26:branch_line:partial_privilege#2
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      q@b18_p0@L25-26:branch_line:revoked_privilege/line
+        T While the mutable reborrow from L25 lasts, you can’t use *q through q.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+      q@b18_p0@L25-26:branch_line:revoked_privilege#2/line
+        T While the mutable reborrow from L25 lasts, you can’t use *q through q.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+      q@b18_p0@L25-26:branch_line:revoked_privilege
+        T While the mutable reborrow from L25 lasts, you can’t use *q through q.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+      q@b18_p0@L25-26:branch_line:revoked_privilege#2
+        T While the mutable reborrow from L25 lasts, you can’t use *q through q.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+      bag@L25-26:branch_line:full_privilege_uninit/side1
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit/side2
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit#2/side1
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit#2/side2
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit/bevel1
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit/bevel2
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      bag@L25-26:branch_line:full_privilege_uninit#2
+        T bag isn’t in scope until its let ends.
+        N bag holds an Option that borrows x and y.
+      p@b18_p1@L25:dot:static_lend+hold_end
+        T In the else branch, this is the last direct use of the reference in p. The immutable borrow of *p starts here. Rust reborrows *p through the temporary immutable reference.
+        N bag borrows *p immutably until bag’s last use on L27.
+      q@b18_p0@L25:dot:mutable_lend+hold_end
+        T In the else branch, this is the last direct use of the reference in q. The mutable borrow of *q starts here.
+        N bag borrows *q mutably until bag’s last use on L27.
+      bag@L25:dot:staged_init
+        T In the else branch, bag holds the Some variant with 1 field once the let ends on L26. In the else branch, this prepares an immutable reference to *p for the first field of the Some payload of bag. In the else branch, this prepares a mutable reference to *q for the second field of the Some payload of bag.
+        N bag now holds an Option. It borrows x and y, so they stay borrowed while bag is used.
+ 26 |     };
+      flag@b18_p1@L26-28:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b18_p0@L26-27:line:partial_privilege
+        T While the immutable borrow of a lasts, you can’t change a or borrow it mutably.
+        N a is borrowed immutably by bag. Until L27, you can read a but not change it.
+      x@b18_p1@L26-27:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by bag. Until L27, you can’t use x.
+      y@b18_p0@L26-27:line:revoked_privilege
+        T While the mutable borrow of y from L21 lasts, you can’t use y directly.
+        N y is borrowed mutably by bag. While bag is used, you can’t use y.
+      p@b18_p1@L26-27:line:revoked_privilege
+        T While the mutable borrow of *p lasts, you can’t use *p through p.
+        N *p is borrowed mutably by bag. Until L27, you can’t use p.
+      q@b18_p0@L26-27:line:revoked_privilege
+        T While the mutable borrow of *q lasts, you can’t use *q through q.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+      bag@L26-27:line:full_privilege
+        T bag owns its Option.
+        N bag holds an Option that borrows x, y and a.
+      p@b18_p1@L26-27:bracket:revoked_privilege
+        T p is a mutable reference to x.
+        N *p is borrowed mutably by bag. Until L27, you can’t use p.
+      q@b18_p0@L26-27:bracket:revoked_privilege
+        T q is a mutable reference to y.
+        N *q is borrowed mutably by bag. Until L27, you can’t use q.
+ 27 |     println!("{bag:?}");
+      a@b18_p0@L27-28:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      x@b18_p1@L27-28:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. You can read and change it.
+      y@b18_p0@L27-28:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. You can read and change it.
+      bag@L27-28:line:full_privilege
+        T bag owns its Option.
+        N bag holds an Option that borrows x, y and a.
+      bag>a@b18_p0@L27:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of a here.
+        N bag isn’t used after this, so the immutable borrow of a ends here.
+      bag>x@b18_p1@L27:arrow:mutable_die
+        T 
+        N bag isn’t used after this, so the mutable borrow of x ends here.
+      bag>y@b18_p0@L27:arrow:mutable_die
+        T 
+        N bag isn’t used after this, so the mutable borrow of y ends here.
+      bag>p@b18_p1@L27:arrow:mutable_die
+        T 
+        N bag isn’t used after this, so the mutable borrow of *p ends here.
+      bag>p@b18_p1@L27:arrow:static_die
+        T 
+        N bag isn’t used after this, so the immutable borrow of *p ends here.
+      bag>q@b18_p0@L27:arrow:mutable_die
+        T 
+        N bag isn’t used after this, so the mutable borrow of *q ends here.
+      a@b18_p0@L27:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of a here.
+        N bag isn’t used after this, so the immutable borrow of a ends here.
+      x@b18_p1@L27:dot:mutable_reacquire
+        T The mutable borrow of x created for p ends when the call in println! returns.
+        N bag isn’t used after this, so the mutable borrow of x ends here.
+      y@b18_p0@L27:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of y created for q here.
+        N bag isn’t used after this, so the mutable borrow of y ends here.
+      p@b18_p1@L27:dot:mutable_reacquire+static_reacquire
+        T The checker stops tracking a possible mutable borrow of *p here. The checker stops tracking a possible immutable borrow of *p here. On paths that reborrowed *p through the temporary, that immutable reborrow ends here.
+        N bag isn’t used after this, so the mutable borrow of *p ends here. bag isn’t used after this, so the immutable borrow of *p ends here.
+      q@b18_p0@L27:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of *q here.
+        N bag isn’t used after this, so the mutable borrow of *q ends here.
+      bag@L27:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of bag ends when the call in println! returns.
+        N println! borrows bag immutably, only on this line. bag isn’t used after this, so the mutable borrows of x and y end here. bag isn’t used after this, so the immutable borrow of a ends here. bag isn’t used after this, so the mutable borrow of *p ends here. bag isn’t used after this, so the immutable borrow of *p ends here. bag isn’t used after this, so the mutable borrow of *q ends here.
+      bag@L27:call:pass_by_static_reference
+        T println! borrows bag immutably for formatting.
+        N println! borrows bag immutably, only on this line.
+ 28 | }
+      flag@b18_p1@L28:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b18_p0@L28:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      x@b18_p1@L28:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      y@b18_p0@L28:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      p@b18_p1@L28:dot:ref_go_out_of_scope
+        T p goes out of scope.
+        N p goes out of scope.
+      q@b18_p0@L28:dot:ref_go_out_of_scope
+        T q goes out of scope.
+        N q goes out of scope.
+      bag@L28:dot:owner_go_out_of_scope
+        T bag goes out of scope.
+        N bag goes out of scope.
+ 29 | 
+ 30 | fn raw() {
+ 31 |     let mut x = 0;
+      x@b19_p2@L31-32:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b19_p2@L31:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 32 |     let source = &mut x;
+      x@b19_p2@L32-39:line:revoked_privilege
+        T x is mutably borrowed through source. You can’t use x directly here.
+        N x is borrowed mutably by source. Until L39, you can’t use x.
+      source@L32-39:line:full_privilege
+        T source holds a mutable reference here.
+        N source is a mutable reference to x.
+      source@L32-39:bracket:full_privilege
+        T source is a mutable reference to x. You can read and change x through source.
+        N source is a mutable reference to x.
+      x@b19_p2>source@L32:arrow:mutable_borrow
+        T source receives a mutable reference to x (requires mut on x).
+        N source borrows x mutably until source’s last use on L39.
+      x@b19_p2@L32:dot:mutable_lend
+        T source receives a mutable reference to x (requires mut on x).
+        N source borrows x mutably until source’s last use on L39.
+      source@L32:dot:acquire+mutable_borrow
+        T source now holds a mutable reference.
+        N source borrows x mutably until source’s last use on L39.
+ 33 |     let mut y = 2;
+      y@b19_p1@L33-35:line:full_privilege
+        T You can read, copy, borrow or change y here.
+        N y holds an i32. You can read and change it.
+      y@b19_p1@L33:dot:acquire
+        T y now holds an i32.
+        N y now holds an i32.
+ 34 |     let mut z = 3;
+      z@L34-36:line:full_privilege
+        T You can read, copy, borrow or change z here.
+        N z holds an i32. You can read and change it.
+      z@L34:dot:acquire
+        T z now holds an i32.
+        N z now holds an i32.
+ 35 |     let raw_parent = &mut y;
+      y@b19_p1@L35-40:line:revoked_privilege
+        T y is mutably borrowed through raw_parent. You can’t use y directly here.
+        N y is borrowed mutably by raw_parent. Until L40, you can’t use y.
+      raw_parent@L35-40:line:full_privilege
+        T raw_parent holds a mutable reference here.
+        N raw_parent is a mutable reference to y.
+      raw_parent@L35-40:bracket:full_privilege
+        T raw_parent is a mutable reference to y. You can read and change y through raw_parent.
+        N raw_parent is a mutable reference to y.
+      y@b19_p1>raw_parent@L35:arrow:mutable_borrow
+        T raw_parent receives a mutable reference to y (requires mut on y).
+        N raw_parent borrows y mutably until raw_parent’s last use on L40.
+      y@b19_p1@L35:dot:mutable_lend
+        T raw_parent receives a mutable reference to y (requires mut on y).
+        N raw_parent borrows y mutably until raw_parent’s last use on L40.
+      raw_parent@L35:dot:acquire+mutable_borrow
+        T raw_parent now holds a mutable reference.
+        N raw_parent borrows y mutably until raw_parent’s last use on L40.
+ 36 |     let through = &mut z;
+      z@L36-38:line:revoked_privilege
+        T z is mutably borrowed. You can’t use it directly here.
+        N z is borrowed mutably by through. Until L41, you can’t use z.
+      through@L36-38:line:full_privilege
+        T through holds a mutable reference here.
+        N through is a mutable reference to z.
+      through@L36-38:bracket:full_privilege
+        T through is a mutable reference to z.
+        N through is a mutable reference to z.
+      z>through@L36:arrow:mutable_borrow
+        T through receives a mutable reference to z (requires mut on z).
+        N through borrows z mutably until raw_pair’s last use on L41.
+      z@L36:dot:mutable_lend
+        T through receives a mutable reference to z (requires mut on z).
+        N through borrows z mutably until raw_pair’s last use on L41.
+      through@L36:dot:acquire+mutable_borrow
+        T through now holds a mutable reference.
+        N through borrows z mutably until raw_pair’s last use on L41.
+ 37 |     let raw_pair: Option<(*const i32, *mut i32, &i32)> =
+ 38 |         Some((&raw const *source, &raw mut *raw_parent, through));
+      z@L38-41:line:revoked_privilege
+        T z is mutably borrowed through raw_pair. You can’t use z directly here.
+        N z is borrowed mutably by raw_pair. Until L41, you can’t use z.
+      through@L38-41:line:partial_privilege
+        T *through is immutably borrowed here. You can’t change *through using through.
+        N through holds a mutable reference.
+      raw_pair@L38-41:line:full_privilege
+        T raw_pair still holds a value.
+        N raw_pair holds an Option that borrows z.
+      through@L38-41:bracket:partial_privilege
+        T through is a mutable reference to z.
+        N through holds a mutable reference.
+      through@L38:dot:last_use+static_lend+hold_end
+        T This is the last direct use of the reference in through. The immutable borrow of *through starts here.
+        N raw_pair borrows *through immutably until raw_pair’s last use on L41.
+      raw_pair@L38:dot:acquire
+        T raw_pair now holds the Some variant with 1 field. Tuple field 0 gets &amp;raw const *source. Tuple field 1 gets &amp;raw mut *raw_parent. The third field of the Some payload of raw_pair receives an immutable reference to *through.
+        N raw_pair now holds an Option. It borrows z, so that stays borrowed while raw_pair is used.
+ 39 |     *source = 4;
+      x@b19_p2@L39-42:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      source>x@b19_p2@L39:arrow:mutable_die
+        T The mutable borrow of x created for source ends here.
+        N source isn’t used after this, so the mutable borrow of x ends here.
+      x@b19_p2@L39:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of x created for source ends here. This writes a new value to x through source.
+        N This line changes x through source. source isn’t used after this, so the mutable borrow of x ends here.
+      source@L39:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *source. This is the last direct use of the current reference in source.
+        N This line changes x through source. source isn’t used after this, so the mutable borrow of x ends here.
+ 40 |     *raw_parent = 5;
+      y@b19_p1@L40-42:line:full_privilege
+        T You can read, copy, borrow or change y here.
+        N y holds an i32. You can read and change it.
+      raw_parent>y@b19_p1@L40:arrow:mutable_die
+        T The mutable borrow of y created for raw_parent ends here.
+        N raw_parent isn’t used after this, so the mutable borrow of y ends here.
+      y@b19_p1@L40:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of y created for raw_parent ends here. This writes a new value to y through raw_parent.
+        N This line changes y through raw_parent. raw_parent isn’t used after this, so the mutable borrow of y ends here.
+      raw_parent@L40:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *raw_parent. This is the last direct use of the current reference in raw_parent.
+        N This line changes y through raw_parent. raw_parent isn’t used after this, so the mutable borrow of y ends here.
+ 41 |     std::hint::black_box(raw_pair);
+      z@L41-42:line:full_privilege
+        T z holds an i32 here.
+        N z holds an i32. You can read and change it.
+      raw_pair@L41-42:line:full_privilege
+        T raw_pair still holds a value.
+        N raw_pair holds an Option. raw_pair isn’t mut, so you can’t change it.
+      raw_pair>std::hint::black_box@L41:arrow:copy
+        T Copy from raw_pair to black_box. The type of raw_pair implements Copy, so the copy leaves raw_pair initialized.
+        N std::hint::black_box gets a copy of raw_pair.
+      raw_pair>z@L41:arrow:mutable_die
+        T 
+        N raw_pair isn’t used after this, so the mutable borrow of z ends here.
+      raw_pair>through@L41:arrow:static_die
+        T 
+        N raw_pair isn’t used after this, so the immutable borrow of *through ends here.
+      z@L41:dot:mutable_reacquire
+        T The mutable borrow of z created for through ends when black_box returns.
+        N raw_pair isn’t used after this, so the mutable borrow of z ends here.
+      through@L41:dot:mutable_die+static_reacquire
+        T The immutable borrow of *through ends when black_box returns.
+        N raw_pair isn’t used after this, so the mutable borrow of z ends here. raw_pair isn’t used after this, so the immutable borrow of *through ends here.
+      raw_pair@L41:dot:duplicate+borrow_end
+        T 
+        N std::hint::black_box gets a copy of raw_pair. raw_pair isn’t used after this, so the mutable borrow of z ends here. raw_pair isn’t used after this, so the immutable borrow of *through ends here.
+      raw_pair>std::hint::black_box@L41:fn:copy
+        T std::hint::black_box
+        N std::hint::black_box gets a copy of raw_pair.
+ 42 | }
+      x@b19_p2@L42:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      source@L42:dot:ref_go_out_of_scope
+        T source goes out of scope.
+        N source goes out of scope.
+      y@b19_p1@L42:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      z@L42:dot:owner_go_out_of_scope
+        T z goes out of scope.
+        N z goes out of scope.
+      raw_parent@L42:dot:ref_go_out_of_scope
+        T raw_parent goes out of scope.
+        N raw_parent goes out of scope.
+      through@L42:dot:ref_go_out_of_scope
+        T through goes out of scope.
+        N through goes out of scope.
+      raw_pair@L42:dot:owner_go_out_of_scope
+        T raw_pair goes out of scope.
+        N raw_pair goes out of scope.
+ 43 | 
+ 44 | fn array() {
+ 45 |     let a = 1;
+      a@b20_p1@L45-48:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@b20_p1@L45:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+ 46 |     let mut b = 2;
+      b@b20_p0@L46-47:line:full_privilege
+        T You can read, copy, borrow or change b here.
+        N b holds an i32. You can read and change it.
+      b@b20_p0@L46:dot:acquire
+        T b now holds an i32.
+        N b now holds an i32.
+ 47 |     let r = &mut b;
+      b@b20_p0@L47-49:line:revoked_privilege
+        T b is mutably borrowed through r. You can’t use b directly here.
+        N b is borrowed mutably by r. Until L49, you can’t use b.
+      r@b20_p0@L47-48:line:full_privilege
+        T r holds a mutable reference here.
+        N r is a mutable reference to b.
+      r@b20_p0@L47-48:bracket:full_privilege
+        T r is a mutable reference to b. You can read and change b through r.
+        N r is a mutable reference to b.
+      b@b20_p0>r@b20_p0@L47:arrow:mutable_borrow
+        T r receives a mutable reference to b (requires mut on b).
+        N r borrows b mutably until refs’s last use on L49.
+      b@b20_p0@L47:dot:mutable_lend
+        T r receives a mutable reference to b (requires mut on b).
+        N r borrows b mutably until refs’s last use on L49.
+      r@b20_p0@L47:dot:acquire+mutable_borrow
+        T r now holds a mutable reference.
+        N r borrows b mutably until refs’s last use on L49.
+ 48 |     let refs: [(&i32, &i32); 1] = [(&a, r)];
+      a@b20_p1@L48-49:line:partial_privilege
+        T a is borrowed immutably through refs. You can read or copy a, but can’t assign to it or borrow it mutably.
+        N a is borrowed immutably by refs. Until L49, you can read a but not change it.
+      r@b20_p0@L48-49:line:partial_privilege
+        T *r is immutably borrowed here. You can read through r, but you can’t change *r through it.
+        N r is a mutable reference to b.
+      refs@b20_p0@L48-49:line:full_privilege
+        T refs holds an array here.
+        N refs holds an array that borrows b and a.
+      r@b20_p0@L48-49:bracket:partial_privilege
+        T r is a mutable reference to b.
+        N r is a mutable reference to b.
+      a@b20_p1>refs@b20_p0@L48:arrow:static_borrow
+        T The immutable borrow of a starts here.
+        N refs borrows a immutably until refs’s last use on L49.
+      r@b20_p0>refs@b20_p0@L48:arrow:static_borrow
+        T refs[0].1 receives an immutable reference to *r.
+        N refs borrows *r immutably until refs’s last use on L49.
+      a@b20_p1@L48:dot:static_lend
+        T The immutable borrow of a starts here.
+        N refs borrows a immutably until refs’s last use on L49.
+      r@b20_p0@L48:dot:static_lend
+        T 
+        N refs borrows *r immutably until refs’s last use on L49.
+      refs@b20_p0@L48:dot:static_borrow+acquire
+        T refs now holds an array with 1 element. refs[0].0 receives an immutable reference to a. refs[0].1 receives an immutable reference to *r.
+        N refs now holds an array. It borrows b and a, so they stay borrowed while refs is used.
+ 49 |     println!("{} {:?}", *r, refs);
+      a@b20_p1@L49-50:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      b@b20_p0@L49-50:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. You can read and change it.
+      refs@b20_p0@L49-50:line:full_privilege
+        T refs holds an array here.
+        N refs holds an array that borrows b and a.
+      refs@b20_p0>a@b20_p1@L49:arrow:static_die
+        T The immutable borrow of a ends when the call in println! returns.
+        N refs isn’t used after this, so the immutable borrow of a ends here.
+      refs@b20_p0>b@b20_p0@L49:arrow:mutable_die
+        T 
+        N refs isn’t used after this, so the mutable borrow of b ends here.
+      refs@b20_p0>r@b20_p0@L49:arrow:static_die
+        T 
+        N refs isn’t used after this, so the immutable borrow of *r ends here.
+      a@b20_p1@L49:dot:static_reacquire
+        T The immutable borrow of a ends when the call in println! returns.
+        N refs isn’t used after this, so the immutable borrow of a ends here.
+      b@b20_p0@L49:dot:mutable_reacquire
+        T The mutable borrow of b created for r ends when the call in println! returns.
+        N refs isn’t used after this, so the mutable borrow of b ends here.
+      r@b20_p0@L49:dot:static_lend+static_reacquire
+        T This is the last direct use of the reference in r. The immutable borrow of *r for refs[0].1 ends when the call in println! returns. The immutable borrow of *r for formatting ends when the call in println! returns.
+        N println! borrows *r immutably, only on this line. refs isn’t used after this, so the immutable borrow of *r ends here.
+      refs@b20_p0@L49:dot:static_lend+borrow_end+static_reacquire
+        T println! borrows refs immutably for formatting. The immutable borrow of refs ends when the call in println! returns.
+        N println! borrows refs immutably, only on this line. refs isn’t used after this, so the mutable borrow of b ends here. refs isn’t used after this, so the immutable borrows of a and *r end here.
+      r@b20_p0@L49:call:pass_by_static_reference
+        T println! borrows *r immutably for formatting.
+        N println! borrows *r immutably, only on this line.
+      refs@b20_p0@L49:call:pass_by_static_reference
+        T println! borrows refs immutably for formatting.
+        N println! borrows refs immutably, only on this line.
+ 50 | }
+      a@b20_p1@L50:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@b20_p0@L50:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      r@b20_p0@L50:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      refs@b20_p0@L50:dot:owner_go_out_of_scope
+        T refs goes out of scope.
+        N refs goes out of scope.
+ 51 | 
+ 52 | fn alternatives(flag: bool) {
+      flag@b22_p2@L52-53:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b22_p2@L52:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b22_p2@L52:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 53 |     let mut a = 1;
+      flag@b22_p2@L53-57:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b22_p2@L53-57:line:full_privilege
+        T You can read, copy, borrow or change a here.
+        N a holds an i32. You can read and change it.
+      a@b22_p2@L53:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+ 54 |     let mut b = 2;
+      b@b22_p1@L54-57:line:full_privilege
+        T You can read, copy, borrow or change b here.
+        N b holds an i32. You can read and change it.
+      b@b22_p1@L54:dot:acquire
+        T b now holds an i32.
+        N b now holds an i32.
+ 55 |     let mut c = 3;
+      c@b22_p0@L55-56:line:full_privilege
+        T You can read, copy, borrow or change c here.
+        N c holds an i32. You can read and change it.
+      c@b22_p0@L55:dot:acquire
+        T c now holds an i32.
+        N c now holds an i32.
+ 56 |     let parent = &mut c;
+      c@b22_p0@L56-57:line:revoked_privilege
+        T c is mutably borrowed through parent. You can’t use c directly here.
+        N c is borrowed mutably by parent. Until L58, you can’t use c.
+      parent@L56-57:line:full_privilege
+        T parent holds a mutable reference here.
+        N parent is a mutable reference to c.
+      parent@L56-57:bracket:full_privilege
+        T parent is a mutable reference to c. You can read and change c through parent.
+        N parent is a mutable reference to c.
+      c@b22_p0>parent@L56:arrow:mutable_borrow
+        T parent receives a mutable reference to c (requires mut on c).
+        N parent borrows c mutably until either’s last use on L58.
+      c@b22_p0@L56:dot:mutable_lend
+        T parent receives a mutable reference to c (requires mut on c).
+        N parent borrows c mutably until either’s last use on L58.
+      parent@L56:dot:acquire+mutable_borrow
+        T parent now holds a mutable reference.
+        N parent borrows c mutably until either’s last use on L58.
+ 57 |     let either: Option<(&i32, &i32)> = Some((if flag { &a } else { &b }, parent));
+      flag@b22_p2@L57-59:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b22_p2@L57-58:line:partial_privilege
+        T While the immutable borrow of a lasts, you can’t change a or borrow it mutably.
+        N a is borrowed immutably by either. Until L58, you can read a but not change it.
+      b@b22_p1@L57-58:line:partial_privilege
+        T While the immutable borrow of b lasts, you can’t change b or borrow it mutably.
+        N b is borrowed immutably by either. Until L58, you can read b but not change it.
+      c@b22_p0@L57-58:line:revoked_privilege
+        T c is mutably borrowed. You can’t use it directly here.
+        N c is borrowed mutably by parent. Until L58, you can’t use c.
+      parent@L57-58:line:partial_privilege
+        T *parent is immutably borrowed here. You can’t change *parent using parent.
+        N parent holds a mutable reference.
+      either@L57-58:line:full_privilege
+        T either holds a value of type Option here.
+        N either holds an Option that borrows c, a and b.
+      parent@L57-58:bracket:partial_privilege
+        T parent is a mutable reference to c.
+        N parent holds a mutable reference.
+      flag@b22_p2@L57:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      a@b22_p2@L57:dot:static_lend
+        T When flag is true, the immutable borrow of a starts here.
+        N When flag is true, either borrows a immutably until either’s last use on L58.
+      b@b22_p1@L57:dot:static_lend
+        T In the else branch, the immutable borrow of b starts here.
+        N When flag is false, either borrows b immutably until either’s last use on L58.
+      parent@L57:dot:last_use+static_lend+hold_end
+        T This is the last direct use of the reference in parent. The immutable borrow of *parent starts here.
+        N either borrows *parent immutably until either’s last use on L58.
+      either@L57:dot:acquire
+        T either now holds the Some variant with 1 field. When flag is true, the first field of the Some payload of either receives an immutable reference to a. In the else branch, the first field of the Some payload of either receives an immutable reference to b. The second field of the Some payload of either receives an immutable reference to *parent.
+        N either now holds an Option. It borrows c, a and b, so they stay borrowed while either is used.
+ 58 |     println!("{either:?}");
+      a@b22_p2@L58-59:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. You can read and change it.
+      b@b22_p1@L58-59:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. You can read and change it.
+      c@b22_p0@L58-59:line:full_privilege
+        T c holds an i32 here.
+        N c holds an i32. You can read and change it.
+      either@L58-59:line:full_privilege
+        T either holds a value of type Option here.
+        N either holds an Option that borrows c, a and b.
+      either>a@b22_p2@L58:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of a here.
+        N either isn’t used after this, so the immutable borrow of a ends here.
+      either>b@b22_p1@L58:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of b here.
+        N either isn’t used after this, so the immutable borrow of b ends here.
+      either>c@b22_p0@L58:arrow:mutable_die
+        T 
+        N either isn’t used after this, so the mutable borrow of c ends here.
+      either>parent@L58:arrow:static_die
+        T 
+        N either isn’t used after this, so the immutable borrow of *parent ends here.
+      a@b22_p2@L58:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of a here.
+        N either isn’t used after this, so the immutable borrow of a ends here.
+      b@b22_p1@L58:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of b here.
+        N either isn’t used after this, so the immutable borrow of b ends here.
+      c@b22_p0@L58:dot:mutable_reacquire
+        T The mutable borrow of c created for parent ends when the call in println! returns.
+        N either isn’t used after this, so the mutable borrow of c ends here.
+      parent@L58:dot:mutable_die+static_reacquire
+        T The immutable borrow of *parent ends when the call in println! returns.
+        N either isn’t used after this, so the mutable borrow of c ends here. either isn’t used after this, so the immutable borrow of *parent ends here.
+      either@L58:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of either ends when the call in println! returns.
+        N println! borrows either immutably, only on this line. either isn’t used after this, so the mutable borrow of c ends here. either isn’t used after this, so the immutable borrows of a, *parent and b end here.
+      either@L58:call:pass_by_static_reference
+        T println! borrows either immutably for formatting.
+        N println! borrows either immutably, only on this line.
+ 59 | }
+      flag@b22_p2@L59:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b22_p2@L59:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@b22_p1@L59:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      c@b22_p0@L59:dot:owner_go_out_of_scope
+        T c goes out of scope.
+        N c goes out of scope.
+      parent@L59:dot:ref_go_out_of_scope
+        T parent goes out of scope.
+        N parent goes out of scope.
+      either@L59:dot:owner_go_out_of_scope
+        T either goes out of scope.
+        N either goes out of scope.
+ 60 | 
+ 61 | fn rows() {
+ 62 |     let mut data = [0];
+      data@L62-69:line:full_privilege
+        T data holds an [i32; 1].
+        N data holds an array. You can read and change it.
+      data@L62:dot:acquire
+        T data now holds an array with 1 element from constants.
+        N data now holds an array.
+ 63 |     let mut x = 1;
+      x@b23_p3@L63-64:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b23_p3@L63:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 64 |     let q = &mut x;
+      x@b23_p3@L64-73:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by q. Until L77, you can’t use x.
+      q@b23_p1@L64-68:line:full_privilege
+        T q holds a mutable reference here.
+        N q is a mutable reference to x.
+      q@b23_p1@L64-71:bracket:full_privilege
+        T q is a mutable reference to x.
+        N q is a mutable reference to x.
+      x@b23_p3>q@b23_p1@L64:arrow:mutable_borrow
+        T q receives a mutable reference to x (requires mut on x).
+        N q borrows x mutably until multiple’s last use on L77.
+      x@b23_p3@L64:dot:mutable_lend
+        T q receives a mutable reference to x (requires mut on x).
+        N q borrows x mutably until multiple’s last use on L77.
+      q@b23_p1@L64:dot:acquire+mutable_borrow
+        T q now holds a mutable reference.
+        N q borrows x mutably until multiple’s last use on L77.
+ 65 |     let mut y = 2;
+      y@b23_p2@L65-66:line:full_privilege
+        T You can read, copy, borrow or change y here.
+        N y holds an i32. You can read and change it.
+      y@b23_p2@L65:dot:acquire
+        T y now holds an i32.
+        N y now holds an i32.
+ 66 |     let r = &mut y;
+      y@b23_p2@L66-74:line:revoked_privilege
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably by r. Until L77, you can’t use y.
+      r@b23_p1@L66-74:line:full_privilege
+        T r holds a mutable reference here.
+        N r is a mutable reference to y.
+      r@b23_p1@L66-74:bracket:full_privilege
+        T r is a mutable reference to y.
+        N r is a mutable reference to y.
+      y@b23_p2>r@b23_p1@L66:arrow:mutable_borrow
+        T r receives a mutable reference to y (requires mut on y).
+        N r borrows y mutably until multiple’s last use on L77.
+      y@b23_p2@L66:dot:mutable_lend
+        T r receives a mutable reference to y (requires mut on y).
+        N r borrows y mutably until multiple’s last use on L77.
+      r@b23_p1@L66:dot:acquire+mutable_borrow
+        T r now holds a mutable reference.
+        N r borrows y mutably until multiple’s last use on L77.
+ 67 |     let multiple: Option<(&i32, &i32, &i32, &i32)> = Some({
+ 68 |         *q = 3;
+      q@b23_p1@L68-71:line:full_privilege
+        T q holds a mutable reference here.
+        N q is a mutable reference to x.
+      x@b23_p3@L68:dot:write_through_ref
+        T This writes a new value to x through q.
+        N This line changes x through q.
+      q@b23_p1@L68:dot:acquire+write_through_ref
+        T This assignment writes a new value to *q.
+        N This line changes x through q.
+ 69 |         data[0] = 4;
+      data@L69-72:line:full_privilege
+        T You can read, copy, borrow or change data here.
+        N data holds an array. You can read and change it.
+      data@L69:dot:acquire
+        T The indexed element of data now holds the assigned value.
+        N This line changes data[0], so data must be mut.
+ 70 |         (
+ 71 |             &*q,
+      q@b23_p1@L71-73:line:partial_privilege
+        T *q is immutably borrowed here. You can’t change *q using q.
+        N q is a mutable reference to x.
+      q@b23_p1@L71-77:bracket:partial_privilege
+        T q is a mutable reference to x.
+        N q is a mutable reference to x.
+      q@b23_p1@L71:dot:static_lend
+        T The immutable borrow of *q starts here. Rust reborrows *q through the temporary immutable reference.
+        N multiple borrows *q immutably until multiple’s last use on L77.
+ 72 |             &data[0],
+      data@L72-76:line:partial_privilege
+        T While the indexed element of data is borrowed immutably, you can’t replace or mutably borrow data or reassign that part.
+        N data[0] is borrowed immutably. Until L77, you can read data but not change it.
+      data@L72:dot:static_lend
+        T The immutable borrow of the indexed element of data starts here.
+        N multiple borrows data[0] immutably until multiple’s last use on L77.
+ 73 |             &*q,
+      x@b23_p3@L73-76:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably. Until L77, you can’t use x.
+      q@b23_p1@L73-77:line:partial_privilege
+        T *q is immutably borrowed here. You can’t change *q using q.
+        N q holds a mutable reference.
+      q@b23_p1@L73:dot:static_lend+hold_end
+        T This is the last direct use of the reference in q. The immutable borrow of *q starts here. Rust reborrows *q through the temporary immutable reference.
+        N multiple borrows *q immutably until multiple’s last use on L77.
+ 74 |             r,
+      y@b23_p2@L74-76:line:revoked_privilege
+        T y is mutably borrowed. You can’t use it directly here.
+        N y is borrowed mutably. Until L77, you can’t use y.
+      r@b23_p1@L74-77:line:partial_privilege
+        T *r is immutably borrowed here. You can’t change *r using r.
+        N r holds a mutable reference.
+      r@b23_p1@L74-77:bracket:partial_privilege
+        T r is a mutable reference to y.
+        N r holds a mutable reference.
+      r@b23_p1@L74:dot:last_use+static_lend+hold_end
+        T This is the last direct use of the reference in r. The immutable borrow of *r starts here.
+        N multiple borrows *r immutably until multiple’s last use on L77.
+      multiple@L74:dot:delivery#occ-23-1324
+        T The first field of the Some payload of multiple receives an immutable reference to *q once the let ends on L76. The second field of the Some payload of multiple receives an immutable reference to the indexed element of data once the let ends on L76. The third field of the Some payload of multiple receives an immutable reference to *q once the let ends on L76. Field number 4 in the Some payload of multiple receives an immutable reference to *r.
+        N 
+ 75 |         )
+ 76 |     });
+      data@L76-77:line:partial_privilege
+        T While the indexed element of data is borrowed immutably, you can’t replace or mutably borrow data or reassign that part.
+        N data[0] is borrowed immutably by multiple. Until L77, you can read data but not change it.
+      x@b23_p3@L76-77:line:revoked_privilege
+        T x is mutably borrowed through multiple. You can’t use x directly here.
+        N x is borrowed mutably by multiple. Until L77, you can’t use x.
+      y@b23_p2@L76-77:line:revoked_privilege
+        T y is mutably borrowed through multiple. You can’t use y directly here.
+        N y is borrowed mutably by multiple. Until L77, you can’t use y.
+      multiple@L76-77:line:full_privilege
+        T multiple holds a value of type Option here.
+        N multiple holds an Option that borrows x, y and data[0].
+      multiple@L76:dot:acquire
+        T multiple now holds the Some variant with 1 field.
+        N multiple now holds an Option. It borrows x, y and data[0], so they stay borrowed while multiple is used.
+ 77 |     println!("{multiple:?}");
+      data@L77-78:line:full_privilege
+        T data holds an [i32; 1].
+        N data holds an array. You can read and change it.
+      x@b23_p3@L77-78:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. You can read and change it.
+      y@b23_p2@L77-78:line:full_privilege
+        T y holds an i32 here.
+        N y holds an i32. You can read and change it.
+      multiple@L77-78:line:full_privilege
+        T multiple holds a value of type Option here.
+        N multiple holds an Option that borrows x, y and data[0].
+      multiple>data@L77:arrow:static_die
+        T 
+        N multiple isn’t used after this, so the immutable borrow of data[0] ends here.
+      multiple>x@b23_p3@L77:arrow:mutable_die
+        T 
+        N multiple isn’t used after this, so the mutable borrow of x ends here.
+      multiple>y@b23_p2@L77:arrow:mutable_die
+        T 
+        N multiple isn’t used after this, so the mutable borrow of y ends here.
+      multiple>q@b23_p1@L77:arrow:static_die
+        T 
+        N multiple isn’t used after this, so the immutable borrow of *q ends here.
+      multiple>r@b23_p1@L77:arrow:static_die
+        T 
+        N multiple isn’t used after this, so the immutable borrow of *r ends here.
+      data@L77:dot:static_reacquire
+        T The immutable borrow of the indexed element of data ends when the call in println! returns.
+        N multiple isn’t used after this, so the immutable borrow of data[0] ends here.
+      x@b23_p3@L77:dot:mutable_reacquire
+        T The mutable borrow of x created for q ends when the call in println! returns.
+        N multiple isn’t used after this, so the mutable borrow of x ends here.
+      q@b23_p1@L77:dot:static_reacquire
+        T The immutable borrow of *q and its immutable reborrow for the first field of the Some payload of multiple end on return in println!. The immutable borrow of *q and its immutable reborrow for the third field of the Some payload of multiple end on return in println!.
+        N multiple isn’t used after this, so the immutable borrow of *q ends here.
+      y@b23_p2@L77:dot:mutable_reacquire
+        T The mutable borrow of y created for r ends when the call in println! returns.
+        N multiple isn’t used after this, so the mutable borrow of y ends here.
+      r@b23_p1@L77:dot:mutable_die+static_reacquire
+        T The immutable borrow of *r ends when the call in println! returns.
+        N multiple isn’t used after this, so the mutable borrow of y ends here. multiple isn’t used after this, so the immutable borrow of *r ends here.
+      multiple@L77:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of multiple ends when the call in println! returns.
+        N println! borrows multiple immutably, only on this line. multiple isn’t used after this, so the mutable borrows of x and y end here. multiple isn’t used after this, so the immutable borrows of *q, data[0] and *r end here.
+      multiple@L77:call:pass_by_static_reference
+        T println! borrows multiple immutably for formatting.
+        N println! borrows multiple immutably, only on this line.
+ 78 | }
+      data@L78:dot:owner_go_out_of_scope
+        T The scope for data ends here.
+        N data goes out of scope.
+      x@b23_p3@L78:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      q@b23_p1@L78:dot:ref_go_out_of_scope
+        T q goes out of scope.
+        N q goes out of scope.
+      y@b23_p2@L78:dot:owner_go_out_of_scope
+        T y goes out of scope.
+        N y goes out of scope.
+      r@b23_p1@L78:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      multiple@L78:dot:owner_go_out_of_scope
+        T multiple goes out of scope.
+        N multiple goes out of scope.
+ 79 | 
+ 80 | fn reservation() {
+ 81 |     let mut x = 0;
+      x@b24_p4@L81-82:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b24_p4@L81:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 82 |     let r = &mut x;
+      x@b24_p4@L82-85:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably by r. Until L87, you can’t use x.
+      r@b24_p2@L82-84:line:full_privilege
+        T r holds a mutable reference here.
+        N r is a mutable reference to x.
+      r@b24_p2@L82-84:bracket:full_privilege
+        T r is a mutable reference to x.
+        N r is a mutable reference to x.
+      x@b24_p4>r@b24_p2@L82:arrow:mutable_borrow
+        T r receives a mutable reference to x (requires mut on x).
+        N r borrows x mutably until pair’s last use on L87.
+      x@b24_p4@L82:dot:mutable_lend
+        T r receives a mutable reference to x (requires mut on x).
+        N r borrows x mutably until pair’s last use on L87.
+      r@b24_p2@L82:dot:acquire+mutable_borrow
+        T r now holds a mutable reference.
+        N r borrows x mutably until pair’s last use on L87.
+ 83 |     let pair = Pair::Values(
+      r@b24_p2@L83:dot:activation#occ-24-1325
+        T The mutable borrow of *r takes effect as the reference enters the new value.
+        N 
+ 84 |         r,
+      r@b24_p2@L84-85:line:partial_privilege
+        T L84 reserves a mutable borrow of *r. Until the call starts, you can read *r, but you can’t change it or borrow it mutably.
+        N r is a mutable reference to x.
+      r@b24_p2@L84-86:bracket:partial_privilege
+        T r is a mutable reference to x.
+        N r is a mutable reference to x.
+      r@b24_p2@L84:dot:mutable_lend
+        T The new value needs a mutable reference to *r.
+        N pair borrows *r mutably until pair’s last use on L87.
+ 85 |         *r,
+      x@b24_p4@L85-86:line:revoked_privilege
+        T x is mutably borrowed. You can’t use it directly here.
+        N x is borrowed mutably. Until L87, you can’t use x.
+      r@b24_p2@L85-86:line:partial_privilege
+        T L84 reserves a mutable borrow of *r. Until the call starts, you can read *r, but you can’t change it or borrow it mutably.
+        N r holds a mutable reference.
+      r@b24_p2@L85:dot:last_use+duplicate+hold_end
+        T This is the last direct use of the reference in r. This copies the value in *r. This provides a copy of *r for the second field of Values(…) in pair.
+        N This only reads *r.
+      pair@L85:dot:delivery#occ-24-1326
+        T The first field of Values(…) in pair receives a mutable reference to *r once the let ends on L86. The second field of Values(…) in pair receives a copy of *r once the let ends on L86.
+        N 
+ 86 |     );
+      x@b24_p4@L86-87:line:revoked_privilege
+        T x is mutably borrowed through pair. You can’t use x directly here.
+        N x is borrowed mutably by pair. Until L87, you can’t use x.
+      r@b24_p2@L86-87:line:revoked_privilege
+        T While the mutable reborrow from L84 lasts, you can’t use *r through r.
+        N *r is borrowed mutably by pair. Until L87, you can’t use r.
+      pair@L86-87:line:full_privilege
+        T pair owns its Pair.
+        N pair holds a Pair that borrows x.
+      r@b24_p2@L86-87:bracket:revoked_privilege
+        T r is a mutable reference to x.
+        N *r is borrowed mutably by pair. Until L87, you can’t use r.
+      pair@L86:dot:acquire
+        T pair now holds the Values variant with 2 fields.
+        N pair now holds a Pair. It borrows x, so that stays borrowed while pair is used.
+ 87 |     std::hint::black_box(pair);
+      x@b24_p4@L87-88:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. You can read and change it.
+      pair>std::hint::black_box@L87:arrow:move
+        T Move from pair to black_box.
+        N pair moves into std::hint::black_box. You can’t use pair after this.
+      x@b24_p4@L87:dot:mutable_reacquire
+        T The mutable borrow of x created for r ends when black_box returns.
+        N pair isn’t used after this, so the mutable borrow of x ends here.
+      r@b24_p2@L87:dot:mutable_die+mutable_reacquire
+        T The mutable borrow of *r ends when black_box returns.
+        N pair isn’t used after this, so the mutable borrows of x and *r end here.
+      pair@L87:dot:last_use+move
+        T pair’s value has moved into black_box. You can’t use pair. This Pair value isn’t Copy.
+        N pair moves into std::hint::black_box. You can’t use pair after this. pair isn’t used after this, so the mutable borrows of x and *r end here.
+      pair>std::hint::black_box@L87:fn:move
+        T std::hint::black_box
+        N pair moves into std::hint::black_box. You can’t use pair after this.
+ 88 | }
+      x@b24_p4@L88:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      r@b24_p2@L88:dot:ref_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+      pair@L88:dot:owner_go_out_of_scope
+        T pair goes out of scope.
+        N pair goes out of scope. Its value moved out on L87.
+ 89 | 
+ 90 | fn coerced(s: &mut String) -> (&str,) { (s,) }
+      s@L90:dot:static_lend+hold_end+init_ref_param+ref_go_out_of_scope
+        T s receives a mutable reference from the caller. Rust borrows *s immutably to dereference it. This is the last direct use of the caller’s reference in s. Rust calls Deref on *s and gets an immutable reference to str.
+        N The caller passes a mutable reference as s. *s is borrowed immutably from here on.
+ 91 | fn maybe(r: &mut i32, gate: Option<()>) -> Option<(&mut i32, ())> {
+      r@b26_p3@L91-92:line:full_privilege
+        T r holds a mutable reference here.
+        N r holds a mutable reference.
+      gate@L91-92:line:full_privilege
+        T gate holds a value of type Option here.
+        N gate holds an Option. gate isn’t mut, so you can’t change it.
+      r@b26_p3@L91-92:bracket:full_privilege
+        T r is a mutable reference.
+        N r holds a mutable reference.
+      caller>gate@L91:arrow:init_ref_param
+        T gate receives a value from the caller.
+        N The caller passes an Option as gate.
+      r@b26_p3@L91:dot:init_ref_param
+        T r receives a mutable reference from the caller.
+        N The caller passes a mutable reference as r.
+      gate@L91:dot:init_ref_param
+        T gate receives a value from the caller.
+        N The caller passes an Option as gate.
+ 92 |     Some((r, gate?))
+      r@b26_p3@L92-93:line:revoked_privilege
+        T While the mutable reborrow lasts, you can’t access the borrowed value through r.
+        N *r is borrowed mutably. Until that borrow ends, you can’t use r.
+      gate@L92-93:line:full_privilege
+        T gate holds a value of type Option here.
+        N gate holds an Option. gate isn’t mut, so you can’t change it.
+      r@b26_p3@L92-93:bracket:revoked_privilege
+        T r is a mutable reference.
+        N *r is borrowed mutably. Until that borrow ends, you can’t use r.
+      r@b26_p3>caller@L92:arrow:copy
+        T 
+        N The caller gets back a mutable reference into r, so r stays borrowed while the result is used.
+      r@b26_p3@L92:dot:mutable_lend+hold_end+exit_path_scope_end
+        T The mutable borrow of *r starts here. This is the last direct use of the caller’s reference in r. When ? takes the early exit, this function needs no more direct uses of the reference originally passed as r. When ? succeeds, the first field of the Some payload of the return value receives a mutable reference to *r.
+        N The caller gets back a mutable reference into r, so r stays borrowed while the result is used.
+      gate@L92:dot:duplicate+exit_path_scope_end
+        T This copies the value in gate. The ? operator receives a copy of gate. When ? succeeds, this copies the success value from ?. When ? succeeds, this copies the success value for the second field of the Some payload of the return value. If the option is None, ? returns None to the caller. When ? succeeds, this provides the success value from ? for the second field of the Some payload of the return value.
+        N The ? gets a copy of gate.
+      ↩@L92:fn:output#occ-26-1327
+        T When ? succeeds, the second field of the Some payload of the return value receives the success value from ?.
+        N 
+ 93 | }
+      r@b26_p3@L93:dot:ref_go_out_of_scope
+        T Parameter r goes out of scope when the function returns.
+        N r goes out of scope.
+      gate@L93:dot:owner_go_out_of_scope
+        T Parameter gate goes out of scope when the function returns.
+        N gate goes out of scope.
+ 94 | 
+ 95 | fn tuple() {
+ 96 |     let entry = 1;
+      entry@L96-99:line:full_privilege
+        T entry holds an i32 here.
+        N entry holds an i32. entry isn’t mut, so you can’t change it.
+      entry@L96:dot:acquire
+        T entry now holds an i32.
+        N entry now holds an i32.
+ 97 |     let mut x = 2;
+      x@b27_p5@L97-98:line:full_privilege
+        T You can read, copy, borrow or change x here.
+        N x holds an i32. You can read and change it.
+      x@b27_p5@L97:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+ 98 |     let ptr = &mut x;
+      x@b27_p5@L98-101:line:revoked_privilege
+        T x is mutably borrowed through ptr. You can’t use x directly here.
+        N x is borrowed mutably by ptr. Until L101, you can’t use x.
+      ptr@L98-99:line:full_privilege
+        T ptr holds a mutable reference here.
+        N ptr is a mutable reference to x.
+      ptr@L98-99:bracket:full_privilege
+        T ptr is a mutable reference to x. You can read and change x through ptr.
+        N ptr is a mutable reference to x.
+      x@b27_p5>ptr@L98:arrow:mutable_borrow
+        T ptr receives a mutable reference to x (requires mut on x).
+        N ptr borrows x mutably until ptr’s last use on L101.
+      x@b27_p5@L98:dot:mutable_lend
+        T ptr receives a mutable reference to x (requires mut on x).
+        N ptr borrows x mutably until ptr’s last use on L101.
+      ptr@L98:dot:acquire+mutable_borrow
+        T ptr now holds a mutable reference.
+        N ptr borrows x mutably until ptr’s last use on L101.
+ 99 |     let fields: (&i32, &i32) = (&entry, ptr);
+      entry@L99-100:line:partial_privilege
+        T entry is borrowed immutably through fields. You can read or copy entry, but can’t assign to it or borrow it mutably.
+        N entry is borrowed immutably by fields. Until L100, you can read entry but not change it.
+      ptr@L99-100:line:partial_privilege
+        T *ptr is immutably borrowed here. You can read through ptr, but you can’t change *ptr through it.
+        N ptr is a mutable reference to x.
+      ptr@L99-100:bracket:partial_privilege
+        T ptr is a mutable reference to x.
+        N ptr is a mutable reference to x.
+      fields.0@L99-100:bracket:partial_privilege
+        T fields.0 is an immutable reference.
+        N fields.0 is an immutable reference to entry.
+      fields.1@L99-100:bracket:partial_privilege
+        T fields.1 is an immutable reference.
+        N fields.1 is an immutable reference to *ptr.
+      entry>fields.0@L99:arrow:static_borrow
+        T The immutable borrow of entry starts here.
+        N fields.0 borrows entry immutably until fields’s last use on L100.
+      ptr>fields.1@L99:arrow:static_borrow
+        T fields.1 receives an immutable reference to *ptr.
+        N fields.1 borrows *ptr immutably until fields’s last use on L100.
+      entry@L99:dot:static_lend
+        T The immutable borrow of entry starts here.
+        N fields.0 borrows entry immutably until fields’s last use on L100.
+      ptr@L99:dot:static_lend
+        T 
+        N fields.1 borrows *ptr immutably until fields’s last use on L100.
+      fields@L99-100:line:full_privilege
+        T fields holds a tuple here.
+        N fields holds a tuple that borrows x and entry.
+      fields@L99:dot:acquire
+        T fields now holds a tuple with 2 fields.
+        N fields now holds a tuple. It borrows x and entry, so they stay borrowed while fields is used.
+      fields.0@L99-100:line:partial_privilege
+        T fields.0 holds an immutable reference.
+        N fields.0 is an immutable reference to entry.
+      fields.1@L99-100:line:partial_privilege
+        T fields.1 holds an immutable reference.
+        N fields.1 is an immutable reference to *ptr.
+      fields.0@L99:dot:static_borrow+acquire
+        T fields.0 receives an immutable reference to entry. fields.0 now holds an immutable reference.
+        N fields.0 borrows entry immutably until fields’s last use on L100. fields.0 gets its value as part of fields.
+      fields.1@L99:dot:static_borrow+acquire
+        T fields.1 receives an immutable reference to *ptr. fields.1 now holds an immutable reference.
+        N fields.1 borrows *ptr immutably until fields’s last use on L100. fields.1 gets its value as part of fields.
+100 |     println!("{} {:?}", *ptr, fields);
+      entry@L100-102:line:full_privilege
+        T entry holds an i32 here.
+        N entry holds an i32. entry isn’t mut, so you can’t change it.
+      ptr@L100-101:line:full_privilege
+        T ptr holds a mutable reference here.
+        N ptr is a mutable reference to x.
+      ptr@L100-101:bracket:full_privilege
+        T ptr is a mutable reference to x. You can read and change x through ptr.
+        N ptr is a mutable reference to x.
+      entry@L100:dot:static_reacquire
+        T The immutable borrow of entry ends when the call in println! returns.
+        N fields isn’t used after this, so the immutable borrow of entry ends here.
+      ptr@L100:dot:static_lend+static_reacquire
+        T The immutable borrow of *ptr created for fields.1 ends when the call in println! returns. The immutable borrow of *ptr for formatting ends when the call in println! returns.
+        N println! borrows *ptr immutably, only on this line. fields isn’t used after this, so the immutable borrow of *ptr ends here.
+      ptr@L100:call:pass_by_static_reference
+        T println! borrows *ptr immutably for formatting.
+        N println! borrows *ptr immutably, only on this line.
+      fields@L100-102:line:full_privilege
+        T fields holds a tuple. You can’t use fields after the assignment on L101. That would keep *ptr immutably borrowed across the assignment.
+        N fields holds a tuple that borrows x and entry.
+      fields@L100:dot:static_lend+static_die+static_reacquire
+        T println! borrows fields immutably for formatting. The immutable borrow of fields ends when the call in println! returns.
+        N println! borrows fields immutably, only on this line. fields isn’t used after this, so the immutable borrows of entry and *ptr end here.
+      fields@L100:call:pass_by_static_reference
+        T println! borrows fields immutably for formatting.
+        N println! borrows fields immutably, only on this line.
+      fields.0>entry@L100:arrow:static_die
+        T The immutable borrow of entry ends when the call in println! returns.
+        N fields isn’t used after this, so the immutable borrow of entry ends here.
+      fields.1>ptr@L100:arrow:static_die
+        T 
+        N fields isn’t used after this, so the immutable borrow of *ptr ends here.
+      fields.0@L100:dot:lent_with_parent
+        T The immutable borrow of fields ends when the call in println! returns.
+        N println! borrows fields immutably, only on this line.
+      fields.1@L100:dot:lent_with_parent
+        T The immutable borrow of fields ends when the call in println! returns.
+        N println! borrows fields immutably, only on this line.
+101 |     *ptr = 3;
+      x@b27_p5@L101-102:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. You can read and change it.
+      ptr>x@b27_p5@L101:arrow:mutable_die
+        T The mutable borrow of x created for ptr ends here.
+        N ptr isn’t used after this, so the mutable borrow of x ends here.
+      x@b27_p5@L101:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of x created for ptr ends here. This writes a new value to x through ptr.
+        N This line changes x through ptr. ptr isn’t used after this, so the mutable borrow of x ends here.
+      ptr@L101:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *ptr. This is the last direct use of the current reference in ptr.
+        N This line changes x through ptr. ptr isn’t used after this, so the mutable borrow of x ends here.
+102 | }
+      entry@L102:dot:owner_go_out_of_scope
+        T entry goes out of scope.
+        N entry goes out of scope.
+      x@b27_p5@L102:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+      ptr@L102:dot:ref_go_out_of_scope
+        T ptr goes out of scope.
+        N ptr goes out of scope.
+      fields@L102:dot:owner_go_out_of_scope
+        T fields goes out of scope.
+        N fields goes out of scope.
+      fields.0@L102:dot:ref_go_out_of_scope
+        T 
+        N fields.0 goes out of scope with fields.
+      fields.1@L102:dot:ref_go_out_of_scope
+        T 
+        N fields.1 goes out of scope with fields.
+103 | 
+104 | fn array_rows() {
+105 |     let mut a = 0;
+      a@b28_p3@L105-107:line:full_privilege
+        T You can read, copy, borrow or change a here.
+        N a holds an i32. You can read and change it.
+      a@b28_p3@L105:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+106 |     let mut b = 1;
+      b@b28_p2@L106-109:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. You can read and change it.
+      b@b28_p2@L106:dot:acquire
+        T b now holds an i32.
+        N b now holds an i32.
+107 |     let p = &mut a;
+      a@b28_p3@L107-110:line:revoked_privilege
+        T a is mutably borrowed. You can’t use it directly here.
+        N a is borrowed mutably by p. Until L112, you can’t use a.
+      p@b28_p2@L107-110:line:full_privilege
+        T p holds a mutable reference here.
+        N p is a mutable reference to a.
+      p@b28_p2@L107-110:bracket:full_privilege
+        T p is a mutable reference to a.
+        N p is a mutable reference to a.
+      a@b28_p3>p@b28_p2@L107:arrow:mutable_borrow
+        T p receives a mutable reference to a (requires mut on a).
+        N p borrows a mutably until refs’s last use on L112.
+      a@b28_p3@L107:dot:mutable_lend
+        T p receives a mutable reference to a (requires mut on a).
+        N p borrows a mutably until refs’s last use on L112.
+      p@b28_p2@L107:dot:acquire+mutable_borrow
+        T p now holds a mutable reference.
+        N p borrows a mutably until refs’s last use on L112.
+108 |     let refs: [(&i32, &i32); 1] = [(
+109 |         { b = 2; &b },
+      b@b28_p2@L109-112:line:partial_privilege
+        T b is immutably borrowed. You can read or copy b, but you can’t assign to it or borrow it mutably.
+        N b is borrowed immutably by refs. Until L112, you can read b but not change it.
+      b@b28_p2>refs@b28_p1@L109:arrow:static_borrow
+        T The immutable borrow of b starts here.
+        N refs borrows b immutably until refs’s last use on L112.
+      b@b28_p2@L109:dot:acquire+static_lend
+        T b now holds an i32. The immutable borrow of b starts here.
+        N This line changes b, so b must be mut. refs borrows b immutably until refs’s last use on L112.
+110 |         p,
+      a@b28_p3@L110-111:line:revoked_privilege
+        T a is mutably borrowed. You can’t use it directly here.
+        N a is borrowed mutably. Until L112, you can’t use a.
+      p@b28_p2@L110-112:line:partial_privilege
+        T *p is immutably borrowed here. You can’t change *p using p.
+        N p holds a mutable reference.
+      p@b28_p2@L110-112:bracket:partial_privilege
+        T p is a mutable reference to a.
+        N p holds a mutable reference.
+      p@b28_p2>refs@b28_p1@L110:arrow:static_borrow
+        T refs[0].1 receives an immutable reference to *p.
+        N refs borrows *p immutably until refs’s last use on L112.
+      p@b28_p2@L110:dot:last_use+static_lend+hold_end
+        T This is the last direct use of the reference in p.
+        N refs borrows *p immutably until refs’s last use on L112.
+      refs@b28_p1@L110:dot:static_borrow
+        T refs[0].0 receives an immutable reference to b once the let ends on L111. refs[0].1 receives an immutable reference to *p once the let ends on L111.
+        N 
+111 |     )];
+      a@b28_p3@L111-112:line:revoked_privilege
+        T a is mutably borrowed through refs. You can’t use a directly here.
+        N a is borrowed mutably by refs. Until L112, you can’t use a.
+      refs@b28_p1@L111-112:line:full_privilege
+        T refs holds an array here.
+        N refs holds an array that borrows a and b.
+      refs@b28_p1@L111:dot:acquire
+        T refs now holds an array with 1 element.
+        N refs now holds an array. It borrows a and b, so they stay borrowed while refs is used.
+112 |     println!("{refs:?}");
+      a@b28_p3@L112-113:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. You can read and change it.
+      b@b28_p2@L112-113:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. You can read and change it.
+      refs@b28_p1@L112-113:line:full_privilege
+        T refs holds an array here.
+        N refs holds an array that borrows a and b.
+      refs@b28_p1>a@b28_p3@L112:arrow:mutable_die
+        T 
+        N refs isn’t used after this, so the mutable borrow of a ends here.
+      refs@b28_p1>b@b28_p2@L112:arrow:static_die
+        T The immutable borrow of b ends when the call in println! returns.
+        N refs isn’t used after this, so the immutable borrow of b ends here.
+      refs@b28_p1>p@b28_p2@L112:arrow:static_die
+        T 
+        N refs isn’t used after this, so the immutable borrow of *p ends here.
+      a@b28_p3@L112:dot:mutable_reacquire
+        T The mutable borrow of a created for p ends when the call in println! returns.
+        N refs isn’t used after this, so the mutable borrow of a ends here.
+      b@b28_p2@L112:dot:static_reacquire
+        T The immutable borrow of b ends when the call in println! returns.
+        N refs isn’t used after this, so the immutable borrow of b ends here.
+      p@b28_p2@L112:dot:mutable_die+static_reacquire
+        T The immutable borrow of *p ends when the call in println! returns.
+        N refs isn’t used after this, so the mutable borrow of a ends here. refs isn’t used after this, so the immutable borrow of *p ends here.
+      refs@b28_p1@L112:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of refs ends when the call in println! returns.
+        N println! borrows refs immutably, only on this line. refs isn’t used after this, so the mutable borrow of a ends here. refs isn’t used after this, so the immutable borrows of b and *p end here.
+      refs@b28_p1@L112:call:pass_by_static_reference
+        T println! borrows refs immutably for formatting.
+        N println! borrows refs immutably, only on this line.
+113 | }
+      a@b28_p3@L113:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@b28_p2@L113:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      p@b28_p2@L113:dot:ref_go_out_of_scope
+        T p goes out of scope.
+        N p goes out of scope.
+      refs@b28_p1@L113:dot:owner_go_out_of_scope
+        T refs goes out of scope.
+        N refs goes out of scope.
+114 | 
+115 | fn main() {}
+116 | 
+117 | fn stored(flag: bool) {
+      flag@b31_p3@L117-118:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b31_p3@L117:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b31_p3@L117:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+118 |     let mut a = 1;
+      flag@b31_p3@L118-123:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b31_p4@L118-121:line:full_privilege
+        T You can read, copy, borrow or change a here.
+        N a holds an i32. You can read and change it.
+      a@b31_p4@L118:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+119 |     let b = 2;
+      b@b31_p3@L119-123:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. b isn’t mut, so you can’t change it.
+      b@b31_p3@L119:dot:acquire
+        T b now holds an i32.
+        N b now holds an i32.
+120 |     let c = 3;
+      c@b31_p1@L120-123:line:full_privilege
+        T c holds an i32 here.
+        N c holds an i32. c isn’t mut, so you can’t change it.
+      c@b31_p1@L120:dot:acquire
+        T c now holds an i32.
+        N c now holds an i32.
+121 |     let carried: &i32 = &mut a;
+      a@b31_p4@L121-123:line:revoked_privilege
+        T The immutable reference carried keeps the mutable borrow of a active. You can’t use a directly here.
+        N a is borrowed mutably by carried. Until L124, you can’t use a.
+      carried@L121-123:line:partial_privilege
+        T carried holds an immutable reference here.
+        N carried is an immutable reference to a.
+      carried@L121-123:bracket:partial_privilege
+        T carried is an immutable reference.
+        N carried is an immutable reference to a.
+      a@b31_p4>carried@L121:arrow:mutable_borrow
+        T The mutable borrow of a starts here (requires mut on a).
+        N carried borrows a mutably until saved’s last use on L124.
+      a@b31_p4@L121:dot:mutable_lend
+        T The mutable borrow of a starts here (requires mut on a).
+        N carried borrows a mutably until saved’s last use on L124.
+      carried@L121:dot:mutable_borrow+acquire
+        T carried gets an immutable reference by reborrowing &amp;mut a. Rust stops tracking the reborrow separately. The original borrow continues.
+        N carried borrows a mutably until saved’s last use on L124.
+122 |     let mut saved = Vec::new();
+      saved@L122-123:line:full_privilege
+        T saved owns its Vec.
+        N saved owns a Vec. You can read and change it.
+      Vec::new>saved@L122:arrow:move
+        T saved receives the value returned by Vec::new.
+        N saved gets the Vec that Vec::new returns.
+      saved@L122:dot:acquire
+        T saved now owns a Vec.
+        N saved gets the Vec that Vec::new returns.
+      Vec::new>saved@L122:fn:move
+        T Vec::new
+        N saved gets the Vec that Vec::new returns.
+123 |     saved.push((if flag { carried } else { &b }, &c));
+      flag@b31_p3@L123-125:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a@b31_p4@L123-124:line:revoked_privilege
+        T a is mutably borrowed through saved. You can’t use a directly here.
+        N a is borrowed mutably by saved. Until L124, you can’t use a.
+      b@b31_p3@L123-124:line:partial_privilege
+        T While the immutable borrow of b lasts, you can’t change b or borrow it mutably.
+        N b is borrowed immutably by saved. Until L124, you can read b but not change it.
+      c@b31_p1@L123-124:line:partial_privilege
+        T c is immutably borrowed. You can read or copy c, but you can’t assign to it or borrow it mutably.
+        N c is borrowed immutably by saved. Until L124, you can read c but not change it.
+      saved@L123-124:line:full_privilege
+        T saved owns its Vec.
+        N saved owns a Vec that borrows a, c and b.
+      carried>push@L123:arrow:copy
+        T 
+        N When flag is true, push gets a copy of carried.
+      c@b31_p1>saved@L123:arrow:static_borrow
+        T 
+        N When flag is false, push borrows b immutably, and saved keeps this borrow until saved’s last use on L124. Either way, push borrows c immutably, and saved keeps this borrow until saved’s last use on L124.
+      flag@b31_p3@L123:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      b@b31_p3@L123:dot:static_lend
+        T In the else branch, the immutable borrow of b starts here. In the else branch, Rust borrows b immutably for a reborrow into the first field of push’s argument. In the else branch, this provides an immutable reference to b for the first field of push’s argument.
+        N When flag is false, push borrows b immutably, and saved keeps this borrow until saved’s last use on L124.
+      c@b31_p1@L123:dot:static_lend
+        T The immutable borrow of c starts here. This provides an immutable reference to c for the second field of push’s argument.
+        N push borrows c immutably, and saved keeps this borrow until saved’s last use on L124.
+      carried@L123:dot:duplicate+hold_end+ref_last_use
+        T When flag is true, this copies the immutable reference in carried. When flag is true, this provides a copy of carried for the first field of push’s argument. In the else branch, there are no more direct uses of the current reference in carried. When flag is true, this is the last direct use of the current reference in carried.
+        N When flag is true, push gets a copy of carried.
+      saved@L123:dot:mutable_lend+static_borrow+mutable_reacquire
+        T The call needs a mutable reference to saved (requires mut on saved). This call borrows saved mutably. The mutable borrow of saved ends when push returns.
+        N push borrows saved mutably, only on this line.
+      b@b31_p3@L123:call:pass_by_static_reference
+        T 
+        N When flag is false, push borrows b immutably, and saved keeps this borrow until saved’s last use on L124.
+      c@b31_p1@L123:call:pass_by_static_reference
+        T 
+        N push borrows c immutably, and saved keeps this borrow until saved’s last use on L124.
+      saved@L123:call:pass_by_mutable_reference
+        T 
+        N push borrows saved mutably, only on this line. When flag is false, push borrows b immutably, and saved keeps this borrow until saved’s last use on L124. Either way, push borrows c immutably, and saved keeps this borrow until saved’s last use on L124.
+      carried>push@L123:fn:copy
+        T push
+        N When flag is true, push gets a copy of carried.
+124 |     println!("{b} {c} {saved:?}");
+      a@b31_p4@L124-125:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. You can read and change it.
+      b@b31_p3@L124-125:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. b isn’t mut, so you can’t change it.
+      c@b31_p1@L124-125:line:full_privilege
+        T c holds an i32 here.
+        N c holds an i32. c isn’t mut, so you can’t change it.
+      saved@L124-125:line:full_privilege
+        T saved owns its Vec.
+        N saved owns a Vec that borrows a, c and b.
+      saved>a@b31_p4@L124:arrow:mutable_die
+        T The mutable borrow of a ends when the call in println! returns.
+        N saved isn’t used after this, so the mutable borrow of a ends here.
+      saved>b@b31_p3@L124:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of b here.
+        N saved isn’t used after this, so the immutable borrow of b ends here.
+      saved>c@b31_p1@L124:arrow:static_die
+        T The immutable borrow of c ends when the call in println! returns.
+        N saved isn’t used after this, so the immutable borrow of c ends here.
+      a@b31_p4@L124:dot:mutable_reacquire
+        T The mutable borrow of a ends when the call in println! returns.
+        N saved isn’t used after this, so the mutable borrow of a ends here.
+      b@b31_p3@L124:dot:static_lend+static_reacquire
+        T The immutable borrow of b for formatting ends when the call in println! returns. The checker stops tracking a possible immutable borrow of b here.
+        N println! borrows b immutably, only on this line. b stays borrowed through saved. saved isn’t used after this, so the immutable borrow of b ends here.
+      c@b31_p1@L124:dot:static_lend+static_reacquire
+        T println! borrows c immutably for formatting. The immutable borrow of c ends when the call in println! returns. The immutable borrow of c for formatting ends when the call in println! returns.
+        N println! borrows c immutably, only on this line. c stays borrowed through saved. saved isn’t used after this, so the immutable borrow of c ends here.
+      saved@L124:dot:static_lend+borrow_end+static_reacquire
+        T println! borrows saved immutably for formatting. The immutable borrow of saved ends when the call in println! returns.
+        N println! borrows saved immutably, only on this line. saved isn’t used after this, so the mutable borrow of a ends here. saved isn’t used after this, so the immutable borrows of c and b end here.
+      b@b31_p3@L124:call:pass_by_static_reference
+        T println! borrows b immutably for formatting.
+        N println! borrows b immutably, only on this line. b stays borrowed through saved.
+      c@b31_p1@L124:call:pass_by_static_reference
+        T println! borrows c immutably for formatting.
+        N println! borrows c immutably, only on this line. c stays borrowed through saved.
+      saved@L124:call:pass_by_static_reference
+        T println! borrows saved immutably for formatting.
+        N println! borrows saved immutably, only on this line.
+125 | }
+      flag@b31_p3@L125:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a@b31_p4@L125:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@b31_p3@L125:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      c@b31_p1@L125:dot:owner_go_out_of_scope
+        T c goes out of scope.
+        N c goes out of scope.
+      carried@L125:dot:ref_go_out_of_scope
+        T carried goes out of scope.
+        N carried goes out of scope.
+      saved@L125:dot:owner_go_out_of_scope
+        T saved goes out of scope. Its resource is dropped.
+        N saved goes out of scope and its Vec is dropped.
+126 | 

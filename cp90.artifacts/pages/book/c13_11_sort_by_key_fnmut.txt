@@ -1,0 +1,103 @@
+  1 | fn main() {
+  2 |     let mut list = [3, 1, 2];
+      list@L2-4:line:full_privilege
+        T You can read, copy, borrow or change list here.
+        N list holds an array. You can read and change it.
+      list@L2:dot:acquire
+        T list now holds an array with 3 elements from constants.
+        N list now holds an array.
+  3 |     let mut num_sort_operations = 0;
+      num_sort_operations@L3-4:line:full_privilege
+        T You can read, copy, borrow or change num_sort_operations here.
+        N num_sort_operations holds an i32. You can read and change it.
+      num_sort_operations@L3:dot:acquire
+        T num_sort_operations now holds an i32.
+        N num_sort_operations now holds an i32.
+  4 |     list.sort_by_key(|r| {
+      list@L4-7:line:revoked_privilege
+        T list is mutably borrowed. You can’t use it directly here.
+        N list is borrowed mutably by sort_by_key. Until L7, you can’t use list.
+      num_sort_operations@L4-5:line:revoked_privilege
+        T The closure borrows num_sort_operations mutably.
+        N num_sort_operations is borrowed mutably by the closure passed to sort_by_key. Until L7, you can’t use num_sort_operations.
+      r@L4-5:line:partial_privilege
+        T r holds an immutable reference.
+        N r holds an immutable reference.
+      r@L4-6:bracket:partial_privilege
+        T r is an immutable reference.
+        N r holds an immutable reference.
+      list@L4:dot:mutable_lend
+        T sort_by_key borrows list mutably, as a slice (requires mut on list).
+        N sort_by_key borrows list mutably.
+      num_sort_operations@L4:dot:mutable_lend
+        T The closure borrows num_sort_operations mutably and is passed to sort_by_key (requires mut on num_sort_operations).
+        N num_sort_operations is borrowed mutably from here on.
+      r@L4:dot:init_ref_param
+        T r receives an immutable reference from the caller.
+        N The closure’s caller passes an immutable reference as r.
+      list@L4:call:pass_by_mutable_reference
+        T The mutable borrow of list takes effect as Rust forms a slice reference for sort_by_key.
+        N sort_by_key borrows list mutably.
+      num_sort_operations@L4:call:pass_by_mutable_reference
+        T The closure borrows num_sort_operations mutably and is passed to sort_by_key (requires mut on num_sort_operations).
+        N num_sort_operations is borrowed mutably from here on.
+  5 |         num_sort_operations += 1;
+      num_sort_operations@L5-7:line:revoked_privilege
+        T The closure borrows num_sort_operations mutably.
+        N num_sort_operations is borrowed mutably by the closure passed to sort_by_key. Until L7, you can’t use num_sort_operations.
+      r@L5-6:line:partial_privilege
+        T r holds an immutable reference here.
+        N r holds an immutable reference.
+      num_sort_operations@L5:dot:closure_write
+        T The FnMut closure writes to num_sort_operations through its captured mutable reference.
+        N 
+  6 |         *r
+      r>caller@L6:arrow:copy
+        T Copy from *r to the return value.
+        N The caller gets a copy of *r.
+      r@L6:dot:duplicate+hold_end
+        T The caller receives a copy of *r on return. This is the last direct use of the caller’s reference in r.
+        N The caller gets a copy of *r.
+  7 |     });
+      list@L7-8:line:full_privilege
+        T list holds an [i32; 3].
+        N list holds an array. You can read and change it.
+      num_sort_operations@L7-8:line:full_privilege
+        T num_sort_operations holds an i32 here.
+        N num_sort_operations holds an i32. You can read and change it.
+      list@L7:dot:mutable_reacquire
+        T The mutable borrow of list ends when sort_by_key returns.
+        N The mutable borrow of list ends here.
+      num_sort_operations@L7:dot:mutable_reacquire
+        T The mutable borrow of num_sort_operations ends when sort_by_key returns.
+        N The mutable borrow of num_sort_operations ends here.
+      r@L7:dot:ref_go_out_of_scope
+        T Parameter r goes out of scope when the closure returns.
+        N r goes out of scope.
+  8 |     println!("{:?} {}", list, num_sort_operations);
+      list@L8-9:line:full_privilege
+        T list holds an [i32; 3].
+        N list holds an array. You can read and change it.
+      num_sort_operations@L8-9:line:full_privilege
+        T num_sort_operations holds an i32 here.
+        N num_sort_operations holds an i32. You can read and change it.
+      list@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of list ends when the call in println! returns.
+        N println! borrows list immutably, only on this line.
+      num_sort_operations@L8:dot:static_lend+static_reacquire
+        T println! borrows num_sort_operations immutably for formatting. The immutable borrow of num_sort_operations ends when the call in println! returns.
+        N println! borrows num_sort_operations immutably, only on this line.
+      list@L8:call:pass_by_static_reference
+        T println! borrows list immutably for formatting.
+        N println! borrows list immutably, only on this line.
+      num_sort_operations@L8:call:pass_by_static_reference
+        T println! borrows num_sort_operations immutably for formatting.
+        N println! borrows num_sort_operations immutably, only on this line.
+  9 | }
+      list@L9:dot:owner_go_out_of_scope
+        T list goes out of scope.
+        N list goes out of scope.
+      num_sort_operations@L9:dot:owner_go_out_of_scope
+        T num_sort_operations goes out of scope.
+        N num_sort_operations goes out of scope.
+ 10 | 

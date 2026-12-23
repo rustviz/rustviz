@@ -1,0 +1,106 @@
+  1 | fn f(mut o: Option<i32>) {
+      o@L1-2:line:full_privilege
+        T o owns its Option.
+        N o holds an Option. You can read and change it.
+      caller>o@L1:arrow:init_ref_param
+        T o receives a value from the caller.
+        N The caller passes an Option as o.
+      o@L1:dot:init_ref_param
+        T o receives a value from the caller.
+        N The caller passes an Option as o.
+  2 |     let mut spare = 1;
+      o@L2-3:line:full_privilege
+        T You can read, copy, borrow or change o here.
+        N o holds an Option. You can read and change it.
+      spare@L2-3:line:full_privilege
+        T You can read, copy, borrow or change spare here.
+        N spare holds an i32. You can read and change it.
+      spare@L2:dot:acquire
+        T spare now holds an i32.
+        N spare now holds an i32.
+  3 |     let x = o.as_mut().unwrap_or(&mut spare);
+      o@L3-4:line:revoked_privilege
+        T o is mutably borrowed through x. You can’t use o directly here.
+        N o is borrowed mutably by x. Until L4, you can’t use o.
+      spare@L3-4:line:revoked_privilege
+        T spare is mutably borrowed through x. You can’t use spare directly here.
+        N spare is borrowed mutably by x. Until L4, you can’t use spare.
+      x@L3-4:line:full_privilege
+        T x holds a mutable reference here.
+        N x is a mutable reference to o or spare.
+      x@L3-4:bracket:full_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to o or spare.
+      unwrap_or>x@L3:arrow:move
+        T x receives the mutable reference returned by unwrap_or.
+        N x gets the mutable reference that unwrap_or returns.
+      o@L3:dot:mutable_lend
+        T as_mut borrows o mutably (requires mut on o). You can’t use it directly during the borrow.
+        N as_mut borrows o mutably, and x keeps this borrow until x’s last use on L4.
+      spare@L3:dot:mutable_lend
+        T The mutable borrow of spare starts here (requires mut on spare).
+        N unwrap_or borrows spare mutably, and x keeps this borrow until x’s last use on L4.
+      x@L3:dot:acquire
+        T x now holds a mutable reference.
+        N as_mut borrows o mutably, and x keeps this borrow until x’s last use on L4. unwrap_or borrows spare mutably, and x keeps this borrow until x’s last use on L4. x gets the mutable reference that unwrap_or returns.
+      o@L3:call:pass_by_mutable_reference
+        T unwrap_or takes ownership of as_mut’s result for o.
+        N as_mut borrows o mutably, and x keeps this borrow until x’s last use on L4.
+      spare@L3:call:pass_by_mutable_reference
+        T 
+        N unwrap_or borrows spare mutably, and x keeps this borrow until x’s last use on L4.
+      unwrap_or>x@L3:fn:move
+        T unwrap_or
+        N x gets the mutable reference that unwrap_or returns.
+  4 |     *x = 5;
+      o@L4-5:line:full_privilege
+        T o owns its Option.
+        N o holds an Option. You can read and change it.
+      spare@L4-5:line:full_privilege
+        T spare holds an i32 here.
+        N spare holds an i32. You can read and change it.
+      x>o@L4:arrow:mutable_die
+        T The mutable borrow of o ends here.
+        N x isn’t used after this, so the mutable borrow of o ends here.
+      x>spare@L4:arrow:mutable_die
+        T The mutable borrow of spare ends here.
+        N x isn’t used after this, so the mutable borrow of spare ends here.
+      o@L4:dot:mutable_reacquire+write_through_ref
+        T This writes through x, which unwrap_or returned after as_mut borrowed o. The mutable borrow of o ends here.
+        N This line changes o or spare through x. x isn’t used after this, so the mutable borrow of o ends here.
+      spare@L4:dot:mutable_reacquire+write_through_ref
+        T The mutable borrow of spare ends here.
+        N This line changes o or spare through x. x isn’t used after this, so the mutable borrow of spare ends here.
+      x@L4:dot:acquire+mutable_die+write_through_ref
+        T This assignment writes a new value to *x. This is the last direct use of the current reference in x.
+        N This line changes o or spare through x. x isn’t used after this, so the mutable borrows of o and spare end here.
+  5 |     println!("{o:?} {spare}");
+      o@L5-6:line:full_privilege
+        T o owns its Option.
+        N o holds an Option. You can read and change it.
+      spare@L5-6:line:full_privilege
+        T spare holds an i32 here.
+        N spare holds an i32. You can read and change it.
+      o@L5:dot:static_lend+static_reacquire
+        T The immutable borrow of o ends when the call in println! returns.
+        N println! borrows o immutably, only on this line.
+      spare@L5:dot:static_lend+static_reacquire
+        T println! borrows spare immutably for formatting. The immutable borrow of spare ends when the call in println! returns.
+        N println! borrows spare immutably, only on this line.
+      o@L5:call:pass_by_static_reference
+        T println! borrows o immutably for formatting.
+        N println! borrows o immutably, only on this line.
+      spare@L5:call:pass_by_static_reference
+        T println! borrows spare immutably for formatting.
+        N println! borrows spare immutably, only on this line.
+  6 | }
+      o@L6:dot:owner_go_out_of_scope
+        T Parameter o goes out of scope when the function returns.
+        N o goes out of scope.
+      spare@L6:dot:owner_go_out_of_scope
+        T spare goes out of scope.
+        N spare goes out of scope.
+      x@L6:dot:ref_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+  7 | 

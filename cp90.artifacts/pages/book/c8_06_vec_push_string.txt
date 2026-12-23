@@ -1,0 +1,64 @@
+  1 | fn main() {
+  2 |     let mut v: Vec<String> = Vec::new();
+      v@L2-4:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      Vec::new>v@L2:arrow:move
+        T v receives the value returned by Vec::new.
+        N v gets the Vec that Vec::new returns.
+      v@L2:dot:acquire
+        T v now owns a Vec.
+        N v gets the Vec that Vec::new returns.
+      Vec::new>v@L2:fn:move
+        T Vec::new
+        N v gets the Vec that Vec::new returns.
+  3 |     let s = String::from("a");
+      s@L3-4:line:full_privilege
+        T s owns its String here, until it moves into push on L4.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L3:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L3:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L3:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  4 |     v.push(s);
+      v@L4-5:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      s>push@L4:arrow:move
+        T Move from s to push.
+        N s moves into push. You can’t use s after this.
+      v@L4:dot:mutable_lend+mutable_reacquire
+        T push borrows v mutably (requires mut on v) until the call returns.
+        N push borrows v mutably, only on this line.
+      s@L4:dot:move
+        T s’s resource has moved into push. You can’t use s. This String value isn’t Copy.
+        N s moves into push. You can’t use s after this.
+      v@L4:call:pass_by_mutable_reference
+        T push borrows v mutably.
+        N push borrows v mutably, only on this line.
+      s>push@L4:fn:move
+        T push
+        N s moves into push. You can’t use s after this.
+  5 |     println!("{}", v.len());
+      v@L5-6:line:full_privilege
+        T v owns its Vec.
+        N v owns a Vec. You can read and change it.
+      v@L5:dot:static_lend+static_reacquire
+        T The immutable borrow of v ends when len returns.
+        N len borrows v immutably, only on this line.
+      v@L5:call:pass_by_static_reference
+        T len borrows v immutably. println! borrows len’s result immutably for formatting.
+        N len borrows v immutably, only on this line.
+  6 | }
+      v@L6:dot:owner_go_out_of_scope
+        T v goes out of scope. Its resource is dropped.
+        N v goes out of scope and its Vec is dropped.
+      s@L6:dot:owner_go_out_of_scope
+        T s goes out of scope.
+        N s goes out of scope. Its value moved out on L4, so nothing is dropped here.
+  7 | 

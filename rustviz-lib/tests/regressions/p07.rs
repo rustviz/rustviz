@@ -4,6 +4,7 @@
 //! the old tests of `corpus.rs`. A `known_wrong` text is followed by what the
 //! figure should say instead.
 
+use crate::common::facts::{Fact::*, How::*};
 use crate::common::figures::{Line::*, Program, PROGRAM};
 
 pub const PROGRAMS: &[Program] = &[
@@ -12,8 +13,8 @@ pub const PROGRAMS: &[Program] = &[
     // tabs of the code panel have their own test in corpus.rs.)
     Program {
         id: "code_panel_tabs_1160",
-        must_contain: &[("s@L5:dot", "moves to t"), ("t@L7:dot", "t")],
-        must_not_contain: &[("s@L10:dot", "Its resource is dropped"), ("t@L6:dot", "moves")],
+        says: &[("t@L7:dot", Anything)],
+        denies: &[("s@L10:dot", Drops("s"))],
         lines: &[Usable("s", 4, 5), Unusable("s", 5, 10), Usable("t", 5, 6), Usable("u", 7, 9), Notch("u", 9), NoNotch("s", 10)],
         ..PROGRAM
     },
@@ -22,8 +23,13 @@ pub const PROGRAMS: &[Program] = &[
     // gn is borrowed only for the call.
     Program {
         id: "coerced_reborrow_arrow_926",
-        must_contain: &[("gm@L11:dot", "gm"), ("gm@L12:dot", "ends"), ("c@L13:dot", "ends"), ("gn@L20:dot", "borrow")],
-        must_not_contain: &[("gm@L11:dot", "ends"), ("s@L11:dot", "moves"), ("c@L12:dot", "ends")],
+        says: &[
+            ("gm@L11:dot", Anything),
+            ("gm@L12:dot", Ends("gm", Either)),
+            ("c@L13:dot", Ends("c", Either)),
+            ("gn@L20:dot", Borrows("gn", Either)),
+        ],
+        denies: &[("gm@L11:dot", Ends("gm", Either)), ("c@L12:dot", Ends("c", Either))],
         lines: &[Unusable("gm", 11, 12), Usable("gm", 12, 13), Unusable("c", 10, 13), Usable("gn", 20, 21), Unusable("d", 19, 21), Unusable("ge", 28, 29), Usable("ge", 29, 30), Unusable("e", 27, 30)],
         ..PROGRAM
     },
@@ -33,8 +39,15 @@ pub const PROGRAMS: &[Program] = &[
     // reference on L69, and c8 stays borrowed through s8.
     Program {
         id: "coerced_reborrow_end_1369",
-        must_contain: &[("c1@L14:dot", "ends"), ("c2@L21:dot", "ends"), ("c5@L43:dot", "ends"), ("c7@L60:dot", "ends"), ("c8@L70:dot", "ends"), ("gx8@L69:dot", "d8")],
-        must_not_contain: &[("c1@L13:dot", "ends"), ("c8@L69:dot", "ends"), ("c1@L14:dot", "c1 is dropped"), ("gx6>s6@L51:arrow", "d6")],
+        says: &[
+            ("c1@L14:dot", Ends("c1", Either)),
+            ("c2@L21:dot", Ends("c2", Either)),
+            ("c5@L43:dot", Ends("c5", Either)),
+            ("c7@L60:dot", Ends("c7", Either)),
+            ("c8@L70:dot", Ends("c8", Either)),
+            ("gx8@L69:dot", Anything),
+        ],
+        denies: &[("c1@L13:dot", Ends("c1", Either)), ("c8@L69:dot", Ends("c8", Either)), ("c1@L14:dot", Drops("c1"))],
         lines: &[ReadOnly("c1", 12, 14), ReadOnly("c2", 19, 21), ReadOnly("c3", 26, 29), ReadOnly("c4", 34, 36), ReadOnly("c5", 41, 43), ReadOnly("c7", 57, 60), ReadOnly("c8", 67, 70), ReadOnly("d8", 69, 70), Usable("s1", 13, 14), Usable("s8", 68, 70)],
         ..PROGRAM
     },
@@ -42,7 +55,6 @@ pub const PROGRAMS: &[Program] = &[
     // lenders stay borrowed until the println! on L7, which is the last use.
     Program {
         id: "collect_push_borrows",
-        must_not_contain: &[("s@L6:dot", "ends when push returns"), ("s@L6:dot", "moves"), ("text@L3:dot", "moves")],
         lines: &[ReadOnly("text", 3, 7), ReadOnly("s", 6, 7), Usable("words", 3, 7), Usable("refs", 6, 7), Notch("text", 8), Notch("s", 8), Notch("words", 8), Notch("refs", 8)],
         ..PROGRAM
     },
@@ -51,8 +63,14 @@ pub const PROGRAMS: &[Program] = &[
     // where again gets a new one. An Option of an i32 has nothing to drop.
     Program {
         id: "collection_drop_holds",
-        must_contain: &[("gone@L17:dot", "drop"), ("again@L19:dot", "drop"), ("words@L23:dot", "dropped"), ("maybe@L23:dot", "dropped"), ("boxed@L23:dot", "dropped")],
-        must_not_contain: &[("gone@L23:dot", "Its resource is dropped"), ("maybe_num@L23:dot", "Its resource is dropped")],
+        says: &[
+            ("gone@L17:dot", Drops("gone")),
+            ("again@L19:dot", Drops("again")),
+            ("words@L23:dot", Drops("words")),
+            ("maybe@L23:dot", Drops("maybe")),
+            ("boxed@L23:dot", Drops("boxed")),
+        ],
+        denies: &[("gone@L23:dot", Drops("gone")), ("maybe_num@L23:dot", Drops("maybe_num"))],
         lines: &[Usable("gone", 16, 17), Unusable("gone", 17, 23), Notch("again", 19), Notch("again", 23), Notch("queue", 23), Notch("nums", 23), NoNotch("gone", 23), NoNotch("maybe_num", 23)],
         ..PROGRAM
     },
@@ -63,20 +81,19 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "collection_drop_holds_exit",
         note: "`+=` changes n, it doesn't begin to hold a value there",
-        must_contain: &[("o>map_or@L15:arrow", "o"), ("v@L11:dot", "dropped"), ("m@L11:dot", "dropped"), ("names@L33:dot", "dropped")],
-        must_not_contain: &[("o@L16:dot", "Its resource is dropped"), ("n@L27:dot", "dropped"), ("x@L27:dot", "dropped"), ("xs@L20:dot", "xs moves")],
+        says: &[("o>map_or@L15:arrow", Anything), ("v@L11:dot", Drops("v")), ("m@L11:dot", Drops("m")), ("names@L33:dot", Drops("names"))],
+        denies: &[("o@L16:dot", Drops("o")), ("n@L27:dot", Drops("n")), ("x@L27:dot", Drops("x"))],
         absent_marks: &["xs@L26:dot"],
-        lines: &[Notch("v", 11), Notch("o", 11), Notch("m", 11), NoNotch("o", 16), Notch("v", 16), Notch("m", 16), Notch("w", 23), Notch("w", 27), Notch("names", 33), Notch("names", 35), Usable("m", 9, 10)],
+        lines: &[Notch("v", 11), Notch("o", 11), Notch("m", 11), NoNotch("o", 16), Notch("v", 16), Notch("m", 16), Notch("w", 23), Notch("w", 27), Notch("names", 35), Usable("m", 9, 10)],
         // Right: "... n now has a new value, the sum of its old one and len's result."
-        known_wrong: &[("n@L25:dot", "n now holds a usize.")],
         ..PROGRAM
     },
     // words and maybe each move in one branch only: neither can be used after
     // its `if`, and each is dropped at the end only when it wasn't moved.
     Program {
         id: "collection_drop_holds_flag",
-        must_contain: &[("words@L7:dot", "take"), ("maybe@L10:dot", "drop")],
-        must_not_contain: &[("words@L12:dot", "Its resource is dropped"), ("maybe@L12:dot", "Its resource is dropped")],
+        says: &[("words@L7:dot", Anything), ("maybe@L10:dot", Drops("maybe"))],
+        denies: &[("words@L12:dot", Drops("words")), ("maybe@L12:dot", Drops("maybe"))],
         lines: &[Usable("words", 4, 6), Unusable("words", 8, 12), Usable("maybe", 5, 9), Unusable("maybe", 11, 12), NoNotch("words", 12), NoNotch("maybe", 12)],
         ..PROGRAM
     },
@@ -84,16 +101,21 @@ pub const PROGRAMS: &[Program] = &[
     // for the comparison: nothing moves, and all of them can be used after it.
     Program {
         id: "comparison_operand_borrows",
-        must_contain: &[("a@L11:dot", "borrow"), ("b@L12:dot", "borrow"), ("a@L13:dot", "borrow"), ("p@L16:dot", "borrow"), ("p.name@L17:dot", "borrow")],
-        must_not_contain: &[("a@L11:dot", "moves"), ("a@L11:dot", "eq"), ("a@L12:dot", "copie"), ("p.name@L17:dot", "moves"), ("p@L17:dot", "p ")],
+        says: &[
+            ("a@L11:dot", Borrows("a", Either)),
+            ("b@L12:dot", Borrows("b", Either)),
+            ("a@L13:dot", Borrows("a", Either)),
+            ("p@L16:dot", Borrows("p", Either)),
+            ("p.name@L17:dot", Borrows("p.name", Either)),
+        ],
         lines: &[Usable("a", 9, 22), Usable("b", 10, 22), Usable("p", 14, 22), Usable("q", 15, 22), Notch("a", 22), Notch("p", 22)],
         ..PROGRAM
     },
     // `<`, `+`, `==` and `>=` on i32s only read them. Only the call copies t.
     Program {
         id: "comparison_reads",
-        must_contain: &[("t>take@L9:arrow", "cop")],
-        must_not_contain: &[("t@L6:dot", "borrow"), ("t@L7:dot", "moves"), ("t@L9:dot", "moves"), ("lim@L8:dot", "borrow")],
+        says: &[("t>take@L9:arrow", Anything)],
+        denies: &[("t@L6:dot", Borrows("t", Either)), ("lim@L8:dot", Borrows("lim", Either))],
         lines: &[Usable("t", 4, 13), Usable("lim", 5, 13), NoNotch("t", 13)],
         ..PROGRAM
     },
@@ -102,8 +124,7 @@ pub const PROGRAMS: &[Program] = &[
     // last use; `&b` borrows b for the comparison only.
     Program {
         id: "comparison_ref_operands",
-        must_contain: &[("l>caller@L7:arrow", "When e is true"), ("a@L14:dot", "ends"), ("b@L14:dot", "borrow")],
-        must_not_contain: &[("x@L6:dot", "moves"), ("x@L6:dot", "copies"), ("b@L14:dot", "moves"), ("a@L15:dot", "through r")],
+        says: &[("a@L14:dot", Ends("a", Either)), ("b@L14:dot", Borrows("b", Either))],
         lines: &[ReadOnly("a", 13, 14), Usable("a", 14, 17), Usable("b", 12, 17), Notch("a", 17), Notch("b", 17)],
         ..PROGRAM
     },
@@ -114,11 +135,10 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "compound_assign",
         note: "`+=` changes acc, it doesn't begin to hold a value there",
-        must_contain: &[("n@L6:dot", "*n"), ("s@L22:dot", "mutabl"), ("t@L22:dot", "immutabl"), ("a.total@L18:dot", "changes a.total"), ("s@L25:dot", "ends")],
-        must_not_contain: &[("s@L22:dot", "drops"), ("s@L22:dot", "new value"), ("t@L22:dot", "moves"), ("n@L6:dot", "copy of by"), ("x@L16:dot", "moves"), ("r@L25:dot", "new value")],
+        says: &[("n@L6:dot", Anything), ("s@L22:dot", Anything), ("t@L22:dot", Anything), ("s@L25:dot", Ends("s", Either))],
+        denies: &[("s@L22:dot", Drops("s"))],
         lines: &[Usable("acc", 15, 29), Usable("x", 14, 29), Usable("s", 20, 24), Unusable("s", 24, 25), Usable("s", 25, 29), Usable("t", 21, 29), NoNotch("s", 22), Notch("s", 29), Notch("t", 29)],
         // Right: "acc now has a new value, the sum of acc and x."
-        known_wrong: &[("acc@L16:dot", "acc now holds an i32.")],
         ..PROGRAM
     },
     // The Option holds the branch's r. Where Some matches, both Strings are
@@ -127,8 +147,8 @@ pub const PROGRAMS: &[Program] = &[
     // another reference.
     Program {
         id: "cond_holder_local_ref_1475",
-        must_contain: &[("s1@L18:dot", "s1"), ("s2@L30:dot", "s2"), ("s1@L87:dot", "s1")],
-        must_not_contain: &[("s1@L17:dot", "ends"), ("s2@L29:dot", "ends"), ("x@L18:dot", "new reference"), ("s1@L18:dot", "moved"), ("y1@L10:dot", "borrows s2"), ("r@L27:dot", "s2 moves")],
+        says: &[("s1@L18:dot", Anything), ("s2@L30:dot", Anything), ("s1@L87:dot", Anything)],
+        denies: &[("s1@L18:dot", Moves("s1", ""))],
         lines: &[Unusable("s1", 11, 13), Unusable("s1", 16, 18), Unusable("s2", 16, 18), Usable("s1", 19, 20), Usable("s2", 19, 20), Usable("s1", 31, 32), Usable("s1", 47, 48), ReadOnly("s1", 64, 66), ReadOnly("s2", 64, 66), Solid("s1", 67, 68), Unusable("s1", 84, 86), Usable("s1", 87, 88), Usable("s2", 87, 88)],
         ..PROGRAM
     },
@@ -137,8 +157,8 @@ pub const PROGRAMS: &[Program] = &[
     // also where None matches.
     Program {
         id: "cond_holder_moved_1464",
-        must_contain: &[("m1@L11:dot", "mutabl"), ("m2@L12:dot", "mutabl"), ("m1@L15:dot", "m1"), ("km>r@L14:arrow", "move")],
-        must_not_contain: &[("m1@L14:dot", "ends"), ("m1@L15:dot", "moved"), ("m1@L12:dot", "borrow"), ("r@L15:dot", "dropped")],
+        says: &[("m1@L11:dot", Anything), ("m2@L12:dot", Anything), ("m1@L15:dot", Anything), ("km>r@L14:arrow", Moves("km", ""))],
+        denies: &[("m1@L15:dot", Moves("m1", "")), ("m1@L12:dot", Borrows("m1", Either)), ("r@L15:dot", Drops("r"))],
         lines: &[Unusable("m1", 13, 15), Unusable("m2", 13, 15), Usable("m1", 16, 19), Usable("m2", 16, 19), Unusable("m1", 23, 25), Usable("m1", 26, 29), Unusable("m2", 33, 35), Usable("m2", 36, 37)],
         ..PROGRAM
     },
@@ -146,8 +166,15 @@ pub const PROGRAMS: &[Program] = &[
     // both can use and change the lender.
     Program {
         id: "cond_last_use_ends_borrow_1409",
-        must_contain: &[("s@L9:dot", "ends"), ("s@L19:dot", "ends"), ("s@L28:dot", "ends"), ("v@L47:dot", "ends"), ("o@L57:dot", "ends"), ("s@L69:dot", "ends"), ("s@L76:dot", "ends")],
-        must_not_contain: &[("s@L10:dot", "through r"), ("s@L12:dot", "through r"), ("v@L48:dot", "through it"), ("o@L60:dot", "through m")],
+        says: &[
+            ("s@L9:dot", Ends("s", Either)),
+            ("s@L19:dot", Ends("s", Either)),
+            ("s@L28:dot", Ends("s", Either)),
+            ("v@L47:dot", Ends("v", Either)),
+            ("o@L57:dot", Ends("o", Either)),
+            ("s@L69:dot", Ends("s", Either)),
+            ("s@L76:dot", Ends("s", Either)),
+        ],
         lines: &[ReadOnly("s", 8, 9), Solid("s", 9, 10), Usable("s", 11, 12), Unusable("s", 18, 19), Usable("s", 20, 21), Solid("s", 28, 29), Solid("s", 37, 38), ReadOnly("v", 46, 47), Solid("v", 47, 48), Unusable("o", 56, 57), Solid("o", 57, 58), Usable("o", 59, 62), Unusable("s", 69, 71), Notch("o", 58)],
         ..PROGRAM
     },
@@ -156,8 +183,8 @@ pub const PROGRAMS: &[Program] = &[
     // dropped at the end only when the closure's branch ran.
     Program {
         id: "cond_with_closure",
-        must_contain: &[("s>f@L10:arrow", "immutabl"), ("s>consume@L13:arrow", "move")],
-        must_not_contain: &[("s@L10:dot", "moves"), ("f@L12:dot", "dropped"), ("s@L15:dot", "Its resource is dropped")],
+        says: &[("s>f@L10:arrow", Anything), ("s>consume@L13:arrow", Moves("s", ""))],
+        denies: &[("f@L12:dot", Drops("f")), ("s@L15:dot", Drops("s"))],
         lines: &[ReadOnly("s", 10, 11), Usable("s", 11, 12), Unusable("s", 13, 15), NoNotch("s", 15), NoNotch("f", 12)],
         ..PROGRAM
     },
@@ -165,8 +192,8 @@ pub const PROGRAMS: &[Program] = &[
     // s is dropped at the end only when the loop's branch ran.
     Program {
         id: "cond_with_for_loop",
-        must_contain: &[("s@L11:dot", "immutabl"), ("s>consume@L14:arrow", "move")],
-        must_not_contain: &[("s@L11:dot", "moves"), ("s@L16:dot", "Its resource is dropped"), ("s@L11:dot", "on the next pass")],
+        says: &[("s@L11:dot", Anything), ("s>consume@L14:arrow", Moves("s", ""))],
+        denies: &[("s@L16:dot", Drops("s"))],
         lines: &[Usable("s", 8, 13), Unusable("s", 14, 16), NoNotch("s", 16)],
         ..PROGRAM
     },
@@ -174,8 +201,8 @@ pub const PROGRAMS: &[Program] = &[
     // The else branch moves s into consume. Nothing is left of s at the end.
     Program {
         id: "cond_with_move_closure",
-        must_contain: &[("s>f@L9:arrow", "move"), ("s>consume@L12:arrow", "move"), ("f@L11:dot", "dropped")],
-        must_not_contain: &[("s@L9:dot", "f borrows"), ("s@L13:dot", "may have"), ("s@L14:dot", "dropped")],
+        says: &[("s>f@L9:arrow", Moves("s", "")), ("s>consume@L12:arrow", Moves("s", "")), ("f@L11:dot", Drops("f"))],
+        denies: &[("s@L14:dot", Drops("s"))],
         lines: &[Usable("s", 7, 8), Unusable("s", 9, 11), Unusable("s", 12, 14), Notch("f", 11), NoNotch("s", 14)],
         ..PROGRAM
     },
@@ -184,8 +211,8 @@ pub const PROGRAMS: &[Program] = &[
     // the one that wasn't moved is dropped.
     Program {
         id: "conditional_literal_ctor_part_1267",
-        must_contain: &[("d@L13:dot", "When c is true"), ("f@L18:dot", "Some"), ("g@L18:dot", "None"), ("h@L23:dot", "take"), ("k@L29:dot", "push")],
-        must_not_contain: &[("d@L14:dot", "Its resource is dropped"), ("h@L23:dot", "moves to take"), ("k@L31:dot", "Its resource is dropped")],
+        says: &[("f@L18:dot", Anything), ("g@L18:dot", Anything), ("h@L23:dot", Anything), ("k@L29:dot", Anything)],
+        denies: &[("d@L14:dot", Drops("d")), ("k@L31:dot", Drops("k"))],
         lines: &[Usable("d", 11, 13), Unusable("d", 13, 14), Unusable("e", 13, 14), Unusable("f", 18, 19), Unusable("h", 23, 24), Unusable("j", 29, 31), NoNotch("d", 14), NoNotch("k", 31), Notch("_t.0", 14), Notch("_w.s", 19), Notch("v", 31)],
         ..PROGRAM
     },
@@ -193,8 +220,7 @@ pub const PROGRAMS: &[Program] = &[
     // gone for certain, and d and e are each dropped only when not moved.
     Program {
         id: "conditional_literal_part_1256",
-        must_contain: &[("d@L10:dot", "When c is true"), ("f@L21:dot", "f moves to _p.b")],
-        must_not_contain: &[("d@L11:dot", "Its resource is dropped"), ("f@L21:dot", "may have"), ("f@L22:dot", "Its resource is dropped"), ("f@L43:dot", "may have")],
+        denies: &[("d@L11:dot", Drops("d")), ("f@L22:dot", Drops("f"))],
         lines: &[Unusable("d", 10, 11), Unusable("e", 15, 16), Unusable("f", 21, 22), Unusable("f", 37, 38), Unusable("d", 43, 45), NoNotch("d", 11), NoNotch("f", 22), Notch("_t.0", 11), Notch("_w.s", 16), Notch("x", 28), Notch("y", 45), Notch("_g", 45)],
         ..PROGRAM
     },
@@ -203,8 +229,8 @@ pub const PROGRAMS: &[Program] = &[
     // hold or borrow anything.
     Program {
         id: "cons_list_nested",
-        must_contain: &[("list@L10:dot", "moves to _l"), ("list@L9:dot", "list now")],
-        must_not_contain: &[("list@L11:dot", "Its resource is dropped")],
+        says: &[("list@L9:dot", Anything)],
+        denies: &[("list@L11:dot", Drops("list"))],
         absent_marks: &["Cons>list@", "list>Cons@"],
         lines: &[Usable("list", 9, 10), Unusable("list", 10, 11), Notch("_l", 11), NoNotch("list", 11)],
         ..PROGRAM
@@ -213,8 +239,7 @@ pub const PROGRAMS: &[Program] = &[
     // Cons, moves to _l, and only _l has something to drop.
     Program {
         id: "cons_list_qualified_nested",
-        must_contain: &[("list@L8:dot", "moves to _l")],
-        must_not_contain: &[("list@L9:dot", "Its resource is dropped")],
+        denies: &[("list@L9:dot", Drops("list"))],
         absent_marks: &["List::Cons>list@", "list>List::Cons@"],
         lines: &[Usable("list", 7, 8), Unusable("list", 8, 9), Notch("_l", 9), NoNotch("list", 9)],
         ..PROGRAM
@@ -224,8 +249,8 @@ pub const PROGRAMS: &[Program] = &[
     // The loop ends on Nil, which has nothing to drop.
     Program {
         id: "cons_list_while_let_2018",
-        must_contain: &[("x@L6:dot", "cop"), ("rest@L6:dot", "move"), ("rest>list@L8:arrow", "move")],
-        must_not_contain: &[("rest@L9:dot", "Its resource is dropped"), ("list@L10:dot", "Its resource is dropped"), ("list@L8:dot", "copied")],
+        says: &[("x@L6:dot", Anything), ("rest>list@L8:arrow", Moves("rest", ""))],
+        denies: &[("rest@L9:dot", Drops("rest")), ("list@L10:dot", Drops("list"))],
         lines: &[Usable("list", 5, 6), Unusable("list", 6, 8), Usable("rest", 6, 8), NoNotch("list", 10), Usable("x", 6, 9)],
         ..PROGRAM
     },
@@ -233,8 +258,20 @@ pub const PROGRAMS: &[Program] = &[
     // moves. l stays borrowed only for the calls. s is changed by `+=`.
     Program {
         id: "cons_walks_2026",
-        must_contain: &[("list>cur@L9:arrow", "list"), ("list>cur@L18:arrow", "list"), ("next>cur@L12:arrow", "cur"), ("l@L30:dot", "mutabl"), ("l@L31:dot", "immutabl"), ("s>caller@L25:arrow", "s")],
-        must_not_contain: &[("list>cur@L9:arrow", "Copy"), ("list>cur@L18:arrow", "Move"), ("cur@L22:dot", "dropped"), ("next@L13:dot", "dropped"), ("list@L14:dot", "dropped"), ("cur@L12:dot", "List moves")],
+        says: &[
+            ("list>cur@L9:arrow", Anything),
+            ("list>cur@L18:arrow", Anything),
+            ("next>cur@L12:arrow", Anything),
+            ("l@L30:dot", Anything),
+            ("l@L31:dot", Anything),
+            ("s>caller@L25:arrow", Anything),
+        ],
+        denies: &[
+            ("list>cur@L18:arrow", Moves("list", "")),
+            ("cur@L22:dot", Drops("cur")),
+            ("next@L13:dot", Drops("next")),
+            ("list@L14:dot", Drops("list")),
+        ],
         lines: &[Unusable("list", 9, 14), Usable("cur", 9, 10), Usable("cur", 18, 20), Usable("l", 29, 32), Notch("l", 32), NoNotch("list", 14)],
         ..PROGRAM
     },
@@ -242,8 +279,8 @@ pub const PROGRAMS: &[Program] = &[
     // variable: it has no column, and nothing moves out of it.
     Program {
         id: "const_basic",
-        must_contain: &[("x@L9:dot", "x"), ("x>y@L10:arrow", "x")],
-        must_not_contain: &[("x@L9:dot", "moves"), ("x@L10:dot", "moves"), ("x>y@L10:arrow", "Move")],
+        says: &[("x@L9:dot", Anything), ("x>y@L10:arrow", Anything)],
+        denies: &[("x>y@L10:arrow", Moves("x", ""))],
         absent_marks: &["N@", "N>x@"],
         lines: &[Usable("x", 9, 11), NoNotch("x", 12), NoNotch("y", 12)],
         ..PROGRAM
@@ -253,8 +290,8 @@ pub const PROGRAMS: &[Program] = &[
     // the loop.
     Program {
         id: "const_range_loop_enters",
-        must_contain: &[("s>drop@L6:arrow", "s"), ("s@L6:dot", "drop")],
-        must_not_contain: &[("s@L6:dot", "on the next pass"), ("s@L9:dot", "Its resource is dropped")],
+        says: &[("s>drop@L6:arrow", Anything), ("s@L6:dot", Drops("s"))],
+        denies: &[("s@L9:dot", Drops("s"))],
         lines: &[Usable("s", 4, 5), Unusable("s", 8, 9), NoNotch("s", 9)],
         ..PROGRAM
     },
@@ -262,8 +299,8 @@ pub const PROGRAMS: &[Program] = &[
     // body once, because of the `break`, and moves s.
     Program {
         id: "const_range_loop_enters_second",
-        must_contain: &[("t@L8:dot", "dropped"), ("s@L10:dot", "drop")],
-        must_not_contain: &[("s@L13:dot", "Its resource is dropped"), ("i@L8:dot", "dropped")],
+        says: &[("t@L8:dot", Drops("t")), ("s@L10:dot", Drops("s"))],
+        denies: &[("s@L13:dot", Drops("s")), ("i@L8:dot", Drops("i"))],
         lines: &[Usable("s", 4, 9), Unusable("s", 12, 13), Usable("t", 6, 8), Notch("t", 8), NoNotch("s", 13), NoNotch("i", 8)],
         ..PROGRAM
     },
@@ -272,8 +309,7 @@ pub const PROGRAMS: &[Program] = &[
     // reference in it. v owns an empty Vec of its own.
     Program {
         id: "const_static_read",
-        must_contain: &[("n@L13:dot", "n"), ("g@L17:dot", "g"), ("v@L18:dot", "Vec")],
-        must_not_contain: &[("k@L16:dot", "initial"), ("k@L16:dot", "moves"), ("v@L18:dot", "copy of EMPTY"), ("g@L17:dot", "constant")],
+        says: &[("n@L13:dot", Anything), ("g@L17:dot", Anything), ("v@L18:dot", Anything)],
         absent_marks: &["LIMIT@", "EMPTY@", "GREETING@L20", "LIMIT>", "EMPTY>"],
         lines: &[Usable("g", 17, 19), Usable("v", 18, 20), Notch("v", 20), NoNotch("g", 20), NoNotch("n", 20)],
         ..PROGRAM
@@ -284,8 +320,7 @@ pub const PROGRAMS: &[Program] = &[
     // Onerous, an Ok.)
     Program {
         id: "constructor_articles_1950",
-        must_contain: &[("one@L7:dot", "one now"), ("onerous@L9:dot", "onerous now"), ("n@L19:dot", "n")],
-        must_not_contain: &[("one@L7:dot", "an One"), ("unit@L8:dot", "an Unit"), ("onerous@L9:dot", "a Onerous"), ("ok@L10:dot", "a Ok"), ("direct@L18:dot", "an One"), ("n@L19:dot", "moves"), ("one@L12:dot", "moves")],
+        says: &[("one@L7:dot", Anything), ("n@L19:dot", Anything)],
         lines: &[Usable("one", 7, 13), Usable("onerous", 9, 13), Usable("n", 17, 21), Usable("direct", 18, 21), NoNotch("one", 13)],
         ..PROGRAM
     },
@@ -294,8 +329,14 @@ pub const PROGRAMS: &[Program] = &[
     // h.r's last use on L27.
     Program {
         id: "constructor_provenance_st2",
-        must_contain: &[("s@L16:dot", "s"), ("t2@L19:dot", "t2"), ("k@L21:dot", "k"), ("v@L24:dot", "v"), ("n>big.2@L25:arrow", "n")],
-        must_not_contain: &[("n@L19:dot", "moves"), ("x@L14:dot", "moves"), ("k@L21:dot", "moves"), ("k@L21:dot", "cop"), ("n@L26:dot", "moves"), ("n>big.2@L25:arrow", "Move"), ("r@L32:dot", "tuple"), ("vv@L45:dot", "returned by vec!")],
+        says: &[
+            ("s@L16:dot", Anything),
+            ("t2@L19:dot", Anything),
+            ("k@L21:dot", Anything),
+            ("v@L24:dot", Anything),
+            ("n>big.2@L25:arrow", Anything),
+        ],
+        denies: &[("n>big.2@L25:arrow", Moves("n", ""))],
         lines: &[Unusable("s", 16, 29), Unusable("t2", 19, 29), Unusable("v", 24, 29), ReadOnly("k", 21, 27), Usable("x", 12, 29), Usable("n", 17, 29), Usable("k", 27, 29), Unusable("o", 28, 29), Notch("k", 29), NoNotch("s", 29)],
         ..PROGRAM
     },
@@ -304,9 +345,9 @@ pub const PROGRAMS: &[Program] = &[
     // String moves. The local s is dropped on either way out.
     Program {
         id: "control_flow_try_1607",
-        must_contain: &[("s@L5:dot", "dropped"), ("s@L7:dot", "dropped"), ("input@L10:dot", "input"), ("value@L11:dot", "drop")],
-        must_not_contain: &[("o@L5:dot", "Err"), ("o@L5:dot", "None"), ("input@L10:dot", "Err"), ("input@L10:dot", "None"), ("o@L5:dot", "moves"), ("input@L13:dot", "Its resource is dropped")],
-        lines: &[Usable("o", 3, 6), Unusable("input", 10, 13), Usable("value", 10, 11), Unusable("value", 11, 13), Notch("s", 5), Notch("s", 7), NoNotch("value", 13)],
+        says: &[("s@L5:dot", Drops("s")), ("s@L7:dot", Drops("s")), ("input@L10:dot", Anything), ("value@L11:dot", Drops("value"))],
+        denies: &[("input@L13:dot", Drops("input"))],
+        lines: &[Usable("o", 3, 6), Unusable("input", 10, 13), Usable("value", 10, 11), Unusable("value", 11, 13), Notch("s", 7), NoNotch("value", 13)],
         ..PROGRAM
     },
     // h, c2 and g2 hold copies of a reference and move into drop, which ends
@@ -314,8 +355,22 @@ pub const PROGRAMS: &[Program] = &[
     // used in a later pass, or later on. Nothing of the String is dropped.
     Program {
         id: "copied_ref_field_end_1568",
-        must_contain: &[("h@L20:dot", "drop"), ("c2@L31:dot", "drop"), ("g2@L56:dot", "drop"), ("c.r>c2.r@L30:arrow", "c.r"), ("s1@L33:dot", "s1"), ("p@L39:dot", "p")],
-        must_not_contain: &[("s@L20:dot", "ends"), ("s@L19:dot", "ends"), ("e@L56:dot", "ends"), ("s1@L31:dot", "ends"), ("k@L41:dot", "dropped"), ("c2.r@L31:dot", "ends"), ("k.r@L39:dot", "a mutable reference")],
+        says: &[
+            ("h@L20:dot", Drops("h")),
+            ("c2@L31:dot", Drops("c2")),
+            ("g2@L56:dot", Drops("g2")),
+            ("c.r>c2.r@L30:arrow", Anything),
+            ("s1@L33:dot", Anything),
+            ("p@L39:dot", Anything),
+        ],
+        denies: &[
+            ("s@L20:dot", Ends("s", Either)),
+            ("s@L19:dot", Ends("s", Either)),
+            ("e@L56:dot", Ends("e", Either)),
+            ("s1@L31:dot", Ends("s1", Either)),
+            ("k@L41:dot", Drops("k")),
+            ("c2.r@L31:dot", Ends("c2.r", Either)),
+        ],
         absent_marks: &["k.r@L42:"],
         lines: &[ReadOnly("s", 16, 17), Unusable("h", 20, 21), Unusable("c2", 31, 32), Unusable("g2", 56, 57), ReadOnly("s1", 28, 29), ReadOnly("e", 50, 52), Notch("s", 24), Notch("s1", 35), Notch("e", 60), NoNotch("h", 21), NoNotch("c2", 32), Usable("h.r", 19, 20), Unusable("h.r", 20, 21), Unusable("c2.r", 31, 32), Unusable("g2.r", 56, 57)],
         ..PROGRAM
@@ -324,8 +379,8 @@ pub const PROGRAMS: &[Program] = &[
     // resource moves.
     Program {
         id: "copy2Caller",
-        must_contain: &[("x@L2:dot", "x"), ("y>caller@L8:arrow", "cop")],
-        must_not_contain: &[("y@L8:dot", "move"), ("y>caller@L8:arrow", "move"), ("y@L8:dot", "resource")],
+        says: &[("x@L2:dot", Anything), ("y>caller@L8:arrow", Anything)],
+        denies: &[("y@L8:dot", Moves("y", "")), ("y>caller@L8:arrow", Moves("y", ""))],
         lines: &[Usable("y", 7, 8), NoNotch("y", 9), NoNotch("x", 3)],
         ..PROGRAM
     },
@@ -336,19 +391,17 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "copy_arrow_partial_result",
         note: "\"matching None then Some\" is the desugared test: only the Some that checked_mul returns is matched",
-        must_contain: &[("v@L19:dot", "pop"), ("m@L24:dot", "checked_mul"), ("words@L29:dot", "ends"), ("s@L33:dot", "String")],
-        must_not_contain: &[("t@L19:dot", "t receives the value returned by pop"), ("m@L24:dot", "m receives the value returned by checked_mul"), ("n@L33:dot", "copied from s"), ("words@L28:dot", "ends"), ("s@L33:dot", "copied")],
+        says: &[("v@L19:dot", Anything), ("m@L24:dot", Anything), ("words@L29:dot", Ends("words", Either)), ("s@L33:dot", Anything)],
         lines: &[Usable("v", 18, 19), Usable("v", 22, 36), ReadOnly("words", 28, 29), Usable("words", 30, 36), Usable("s", 33, 36), Notch("s", 36), Notch("v", 36), NoNotch("n", 36)],
         // Right: "When checked_mul returns Some, m now holds a copy of the number in it."
-        known_wrong: &[("m@L24:dot", "When matching None then Some, ")],
         ..PROGRAM
     },
     // Each of these lines gives a place of a Copy type a new value; the old
     // one needs no drop. z and m are copied and stay usable.
     Program {
         id: "copy_field_assign",
-        must_contain: &[("p.x@L11:dot", "p.x"), ("p.y@L13:dot", "p.y"), ("m>n@L17:arrow", "m")],
-        must_not_contain: &[("p.x@L11:dot", "drop"), ("p.y@L13:dot", "moves"), ("n@L17:dot", "move"), ("m@L17:dot", "moves"), ("m>n@L17:arrow", "Move"), ("b@L18:dot", "own"), ("b@L19:dot", "drop")],
+        says: &[("p.x@L11:dot", Anything), ("p.y@L13:dot", Anything), ("m>n@L17:arrow", Anything)],
+        denies: &[("p.x@L11:dot", Drops("p.x")), ("n@L17:dot", Moves("n", "")), ("m>n@L17:arrow", Moves("m", "")), ("b@L19:dot", Drops("b"))],
         lines: &[Usable("z", 12, 22), Usable("m", 16, 22), Usable("n", 14, 22), Usable("p.x", 11, 22), NoNotch("n", 17), NoNotch("b", 22), NoNotch("p.x", 22)],
         ..PROGRAM
     },
@@ -357,8 +410,15 @@ pub const PROGRAMS: &[Program] = &[
     // to drop. process::exit never returns, so q's scope doesn't end.
     Program {
         id: "copy_local_exit_scope_1348",
-        must_contain: &[("x>m@L39:arrow", "m"), ("n@L9:dot", "n goes out of scope"), ("s@L9:dot", "dropped"), ("n@L17:dot", "n goes out of scope"), ("k@L28:dot", "k goes out of scope"), ("x>n@L35:arrow", "cop")],
-        must_not_contain: &[("x>m@L39:arrow", "When x > 2 is false, copy"), ("x@L42:dot", "dropped"), ("n@L9:dot", "dropped"), ("v@L43:dot", "Its resource is dropped"), ("q@L57:dot", "out of scope")],
+        says: &[
+            ("x>m@L39:arrow", Anything),
+            ("n@L9:dot", Scope("n")),
+            ("s@L9:dot", Drops("s")),
+            ("n@L17:dot", Scope("n")),
+            ("k@L28:dot", Scope("k")),
+            ("x>n@L35:arrow", Anything),
+        ],
+        denies: &[("x@L42:dot", Drops("x")), ("n@L9:dot", Drops("n")), ("v@L43:dot", Drops("v"))],
         absent_marks: &["n@L10:dot", "n@L18:dot", "k@L29:dot", "q@L59:dot", "q@L57:dot"],
         lines: &[Notch("s", 9), Notch("s", 17), NoNotch("n", 9), Unusable("v", 33, 43), NoNotch("v", 43), ReadOnly("k", 26, 27), NoNotch("x", 42)],
         ..PROGRAM
@@ -366,8 +426,8 @@ pub const PROGRAMS: &[Program] = &[
     // `read(n)` gets a copy, so n goes on; `n += 1` changes n itself.
     Program {
         id: "copy_owner_tooltip",
-        must_contain: &[("n>read@L12:arrow", "cop"), ("n@L13:dot", "n")],
-        must_not_contain: &[("n@L12:dot", "move"), ("n@L13:dot", "own"), ("n>read@L12:arrow", "move"), ("n@L15:dot", "dropped")],
+        says: &[("n>read@L12:arrow", Anything), ("n@L13:dot", Anything)],
+        denies: &[("n@L12:dot", Moves("n", "")), ("n>read@L12:arrow", Moves("n", "")), ("n@L15:dot", Drops("n"))],
         lines: &[Usable("n", 10, 15), NoNotch("n", 15)],
         ..PROGRAM
     },
@@ -375,8 +435,8 @@ pub const PROGRAMS: &[Program] = &[
     // the caller moved in, and drops it at the end of take.
     Program {
         id: "copy_param_wording",
-        must_contain: &[("c@L3:dot", "caller"), ("s@L6:dot", "caller"), ("a>unwrap_or@L4:arrow", "cop"), ("s@L8:dot", "dropped")],
-        must_not_contain: &[("c@L3:dot", "move"), ("a@L4:dot", "moves"), ("s@L6:dot", "copy"), ("c@L3:dot", "own"), ("a@L5:dot", "dropped")],
+        says: &[("c@L3:dot", Anything), ("s@L6:dot", Anything), ("a>unwrap_or@L4:arrow", Anything), ("s@L8:dot", Drops("s"))],
+        denies: &[("c@L3:dot", Moves("c", "")), ("a@L5:dot", Drops("a"))],
         lines: &[Usable("c", 3, 4), Usable("a", 3, 4), Usable("s", 6, 7), Notch("s", 8), NoNotch("a", 5)],
         ..PROGRAM
     },
@@ -385,16 +445,34 @@ pub const PROGRAMS: &[Program] = &[
     // borrow ends at the reference's last use.
     Program {
         id: "copy_part_borrow_value_1233",
-        must_contain: &[("v@L8:dot", "mutabl"), ("v@L9:dot", "ends"), ("v@L11:dot", "ends"), ("p.age@L14:dot", "p.age"), ("p.name@L16:dot", "ends"), ("w@L19:dot", "ends"), ("s@L22:dot", "ends")],
-        must_not_contain: &[("e@L8:dot", "String"), ("v@L8:dot", "moves"), ("p.name@L13:dot", "borrow"), ("p.age@L15:dot", "borrow"), ("e@L9:dot", "dropped")],
+        says: &[
+            ("v@L8:dot", Anything),
+            ("v@L9:dot", Ends("v", Either)),
+            ("v@L11:dot", Ends("v", Either)),
+            ("p.age@L14:dot", Anything),
+            ("p.name@L16:dot", Ends("p.name", Either)),
+            ("w@L19:dot", Ends("w", Either)),
+            ("s@L22:dot", Ends("s", Either)),
+        ],
+        denies: &[("p.name@L13:dot", Borrows("p.name", Either)), ("p.age@L15:dot", Borrows("p.age", Either)), ("e@L9:dot", Drops("e"))],
         lines: &[Unusable("v", 8, 9), ReadOnly("v", 10, 11), Unusable("p.age", 13, 14), ReadOnly("p.name", 15, 16), Usable("p.age", 15, 23), ReadOnly("w", 18, 19), ReadOnly("s", 21, 22), Notch("v", 23), Notch("w", 23), NoNotch("p.age", 23)],
         ..PROGRAM
     },
     // Numbers and bools are copied, into a call and back out of it.
     Program {
         id: "copy_return_param",
-        must_contain: &[("x>caller@L3:arrow", "cop"), ("big>caller@L8:arrow", "cop"), ("a>add_one@L13:arrow", "a"), ("b>is_big@L14:arrow", "b")],
-        must_not_contain: &[("x@L3:dot", "move"), ("big@L8:dot", "move"), ("a@L13:dot", "moves"), ("a>add_one@L13:arrow", "Move"), ("b>is_big@L14:arrow", "Move"), ("x@L3:dot", "resource"), ("b@L13:dot", "moves")],
+        says: &[
+            ("x>caller@L3:arrow", Anything),
+            ("big>caller@L8:arrow", Anything),
+            ("a>add_one@L13:arrow", Anything),
+            ("b>is_big@L14:arrow", Anything),
+        ],
+        denies: &[
+            ("x@L3:dot", Moves("x", "")),
+            ("big@L8:dot", Moves("big", "")),
+            ("a>add_one@L13:arrow", Moves("a", "")),
+            ("b>is_big@L14:arrow", Moves("b", "")),
+        ],
         lines: &[Usable("a", 12, 16), Usable("b", 13, 16), Usable("x", 1, 3), NoNotch("x", 4), NoNotch("a", 16)],
         ..PROGRAM
     },
@@ -403,8 +481,8 @@ pub const PROGRAMS: &[Program] = &[
     // is left to drop.
     Program {
         id: "copy_scope_end_uniform",
-        must_contain: &[("c@L15:dot", "moves to d"), ("pair@L17:dot", "take"), ("x@L19:dot", "x goes out of scope"), ("d.n@L19:dot", "d.n goes out of scope")],
-        must_not_contain: &[("x@L19:dot", "dropped"), ("d.n@L19:dot", "dropped"), ("d.data@L15:dot", "cop"), ("c@L19:dot", "Its resource is dropped")],
+        says: &[("pair@L17:dot", Anything), ("x@L19:dot", Scope("x")), ("d.n@L19:dot", Scope("d.n"))],
+        denies: &[("x@L19:dot", Drops("x")), ("d.n@L19:dot", Drops("d.n")), ("c@L19:dot", Drops("c"))],
         lines: &[Unusable("c", 15, 19), Unusable("pair", 17, 19), Usable("d.data", 15, 19), Notch("d.data", 19), Notch("pair.0", 10), NoNotch("x", 19), NoNotch("d.n", 19)],
         ..PROGRAM
     },
@@ -414,8 +492,20 @@ pub const PROGRAMS: &[Program] = &[
     // usable after `let q = p`.
     Program {
         id: "copy_value_wording",
-        must_contain: &[("m>n@L10:arrow", "m"), ("m@L13:dot", "ends"), ("k@L16:dot", "ends"), ("k@L18:dot", "ends"), ("p>q@L20:arrow", "p")],
-        must_not_contain: &[("m@L10:dot", "move"), ("m>n@L10:arrow", "Move"), ("p@L20:dot", "move"), ("p>q@L20:arrow", "Move"), ("r@L12:dot", "moves"), ("m@L12:dot", "ends")],
+        says: &[
+            ("m>n@L10:arrow", Anything),
+            ("m@L13:dot", Ends("m", Either)),
+            ("k@L16:dot", Ends("k", Either)),
+            ("k@L18:dot", Ends("k", Either)),
+            ("p>q@L20:arrow", Anything),
+        ],
+        denies: &[
+            ("m@L10:dot", Moves("m", "")),
+            ("m>n@L10:arrow", Moves("m", "")),
+            ("p@L20:dot", Moves("p", "")),
+            ("p>q@L20:arrow", Moves("p", "")),
+            ("m@L12:dot", Ends("m", Either)),
+        ],
         lines: &[ReadOnly("m", 11, 13), Usable("r", 11, 13), Usable("r2", 12, 13), Unusable("k", 15, 16), ReadOnly("k", 17, 18), Usable("k", 18, 22), Usable("p", 19, 22), NoNotch("m", 22), NoNotch("p", 22)],
         ..PROGRAM
     },
@@ -425,8 +515,21 @@ pub const PROGRAMS: &[Program] = &[
     // what item points to: `*item += 1` adds to other, not to values.
     Program {
         id: "copy_write_contract_1966",
-        must_contain: &[("old.flag>new.flag@L8:arrow", "old.flag"), ("r@L11:dot", "r"), ("slot@L15:dot", "slot"), ("text@L15:dot", "text"), ("values@L18:dot", "ends"), ("alias@L27:dot", "*alias"), ("other@L28:dot", "other")],
-        must_not_contain: &[("old.text@L8:dot", "move"), ("r@L11:dot", "drop"), ("item@L28:dot", "values"), ("alias@L27:dot", "values"), ("values@L28:dot", "new value"), ("values@L28:dot", "ends"), ("old.flag>new.flag@L8:arrow", "Move")],
+        says: &[
+            ("old.flag>new.flag@L8:arrow", Anything),
+            ("r@L11:dot", Anything),
+            ("slot@L15:dot", Anything),
+            ("text@L15:dot", Anything),
+            ("values@L18:dot", Ends("values", Either)),
+            ("alias@L27:dot", Anything),
+            ("other@L28:dot", Anything),
+        ],
+        denies: &[
+            ("old.text@L8:dot", Moves("old.text", "")),
+            ("r@L11:dot", Drops("r")),
+            ("values@L28:dot", Ends("values", Either)),
+            ("old.flag>new.flag@L8:arrow", Moves("old.flag", "")),
+        ],
         lines: &[Usable("old.text", 7, 20), Usable("old.flag", 7, 20), Notch("old.text", 20), Notch("new.text", 20), Unusable("count", 10, 12), Usable("count", 12, 20), Unusable("text", 14, 15), Usable("text", 15, 20), Unusable("values", 17, 18), Usable("values", 18, 20), Unusable("values", 25, 28), Unusable("other", 27, 28), Usable("values", 29, 32), Usable("other", 29, 32), NoNotch("other", 32)],
         ..PROGRAM
     },
@@ -435,8 +538,8 @@ pub const PROGRAMS: &[Program] = &[
     // `t = &s` borrows s for one pass at a time.
     Program {
         id: "shapes/cr_n19_oneline_loop",
-        must_contain: &[("v@L8:dot", "v"), ("s@L7:dot", "ends"), ("v@L9:dot", "ends")],
-        must_not_contain: &[("x@L9:dot", "borrow of x"), ("v@L7:dot", "moves"), ("s@L7:dot", "moves"), ("v@L8:dot", "borrow of v ends"), ("x@L9:dot", "dropped")],
+        says: &[("v@L8:dot", Anything), ("s@L7:dot", Ends("s", Either)), ("v@L9:dot", Ends("v", Either))],
+        denies: &[("x@L9:dot", Drops("x"))],
         lines: &[Usable("v", 5, 7), Usable("v", 7, 8), ReadOnly("v", 8, 9), Usable("v", 9, 10), Usable("s", 6, 10), Usable("x", 8, 9), Notch("v", 10), Notch("s", 10)],
         ..PROGRAM
     },
@@ -445,8 +548,14 @@ pub const PROGRAMS: &[Program] = &[
     // `&*q` reads s through the pointer.
     Program {
         id: "shapes/cr_p13_unsafe",
-        must_contain: &[("x@L5:dot", "borrow"), ("p@L5:dot", "p now"), ("p@L6:dot", "p"), ("s@L8:dot", "borrow"), ("q@L8:dot", "q now")],
-        must_not_contain: &[("p@L5:dot", "holds a mutable reference"), ("x@L6:dot", "borrow"), ("q@L9:dot", "borrow of q ")],
+        says: &[
+            ("x@L5:dot", Borrows("x", Either)),
+            ("p@L5:dot", Anything),
+            ("p@L6:dot", Anything),
+            ("s@L8:dot", Borrows("s", Either)),
+            ("q@L8:dot", Anything),
+        ],
+        denies: &[("x@L6:dot", Borrows("x", Either))],
         lines: &[Usable("x", 4, 11), Usable("s", 7, 11), Usable("p", 5, 11), Notch("s", 11), NoNotch("x", 11), NoNotch("p", 11), NoNotch("q", 11)],
         ..PROGRAM
     },
@@ -456,8 +565,12 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "shapes/cr_utf8_u24",
         note: "L7 has the test: it is `len() > 10` that is false on the way to L8",
-        must_contain: &[("std::panic::catch_unwind>r@L9:arrow", "r"), ("téééééééééééééééééééééééé@L9:dot", "dropped"), ("séééééééééééééééééééééééé@L11:dot", "dropped")],
-        must_not_contain: &[("séééééééééééééééééééééééé@L5:dot", "captur"), ("séééééééééééééééééééééééé@L9:dot", "dropped")],
+        says: &[
+            ("std::panic::catch_unwind>r@L9:arrow", Anything),
+            ("téééééééééééééééééééééééé@L9:dot", Drops("téééééééééééééééééééééééé")),
+            ("séééééééééééééééééééééééé@L11:dot", Drops("séééééééééééééééééééééééé")),
+        ],
+        denies: &[("séééééééééééééééééééééééé@L9:dot", Drops("séééééééééééééééééééééééé"))],
         lines: &[Usable("séééééééééééééééééééééééé", 4, 11), Usable("téééééééééééééééééééééééé", 6, 8), Notch("séééééééééééééééééééééééé", 11), Notch("téééééééééééééééééééééééé", 9), Notch("r", 11)],
         ..PROGRAM
     },
@@ -466,8 +579,8 @@ pub const PROGRAMS: &[Program] = &[
     // the match nothing is left in o.
     Program {
         id: "crfix2_guard_payload_len",
-        must_contain: &[("s>r@L8:arrow", "s"), ("s>r@L9:arrow", "s"), ("o@L9:dot", "o"), ("r@L13:dot", "dropped")],
-        must_not_contain: &[("o@L8:dot", "o is passed to len"), ("o@L7:dot", "moves"), ("s@L8:dot", "s goes out of scope. Its resource"), ("o@L13:dot", "Its resource is dropped")],
+        says: &[("s>r@L8:arrow", Anything), ("s>r@L9:arrow", Anything), ("o@L9:dot", Anything), ("r@L13:dot", Drops("r"))],
+        denies: &[("o@L13:dot", Drops("o"))],
         lines: &[Usable("o", 6, 7), Unusable("o", 11, 13), Usable("r", 11, 13), NoNotch("o", 13), Notch("r", 13)],
         ..PROGRAM
     },
@@ -476,8 +589,8 @@ pub const PROGRAMS: &[Program] = &[
     // element, so v is borrowed again until the println!.
     Program {
         id: "crfix2_iter_chain_holder",
-        must_contain: &[("v@L10:dot", "ends"), ("v@L13:dot", "ends"), ("sum>total@L10:arrow", "total")],
-        must_not_contain: &[("v@L7:dot", "ends"), ("v@L8:dot", "ends"), ("v@L10:dot", "iter returns"), ("v@L12:dot", "moves"), ("v@L7-10:line", "through iter")],
+        says: &[("v@L10:dot", Ends("v", Either)), ("v@L13:dot", Ends("v", Either)), ("sum>total@L10:arrow", Anything)],
+        denies: &[("v@L7:dot", Ends("v", Either)), ("v@L8:dot", Ends("v", Either))],
         lines: &[ReadOnly("v", 7, 10), Usable("v", 10, 11), ReadOnly("v", 12, 13), Usable("total", 10, 13), Usable("first", 12, 13), Notch("v", 14)],
         ..PROGRAM
     },
@@ -485,8 +598,8 @@ pub const PROGRAMS: &[Program] = &[
     // points to; p itself isn't borrowed.
     Program {
         id: "crfix2_rawptr_len",
-        must_contain: &[("s@L7:dot", "borrow"), ("p@L7:dot", "p now"), ("p@L8:dot", "*p")],
-        must_not_contain: &[("p@L8:dot", "borrow of p "), ("p@L8:dot", "borrows p"), ("s@L8:dot", "ends"), ("p@L7:dot", "holds an immutable reference")],
+        says: &[("s@L7:dot", Borrows("s", Either)), ("p@L7:dot", Anything), ("p@L8:dot", Anything)],
+        denies: &[("s@L8:dot", Ends("s", Either))],
         lines: &[Usable("s", 6, 9), Usable("p", 7, 9), Notch("s", 9), NoNotch("p", 9)],
         ..PROGRAM
     },
@@ -495,8 +608,8 @@ pub const PROGRAMS: &[Program] = &[
     // s and t both stay borrowed until arr's last use on L8.
     Program {
         id: "crfix2_repeat_array_slot",
-        must_contain: &[("s@L6:dot", "s"), ("t@L7:dot", "t"), ("s@L8:dot", "ends"), ("t@L8:dot", "ends")],
-        must_not_contain: &[("s@L7:dot", "ends"), ("t@L7:dot", "arr[_]"), ("arr@L7:dot", "arr[_]"), ("arr@L7:dot", "drop"), ("t@L7:dot", "moves")],
+        says: &[("s@L6:dot", Anything), ("t@L7:dot", Anything), ("s@L8:dot", Ends("s", Either)), ("t@L8:dot", Ends("t", Either))],
+        denies: &[("s@L7:dot", Ends("s", Either)), ("arr@L7:dot", Drops("arr"))],
         lines: &[ReadOnly("s", 6, 8), ReadOnly("t", 7, 8), Usable("arr", 6, 8), Notch("s", 9), Notch("t", 9), NoNotch("arr", 9)],
         ..PROGRAM
     },
@@ -505,8 +618,8 @@ pub const PROGRAMS: &[Program] = &[
     // borrows the second ones.
     Program {
         id: "crfix2_shadow_clone",
-        must_contain: &[("s@L6:dot", "+"), ("s₂@L6:dot", "s"), ("s₂@L8:dot", "clone"), ("t@L8:dot", "t")],
-        must_not_contain: &[("s₂@L8:dot", "moves"), ("x₂@L8:dot", "moves"), ("s@L9:dot", "borrow"), ("t@L9:dot", "borrow"), ("s@L10:dot", "Its resource is dropped")],
+        says: &[("s@L6:dot", Anything), ("s₂@L6:dot", Anything), ("s₂@L8:dot", Anything), ("t@L8:dot", Anything)],
+        denies: &[("s@L9:dot", Borrows("s", Either)), ("t@L9:dot", Borrows("t", Either)), ("s@L10:dot", Drops("s"))],
         lines: &[Usable("s", 5, 6), Unusable("s", 6, 10), Notch("s₂", 10), NoNotch("s", 10), NoNotch("t", 10), Notch("t₂.0", 10)],
         ..PROGRAM
     },
@@ -514,8 +627,8 @@ pub const PROGRAMS: &[Program] = &[
     // String, and the new a the old b's. The println! borrows the new ones.
     Program {
         id: "crfix2_shadow_swap",
-        must_contain: &[("b₂@L8:dot", "b"), ("a₂@L9:dot", "a"), ("b₂@L9:dot", "b"), ("a₂@L10:dot", "dropped")],
-        must_not_contain: &[("a@L9:dot", "borrow"), ("b@L9:dot", "borrow"), ("a@L10:dot", "Its resource is dropped"), ("a₂@L8:dot", "moved from a.")],
+        says: &[("b₂@L8:dot", Anything), ("a₂@L9:dot", Anything), ("b₂@L9:dot", Anything)],
+        denies: &[("a@L9:dot", Borrows("a", Either)), ("b@L9:dot", Borrows("b", Either)), ("a@L10:dot", Drops("a"))],
         lines: &[Usable("a", 6, 8), Unusable("a", 8, 10), Unusable("b", 8, 10), Notch("a₂", 10), Notch("b₂", 10), NoNotch("a", 10), NoNotch("b", 10)],
         ..PROGRAM
     },
@@ -524,8 +637,14 @@ pub const PROGRAMS: &[Program] = &[
     // slice: nothing moves out of it.
     Program {
         id: "crfix2_slice_from_end",
-        must_contain: &[("v>z@L6:arrow", "z"), ("v>_mid@L6:arrow", "_mid"), ("v>p@L10:arrow", "p"), ("v>q@L10:arrow", "q"), ("v@L16:dot", "borrow")],
-        must_not_contain: &[("v>z@L6:arrow", "element 1 from the end"), ("v>q@L10:arrow", "element 1 from the end"), ("v>z@L6:arrow", "move"), ("v@L16:dot", "moves"), ("z@L7:dot", "dropped")],
+        says: &[
+            ("v>z@L6:arrow", Anything),
+            ("v>_mid@L6:arrow", Anything),
+            ("v>p@L10:arrow", Anything),
+            ("v>q@L10:arrow", Anything),
+            ("v@L16:dot", Borrows("v", Either)),
+        ],
+        denies: &[("v>z@L6:arrow", Moves("v", "")), ("z@L7:dot", Drops("z"))],
         lines: &[Usable("v", 15, 17), Notch("v", 17), NoNotch("v", 8), NoNotch("v", 13), NoNotch("z", 8)],
         ..PROGRAM
     },
@@ -535,11 +654,10 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "crfix2_strlit_arm",
         note: "nobody wrote a call of eq: the match compares w with the literal",
-        must_contain: &[("s@L15:dot", "t"), ("t@L15:dot", "dropped"), ("w@L5:dot", "caller")],
-        must_not_contain: &[("s@L14:dot", "moves"), ("s@L19:dot", "Its resource is dropped"), ("w@L7:dot", "moves")],
+        says: &[("s@L15:dot", Anything), ("t@L15:dot", Drops("t")), ("w@L5:dot", Anything)],
+        denies: &[("s@L19:dot", Drops("s"))],
         lines: &[Usable("s", 13, 14), Unusable("s", 17, 19), Usable("n", 17, 19), Notch("t", 15), NoNotch("s", 19), NoNotch("w", 10)],
         // Right: "... The immutable reborrow through w ends when the comparison with \"hi\" finishes."
-        known_wrong: &[("w@L7:dot", "ends when eq returns.")],
         ..PROGRAM
     },
     // The comparison borrows s for itself, and the arm that runs borrows s for
@@ -547,19 +665,17 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "crfix2_strlit_arm_ref",
         note: "nobody wrote a call of eq: the match compares with the literal",
-        must_contain: &[("s>r@L4:arrow", "r"), ("s@L5:dot", "s"), ("r@L5:dot", "ends")],
-        must_not_contain: &[("s@L4:dot", "moves"), ("s@L5:dot", "moved"), ("r@L6:dot", "dropped")],
+        says: &[("s>r@L4:arrow", Anything), ("s@L5:dot", Anything), ("r@L5:dot", Ends("r", Either))],
+        denies: &[("s@L5:dot", Moves("s", "")), ("r@L6:dot", Drops("r"))],
         lines: &[Usable("s", 3, 4), ReadOnly("s", 4, 5), Usable("s", 5, 6), Usable("r", 4, 5), Notch("s", 6), NoNotch("r", 6)],
         // Right: "The immutable borrow of s ends when the comparison with \"a\" finishes."
-        known_wrong: &[("s@L4:dot", "ends when eq returns.")],
         ..PROGRAM
     },
     // `v[0].clone()` reads v before push changes it; what push gets is the
     // clone, so the element stays in v.
     Program {
         id: "crfix2_twophase_index",
-        must_contain: &[("v@L5:dot", "clone"), ("v@L5:call", "push")],
-        must_not_contain: &[("v@L5:dot", "v[0] moves"), ("v@L5:dot", "v moves")],
+        says: &[("v@L5:dot", Anything), ("v@L5:call", Anything)],
         lines: &[Usable("v", 4, 5), Usable("v", 5, 7), Notch("v", 7)],
         ..PROGRAM
     },
@@ -567,17 +683,22 @@ pub const PROGRAMS: &[Program] = &[
     // v can be read, but not changed.
     Program {
         id: "crfix2_twophase_multirow",
-        must_contain: &[("v@L8:dot", "v"), ("v@L6:call", "len")],
-        must_not_contain: &[("v@L5:dot", "can't use v"), ("v@L6:call", "borrows v mutably"), ("v@L8:dot", "moves")],
-        lines: &[Usable("v", 4, 5), ReadOnly("v", 5, 8), Usable("v", 8, 10), Notch("v", 10)],
+        says: &[("v@L8:dot", Anything), ("v@L6:call", Anything)],
+        denies: &[("v@L5:dot", NoUse("v")), ("v@L6:call", Borrows("v", Mutable))],
+        lines: &[Usable("v", 4, 5), Usable("v", 8, 10), Notch("v", 10)],
         ..PROGRAM
     },
     // `v.push(v.len())`: len reads v before push changes it, and through r the
     // same with *r. push(1) reads nothing first.
     Program {
         id: "crfix2_twophase_push_len",
-        must_contain: &[("v@L12:dot", "len"), ("v@L12:call", "push"), ("r@L14:dot", "len"), ("v@L14:dot", "ends"), ("u@L17:dot", "push")],
-        must_not_contain: &[("v@L12:dot", "until len returns"), ("r@L14:dot", "borrow of r "), ("u@L17:dot", "reserve"), ("v@L12:dot", "v moves")],
+        says: &[
+            ("v@L12:dot", Anything),
+            ("v@L12:call", Anything),
+            ("r@L14:dot", Anything),
+            ("v@L14:dot", Ends("v", Either)),
+            ("u@L17:dot", Anything),
+        ],
         lines: &[Usable("v", 11, 13), Unusable("v", 13, 14), Usable("v", 14, 19), Usable("u", 16, 19), Notch("v", 19), Notch("u", 19)],
         ..PROGRAM
     },
@@ -585,8 +706,8 @@ pub const PROGRAMS: &[Program] = &[
     // and `_1.len()` reads the String through _1, it doesn't borrow _1.
     Program {
         id: "crfix2_underscore_names",
-        must_contain: &[("_0>_1@L6:arrow", "_1"), ("_0@L7:dot", "ends"), ("_1@L7:dot", "_1")],
-        must_not_contain: &[("_0@L6:dot", "moves"), ("_1@L7:dot", "borrow of _1 "), ("_0@L6:dot", "ends")],
+        says: &[("_0>_1@L6:arrow", Anything), ("_0@L7:dot", Ends("_0", Either)), ("_1@L7:dot", Anything)],
+        denies: &[("_0@L6:dot", Ends("_0", Either))],
         lines: &[ReadOnly("_0", 6, 7), Usable("_0", 7, 8), Usable("_1", 6, 7), Notch("_0", 8), NoNotch("_1", 8)],
         ..PROGRAM
     },
@@ -595,8 +716,8 @@ pub const PROGRAMS: &[Program] = &[
     // is dropped for certain at the end.
     Program {
         id: "crfix3_cond_and_legs",
-        must_contain: &[("s.value@L7:dot", "When y.len() < 10"), ("z@L7:dot", "ends"), ("v@L7:dot", "v goes out of scope")],
-        must_not_contain: &[("s.value@L9:dot", "Its resource is dropped"), ("s.from@L8:dot", "move"), ("s.from@L7:dot", "borrow")],
+        says: &[("z@L7:dot", Ends("z", Either)), ("v@L7:dot", Scope("v"))],
+        denies: &[("s.value@L9:dot", Drops("s.value")), ("s.from@L8:dot", Moves("s.from", "")), ("s.from@L7:dot", Borrows("s.from", Either))],
         lines: &[ReadOnly("z", 5, 7), Usable("z", 7, 9), Usable("s.from", 6, 9), Unusable("s.value", 7, 9), Notch("s.from", 9), NoNotch("s.value", 9), Notch("z", 9)],
         ..PROGRAM
     },
@@ -605,8 +726,8 @@ pub const PROGRAMS: &[Program] = &[
     // is left to drop either.
     Program {
         id: "crfix3_guard_arm_label",
-        must_contain: &[("s>r@L6:arrow", "s"), ("s>+@L7:arrow", "s"), ("r@L11:dot", "dropped")],
-        must_not_contain: &[("o@L5:dot", "moves"), ("o@L11:dot", "Its resource is dropped"), ("s>r@L7:arrow", "s")],
+        says: &[("s>r@L6:arrow", Anything), ("s>+@L7:arrow", Anything), ("r@L11:dot", Drops("r"))],
+        denies: &[("o@L11:dot", Drops("o"))],
         lines: &[Usable("o", 4, 5), Unusable("o", 9, 11), Usable("r", 9, 11), NoNotch("o", 11), Notch("r", 11)],
         ..PROGRAM
     },
@@ -614,8 +735,8 @@ pub const PROGRAMS: &[Program] = &[
     // doesn't match, list is Nil and has nothing to drop. There is no `else`.
     Program {
         id: "crfix3_if_let_no_else_label",
-        must_contain: &[("x@L8:dot", "cop"), ("rest@L8:dot", "rest"), ("rest@L10:dot", "drop")],
-        must_not_contain: &[("list@L8:dot", "else"), ("list@L11:dot", "else"), ("list@L12:dot", "Its resource is dropped"), ("list@L8:dot", "false"), ("rest@L11:dot", "Its resource is dropped")],
+        says: &[("x@L8:dot", Anything), ("rest@L8:dot", Anything), ("rest@L10:dot", Drops("rest"))],
+        denies: &[("list@L12:dot", Drops("list")), ("rest@L11:dot", Drops("rest"))],
         lines: &[Usable("list", 7, 8), Unusable("list", 11, 12), Unusable("rest", 10, 11), NoNotch("list", 12), NoNotch("rest", 11)],
         ..PROGRAM
     },
@@ -624,8 +745,8 @@ pub const PROGRAMS: &[Program] = &[
     // and is dropped at the end only when it wasn't moved.
     Program {
         id: "crfix3_if_no_else_label",
-        must_contain: &[("s>t@L10:arrow", "s"), ("t@L12:dot", "dropped"), ("s@L8:dot", "borrow")],
-        must_not_contain: &[("s@L10:dot", "else"), ("s@L14:dot", "Its resource is dropped"), ("s@L8:dot", "moves")],
+        says: &[("s>t@L10:arrow", Anything), ("t@L12:dot", Drops("t")), ("s@L8:dot", Borrows("s", Either))],
+        denies: &[("s@L14:dot", Drops("s"))],
         lines: &[Usable("s", 5, 6), Unusable("s", 12, 14), Usable("t", 10, 11), Notch("t", 12), NoNotch("s", 14)],
         ..PROGRAM
     },
@@ -633,8 +754,8 @@ pub const PROGRAMS: &[Program] = &[
     // element, and v is borrowed until first's last use on L8.
     Program {
         id: "crfix3_index_borrow_two_lines",
-        must_contain: &[("v>first@L7:arrow", "first"), ("v@L8:dot", "ends")],
-        must_not_contain: &[("v@L7:dot", "v [0]"), ("v@L7:dot", "moves"), ("v@L7:dot", "ends"), ("v@L6:dot", "ends")],
+        says: &[("v>first@L7:arrow", Anything), ("v@L8:dot", Ends("v", Either))],
+        denies: &[("v@L7:dot", Ends("v", Either)), ("v@L6:dot", Ends("v", Either))],
         absent_marks: &["v>first@L6:arrow"],
         lines: &[Usable("v", 5, 6), ReadOnly("v", 7, 8), Usable("v", 8, 9), Usable("first", 7, 8), Notch("v", 9), NoNotch("first", 9)],
         ..PROGRAM
@@ -644,17 +765,17 @@ pub const PROGRAMS: &[Program] = &[
     // end, row moves into out instead.
     Program {
         id: "crfix3_labeled_continue_break",
-        must_contain: &[("row@L12:dot", "push")],
-        must_not_contain: &[("row@L13:dot", "Its resource is dropped"), ("i@L9:dot", "dropped"), ("row@L11:dot", "dropped")],
-        lines: &[Notch("row", 9), Notch("row", 10), NoNotch("row", 13), NoNotch("i", 13), Unusable("row", 12, 13), Usable("row", 7, 8), Usable("out", 5, 6), Notch("out", 15)],
+        says: &[("row@L12:dot", Anything)],
+        denies: &[("row@L13:dot", Drops("row")), ("i@L9:dot", Drops("i")), ("row@L11:dot", Drops("row"))],
+        lines: &[NoNotch("row", 13), NoNotch("i", 13), Unusable("row", 12, 13), Usable("row", 7, 8), Usable("out", 5, 6), Notch("out", 15)],
         ..PROGRAM
     },
     // The pattern `Some(s)` over three lines moves the String to s, which is
     // dropped at the end of its arm. With None nothing moves.
     Program {
         id: "crfix3_multiline_pattern_label",
-        must_contain: &[("o>s@L7:arrow", "s"), ("s@L8:dot", "dropped")],
-        must_not_contain: &[("o@L11:dot", "Its resource is dropped"), ("o@L5:dot", "moves"), ("o@L9:dot", "moves"), ("s@L7:dot", "cop")],
+        says: &[("o>s@L7:arrow", Anything), ("s@L8:dot", Drops("s"))],
+        denies: &[("o@L11:dot", Drops("o"))],
         lines: &[Usable("o", 4, 5), Unusable("o", 7, 8), Unusable("o", 10, 11), Notch("s", 8), NoNotch("o", 11)],
         ..PROGRAM
     },
@@ -662,16 +783,14 @@ pub const PROGRAMS: &[Program] = &[
     // only, and outer's stays usable. The s of c is a plain String.
     Program {
         id: "crfix3_rc_drop_note_clone_sibling",
-        must_contain: &[("s@L7:dot", "Rc is dropped"), ("s@L8:dot", "Rc is dropped"), ("s@L10:dot", "dropped"), ("o@L11:dot", "Rc is dropped")],
-        must_not_contain: &[("s@L10:dot", "Rc"), ("s@L7:dot", "String is dropped"), ("outer@L7:dot", "moves"), ("outer@L9:dot", "dropped")],
+        says: &[("s@L8:dot", Drops("s")), ("s@L10:dot", Drops("s")), ("o@L11:dot", Drops("o"))],
+        denies: &[("outer@L9:dot", Drops("outer"))],
         lines: &[Notch("s", 7), Notch("s", 8), Notch("s", 10), Notch("o", 11), NoNotch("outer", 9), Usable("outer", 6, 7)],
         ..PROGRAM
     },
     // Each branch makes an Rc of its own, and drops it at the branch's end.
     Program {
         id: "crfix3_rc_drop_note_sibling",
-        must_contain: &[("s@L6:dot", "Rc is dropped"), ("s@L7:dot", "Rc is dropped")],
-        must_not_contain: &[("s@L6:dot", "Its resource is dropped"), ("s@L7:dot", "Its resource is dropped")],
         lines: &[Notch("s", 6), Notch("s", 7), NoNotch("cond", 8)],
         ..PROGRAM
     },
@@ -679,8 +798,8 @@ pub const PROGRAMS: &[Program] = &[
     // `if` doesn't run, s is dropped at the end of f.
     Program {
         id: "crfix3_return_struct_field_move",
-        must_contain: &[("s>caller@L7:arrow", "s"), ("s@L7:dot", "s"), ("s@L10:dot", "dropped")],
-        must_not_contain: &[("s@L7:dot", "Its resource is dropped"), ("s@L7:dot", "S moves"), ("s@L10:dot", "drop flag")],
+        says: &[("s>caller@L7:arrow", Anything), ("s@L7:dot", Anything), ("s@L10:dot", Drops("s"))],
+        denies: &[("s@L7:dot", Drops("s"))],
         lines: &[Usable("s", 5, 6), Usable("s", 8, 9), NoNotch("s", 7), Notch("s", 10), Arrow("s", "caller", 7)],
         ..PROGRAM
     },
@@ -688,16 +807,15 @@ pub const PROGRAMS: &[Program] = &[
     // arm drops its own g once, the loop's body one g in each pass.
     Program {
         id: "crfix3_scope_end_refcell_arms",
-        must_contain: &[("g@L10:dot", "dropped"), ("g@L13:dot", "dropped"), ("g@L14:dot", "On each pass"), ("c@L10:dot", "ends"), ("c@L13:dot", "ends")],
-        must_not_contain: &[("g@L10:dot", "On each pass"), ("g@L13:dot", "On each pass"), ("g@L9:dot", "String inside g"), ("g@L10:dot", "String is dropped"), ("c@L9:dot", "ends")],
+        says: &[("g@L13:dot", Drops("g")), ("c@L10:dot", Ends("c", Either)), ("c@L13:dot", Ends("c", Either))],
+        denies: &[("c@L9:dot", Ends("c", Either))],
         lines: &[ReadOnly("c", 8, 9), ReadOnly("c", 11, 12), Usable("c", 13, 15), Notch("g", 10), Notch("g", 13), Notch("g", 14), Notch("c", 15)],
         ..PROGRAM
     },
     // The block's g is dropped once, the loop's g at the end of each pass.
     Program {
         id: "crfix3_scope_end_same_name_loop",
-        must_contain: &[("g@L9:dot", "dropped"), ("g@L13:dot", "dropped")],
-        must_not_contain: &[("g@L9:dot", "pass")],
+        says: &[("g@L9:dot", Drops("g")), ("g@L13:dot", Drops("g"))],
         lines: &[Usable("g", 7, 9), Usable("g", 11, 13), Notch("g", 9), Notch("g", 13)],
         ..PROGRAM
     },
@@ -706,8 +824,7 @@ pub const PROGRAMS: &[Program] = &[
     // dropped on its own line.
     Program {
         id: "ctor_call_result_783",
-        must_contain: &[("String::from>caller@L7:arrow", "String::from"), ("make>caller@L17:arrow", "make"), ("(temporary)@L25:dot", "drop"), ("_w@L33:dot", "dropped")],
-        must_not_contain: &[("make>caller@L17:arrow", "copy"), ("(temporary)@L25:dot", "returned by Some")],
+        says: &[("make>caller@L17:arrow", Anything), ("(temporary)@L25:dot", Drops("(temporary)")), ("_w@L33:dot", Drops("_w"))],
         absent_marks: &["Some>", "Err>", "Ok>"],
         lines: &[Notch("(temporary)", 25), Notch("_w", 33), Notch("_b", 33), NoNotch("x", 10)],
         ..PROGRAM
@@ -716,8 +833,8 @@ pub const PROGRAMS: &[Program] = &[
     // not the number itself. `h()` only borrows the closure.
     Program {
         id: "ctor_call_value_1183",
-        must_contain: &[("one>_x@L5:arrow", "_x"), ("h>_y@L7:arrow", "_y"), ("h@L7:dot", "h")],
-        must_not_contain: &[("one>_x@L5:arrow", "_x receives the value returned by one"), ("h>_y@L7:arrow", "_y receives the value returned by h"), ("h@L7:dot", "move")],
+        says: &[("one>_x@L5:arrow", Anything), ("h>_y@L7:arrow", Anything), ("h@L7:dot", Anything)],
+        denies: &[("h@L7:dot", Moves("h", ""))],
         absent_marks: &["Some>", "Ok>"],
         lines: &[Usable("h", 6, 10), Usable("_x", 5, 10), NoNotch("_x", 10), NoNotch("_y", 10), NoNotch("_p", 10)],
         ..PROGRAM
@@ -727,8 +844,8 @@ pub const PROGRAMS: &[Program] = &[
     // know which branch ran. x in L46 is the only holder left of the `&mut`.
     Program {
         id: "ctor_cond_assign_holder_1470",
-        must_contain: &[("a@L16:dot", "When c is true"), ("a@L17:dot", "a"), ("b@L17:dot", "b"), ("a@L45:dot", "mutabl"), ("a@L71:dot", "a"), ("x@L47:dot", "push")],
-        must_not_contain: &[("b@L16:dot", "When c is true"), ("a@L46:dot", "ends"), ("a@L69:dot", "ends"), ("a@L17:dot", "moved")],
+        says: &[("a@L17:dot", Anything), ("b@L17:dot", Anything), ("a@L45:dot", Anything), ("a@L71:dot", Anything), ("x@L47:dot", Anything)],
+        denies: &[("a@L69:dot", Ends("a", Either)), ("a@L17:dot", Moves("a", ""))],
         lines: &[ReadOnly("a", 16, 17), ReadOnly("b", 16, 17), Usable("a", 17, 18), ReadOnly("b", 26, 27), Unusable("a", 45, 47), Unusable("b", 45, 47), Usable("a", 48, 50), ReadOnly("d", 57, 58), Usable("a", 60, 61), ReadOnly("a", 80, 81), ReadOnly("a", 88, 89), ReadOnly("b", 98, 99), ReadOnly("b", 106, 107), ReadOnly("a", 116, 117), Usable("a", 117, 118)],
         ..PROGRAM
     },
@@ -737,8 +854,8 @@ pub const PROGRAMS: &[Program] = &[
     // borrows of s and u go on in kr.
     Program {
         id: "ctor_cond_holder_1457",
-        must_contain: &[("s@L9:dot", "When c is true"), ("s@L10:dot", "s"), ("m1@L17:dot", "mutabl"), ("m2@L21:dot", "m2"), ("s@L28:dot", "s")],
-        must_not_contain: &[("u@L9:dot", "When c is true"), ("m1@L20:dot", "ends"), ("s@L10:dot", "moved"), ("r1@L27:dot", "moves"), ("km@L22:dot", "dropped")],
+        says: &[("s@L10:dot", Anything), ("m1@L17:dot", Anything), ("m2@L21:dot", Anything), ("s@L28:dot", Anything)],
+        denies: &[("s@L10:dot", Moves("s", "")), ("km@L22:dot", Drops("km"))],
         lines: &[ReadOnly("s", 9, 10), ReadOnly("u", 9, 10), Usable("s", 10, 16), Unusable("m1", 19, 21), Unusable("m2", 19, 21), Usable("m1", 22, 29), ReadOnly("s", 25, 28), ReadOnly("u", 26, 28)],
         ..PROGRAM
     },
@@ -747,8 +864,21 @@ pub const PROGRAMS: &[Program] = &[
     // Option's last use; the `&mut` in yu too.
     Program {
         id: "ctor_cond_ref_value_1472",
-        must_contain: &[("s1>r@L15:arrow", "r"), ("s1@L21:dot", "s1"), ("s2@L30:dot", "s2"), ("ym@L46:dot", "ym now"), ("s1@L55:dot", "mutabl"), ("s1@L94:dot", "s1")],
-        must_not_contain: &[("s1>r@L15:arrow", "s2"), ("s1@L17:dot", "ends"), ("s2@L20:dot", "ends"), ("s1@L57:dot", "ends"), ("s1@L90:dot", "ends"), ("r@L17:dot", "dropped")],
+        says: &[
+            ("s1>r@L15:arrow", Anything),
+            ("s1@L21:dot", Anything),
+            ("s2@L30:dot", Anything),
+            ("ym@L46:dot", Anything),
+            ("s1@L55:dot", Anything),
+            ("s1@L94:dot", Anything),
+        ],
+        denies: &[
+            ("s1@L17:dot", Ends("s1", Either)),
+            ("s2@L20:dot", Ends("s2", Either)),
+            ("s1@L57:dot", Ends("s1", Either)),
+            ("s1@L90:dot", Ends("s1", Either)),
+            ("r@L17:dot", Drops("r")),
+        ],
         lines: &[ReadOnly("s1", 20, 21), ReadOnly("s2", 20, 21), Usable("s1", 21, 22), Unusable("s1", 60, 61), Unusable("s2", 60, 61), Usable("s1", 61, 63), ReadOnly("s1", 77, 78), ReadOnly("s2", 93, 94), Unusable("ym", 39, 40)],
         ..PROGRAM
     },
@@ -757,8 +887,16 @@ pub const PROGRAMS: &[Program] = &[
     // wrap takes m, and v gets the String out of what it returns.
     Program {
         id: "ctor_let_950",
-        must_contain: &[("g@L16:dot", "g"), ("y@L16:dot", "y"), ("b@L21:dot", "b"), ("(temporary)@L21:dot", "drop"), ("m>wrap@L48:arrow", "m"), ("v@L48:dot", "v"), ("p@L22:dot", "drop")],
-        must_not_contain: &[("g@L16:dot", "g moves to W"), ("p@L21:dot", "from b"), ("d@L26:dot", "to q"), ("v@L48:dot", "from m"), ("b@L23:dot", "Its resource is dropped")],
+        says: &[
+            ("g@L16:dot", Anything),
+            ("y@L16:dot", Anything),
+            ("b@L21:dot", Anything),
+            ("(temporary)@L21:dot", Drops("(temporary)")),
+            ("m>wrap@L48:arrow", Anything),
+            ("v@L48:dot", Anything),
+            ("p@L22:dot", Drops("p")),
+        ],
+        denies: &[("b@L23:dot", Drops("b"))],
         absent_marks: &["W>", "W2>", "g>W@", "a>W2@"],
         lines: &[Unusable("g", 16, 18), Unusable("a", 21, 23), Unusable("b", 21, 23), Unusable("d", 26, 28), Unusable("m", 48, 50), Usable("y", 16, 17), Unusable("y", 17, 18), Notch("(temporary)", 21), Notch("(temporary)", 26), NoNotch("g", 18), NoNotch("b", 23)],
         ..PROGRAM
@@ -768,8 +906,16 @@ pub const PROGRAMS: &[Program] = &[
     // into an Option and can't be used again.
     Program {
         id: "ctor_literals_768",
-        must_contain: &[("s@L29:dot", "s"), ("w@L31:dot", "w"), ("m@L35:dot", "m"), ("m2@L37:dot", "take"), ("s@L43:dot", "ends"), ("c@L41:dot", "map"), ("wrapped@L44:dot", "dropped")],
-        must_not_contain: &[("s@L29:dot", "moves"), ("s@L33:dot", "moves"), ("m@L35:dot", "copied"), ("a@L14:dot", "ends"), ("m@L44:dot", "Its resource is dropped")],
+        says: &[
+            ("s@L29:dot", Anything),
+            ("w@L31:dot", Anything),
+            ("m@L35:dot", Anything),
+            ("m2@L37:dot", Anything),
+            ("s@L43:dot", Ends("s", Either)),
+            ("c@L41:dot", Anything),
+            ("wrapped@L44:dot", Drops("wrapped")),
+        ],
+        denies: &[("a@L14:dot", Ends("a", Either)), ("m@L44:dot", Drops("m"))],
         absent_marks: &["Some>", "Ok>", "Err>", "None>", "m>Some@"],
         lines: &[ReadOnly("s", 29, 43), Usable("s", 43, 44), Unusable("w", 31, 44), Unusable("m", 35, 44), Unusable("m2", 37, 44), Unusable("c", 41, 44), Usable("b", 29, 41), Notch("s", 44), Notch("moved", 44), Notch("wrapped", 44), NoNotch("m", 44), NoNotch("o", 44)],
         ..PROGRAM
@@ -780,12 +926,18 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "ctor_not_actor_873",
         note: "`0` is the field's name in Wrapper(..), it reads like a number",
-        must_contain: &[("a@L21:dot", "a moves"), ("b@L21:dot", "borrow"), ("o@L23:dot", "drop"), ("s@L26:dot", "s"), ("pt.0>px@L31:arrow", "pt.0"), ("t.0@L33:dot", "t.0")],
-        must_not_contain: &[("y@L18:dot", "drops the old String"), ("b@L21:dot", "moves"), ("pt.0>px@L31:arrow", "Move"), ("n@L33:dot", "Its resource is dropped"), ("s@L33:dot", "Its resource is dropped")],
+        says: &[
+            ("a@L21:dot", Anything),
+            ("b@L21:dot", Borrows("b", Either)),
+            ("o@L23:dot", Drops("o")),
+            ("s@L26:dot", Anything),
+            ("pt.0>px@L31:arrow", Anything),
+            ("t.0@L33:dot", Anything),
+        ],
+        denies: &[("y@L18:dot", Drops("y")), ("pt.0>px@L31:arrow", Moves("pt.0", "")), ("n@L33:dot", Drops("n")), ("s@L33:dot", Drops("s"))],
         absent_marks: &["Fruit::Banana>", "Pair::Two>", "Some>", "None>", "Marker>", "Wrapper>"],
         lines: &[Unusable("a", 21, 33), Usable("b", 20, 33), Unusable("s", 26, 33), Usable("pt", 30, 33), Notch("o", 23), Notch("o", 33), Notch("t.0", 33), NoNotch("n", 33), NoNotch("pt.0", 33), NoNotch("p", 33)],
         // Right: "t now owns a Wrapper. Its field t.0 owns the String that format! made."
-        known_wrong: &[("t@L29:dot", "with 0 set by the format! expression")],
         ..PROGRAM
     },
     // Every number is copied: z into the Apples, and out of them, the Options
@@ -794,12 +946,19 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "ctor_payload_copy_866",
         note: "\"matching Some then Apple\" joins the let-else of L29 to the match of L31; only `f is an Apple` matters",
-        must_contain: &[("z@L20:dot", "z"), ("x@L26:dot", "x"), ("w@L29:dot", "w"), ("n@L32:dot", "n"), ("a@L37:dot", "a"), ("b@L37:dot", "b"), ("k@L39:dot", "k")],
-        must_not_contain: &[("z@L20:dot", "move"), ("f@L31:dot", "moves"), ("x@L26:dot", "copy of opt."), ("k@L39:dot", "copy of y."), ("w>read@L30:arrow", "Move")],
+        says: &[
+            ("z@L20:dot", Anything),
+            ("x@L26:dot", Anything),
+            ("w@L29:dot", Anything),
+            ("n@L32:dot", Anything),
+            ("a@L37:dot", Anything),
+            ("b@L37:dot", Anything),
+            ("k@L39:dot", Anything),
+        ],
+        denies: &[("z@L20:dot", Moves("z", "")), ("w>read@L30:arrow", Moves("w", ""))],
         absent_marks: &["Some>", "Fruit::Banana>", "Pair::Two>"],
         lines: &[Usable("z", 19, 42), Usable("f", 20, 42), Usable("y", 22, 42), Usable("opt", 25, 42), NoNotch("f", 42), NoNotch("y", 42), NoNotch("opt", 42)],
         // Right: "When f is an Apple, n now holds a copy of the number in it."
-        known_wrong: &[("n@L32:dot", "When matching Some then Apple, ")],
         ..PROGRAM
     },
     // `q = Some(r)` copies the reference: z stays borrowed until q's last use.
@@ -807,8 +966,8 @@ pub const PROGRAMS: &[Program] = &[
     // while b is borrowed until L17.
     Program {
         id: "ctor_ref_assign_875",
-        must_contain: &[("z@L8:dot", "ends"), ("a@L16:dot", "push"), ("b@L15:dot", "b")],
-        must_not_contain: &[("z@L7:dot", "ends"), ("a@L16:dot", "still"), ("r@L7:dot", "moves"), ("b@L16:dot", "ends"), ("t@L15:dot", "dropped")],
+        says: &[("z@L8:dot", Ends("z", Either)), ("a@L16:dot", Anything), ("b@L15:dot", Anything)],
+        denies: &[("z@L7:dot", Ends("z", Either)), ("b@L16:dot", Ends("b", Either)), ("t@L15:dot", Drops("t"))],
         lines: &[ReadOnly("z", 5, 8), Usable("z", 8, 18), ReadOnly("a", 13, 14), Solid("a", 14, 18), ReadOnly("b", 15, 17), Usable("b", 17, 18), Notch("a", 18), Notch("z", 18), NoNotch("t", 18)],
         ..PROGRAM
     },

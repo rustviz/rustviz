@@ -65,6 +65,33 @@ impl Question for Last<'_, '_, '_> {
     fn answer(&self, s: &Self::State) -> Self::Value { s.0.then(|| s.1.clone()) }
 }
 
+/// Where a variable is read, and where it gets a whole new value or ends.
+struct Touches { of: Local, reads: Vec<Location>, writes: Vec<Point> }
+impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for Touches {
+    fn visit_place(&mut self, p: &rustc_middle::mir::Place<'tcx>, how: rustc_middle::mir::visit::PlaceContext, at: Location) {
+        use rustc_middle::mir::{visit::{MutatingUseContext as M, PlaceContext as C}, ProjectionElem};
+        if p.projection.iter().any(|s| matches!(s, ProjectionElem::Index(i) if i == self.of)) { self.reads.push(at); }
+        if p.local != self.of { return; }
+        match how {
+            C::MutatingUse(M::Store | M::Call | M::SetDiscriminant) if p.projection.is_empty() => self.writes.push((at, None)),
+            // (A part gets a value: the rest isn't looked at. Through a reference it is.)
+            C::MutatingUse(M::Store | M::Call | M::SetDiscriminant) if !p.projection.iter().any(|s| matches!(s, ProjectionElem::Deref)) => {}
+            // (`let _ = x;` names it: the reader sees it there.)
+            C::NonUse(_) | C::MutatingUse(M::Drop) => {}
+            _ => self.reads.push(at),
+        }
+    }
+    fn visit_local(&mut self, l: Local, how: rustc_middle::mir::visit::PlaceContext, at: Location) {
+        use rustc_middle::mir::visit::{NonUseContext as U, PlaceContext as C};
+        if l != self.of { return; }
+        match how {
+            C::NonUse(U::StorageDead | U::StorageLive) => self.writes.push((at, None)),
+            C::NonUse(_) => {}
+            _ => self.reads.push(at),
+        }
+    }
+}
+
 impl<'a, 'tcx> Account<'a, 'tcx> {
     fn alive(&self) -> Option<&Alive<'a>> { self.alive.as_ref() }
     /// rustc tracks this loan. (Not one through a shared reference.)
@@ -84,7 +111,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     /// Every variable and temporary that keeps this loan alive here.
     /// `rule`: by the rule rustc uses today, which knows one lifetime per
     /// variable for the whole function. It can keep a loan longer.
-    fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
+    pub(super) fn keepers(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
+        if let Some(k) = self.memo.keepers.borrow().get(&(loan, spot, rule)) { return k.clone(); }
+        let k = self.alive_through(loan, spot, rule);
+        self.memo.keepers.borrow_mut().insert((loan, spot, rule), k.clone());
+        k
+    }
+    fn alive_through(&self, loan: usize, spot: Spot, rule: bool) -> BTreeSet<Local> {
         let Some(a) = self.alive() else { return BTreeSet::new() };
         let (held, lives) = match spot {
             (l, None) => (a.table.start_index(l), a.table.start_index(l)),
@@ -96,6 +129,10 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             vars.into_iter().flatten().copied().filter(|v| regions.get(v).is_some_and(|r| r.iter().any(has))).collect()
         };
         of(a.out.var_live_on_entry.get(&lives), &a.uses).into_iter().chain(of(a.out.var_drop_live_on_entry.get(&lives), &a.drops)).collect()
+    }
+    /// The iterator of a `for` loop keeps one of these loans here.
+    pub(super) fn loop_has(&self, loans: &[usize], spot: Spot) -> bool {
+        loans.iter().any(|l| { let k = self.keepers(*l, spot, false); self.facts.iterators.iter().any(|i| k.contains(&i.storage)) })
     }
     /// Those with a name in the source.
     pub(super) fn named_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
@@ -110,15 +147,29 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         !self.is_tracked(loan) || self.in_the_caller(loan) || !self.keepers(loan, spot, true).is_empty()
     }
     /// Who keeps an active loan alive by rustc's rule, if no value does.
-    fn rule_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
+    pub(super) fn rule_keepers(&self, loan: usize, spot: Spot) -> BTreeSet<Local> {
         if !self.keepers(loan, spot, false).is_empty() { return BTreeSet::new(); }
         self.keepers(loan, spot, true).into_iter().filter(|l| self.facts.bindings.locals.contains_key(l) && !self.hidden(*l)).collect()
     }
+    /// The variable is read on this row of the source.
+    pub(super) fn read_on(&self, v: Local, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.touches(v, |reads, _| reads.iter().any(|r| { let s = self.body.source_info(*r).span.source_callsite(); (self.tcx.row_of(s).0..=self.tcx.end_row_of(s).0).contains(&row) }))
+    }
+    pub(super) fn touches<R>(&self, v: Local, ask: impl FnOnce(&[Location], &[Point]) -> R) -> R {
+        let mut touched = self.touched.borrow_mut();
+        let (reads, writes) = &*touched.entry(v).or_insert_with(|| {
+            let mut t = Touches { of: v, reads: vec![], writes: vec![] };
+            for (b, d) in self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup) { rustc_middle::mir::visit::Visitor::visit_basic_block_data(&mut t, b, d); }
+            (t.reads, t.writes)
+        });
+        ask(reads, writes)
+    }
     /// The variable's value is read again, on some way from here.
     pub(super) fn read_again(&self, v: Local, spot: Spot) -> bool {
-        let Some(a) = self.alive() else { return true };
-        let at = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
-        a.out.var_live_on_entry.get(&a.table.start_index(at)).is_some_and(|l| l.contains(&v))
+        let from = match spot { (l, None) => l, (_, Some(n)) => n.start_location() };
+        // (`v = f(v)` reads it first.)
+        self.touches(v, |reads, writes| reads.iter().any(|r| self.slips(from, *r, &writes.iter().filter(|w| w.0 != *r).copied().collect::<Vec<_>>())))
     }
     /// The variables that keep the loan when it ends at this event.
     pub(super) fn last_keepers(&self, e: &Event<'_>, loan: usize, span: &Span) -> Option<BTreeSet<Local>> {
@@ -144,7 +195,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 (_, Some(n)) => work.push((n.start_location(), None)),
                 (l, None) if l.statement_index < self.body[l.block].statements.len() => work.push((l.successor_within_block(), None)),
                 (l, None) => {
-                    let next = graph::executable(self.body, l.block);
+                    let next = self.executable(l.block);
                     if next.is_empty() { without = true; }
                     work.extend(next.into_iter().map(|n| (l, Some(n))));
                 }
@@ -170,7 +221,6 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
     /// The loan is alive somewhere on a later row.
     pub(super) fn alive_below(&self, span: &Span, row: usize) -> bool {
-        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l|
-            self.lent(std::slice::from_ref(span), (*l, None), row).is_some_and(|t| t.any().into_iter().any(|x| *x)))
+        self.points.iter().filter(|(r, _)| **r > row).flat_map(|(_, l)| l).any(|l| self.somewhere(std::slice::from_ref(span), (*l, None)))
     }
 }

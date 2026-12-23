@@ -1,0 +1,90 @@
+  1 | fn main() {
+  2 |     let pair = (String::from("a"), String::from("b"));
+      String::from>pair.0@L2:arrow:move
+        T The value returned by String::from moves to pair.0.
+        N What String::from returns becomes pair.0.
+      String::from>pair.1@L2:arrow:move
+        T The value returned by String::from moves to pair.1.
+        N What String::from returns becomes pair.1.
+      pair@L2-3:line:full_privilege
+        T pair owns its (String, String).
+        N pair owns a tuple. pair isn’t mut, so you can’t change it.
+      pair@L2:dot:acquire
+        T pair now holds a tuple with 2 fields.
+        N pair now owns a tuple.
+      pair.0@L2-3:line:full_privilege
+        T pair.0 owns its String.
+        N pair.0 owns a String. pair isn’t mut, so you can’t change it.
+      pair.1@L2-3:line:full_privilege
+        T pair.1 owns its String.
+        N pair.1 owns a String. pair isn’t mut, so you can’t change it.
+      pair.0@L2:dot:acquire
+        T pair.0 now owns a String moved from String::from’s result.
+        N pair.0 gets its value as part of pair.
+      pair.1@L2:dot:acquire
+        T pair.1 now owns a String moved from String::from’s result.
+        N pair.1 gets its value as part of pair.
+      String::from>pair.0@L2:fn:move
+        T String::from
+        N What String::from returns becomes pair.0.
+      String::from>pair.1@L2:fn:move
+        T String::from
+        N What String::from returns becomes pair.1.
+  3 |     let (a, b) = pair;
+      a@L3-4:line:full_privilege
+        T a owns its String.
+        N a owns a String. a isn’t mut, so you can’t change it.
+      b@L3-4:line:full_privilege
+        T b owns its String.
+        N b owns a String. b isn’t mut, so you can’t change it.
+      a@L3:dot:acquire
+        T a now holds a String moved from pair.0.
+        N a gets the String from pair.0.
+      b@L3:dot:acquire
+        T b now holds a String moved from pair.1.
+        N b gets the String from pair.1.
+      pair@L3:dot:move
+        T Both fields moved out: pair.0 to a, pair.1 to b. You can’t use pair or either field after this.
+        N pair.0 moves to a. pair.1 moves to b. You can’t use pair as a whole after this.
+      pair.0>a@L3:arrow:move
+        T Move from pair.0 to a. This String value isn’t Copy.
+        N pair.0 moves to a. You can’t use pair as a whole after this.
+      pair.1>b@L3:arrow:move
+        T Move from pair.1 to b.
+        N pair.1 moves to b. You can’t use pair as a whole after this.
+      pair.0@L3:dot:move
+        T Move from pair.0 to a.
+        N pair.0 moves to a. You can’t use pair as a whole after this.
+      pair.1@L3:dot:move
+        T Move from pair.1 to b.
+        N pair.1 moves to b. You can’t use pair as a whole after this.
+  4 |     println!("{} {}", a, b);
+      a@L4-5:line:full_privilege
+        T a owns its String.
+        N a owns a String. a isn’t mut, so you can’t change it.
+      b@L4-5:line:full_privilege
+        T b owns its String.
+        N b owns a String. b isn’t mut, so you can’t change it.
+      a@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of a ends when the call in println! returns.
+        N println! borrows a immutably, only on this line.
+      b@L4:dot:static_lend+static_reacquire
+        T println! borrows b immutably for formatting. The immutable borrow of b ends when the call in println! returns.
+        N println! borrows b immutably, only on this line.
+      a@L4:call:pass_by_static_reference
+        T println! borrows a immutably for formatting.
+        N println! borrows a immutably, only on this line.
+      b@L4:call:pass_by_static_reference
+        T println! borrows b immutably for formatting.
+        N println! borrows b immutably, only on this line.
+  5 | }
+      a@L5:dot:owner_go_out_of_scope
+        T a goes out of scope. Its resource is dropped.
+        N a goes out of scope and its String is dropped.
+      b@L5:dot:owner_go_out_of_scope
+        T b goes out of scope. Its resource is dropped.
+        N b goes out of scope and its String is dropped.
+      pair@L5:dot:owner_go_out_of_scope
+        T pair goes out of scope. Nothing is left to drop.
+        N pair goes out of scope. Nothing is left to drop.
+  6 | 

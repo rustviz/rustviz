@@ -1,0 +1,94 @@
+  1 | use std::collections::HashMap;
+  2 | 
+  3 | fn main() {
+  4 |     let mut scores = HashMap::new();
+      scores@L4-5:line:full_privilege
+        T scores owns its HashMap.
+        N scores owns a HashMap. You can read and change it.
+      HashMap::new>scores@L4:arrow:move
+        T scores receives the value returned by HashMap::new.
+        N scores gets the HashMap that HashMap::new returns.
+      scores@L4:dot:acquire
+        T scores now owns a HashMap.
+        N scores gets the HashMap that HashMap::new returns.
+      HashMap::new>scores@L4:fn:move
+        T HashMap::new
+        N scores gets the HashMap that HashMap::new returns.
+  5 |     scores.insert(String::from("Blue"), 10);
+      scores@L5-7:line:full_privilege
+        T scores owns its HashMap.
+        N scores owns a HashMap. You can read and change it.
+      scores@L5:dot:mutable_lend+mutable_reacquire
+        T insert borrows scores mutably (requires mut on scores) until the call returns.
+        N insert borrows scores mutably, only on this line.
+      scores@L5:call:pass_by_mutable_reference
+        T insert borrows scores mutably.
+        N insert borrows scores mutably, only on this line.
+      insert>@L5:fn:call#occ-4-86
+        T The result of String::from moves to the key in insert.
+        N 
+  6 |     let team_name = String::from("Blue");
+      team_name@L6-7:line:full_privilege
+        T team_name owns its String.
+        N team_name owns a String. team_name isn’t mut, so you can’t change it.
+      String::from>team_name@L6:arrow:move
+        T team_name receives the value returned by String::from.
+        N team_name gets the String that String::from returns.
+      team_name@L6:dot:acquire
+        T team_name now owns a String.
+        N team_name gets the String that String::from returns.
+      String::from>team_name@L6:fn:move
+        T String::from
+        N team_name gets the String that String::from returns.
+  7 |     let score = scores.get(&team_name).copied().unwrap_or(0);
+      scores@L7-9:line:full_privilege
+        T scores owns its HashMap.
+        N scores owns a HashMap. You can read and change it.
+      team_name@L7-9:line:full_privilege
+        T team_name owns its String.
+        N team_name owns a String. team_name isn’t mut, so you can’t change it.
+      score@L7-8:line:full_privilege
+        T score holds an i32 here.
+        N score holds an i32. score isn’t mut, so you can’t change it.
+      unwrap_or>score@L7:arrow:copy
+        T score receives unwrap_or’s return value, with copied’s result passed to unwrap_or.
+        N score gets the i32 that unwrap_or returns.
+      scores@L7:dot:static_lend+static_reacquire
+        T The immutable borrow of scores ends when copied returns.
+        N get borrows scores immutably, only on this line.
+      team_name@L7:dot:static_lend+static_reacquire
+        T The immutable borrow of team_name ends when get returns.
+        N get borrows team_name immutably, only on this line.
+      score@L7:dot:acquire
+        T score now holds an i32.
+        N score gets the i32 that unwrap_or returns.
+      scores@L7:call:pass_by_static_reference
+        T get borrows scores immutably. get’s result goes to copied.
+        N get borrows scores immutably, only on this line. get borrows team_name immutably, only on this line.
+      team_name@L7:call:pass_by_static_reference
+        T Rust borrows team_name immutably, then reborrows it for get.
+        N get borrows scores immutably, only on this line. get borrows team_name immutably, only on this line.
+      unwrap_or>score@L7:fn:copy
+        T unwrap_or
+        N score gets the i32 that unwrap_or returns.
+  8 |     println!("{}", score);
+      score@L8-9:line:full_privilege
+        T score holds an i32 here.
+        N score holds an i32. score isn’t mut, so you can’t change it.
+      score@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of score ends when the call in println! returns.
+        N println! borrows score immutably, only on this line.
+      score@L8:call:pass_by_static_reference
+        T println! borrows score immutably for formatting.
+        N println! borrows score immutably, only on this line.
+  9 | }
+      scores@L9:dot:owner_go_out_of_scope
+        T scores goes out of scope. Its resource is dropped.
+        N scores goes out of scope and its HashMap is dropped.
+      team_name@L9:dot:owner_go_out_of_scope
+        T team_name goes out of scope. Its resource is dropped.
+        N team_name goes out of scope and its String is dropped.
+      score@L9:dot:owner_go_out_of_scope
+        T score goes out of scope.
+        N score goes out of scope.
+ 10 | 

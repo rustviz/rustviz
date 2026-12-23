@@ -7,6 +7,7 @@ use super::*;
 use crate::facts::value_flow::{OperandEffect, ResultDestination, ReturnPart};
 use crate::facts::schema::IteratorInput;
 use crate::facts::place_wording::{self, PlacePhrase, Root, Style};
+use rustc_middle::mir::{Const, Location, Operand, PlaceElem, RETURN_PLACE};
 
 /// D22: where an argument goes when a `?` or a `for` the student wrote
 /// makes the call. Backticked parts are set in code font.
@@ -16,7 +17,6 @@ pub(crate) const FOR_LOOP: &str = "the `for` loop";
 /// is named: "element 0 of the `Vec` that `vec!` creates" (never "element
 /// 0 of the caller": the caller gets the `Vec`, not its elements).
 pub(crate) const VEC_CREATED: &str = "the `Vec` that `vec!` creates";
-use rustc_middle::mir::{Const, Location, Operand, PlaceElem, RETURN_PLACE};
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Transfer {
@@ -151,15 +151,6 @@ impl Built {
 }
 
 impl Built {
-    /// r57k1 A1: the aggregate a component path ends in, the value its
-    /// last part is a component of (`[Array(0), Tuple(1)]`: a tuple).
-    pub(crate) fn innermost(path: &[ReturnPart]) -> Option<Built> {
-        Some(match path.last()? {
-            ReturnPart::Tuple(_) => Built::Tuple,
-            ReturnPart::Array(_) => Built::Array,
-            ReturnPart::Variant(name, ..) | ReturnPart::Field(_, name, _) => Built::Named(name.clone()),
-        })
-    }
 }
 
 /// One operand a newly built value holds, from the MIR operand and Flow:

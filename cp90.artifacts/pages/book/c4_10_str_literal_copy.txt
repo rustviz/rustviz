@@ -1,0 +1,51 @@
+  1 | fn main() {
+  2 |     let s: &str = "hello";
+      s@L2-3:line:partial_privilege
+        T s holds an immutable reference here.
+        N s holds a &str.
+      s@L2-4:bracket:partial_privilege
+        T s is an immutable reference.
+        N s holds a &str.
+      s@L2:dot:acquire
+        T s now holds an immutable reference to a string literal.
+        N s now holds a &str.
+  3 |     let t = s;
+      s@L3-4:line:partial_privilege
+        T s holds an immutable reference here.
+        N s holds a &str.
+      t@L3-4:line:partial_privilege
+        T t holds an immutable reference here.
+        N t holds a &str.
+      t@L3-4:bracket:partial_privilege
+        T t is an immutable reference.
+        N t holds a &str.
+      s>t@L3:arrow:copy
+        T Copy from the immutable reference in s to t.
+        N t gets a copy of s.
+      s@L3:dot:duplicate
+        T Copy from the immutable reference in s to t.
+        N t gets a copy of s.
+      t@L3:dot:acquire+copy
+        T t now holds a copy of the immutable reference in s.
+        N t gets a copy of s.
+  4 |     println!("{} {}", s, t);
+      s@L4:dot:static_lend+static_reacquire
+        T This is the last direct use of the reference in s. The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      t@L4:dot:static_lend+static_reacquire+hold_end
+        T This is the last direct use of the reference in t. println! borrows t immutably for formatting. The immutable borrow of t ends when the call in println! returns.
+        N println! borrows t immutably, only on this line.
+      s@L4:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+      t@L4:call:pass_by_static_reference
+        T println! borrows t immutably for formatting.
+        N println! borrows t immutably, only on this line.
+  5 | }
+      s@L5:dot:ref_go_out_of_scope
+        T s goes out of scope.
+        N s goes out of scope.
+      t@L5:dot:ref_go_out_of_scope
+        T t goes out of scope.
+        N t goes out of scope.
+  6 | 

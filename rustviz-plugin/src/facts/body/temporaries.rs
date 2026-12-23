@@ -683,19 +683,11 @@ fn iterator_remainder<'tcx>(cx: &Cx<'_, 'tcx>, rt: &mut Flow<'_, '_, 'tcx>,
 pub(crate) struct ComponentDest {
     /// The operand's move into the aggregate.
     pub at: Location,
-    /// The operand's column and this part's (`u`, `u.0`).
-    pub source: String,
     pub part: String,
-    /// The aggregate as written (`(s, u)`) and whether it is a tuple.
-    pub what: String,
-    pub tuple: bool,
     /// The bindings that take this part, at runtime.
     pub dests: Vec<String>,
     /// A binding takes a part inside this one (not it whole).
     pub through_part: bool,
-    /// No binding takes it, an ancestor or a part of it: the row where it
-    /// is dropped with the temporary (only for a part with drop glue).
-    pub residue_line: Option<usize>,
     /// A binding takes a part around this one (`y` takes `a` on another
     /// alternative): where this part goes depends on the path.
     pub around: bool,
@@ -703,7 +695,6 @@ pub(crate) struct ComponentDest {
 
 pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ComponentDest> {
     let running = crate::facts::draw_model::running_blocks(tcx, body);
-    let sm = tcx.sess.source_map();
     let user = |l: Local| facts.bindings.locals.get(&l);
     // Every binding's move or copy out of a field path of a temporary, at
     // runtime. A path into an enum temporary's payload starts with its
@@ -742,9 +733,6 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
             };
             let takes: Vec<(Local, &Vec<rustc_abi::FieldIdx>, &String)> = takes.iter()
                 .filter(|(l, v, ..)| *l == tmp && *v == variant).map(|(l, _, p, b)| (*l, p, b)).collect();
-            let temp = facts.temps.iter().find(|t| t.local == tmp);
-            let what = temp.map(|t| t.what.clone()).unwrap_or_else(|| sm.span_to_snippet(st.source_info.span).unwrap_or_default());
-            let residue_line = temp.and_then(|t| t.drop_lines.first().copied());
             for (field, op) in ops.iter_enumerated() {
                 let Operand::Move(operand) = op else { continue };
                 if !operand.projection.is_empty() { continue; }
@@ -792,13 +780,12 @@ pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts:
                 for ((path, name), glue) in parts.iter().zip(glue) {
                     let mut exact: Vec<String> = takes.iter().filter(|(l, p, b)| *l == tmp && *p == path && !b.starts_with('&')).map(|(_, _, b)| (*b).clone()).collect();
                     exact.dedup();
-                    let borrowed = takes.iter().any(|(l, p, b)| *l == tmp && b.starts_with('&') && (p.starts_with(path) || path.starts_with(p)));
                     let around = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() < path.len() && path.starts_with(p));
                     let inside = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() > path.len() && p.starts_with(path));
                     out.push(ComponentDest {
-                        at: Location { block: bb, statement_index: at }, source: root.clone(), part: name.clone(),
-                        what: what.clone(), tuple, dests: exact.clone(), through_part: inside,
-                        residue_line: (glue && exact.is_empty() && !around && !inside && !borrowed).then_some(residue_line).flatten(),
+                        at: Location { block: bb, statement_index: at },  part: name.clone(),
+                          dests: exact.clone(), through_part: inside,
+                        
                         around,
                     });
                 }

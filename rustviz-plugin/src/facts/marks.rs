@@ -148,6 +148,12 @@ pub(crate) enum Without {
     /// A pattern's variable can be read by its guard; it gets its value
     /// only after that.
     GuardReads,
+    /// A `match`, `if let` or `let … else` looks at it.
+    Tested,
+    /// Its path ends here, that of others goes on (a `return`, a `break`).
+    PathEnds,
+    /// A call that never comes back ends the path.
+    NeverReturns,
 }
 
 #[derive(Clone, Debug)]
@@ -182,10 +188,4 @@ pub(crate) struct Marks {
 }
 
 impl Marks {
-    /// Another body's marks.
-    pub(crate) fn add(&mut self, more: Marks) {
-        let n = self.list.len();
-        self.list.extend(more.list);
-        self.elements.extend(more.elements.into_iter().map(|(id, m)| (id, m + n)));
-    }
 }

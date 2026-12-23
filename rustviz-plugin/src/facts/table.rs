@@ -9,14 +9,16 @@
 //! may belong to another arm.
 
 use crate::facts::availability::EmptyCause;
-use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
+use super::{SourceArm, SwitchEdge};
 use super::legs::{LegMap};
 use rustc_hir::def_id::DefId;
-use rustc_middle::mir::{Local, Location};
+use rustc_middle::mir::{Local};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{ColumnKind, DropHow, FactBorrowKind, LentKind, LoanSource, SegmentPoint, ReferenceType, ReferenceTarget, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
+use super::schema::{ColumnKind, DropHow, FactBorrowKind, LentKind, SegmentPoint, ReferenceType, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, Parts, State, SyntheticCell, SyntheticCells, PlaceId};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
+pub use super::availability::Init;
+use super::availability::Availability;
 
 /// A function declaration as drawn in the source panel. Two declarations
 /// can start on the same line. Only the compiler body selects semantic facts.
@@ -25,9 +27,6 @@ pub struct FunctionStart {
     pub body: DefId,
     pub line: usize,
 }
-
-pub use super::availability::Init;
-use super::availability::Availability;
 
 /// Why a cell differs from the row above (the row's own events about the
 /// column).
@@ -118,13 +117,6 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// The active binding is an Option of a reference, and whether it is Copy.
-    pub fn option_ref_copy(&self) -> Option<bool> {
-        match self.holder_type {
-            Some(HolderType::OptionRef { copy, .. }) => Some(copy),
-            _ => None,
-        }
-    }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
         // `live_reference` is set where a boundary state is built. A cell
@@ -133,19 +125,6 @@ impl Cell {
         self.reference_type.map(|_| self.live_reference.0 || !self.holds.is_empty() || self.caller_reborrow)
     }
 
-    /// Whether the slot's reference is used later (`liveness.rs`), without
-    /// `reference_live`'s other evidence (the loans it still holds, a
-    /// caller's reborrow).
-    pub(crate) fn reference_used_later(&self) -> Option<bool> {
-        self.reference_type.map(|_| self.live_reference.0)
-    }
-
-    /// txfix18 C090: whether MIR reads the slot itself later, as opposed to
-    /// [`Self::reference_used_later`], which also counts a reborrow made
-    /// through it or a loan it keeps.
-    pub(crate) fn reference_read_later(&self) -> Option<bool> {
-        self.reference_type.map(|_| self.read_reference)
-    }
 }
 
 pub(crate) type RowCell<'a> = Result<&'a Cell, &'a SyntheticCell>;
@@ -205,11 +184,6 @@ pub(crate) struct ObservedCell<'a> {
 }
 
 impl<'a> ObservedCell<'a> {
-    /// The same observation (its related places) with `cell` in place of
-    /// the column's own cell.
-    pub(crate) fn with_cell<'b>(self, cell: &'b Cell) -> ObservedCell<'b> where 'a: 'b {
-        ObservedCell { cell: Ok(cell), snapshot: self.snapshot }
-    }
 
     pub(crate) fn related(self, place: &PlaceId) -> Option<&'a Cell> {
         self.snapshot.named(place)
@@ -231,10 +205,6 @@ pub(crate) struct RowPlanColumn<'a> {
 }
 
 impl RowPlanColumn<'_> {
-    pub(crate) fn local(self) -> Option<Local> {
-        let first = self.places.first()?.local;
-        self.places.iter().all(|p| p.local == first).then_some(first)
-    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -270,17 +240,8 @@ impl<'a> DrawKey<'a> {
 /// executable incoming paths did inside the conditional.
 #[derive(Clone, Debug)]
 pub struct JoinCell {
-    pub(crate) branch: rustc_hir::HirId,
     pub cell: Cell,
     pub change: JoinChange,
-    /// The same shared reference value is present at entry and at the join.
-    pub shared_ref_unchanged: Option<SharedReferenceJoin>,
-    /// All executable predecessors have the same initialization state.
-    /// A checked-only join or a missing input supplies no runtime proof.
-    pub runtime_init: Option<Init>,
-    /// Whether a move on an arm that cannot reach this join returns.
-    pub leaving_moves: Vec<bool>,
-    pub has_leaving_paths: bool,
 }
 
 type Cells = BTreeMap<PlaceId, Cell>;
@@ -309,10 +270,8 @@ struct RowCells {
     before_scope_end: BTreeMap<PlaceId, Cells>,
     #[cfg(test)]
     completed_bindings: Cells,
-    block_end: bool,
     #[cfg(test)]
     completed_let: bool,
-    jumps: bool,
     /// The row's events by column, each with the arm it happens in.
     why: BTreeMap<PlaceId, Vec<(Option<usize>, Why)>>,
     arms: Vec<(ArmInfo, Cells)>,
@@ -477,8 +436,6 @@ impl RowCells {
 
 #[derive(Debug)]
 struct BodyTable {
-    closure_captures: BTreeMap<PlaceId, usize>,
-    closure_capture_list: BTreeMap<PlaceId, Vec<(String, &'static str)>>,
     first_line: usize,
     last_line: usize,
     function_body_start: Option<(usize, usize)>,
@@ -489,7 +446,7 @@ struct BodyTable {
     legs: LegMap<(Cells, SyntheticCells)>,
     cleanup_rows: BTreeMap<usize, Vec<(CleanupColumn, SegmentPoint)>>,
     #[cfg(test)]
-    synthetic_cleanup: BTreeMap<(Location, PlaceId), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
+    synthetic_cleanup: BTreeMap<(rustc_middle::mir::Location, PlaceId), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     synthetic_branch_entries: FxIndexMap<rustc_hir::HirId, SyntheticCells>,
@@ -499,19 +456,12 @@ struct BodyTable {
     columns: BTreeMap<PlaceId, (String, usize)>,
     parents: BTreeMap<PlaceId, PlaceId>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<PlaceId>>,
-    array_lengths: BTreeMap<PlaceId, usize>,
     column_types: BTreeMap<PlaceId, super::semantics::ValueType>,
-    boxes: BTreeSet<PlaceId>,
-    /// K10: the boxes that own a heap allocation (`ColumnInfo::box_allocates`).
-    box_allocations: BTreeSet<PlaceId>,
     /// K3/K10: `BodyFacts::constant_ref_holders`.
     constant_ref_holders: BTreeSet<PlaceId>,
     uniform_option_refs: BTreeMap<PlaceId, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
     loans: BTreeMap<usize, LoanInfo>,
-    iterator_restrictions: BTreeSet<(Local, usize)>,
-    collection_handoffs: BTreeMap<(Local, usize), Vec<(Location, Location)>>,
-    drop_holders: BTreeMap<usize, BTreeSet<PlaceId>>,
     /// Columns with fields this body can't name (no columns of their own).
     hidden_fields: BTreeSet<PlaceId>,
     /// Rows whose code never runs (`BodyFacts::dead_lines`).
@@ -604,14 +554,12 @@ struct ArmBoundaryCells {
     synthetic_join: Option<SyntheticCells>,
     /// lv3: `ArmBoundaries::real_entry`, `real_entry_own`.
     real_entry: Option<Cells>,
-    real_entry_own: BTreeSet<usize>,
     synthetic_real_entry: Option<SyntheticCells>,
 }
 
 #[derive(Debug)]
 struct LoopCells {
     exhaustion_releases: Vec<super::IteratorRelease>,
-    released_inside: BTreeSet<usize>,
     /// The cells on each running `Exhaustion` edge of the loop (a
     /// `for` loop's `None` edge, where its iterator runs out; a `while`
     /// condition's false edge), as MIR's switch takes it.
@@ -642,34 +590,6 @@ pub(crate) struct SyntheticCleanupLeg {
     pub remainder: super::schema::TempRemainder,
 }
 
-type ScopePartials = BTreeMap<(Option<(rustc_span::BytePos, rustc_span::BytePos)>, PlaceId), Option<PartialDrop>>;
-#[derive(Debug, Default)]
-struct DropWording {
-    scope_partials: BTreeMap<usize, ScopePartials>,
-}
-
-impl DropWording {
-    fn from_body(body: &BodyFacts) -> Self {
-        fn record<K: Ord, T: PartialEq>(map: &mut BTreeMap<K, Option<T>>, key: K, value: T) {
-            use std::collections::btree_map::Entry;
-            match map.entry(key) {
-                Entry::Vacant(entry) => { entry.insert(Some(value)); }
-                Entry::Occupied(mut entry) if entry.get().as_ref() != Some(&value) => { entry.insert(None); }
-                Entry::Occupied(_) => {}
-            }
-        }
-
-        let mut wording = Self::default();
-        for row in &body.rows {
-            for (site, place, partial) in &row.partial_drops {
-                let parts = wording.scope_partials.entry(row.line).or_default();
-                record(parts, (site.map(|s| (s.lo(), s.hi())), place.clone()), partial.clone());
-            }
-        }
-        wording
-    }
-}
-
 #[derive(Debug)]
 struct BodyJoins {
     joins: FxIndexMap<rustc_hir::HirId, BTreeMap<PlaceId, JoinCell>>,
@@ -686,7 +606,6 @@ pub struct StateTable {
     /// is still present in borrowck MIR (`ScopeEnds::unreachable`).
     pub unreachable_bindings: FxIndexMap<DefId, BTreeMap<Local, bool>>,
     bodies: FxIndexMap<DefId, BodyTable>,
-    drop_wording: FxIndexMap<DefId, DropWording>,
     joins: FxIndexMap<DefId, BodyJoins>,
 }
 
@@ -695,15 +614,13 @@ impl StateTable {
         // (clos1: closures' too, which are drawn inline.)
         let bodies = facts.bodies.iter()
             .map(|b| (b.def_id, body_table(b))).collect();
-        let drop_wording = facts.bodies.iter()
-            .map(|b| (b.def_id, DropWording::from_body(b))).collect();
         let joins = facts.bodies.iter().filter(|b| !b.joins.is_empty())
             .map(|b| (b.def_id, body_joins(b))).collect();
         let unreachable_bindings = facts.bodies.iter()
             .filter(|b| !b.scope_ends.unreachable.is_empty())
             .map(|b| (b.def_id, b.scope_ends.unreachable.clone()))
             .collect();
-        StateTable { bodies, drop_wording, joins, unreachable_bindings, ..Default::default() }
+        StateTable { bodies,  joins, unreachable_bindings, ..Default::default() }
     }
 
     /// The state of `column` of the MIR body `function` after `row`,
@@ -713,22 +630,6 @@ impl StateTable {
     /// (the nearest state doesn't have it) or nothing is known.
     pub fn cell(&self, function: FunctionStart, column: &PlaceId, row: usize, floor: usize) -> Option<Cell> {
         self.cell_on(function, column, row, floor, None)
-    }
-
-    /// These loans constrain iteration even if the current reference has
-    /// moved out of storage or a conversion returned an unrelated referent.
-    /// The table cell must identify the same storage on all its paths.
-    /// A handoff authorizes the post-move wording only on its own edge
-    /// and boundaries dominated by that edge.
-    pub fn collection_handoff(&self, function: FunctionStart, loan: &Lent) -> Option<(Local, bool)> {
-        let local = loan.iterator?;
-        let edges = self.bodies.get(&function.body)?.collection_handoffs.get(&(local, loan.loan))?;
-        Some((local, loan.iterator_handoff.is_some_and(|edge| edges.contains(&edge))))
-    }
-
-    pub fn iterator_restricts(&self, function: FunctionStart, loan: &Lent) -> bool {
-        loan.iterator.is_some_and(|local| self.bodies.get(&function.body)
-            .is_some_and(|b| b.iterator_restrictions.contains(&(local, loan.loan))))
     }
 
     #[cfg(test)]
@@ -866,11 +767,6 @@ impl StateTable {
         RowSnapshot::Places(bounds.real_entry.as_ref(), bounds.synthetic_real_entry.as_ref()).select(column)
     }
 
-    /// lv3: the loans `arm`'s own code issues (`ArmBoundaries::real_entry_own`).
-    pub(crate) fn arm_own_loans(&self, function: FunctionStart, arm: SourceArm) -> Option<&BTreeSet<usize>> {
-        Some(&self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.real_entry_own)
-    }
-
     pub(crate) fn row_plan_join(&self, function: FunctionStart, column: RowPlanColumn<'_>,
         branch: rustc_hir::HirId,
     ) -> Option<ObservedCell<'_>> {
@@ -909,7 +805,7 @@ impl StateTable {
     /// to the same destructor, including its normal successor.
     #[cfg(test)]
     pub(crate) fn synthetic_cleanup_inputs(&self, function: FunctionStart, place: &PlaceId,
-        drop: Location,
+        drop: rustc_middle::mir::Location,
     ) -> Option<&BTreeMap<SegmentPoint, SyntheticCleanupLeg>> {
         self.bodies.get(&function.body)?.synthetic_cleanup.get(&(drop, place.clone()))
     }
@@ -939,126 +835,8 @@ impl StateTable {
         made && skipped
     }
 
-    pub(crate) fn reference_target(&self, function: FunctionStart, cell: &Cell, loan: usize) -> Option<ReferenceTarget> {
-        self.loan(function, loan)?.reference_targets.get(&cell.place).copied()
-    }
-
-    #[cfg(test)]
-    /// The state between source rows. Read the incoming edges of the
-    /// next MIR row, including all predecessors at a join. Empty source
-    /// rows between those edges carry the same state.
-    pub fn segment_cell(&self, function: FunctionStart, column: &PlaceId, row: usize) -> Option<Cell> {
-        let b = self.bodies.get(&function.body)?;
-        if !(b.first_line..b.last_line).contains(&row) { return None; }
-        if let Some(rc) = b.rows.get(&row) {
-            if let Some(cell) = rc.completed_bindings.get(column) {
-                return Some(Cell { from_row: row, ..cell.clone() });
-            }
-            if rc.completed_let { return self.cell(function, column, row, row); }
-            if rc.snapshot && !rc.block_end && !rc.jumps {
-                let mut own = self.cell(function, column, row, row)?;
-                // The row's state joins all its exits; the line below it is
-                // on the ones that come into the next row (`if let Some(x)
-                // = b && x.len() > 1 {`: x is bound in the block below,
-                // unassigned only on the way past it). Where those all hold
-                // a value, so does the line.
-                if own.init == Init::Maybe {
-                    let next = b.rows.range(row + 1..).find(|(_, c)| c.before.is_some()).and_then(|(_, c)| c.before.as_ref()?.get(column));
-                    // (Its init, as at a block's end below; loans are this
-                    // row's, read where its own path leaves it.)
-                    if let Some(n) = next.filter(|n| n.local == own.local && n.init == Init::Own) {
-                        own.init = n.init;
-                        own.parts = n.parts.clone();
-                        own.unnamed_maybe = n.unnamed_maybe;
-                        own.may = n.may;
-                        own.cause = n.cause;
-                        own.mixed_init = n.mixed_init;
-                        own.always_assigned = n.always_assigned;
-                        own.assigned_on_running_paths = n.assigned_on_running_paths;
-                        own.borrowck_maybe = n.borrowck_maybe;
-                        own.partial_without_drop = n.partial_without_drop;
-                        own.enum_payload_part = n.enum_payload_part;
-                        own.reassigned = n.reassigned;
-                        own.unwind_before_write = n.unwind_before_write;
-                    }
-                }
-                return Some(own);
-            }
-        }
-        // A row left only by a jump: the line below it is on the paths
-        // that skip it (Q3), which come into the next row.
-        let jumps = b.rows.get(&row).is_some_and(|rc| rc.jumps);
-        let (&next, boundary) = b.rows.range(row + 1..).find(|(_, c)| c.before.is_some())?;
-        let mut cell = boundary.before_scope_end.get(column).and_then(|cells| cells.get(column))
-            .or_else(|| boundary.before.as_ref()?.get(column))?.clone();
-        let definitely_dropped = boundary.why.get(column).is_some_and(|events| events.iter().any(|(arm, why)|
-            arm.is_none() && matches!(why, Why::Dropped { local, how: DropHow::Drops, early_exit: None, at_reassign: false, .. }
-                if *local == cell.local)));
-        if let Some(here) = self.cell(function, column, row, row).filter(|here| !jumps && here.local == cell.local) {
-            // Paths on which a block-local was never in scope can meet at
-            // its StorageDead. Inside its scope the binding has its own state.
-            if (definitely_dropped && here.init == Init::Own) || here.why.iter().any(|w| matches!(w, Why::Assigned { .. }))
-                || (cell.cause == Some(EmptyCause::Unassigned) && !boundary.cells.contains_key(column)) {
-                return Some(here);
-            }
-            // Loans are read where the row's own path leaves it: the next
-            // row's incoming edges can include a jump's target (`break 'blk
-            // &h` lands on the block's value, past the next row), whose
-            // loans aren't on this path. (Init still comes from the edges
-            // into the next row: a block-local's scope end is there.)
-            cell.lent = here.lent;
-            cell.replaced_references = here.replaced_references;
-            cell.maybe_replaced_references = here.maybe_replaced_references;
-            cell.reference_carriers = here.reference_carriers;
-            cell.caller_reborrow = here.caller_reborrow;
-            cell.live_reference = here.live_reference;
-            cell.read_reference = here.read_reference;
-            cell.may_lend = here.may_lend;
-            cell.lend_ended = here.lend_ended;
-            cell.borrowed_from = here.borrowed_from;
-            cell.occupancy = here.occupancy;
-            cell.value_type = here.value_type;
-            cell.holder_sources = here.holder_sources;
-            let same_type = cell.holder_type == here.holder_type;
-            cell.holds = if same_type { here.holds } else { Vec::new() };
-            cell.option_holds = if same_type { here.option_holds } else { Vec::new() };
-        }
-        cell.from_row = next;
-        Some(cell)
-    }
-
-    pub fn closure_captures(&self, function: FunctionStart, places: &[PlaceId]) -> Option<usize> {
-        let body = self.bodies.get(&function.body)?;
-        let mut counts = places.iter().map(|p| body.closure_captures.get(p).copied());
-        let first = counts.next()??;
-        counts.all(|n| n == Some(first)).then_some(first)
-    }
-
-    pub(crate) fn closure_capture_list(&self, function: FunctionStart, places: &[PlaceId]) -> &[(String, &'static str)] {
-        let Some(body) = self.bodies.get(&function.body) else { return &[] };
-        let mut lists = places.iter().map(|p| body.closure_capture_list.get(p));
-        let Some(Some(first)) = lists.next() else { return &[] };
-        if lists.all(|list| list == Some(first)) { first } else { &[] }
-    }
-
-    pub(crate) fn join_cell(&self, body: DefId, id: rustc_hir::HirId, places: &[PlaceId]) -> Option<&JoinCell> {
-        let cells = self.joins.get(&body)?.joins.get(&id)?;
-        let mut selected = places.iter().filter_map(|p| cells.get(p));
-        let cell = selected.next()?;
-        selected.next().is_none().then_some(cell)
-    }
-
     pub(crate) fn join_row(&self, body: DefId, branch: rustc_hir::HirId) -> Option<usize> {
         self.joins.get(&body)?.continuations.get(&branch).copied()
-    }
-
-    pub(crate) fn join_field_cell(&self, function: FunctionStart, join: &JoinCell, column: &PlaceId) -> Option<&Cell> {
-        let field = self.joins.get(&function.body)?.joins.get(&join.branch)?.get(column)?;
-        (field.cell.local == join.cell.local).then_some(&field.cell)
-    }
-
-    pub fn incoming_cell(&self, function: FunctionStart, column: &PlaceId, row: usize) -> Option<&Cell> {
-        self.bodies.get(&function.body)?.rows.get(&row)?.before.as_ref()?.get(column)
     }
 
     #[cfg(test)]
@@ -1108,41 +886,6 @@ impl StateTable {
             && cells.exhaustion.iter().any(|edge| has_value(edge) == Some(true))
     }
 
-    /// The `loop_long_loans` the iterator keeps until its loop ends on
-    /// every path, the ones a lend may say so of ("… until the loop ends").
-    /// (#2020: not one a path ends inside the loop on its way to a
-    /// `break`: the lender can be used there before the loop ends.)
-    pub(crate) fn loop_end_loans(&self, function: FunctionStart) -> BTreeSet<usize> {
-        let inside: BTreeSet<usize> = self.bodies.get(&function.body)
-            .map(|body| body.loops.values().flat_map(|cells| cells.released_inside.iter().copied()).collect()).unwrap_or_default();
-        self.loop_long_loans(function).into_iter().filter(|loan| !inside.contains(loan)).collect()
-    }
-
-    /// A write that may be skipped and whose drop is conditional.
-    /// All stores to this column on the row install the empty Option.
-    pub fn assigned_none(&self, function: FunctionStart, column: &PlaceId, row: usize) -> bool {
-        let Some(why) = self.bodies.get(&function.body).and_then(|body| body.rows.get(&row)).and_then(|r| r.why.get(column)) else { return false };
-        let mut writes = why.iter().filter_map(|(_, w)| match w { Why::Assigned { none, .. } => Some(*none), _ => None });
-        writes.next() == Some(true) && writes.all(|none| none)
-    }
-
-    pub fn partial_drop(&self, function: FunctionStart, places: &[PlaceId], row: usize, local: Local, site: Option<rustc_span::Span>) -> Option<&PartialDrop> {
-        let parts = self.drop_wording.get(&function.body)?.scope_partials.get(&row)?;
-        let mut selected = places.iter().filter(|p| p.local == local)
-            .filter_map(|p| parts.get(&(site.map(|s| (s.lo(), s.hi())), p.clone())).and_then(Option::as_ref));
-        let first = selected.next()?;
-        selected.all(|other| other == first).then_some(first)
-    }
-
-    /// The next MIR boundary is the function's scope exit and actually
-    /// drops the remainder of this place (drop elaboration).
-    pub fn drops_rest_at_exit(&self, function: FunctionStart, column: &PlaceId, row: usize) -> bool {
-        let Some(body) = self.bodies.get(&function.body) else { return false };
-        let Some((&next, next_row)) = body.rows.range(row + 1..).next() else { return false };
-        next == body.last_line && next_row.why.get(column).is_some_and(|events| events.iter().any(|(_, why)|
-            matches!(why, Why::Dropped { how: DropHow::DropsRest, early_exit: None, at_reassign: false, .. })))
-    }
-
     /// Every loan of the body, by id.
     pub fn loans(&self, function: FunctionStart) -> impl Iterator<Item = (usize, &LoanInfo)> {
         self.bodies.get(&function.body).into_iter().flat_map(|b| b.loans.iter().map(|(id, info)| (*id, info)))
@@ -1166,27 +909,6 @@ impl StateTable {
                 && info.made_through.iter().all(|&l| go(t, f, l, depth + 1))
         }
         go(self, function, loan, 0)
-    }
-
-    /// The incoming reference parameter's loan, keyed by its MIR local.
-    /// Its signature boundary can precede the drawing model's first cell.
-    pub(crate) fn incoming_reference_loan(&self, function: FunctionStart, local: rustc_middle::mir::Local) -> Option<&LoanInfo> {
-        let mut loans = self.bodies.get(&function.body)?.loans.values()
-            .filter(|loan| loan.source == LoanSource::Caller && loan.lender_local == Some(local));
-        let loan = loans.next()?;
-        loans.next().is_none().then_some(loan)
-    }
-
-    pub fn kept_through_drop(&self, function: FunctionStart, loan: usize, holder: &PlaceId) -> bool {
-        self.bodies.get(&function.body).and_then(|b| b.drop_holders.get(&loan)).is_some_and(|places| places.contains(holder))
-    }
-
-    pub fn shared_drop_holder<'a>(&self, function: FunctionStart, cell: &'a Cell) -> Option<&'a super::schema::DropLoanHolder> {
-        let [loan] = cell.lent.as_slice() else { return None };
-        if loan.kind != LentKind::Shared || !self.loan(function, loan.loan).is_some_and(|loan| loan.whole.contains(&cell.place)) {
-            return None;
-        }
-        loan.drop_holder.as_ref()
     }
 
     /// Whether the body moves `column`, a place it is in or a place in it
@@ -1228,12 +950,6 @@ impl StateTable {
         self.bodies.get(&function.body).and_then(|b| b.dead_arms.get(&branch))
     }
 
-    pub fn segment_never_runs(&self, function: FunctionStart, row: usize) -> bool {
-        let Some(body) = self.bodies.get(&function.body) else { return false };
-        body.dead_lines.contains(&row) && body.rows.get(&row)
-            .is_some_and(|r| r.snapshot && !r.block_end && !r.jumps)
-    }
-
     /// Direct displayed children, selected by compiler projection prefixes.
     pub fn fields_of(&self, function: FunctionStart, column: &PlaceId) -> Vec<PlaceId> {
         self.bodies.get(&function.body).map_or_else(Vec::new, |b| {
@@ -1243,34 +959,15 @@ impl StateTable {
         })
     }
 
-    pub fn column_name(&self, function: FunctionStart, place: &PlaceId) -> Option<&str> {
-        self.bodies.get(&function.body)?.columns.get(place).map(|(name, _)| name.as_str())
-    }
-
-    pub fn descendants_of(&self, function: FunctionStart, place: &PlaceId) -> Vec<PlaceId> {
-        self.bodies.get(&function.body).map_or_else(Vec::new, |body|
-            body.columns.keys().filter(|p| *p != place && place.contains(p)).cloned().collect())
-    }
-
     #[cfg(test)]
     pub fn is_within(&self, _function: FunctionStart, column: &PlaceId, ancestor: &PlaceId) -> bool {
         ancestor.contains(column)
-    }
-
-    pub fn is_box(&self, function: FunctionStart, places: &[PlaceId]) -> bool {
-        self.bodies.get(&function.body).is_some_and(|b| !places.is_empty() && places.iter().all(|place| b.boxes.contains(place)))
     }
 
     /// K3/K10: a column whose value may refer to constant data, which no
     /// loan records (`BodyFacts::constant_ref_holders`).
     pub fn may_refer_to_constant(&self, function: FunctionStart, places: &[PlaceId]) -> bool {
         self.bodies.get(&function.body).is_none_or(|b| !places.is_empty() && places.iter().all(|place| b.constant_ref_holders.contains(place)))
-    }
-
-    /// K10: a Box column whose payload has a nonzero size, so it surely
-    /// owns a heap allocation: no "if it has one" hedge.
-    pub fn box_allocates(&self, function: FunctionStart, places: &[PlaceId]) -> bool {
-        self.bodies.get(&function.body).is_some_and(|b| !places.is_empty() && places.iter().all(|place| b.box_allocations.contains(place)))
     }
 
     pub(crate) fn column_value_type(&self, function: FunctionStart, place: &PlaceId) -> Option<super::semantics::ValueType> {
@@ -1301,10 +998,6 @@ impl StateTable {
         let holder_type = cells.next()?.holder_type?;
         let HolderType::OptionRef { copy, .. } = holder_type else { return None };
         cells.all(|c| c.holder_type == Some(holder_type)).then_some(copy)
-    }
-
-    pub fn array_len(&self, function: FunctionStart, cell: &Cell) -> Option<usize> {
-        self.bodies.get(&function.body)?.array_lengths.get(&cell.place).copied()
     }
 
     /// Whether `column`'s field columns are all of its fields (none is
@@ -1408,7 +1101,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         states.iter().map(|(path, state)| (path.clone(), (cells_of(state), state.synthetic.clone()))).collect()
     };
     for r in &b.rows {
-        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), block_end: r.block_end, jumps: r.jumps, ..Default::default() };
+        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
         #[cfg(test)]
         {
             rc.completed_bindings = r.completed_bindings.iter().flat_map(cells_of).collect();
@@ -1460,10 +1153,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }
         rows.insert(r.line, rc);
     }
-    let array_lengths = b.columns.iter().filter_map(|c| Some((c.place.clone(), c.array_len?))).collect();
     let column_types = b.columns.iter().map(|c| (c.place.clone(), c.value_type)).collect();
-    let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.place.clone()).collect();
-    let box_allocations = b.columns.iter().filter(|c| c.box_allocates).map(|c| c.place.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.place.clone()).collect();
     let parents = b.columns.iter().filter(|c| c.kind == ColumnKind::Field).filter_map(|c| {
@@ -1485,19 +1175,16 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             synthetic_entry: bounds.entry.as_ref().map(|state| state.synthetic.clone()),
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
             real_entry: bounds.real_entry.as_ref().map(cells_of),
-            real_entry_own: bounds.real_entry_own.clone(),
+            
             synthetic_real_entry: bounds.real_entry.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
     let loops = b.loops.iter().map(|(&target, state)|
-        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), released_inside: state.released_inside.clone(),
+        (target, LoopCells { exhaustion_releases: state.exhaustion_releases.clone(), 
             exhaustion: state.edges.iter().filter(|e| e.runs && e.kind == super::LoopEdgeKind::Exhaustion)
                 .map(|e| (cells_of(&e.state), e.state.synthetic.clone())).collect(),
             next_iteration: state.next_iteration.as_ref().map(|st| (cells_of(st), st.synthetic.clone())),
             given_up: state.changes.iter().filter(|(_, change)| change.given_up).map(|(name, _)| name.clone()).collect() })).collect();
-    let iterator_restrictions = b.iterators.iter().flat_map(|it|
-        it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
-            .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();
     let mut collection_handoffs = BTreeMap::<_, Vec<_>>::new();
     for it in b.iterators.iter().filter(|it| it.borrows_collection) {
         for handoff in it.bindings.iter().flat_map(|binding| &binding.handoffs) {
@@ -1563,15 +1250,15 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }))
     }).collect();
     BodyTable {
-        iterator_restrictions, collection_handoffs, segment_points, synthetic_points,
+          segment_points, synthetic_points,
         row_plan_points, legs: b.legs.map_cells(|state| (cells_of(state), state.synthetic.clone())), cleanup_rows,
         #[cfg(test)]
         synthetic_cleanup,
-        synthetic_joins, closure_captures: b.closure_captures.clone(), closure_capture_list: b.closure_capture_list.clone(),
-        drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
+        synthetic_joins,  
+         branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
-        array_lengths, column_types, boxes, box_allocations, constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
+         column_types,   constant_ref_holders: b.constant_ref_holders.clone(), uniform_option_refs: b.columns.iter().filter_map(|c| Some((c.place.clone(), *b.uniform_option_refs.get(&c.name)?))).collect(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
         dead_arms: b.dead_arms.clone() }
 }
@@ -1581,11 +1268,7 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
         let places = cells_of(&join.state).into_iter().filter_map(|(place, cell)| {
             let name = join.state.places.iter().find(|(_, id)| **id == place).map(|(name, _)| name)?;
             let change = join.changes.get(name).copied().unwrap_or_default();
-            let shared_ref_unchanged = cell.local.and_then(|local| join.unchanged_shared_refs.get(&local).copied());
-            let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
-                .map(|edge| edge.state.get(name).copied())).flatten();
-            let leaving_moves = join.diverging.iter().filter(|edge| edge.moved.contains(name)).map(|edge| edge.returns).collect();
-            Some((place, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, shared_ref_unchanged, runtime_init }))
+            Some((place, JoinCell {    cell, change,  }))
         }).collect();
         (id, places)
     }).collect();
@@ -1596,7 +1279,8 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, Row, State};
+    use crate::facts::schema::{Arm, BodyFacts, BodyKind, ColumnInfo, Ev, LoanInfo, LoanSource, Row, State};
+    use rustc_middle::mir::Location;
 
     fn state(cols: &[(&str, Init)], lent: &[(&str, usize, LentKind)]) -> State {
         let mut after = State::default();
@@ -1624,18 +1308,18 @@ pub(super) mod tests {
             "p.other" => (2, vec![Field(2)]), "q" => (3, vec![]), _ => panic!("unregistered test column {name}"),
         };
         let place = PlaceId { local: Local::from_usize(local), projection };
-        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, box_allocates: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: place.local, place, name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: if name.contains('.') { ColumnKind::Field } else { ColumnKind::Var }, copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None },    hidden_fields: false }
     }
 
     pub(in crate::facts) fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
-            reference_limits: Default::default(),
+            
             activation_sites: Default::default(),
             diverging_scope: Default::default(),
-            checked_ends: Default::default(),
+            
             cfgs: Default::default(),
             claim_guards: Default::default(),
-            nll_rows: Default::default(),
+            
             borrowed_result: false,
             writes: BTreeMap::new(),
             scope_ends: Default::default(),
@@ -1648,9 +1332,9 @@ pub(super) mod tests {
             leg_census: None,
             synthetic_cleanup: Default::default(),
             projected_columns: Default::default(),
-            residual_drops: Vec::new(),
+            
             skipped_residuals: BTreeSet::new(),
-            drop_holders: Default::default(),
+            
             short_circuit_branches: Default::default(),
             switches: vec![],
             loops: Default::default(),
@@ -1682,7 +1366,7 @@ pub(super) mod tests {
                 column
             }).collect(),
             uniform_option_refs: Default::default(),
-            closure_captures: Default::default(), closure_capture_list: Default::default(),
+             closure_capture_list: Default::default(),
             payload_holders: Default::default(),
             iterators: Vec::new(),
             binding_loans: BTreeMap::new(),
@@ -1691,13 +1375,13 @@ pub(super) mod tests {
                 place_words: Default::default(),
                 place_phrases: Default::default(),
                 borrowed_type: None, borrow_target: None,
-                temp_fields: None, temp_borrow: None,
+                 temp_borrow: None,
                 projected: None,
                 payload: None,
                 issue: None,
                 lender_local: None,
                 lender_place: Some(PlaceId::local(Local::from_usize(1))),
-                reference_label: None,
+                
                 reference_phrase: None,
                 deref_coercion: false,
                 by_value_argument: false,
@@ -1705,10 +1389,10 @@ pub(super) mod tests {
                 inherited_holders: Default::default(),
                 region_holder: None,
                 reference_targets: Default::default(),
-                part_behind_reference: None,
+                
                 private_fields: Default::default(),
                 issued_on: None,
-                issuance_path: vec![], option_tests: Default::default(),
+                issuance_path: vec![], 
                 loan: 0,
                 line: 3,
                 col: 5,
@@ -1724,14 +1408,14 @@ pub(super) mod tests {
                 reserved_uses: None,
                 reserved_repoint: None,
                 activation: None,
-                through_raw: false,
+                
                 to_raw_ptr: false,
                 through: None,
                 holders: BTreeSet::from([PlaceId::local(Local::from_usize(2))]),
                 initial_holder: Some(PlaceId::local(Local::from_usize(2))),
                 to_call: None,
                 in_macro: None,
-                in_macro_arg: false,
+                
                 end_lines: vec![5],
                 source: LoanSource::Borrow,
                 made_through: Vec::new(),
@@ -1744,7 +1428,7 @@ pub(super) mod tests {
                 outlives_call: false,
                 lender_reassigned_while_live: false,
                 guard: None,
-                guard_unread: false,
+                
             }],
             rows,
             temps: Vec::new(),
@@ -1755,11 +1439,11 @@ pub(super) mod tests {
             arm_boundaries: Default::default(),
             dead_lines: BTreeSet::new(),
             dead_regions: Vec::new(),
-            partly_dead: Vec::new(),
+            
             run_lines: BTreeSet::new(),
-            checked_joins: Vec::new(),
+            
             dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(), row_exit_paths: BTreeMap::new(),
-            normal_end_dead: false,
+            
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),
         }
@@ -1790,23 +1474,6 @@ pub(super) mod tests {
     }
 
     fn start(index: usize) -> FunctionStart { FunctionStart { body: def(index), line: 1 } }
-
-    #[test]
-    fn a_drop_on_one_arm_does_not_initialize_the_incoming_column() {
-        let local = col("s").local;
-        let mut boundary = row(4, &[], &[], vec![(Some(0), Fact::Drop {
-            path: "s".into(), how: DropHow::Drops, at_reassign: false, early_exit: None, also_on_exits: Vec::new(),
-        })]);
-        boundary.facts[0].place = Some(PlaceId::local(local));
-        let mut before = state(&[("s", Init::Maybe)], &[]);
-        before.cause.insert("s".into(), EmptyCause::Unassigned);
-        before.locals.insert("s".into(), Some(local));
-        boundary.before = Some(before);
-        let table = StateTable::from_facts(&CrateFacts {
-            version: 2, bodies: vec![body("main", 1, &["s"], vec![boundary])], errors: Vec::new(),
-        });
-        assert_eq!(table.segment_cell(start(1), &col("s").place, 3).unwrap().init, Init::Maybe);
-    }
 
     fn table() -> StateTable {
         let mut other = body("g", 1, &["s"], vec![row(2, &[("s", Init::Moved)], &[], Vec::new())]);
@@ -1934,50 +1601,6 @@ pub(super) mod tests {
         assert_eq!(t.cell(start(1), &col("s").place, 12, 0), None);
         assert_eq!(t.cell(start(1), &PlaceId::local(Local::from_usize(99)), 3, 0), None);
         assert_eq!(t.cell(start(3), &col("s").place, 3, 0), None);
-    }
-
-    #[test]
-    fn cleanup_places_survive_display_label_changes() {
-        struct Check;
-        impl rustc_driver::Callbacks for Check {
-            fn config(&mut self, config: &mut rustc_interface::Config) {
-                config.override_queries = Some(crate::portable::override_queries);
-            }
-
-            fn after_analysis<'tcx>(
-                &mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>,
-            ) -> rustc_driver::Compilation {
-                let mut facts = crate::facts::collect_crate(tcx, &|_| true, &crate::expr_visitor_utils::BindingNameCache::new());
-                assert!(facts.errors.is_empty(), "{:?}", facts.errors);
-                for function in ["cleanup", "nested_empty"] {
-                    let body = facts.bodies.iter_mut().find(|body| body.func == function).unwrap();
-                    let cleanups = |body: &BodyFacts| body_table(body).cleanup_rows.into_iter()
-                        .flat_map(|(row, columns)| columns.into_iter().filter_map(move |(column, point)| match column {
-                            CleanupColumn::Named(place) => Some((row, place, point)),
-                            CleanupColumn::Synthetic(_) => None,
-                        })).collect::<Vec<_>>();
-                    let before = cleanups(body);
-                    let partials = DropWording::from_body(body).scope_partials;
-                    assert!(!before.is_empty(), "fixture must exercise normal cleanup places");
-                    assert!(partials.values().any(|parts| !parts.is_empty()), "fixture must exercise partial drops");
-                    assert!(before.iter().any(|(_, place, _)| !place.projection.is_empty()),
-                        "fixture must exercise distinct projections within one local");
-                    // Labels are metadata. Both a relabel and a label collision
-                    // must leave the compiler's cleanup identities unchanged.
-                    for column in &mut body.columns { column.name = "same display label".into(); }
-                    assert_eq!(cleanups(body), before, "cleanup identity depends on a display label in {function}");
-                    assert_eq!(DropWording::from_body(body).scope_partials, partials,
-                        "partial-drop identity depends on a display label in {function}");
-                }
-                rustc_driver::Compilation::Stop
-            }
-        }
-
-        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/identity_cleanup_places.rs");
-        let args = ["rustc", fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
-            "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
-        rustc_driver::run_compiler(&args, &mut Check);
     }
 
     #[test]

@@ -1,0 +1,145 @@
+  1 | fn main() {
+  2 |     let n = 2;
+      n@L2-3:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      n@L2:dot:acquire
+        T n now holds an i32.
+        N n now holds an i32.
+  3 |     let s = match n % 2 {
+      n@L3-4:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      s@L3-4:line:full_privilege_uninit
+        T s has no value yet. Rust is still evaluating its initializer.
+        N 
+      s@L3-4:line:full_privilege_uninit#2
+        T s has no value yet. Rust is still evaluating its initializer.
+        N 
+      s@L3-5:line:full_privilege_uninit
+        T s has no value yet. Rust is still evaluating its initializer.
+        N 
+      s@L3-6:line:full_privilege_uninit
+        T s has no value yet. Rust is still evaluating its initializer.
+        N 
+      s@L3-6:line:full_privilege_uninit#2
+        T s has no value yet. Rust is still evaluating its initializer.
+        N 
+      n@L3:dot:duplicate
+        T This copies the value in n.
+        N This only reads n.
+  4 |         0 => String::from("even"),
+      n@L4-5:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege_uninit/side1
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege_uninit/side2
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L4-5:branch_line:full_privilege_uninit
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L4:arrow:move
+        T In the 0 arm, s receives the value returned by String::from once the let ends on L7.
+        N s gets the String that String::from returns.
+      s@L4:dot:staged_init
+        T In the 0 arm, s owns a String once the let ends on L7.
+        N s gets the String that String::from returns.
+      String::from>s@L4:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  5 |         1 => String::from("odd"),
+      n@L5-6:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      s@L5-7:branch_line:full_privilege_gray/side1
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray/side2
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-7:branch_line:full_privilege_gray#2
+        T This line skips code outside the 0 arm.
+        N 
+      s@L5-6:branch_line:full_privilege_uninit/side1
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege_uninit/side2
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L5-6:branch_line:full_privilege_uninit
+        T s isn’t in scope until its let ends.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L5:arrow:move
+        T In the 1 arm, s receives the value returned by String::from once the let ends on L7.
+        N s gets the String that String::from returns.
+      s@L5:dot:staged_init
+        T In the 1 arm, s owns a String once the let ends on L7.
+        N s gets the String that String::from returns.
+      String::from>s@L5:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  6 |         _ => unreachable!(),
+      n@L6-7:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      s@L6-7:branch_line:full_privilege_gray/side1
+        T This line skips code outside the 1 arm.
+        N 
+      s@L6-7:branch_line:full_privilege_gray/side2
+        T This line skips code outside the 1 arm.
+        N 
+      s@L6-7:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the 1 arm.
+        N 
+      s@L6-7:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the 1 arm.
+        N 
+      s@L6-7:branch_line:full_privilege_gray
+        T This line skips code outside the 1 arm.
+        N 
+      s@L6-7:branch_line:full_privilege_gray#2
+        T This line skips code outside the 1 arm.
+        N 
+  7 |     };
+      n@L7-9:line:full_privilege
+        T n holds an i32 here.
+        N n holds an i32. n isn’t mut, so you can’t change it.
+      s@L7-8:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+  8 |     println!("{}", s);
+      s@L8-9:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L8:call:pass_by_static_reference
+        T println! borrows s immutably for formatting. Every arm reaching this borrow initializes s. The diverging arm never gets here.
+        N println! borrows s immutably, only on this line.
+  9 | }
+      n@L9:dot:owner_go_out_of_scope
+        T n goes out of scope.
+        N n goes out of scope.
+      s@L9:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+ 10 | 

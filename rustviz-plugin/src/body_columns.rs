@@ -6,7 +6,6 @@
 //! `BodyFacts`, `BodyModel`, MIR, and HIR — without `ExprVisitor`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
@@ -14,7 +13,6 @@ use rustc_hir::{self as hir, Expr, ExprKind, HirId, LetStmt, Pat, PatKind, QPath
 use rustc_middle::mir::visit::Visitor as MirVisitor;
 use rustc_middle::mir::{Body as MirBody, Local, Location, Operand, ProjectionElem};
 use rustc_middle::ty::{AdtKind, Mutability, Ty, TyCtxt, TyKind};
-
 use crate::approx_notes::ColumnLookup;
 use crate::expr_visitor_utils::{
     fn_key, hirid_to_var_name,
@@ -30,7 +28,7 @@ use crate::svg_generator::data::{
     ShadowNote, StaticRef, Struct, Timeline, parameter_label, temporary_label,
 };
 use crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody;
-use crate::ty_notes::{holds_phrase, rc_fields_kind, rc_inside_kind, rc_kind, ty_has_interior_mut};
+use crate::ty_notes::{ty_has_interior_mut};
 
 /// Crate-wide drawing column and function-RAP registry, owned independently of
 /// the 2.x walk (`ExprVisitor`).
@@ -221,14 +219,6 @@ fn ty_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: hir::OwnerId) -> boo
     let env = typing_env(tcx, owner);
     let ty = tcx.erase_and_anonymize_regions(ty);
     tcx.type_is_copy_modulo_regions(env, ty)
-}
-
-fn ty_is_manually_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    matches!(ty.kind(), TyKind::Adt(def, _) if tcx.is_lang_item(def.did(), hir::LangItem::ManuallyDrop))
-}
-
-fn ty_is_maybe_uninit<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    matches!(ty.kind(), TyKind::Adt(def, _) if tcx.is_lang_item(def.did(), hir::LangItem::MaybeUninit))
 }
 
 fn ty_union_info<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> (bool, bool) {
@@ -638,9 +628,9 @@ pub fn register_body<'tcx>(
                                         typing_env(tcx, owner_id),
                                         pointee,
                                     ),
-                                    rc: rc_kind(tcx, pointee),
-                                    rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), pointee),
-                                    holds: holds_phrase(tcx, typing_env(tcx, owner_id), pointee),
+                                    
+                                    
+                                    
                                     ..Default::default()
                                 };
                                 let rap = ResourceAccessPoint::Owner(owner);
@@ -866,9 +856,9 @@ pub fn register_body<'tcx>(
             interior_mut,
             is_static: true,
             static_def: Some(def),
-            rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
-            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
+            
+            
+            
             ..Default::default()
         });
         drawing.timelines.insert(hash, Timeline { resource_access_point: rap });
@@ -1019,16 +1009,16 @@ fn register_local_column<'tcx>(
             is_plain_value: parent_plain,
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: parent_im,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_union,
-            union_drop,
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
-            rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
-            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
-            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
-            is_box,
-            holds_borrow: false,
+            
+            
+            
+            
+            
+            
+            
+            
+            
+            
         })
     } else {
         let (is_union, union_drop) = ty_union_info(tcx, ty);
@@ -1036,31 +1026,6 @@ fn register_local_column<'tcx>(
         let is_plain_value = ty_is_plain(tcx, ty, owner_id);
         let interior_mut = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty);
         let is_closure = matches!(ty.kind(), TyKind::Closure(..));
-        let receives_method_receiver = facts.call_relationships.calls.iter().any(|call| {
-            call.holders
-                .as_ref()
-                .and_then(|h| h.receiver.as_ref())
-                .is_some_and(|r| r.place.local == local.index() && r.place.name == name)
-        });
-        let stored_via_arg_call = |loan_id: usize| {
-            facts.call_relationships.calls.iter().any(|call| {
-                call.holders.as_ref().is_some_and(|h| {
-                    h.stores
-                        .iter()
-                        .any(|s| s.holder_place.local == local && s.loans.contains(&loan_id))
-                })
-            })
-        };
-        let holds_borrow = !is_closure
-            && !matches!(ty.kind(), TyKind::RawPtr(..))
-            && (receives_method_receiver
-                || facts.loans.iter().any(|l| {
-                    l.runs
-                        && l.source != crate::facts::schema::LoanSource::Static
-                        && (l.direct_holders.iter().any(|p| p.local == local)
-                            || (l.via_call.iter().any(|p| p.local == local)
-                                && !stored_via_arg_call(l.loan)))
-                }));
         ResourceAccessPoint::Owner(Owner {
             local: Some(local),
             name: name.to_owned(),
@@ -1071,14 +1036,14 @@ fn register_local_column<'tcx>(
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut,
             is_closure,
-            is_union,
-            union_drop,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
-            holds_borrow,
-            rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
-            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
+            
+            
+            
+            
+            
+            
+            
+            
             ..Default::default()
         })
     };
@@ -1292,33 +1257,6 @@ fn register_member_columns<'tcx>(
             let field_copy = ty_is_copy(tcx, field_ty, owner_id);
             let field_plain = ty_is_plain(tcx, field_ty, owner_id);
             let field_im = ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty);
-            let has_sub = has_member_columns(tcx, typing_env(tcx, owner_id), field_ty);
-            let receives_method_receiver = facts.call_relationships.calls.iter().any(|call| {
-                call.holders
-                    .as_ref()
-                    .and_then(|h| h.receiver.as_ref())
-                    .is_some_and(|r| r.place.local == root_local.index() && r.place.name == field_name)
-            });
-            let stored_via_arg_call = |loan_id: usize, cp: &PlaceId| {
-                facts.call_relationships.calls.iter().any(|call| {
-                    call.holders.as_ref().is_some_and(|h| {
-                        h.stores
-                            .iter()
-                            .any(|s| s.holder_place == *cp && s.loans.contains(&loan_id))
-                    })
-                })
-            };
-            let holds_borrow = !has_sub
-                && !matches!(field_ty.kind(), TyKind::RawPtr(..))
-                && (receives_method_receiver
-                    || column_place.as_ref().is_some_and(|cp| {
-                        facts.loans.iter().any(|l| {
-                            l.runs
-                                && l.source != crate::facts::schema::LoanSource::Static
-                                && (l.direct_holders.contains(cp)
-                                    || (l.via_call.contains(cp) && !stored_via_arg_call(l.loan, cp)))
-                        })
-                    }));
             ResourceAccessPoint::Struct(Struct {
                 local: Some(root_local),
                 name: field_name.clone(),
@@ -1330,16 +1268,16 @@ fn register_member_columns<'tcx>(
                 is_plain_value: field_plain,
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: field_im,
-                is_manually_drop: ty_is_manually_drop(tcx, field_ty),
-                is_union,
-                union_drop,
-                is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
-                rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
-                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
-                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
-                is_box: false,
-                holds_borrow,
+                
+                
+                
+                
+                
+                
+                
+                
+                
+                
             })
         };
 
@@ -1432,16 +1370,16 @@ fn register_temp_member_columns<'tcx>(
                 is_plain_value: ty_is_plain(tcx, field_ty, owner_id),
                 conditional_payload: conditional_payload(tcx, field_ty, owner_id),
                 interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), field_ty),
-                is_manually_drop: ty_is_manually_drop(tcx, field_ty),
-                is_union,
-                union_drop,
-                is_maybe_uninit: ty_is_maybe_uninit(tcx, field_ty),
-                rc: rc_kind(tcx, field_ty),
-                rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), field_ty),
-                rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), field_ty),
-                holds: holds_phrase(tcx, typing_env(tcx, owner_id), field_ty),
-                is_box: false,
-                holds_borrow: false,
+                
+                
+                
+                
+                
+                
+                
+                
+                
+                
             })
         };
         drawing
@@ -1518,16 +1456,16 @@ fn register_temp_column<'tcx>(
             is_plain_value: ty_is_plain(tcx, ty, owner_id),
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_union,
-            union_drop,
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
-            rc: rc_kind(tcx, ty),
-            rc_fields: rc_fields_kind(tcx, typing_env(tcx, owner_id), ty),
-            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
-            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
-            is_box: false,
-            holds_borrow: false,
+            
+            
+            
+            
+            
+            
+            
+            
+            
+            
         })
     } else {
         ResourceAccessPoint::Owner(Owner {
@@ -1540,13 +1478,13 @@ fn register_temp_column<'tcx>(
             conditional_payload: conditional_payload(tcx, ty, owner_id),
             interior_mut: ty_has_interior_mut(tcx, typing_env(tcx, owner_id), ty),
             is_closure: matches!(ty.kind(), TyKind::Closure(..)),
-            is_union,
-            union_drop,
-            is_manually_drop: ty_is_manually_drop(tcx, ty),
-            is_maybe_uninit: ty_is_maybe_uninit(tcx, ty),
-            rc: rc_kind(tcx, ty),
-            rc_inside: rc_inside_kind(tcx, typing_env(tcx, owner_id), ty),
-            holds: holds_phrase(tcx, typing_env(tcx, owner_id), ty),
+            
+            
+            
+            
+            
+            
+            
             ..Default::default()
         })
     };

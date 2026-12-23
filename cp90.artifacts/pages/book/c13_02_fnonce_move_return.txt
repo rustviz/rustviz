@@ -1,0 +1,67 @@
+  1 | fn main() {
+  2 |     let s = String::from("a");
+      s@L2-3:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L2:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L2:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L2:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  3 |     let f = move || s;
+      f@L3-4:line:full_privilege
+        T f holds a closure.
+        N f owns a closure. f isn’t mut, so you can’t change it.
+      s>f@L3:arrow:move
+        T Move from s to the closure in f.
+        N s moves to f. You can’t use s after this.
+      s@L3:dot:move+closure_body_move
+        T s’s resource has moved. You can’t use s. Inside the closure, move from the captured s to the return value. Inside the closure, nothing is left to drop from the captured s on return. This String value isn’t Copy.
+        N s moves to f. You can’t use s after this.
+      f@L3:dot:acquire
+        T f now holds a closure.
+        N f now holds a closure that owns s. Its body runs only when f is called.
+  4 |     let t = f();
+      t@L4-5:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      f>f@L4:arrow:move
+        T Move from f to the closure call.
+        N Calling f uses it up, so you can call it only once.
+      f>t@L4:arrow:move
+        T t receives the value returned by f.
+        N t gets the String that f returns.
+      f@L4:dot:move
+        T f’s resource has moved. You can’t use f.
+        N Calling f uses it up, so you can call it only once.
+      t@L4:dot:acquire
+        T t now owns a String.
+        N t gets the String that f returns.
+      f>f@L4:fn:move
+        T f
+        N Calling f uses it up, so you can call it only once.
+  5 |     println!("{}", t);
+      t@L5-6:line:full_privilege
+        T t owns its String.
+        N t owns a String. t isn’t mut, so you can’t change it.
+      t@L5:dot:static_lend+static_reacquire
+        T The immutable borrow of t ends when the call in println! returns.
+        N println! borrows t immutably, only on this line.
+      t@L5:call:pass_by_static_reference
+        T println! borrows t immutably for formatting.
+        N println! borrows t immutably, only on this line.
+  6 | }
+      s@L6:dot:owner_go_out_of_scope
+        T s goes out of scope.
+        N s goes out of scope. Its value moved out on L3, so nothing is dropped here.
+      f@L6:dot:owner_go_out_of_scope
+        T f goes out of scope.
+        N f goes out of scope. Its value moved out on L4, so nothing is dropped here.
+      t@L6:dot:owner_go_out_of_scope
+        T t goes out of scope. Its resource is dropped.
+        N t goes out of scope and its String is dropped.
+  7 | 

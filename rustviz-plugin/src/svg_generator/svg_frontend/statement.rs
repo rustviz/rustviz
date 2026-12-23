@@ -29,7 +29,6 @@ pub(crate) struct LogoNote {
 
 impl LogoNote {
     pub(crate) fn on_row(text: String) -> Self { Self { text, off_row: false, tokens: Vec::new(), sentence: false } }
-    pub(crate) fn off_row(text: String) -> Self { Self { text, off_row: true, tokens: Vec::new(), sentence: false } }
 }
 
 /// d46r1 (maintainer, 12-12): a mark of its own for statements whose
@@ -138,17 +137,8 @@ impl PathQualifier {
         PathQualifier::Arm { plain: raw.to_owned(), styled }
     }
 
-    pub(crate) fn early_return(site: impl Into<String>, text: impl Into<String>, comma: bool, on_path: bool) -> Self {
-        let site = site.into();
-        PathQualifier::Phrase { plain_key: format!("early-return:{site}"), text: text.into(), comma, kind: PhraseKind::EarlyReturn { site, on_path } }
-    }
     pub(crate) fn guard_false(test: String) -> Self {
         PathQualifier::Phrase { text: format!("If the guard {test} is false"), plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test, arm: None } }
-    }
-    /// `test` empty: a guard too long to quote ("If the guard is false").
-    pub(crate) fn guard_false_of_arm(test: String, arm: Option<String>) -> Self {
-        let text = if test.is_empty() { "If the guard is false".to_owned() } else { format!("If the guard {test} is false") };
-        PathQualifier::Phrase { text, plain_key: format!("guard-false:{test}"), comma: false, kind: PhraseKind::GuardFalse { test, arm } }
     }
     pub(crate) fn chain_test(text: String, plain_key: String) -> Self {
         PathQualifier::Phrase { text, plain_key, comma: false, kind: PhraseKind::ChainTest }
@@ -205,7 +195,6 @@ pub(crate) struct Clause {
 
 impl Clause {
     pub(crate) fn new(text: impl Into<String>) -> Self { Self { text: text.into(), tag: ClauseTag::Normal, tokens: StmtTokens::default() } }
-    pub(crate) fn tagged(text: impl Into<String>, tag: ClauseTag) -> Self { Self { text: text.into(), tag, tokens: StmtTokens::default() } }
     /// A clause made from others (a merge rewording them): what they stated.
     pub(crate) fn made_from<'a>(text: impl Into<String>, from: impl IntoIterator<Item = &'a Clause>) -> Self {
         let mut c = Self::new(text);
@@ -366,15 +355,6 @@ impl Statement {
         let text = self.render_unbulleted();
         if self.bullet { format!("{BULLET}{text}") } else { text }
     }
-}
-
-/// txfix5: a sentence followed by another text, the second's start
-/// capitalized. Messages start lowercase (`the resource cur points to is
-/// …`); `format_note` capitalizes only a tooltip line's start, so a text
-/// joined after a full sentence ("Entering None.") must start its own sentence here.
-pub(crate) fn then_sentence(first: &str, next: &str) -> String {
-    if next.is_empty() { return first.to_owned(); }
-    format!("{first} {}", upper_first_plain(next))
 }
 
 pub(crate) fn upper_first_plain(text: &str) -> String {

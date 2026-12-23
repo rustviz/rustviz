@@ -686,9 +686,6 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                 let is_macro = macro_info.is_some() && raw_name.ends_with('!');
                 let macro_def = if is_macro { macro_info.as_ref().and_then(|(_, _, d)| *d) } else { None };
                 let kind = crate::facts::semantics::CallKind::of(tcx, func);
-                let empty_closure_args = protocol == Some("closure-call") && args.get(1).is_some_and(|a| {
-                    matches!(a.node.ty(body, tcx).kind(), rustc_middle::ty::TyKind::Tuple(ts) if ts.is_empty())
-                });
                 // Index/IndexMut and compound-assignment calls (`+=`, etc.) are named by
                 // their construct (`the indexing v[0]`, `The compound assignment total += x`)
                 // via `operator_phrase`, not as a bare operator symbol.
@@ -707,16 +704,16 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(at, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name: name.clone(), kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
                     });
                     if at != canonical {
                         calls.insert(at, CallInfo {
-                            callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                            callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
                         });
                     }
                 } else {
                     calls.insert(at, CallInfo {
-                        callee, name, kind, protocol, operator, is_macro, macro_def, empty_closure_args, callable_place,
+                        callee, name, kind, protocol, operator, is_macro, macro_def,  callable_place,
                     });
                 }
             }
@@ -752,7 +749,7 @@ fn scan_calls_macros_and_statics<'a, 'tcx>(
                     macro_site_at.insert(loc, canonical);
                     calls.entry(canonical).or_insert(CallInfo {
                         callee: None, name, kind: crate::facts::semantics::CallKind::Unknown,
-                        protocol: None, operator: false, is_macro: true, macro_def, empty_closure_args: false, callable_place: None,
+                        protocol: None, operator: false, is_macro: true, macro_def,  callable_place: None,
                     });
                 }
             }
@@ -6364,7 +6361,6 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
         }
     }
-    let rows = facts.rows.iter().map(|row| row.line);
     // D53: every runtime transfer, typed; a compiler temporary's
     // destination by where the MIR takes the value.
     let param_arrivals = transfer_census::param_arrivals(tcx, body, facts);
@@ -6468,29 +6464,26 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let static_words: std::collections::HashMap<rustc_hir::def_id::DefId, String> = statics.values()
         .map(|&def| (def, tcx.def_path_str(def))).collect();
     BodyModel {
-        committed_arms: routes.committed_arms,
+        
         body_id: BodyId::new(facts.def_id, facts.func.clone()),
         arrival_cfgs: facts.cfgs.clone(),
-        nll_rows: facts.nll_rows.clone(),
+        
         endpoint_columns: endpoint_columns(tcx, body, facts, binding_cache),
         place_words,
         place_phrases,
         static_words,
         sites: arena, effect_ids, exit_points: exit_points.clone(),
-        loop_iterators: facts.iterators.iter().map(|it| it.storage.index()).collect(),
+        
         column_places: facts.columns.iter().map(|c| c.place.clone()).collect(),
-        drop_notes: facts.bindings.locals.keys()
-            .map(|&l| (l, crate::ty_notes::drop_note(tcx, rustc_middle::ty::TypingEnv::post_analysis(tcx, body.source.def_id()), body.local_decls[l].ty)))
-            .filter(|(_, note)| !note.is_empty())
-            .collect(),
-        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), pass_deads: routes.pass_deads.clone(), function: tcx.def_path_str(function.body),
-        first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
-        last_line: rows.max().unwrap_or(function.line),
-        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes, coverage, fn_line: function.line, effects, branch_rows, arm_rows: routes.arm_rows.clone(), arm_tests: routes.arm_tests.clone(), test_sides: routes.test_sides.clone(),
-        return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
+        
+        drop_records, calls, macro_sites: macro_site_at.clone(), rc_calls, written_calls, chained_methods, result_types, pass_locals: routes.pass_locals.clone(),   function: tcx.def_path_str(function.body),
+        
+        
+        ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, record_exec, record_apart, release_notes,    branch_rows, arm_rows: routes.arm_rows.clone(),  
+        return_is_unit,  return_is_ref: ret_ty.is_ref(), return_type: crate::facts::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params,    temporaries, synthetic_types, identity,
         loop_exit_arms: continuations.iter().filter(|a| loop_branches.contains(&a.branch)).map(|a| (branch_key(a.branch), a.index)).collect(),
-        while_tests: routes.while_tests.clone(),
-        transfers, branch_result_transfers, constructions, transfer_exemptions, transfer_inventory, reborrow_kills, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body), union_writes: transfer_census::union_writes(tcx, body),
+        
+        transfers,  constructions, transfer_exemptions, transfer_inventory, reborrow_kills,   union_reads: transfer_census::union_reads(tcx, body), 
         running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(),
         payload_holders: facts.payload_holders.clone(),
         shared_vectors: body.local_decls.iter_enumerated().filter_map(|(local, decl)| {
@@ -6516,12 +6509,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 _ => None,
             }
         }).collect(),
-        mentions: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| {
-            data.statements.iter().enumerate().filter_map(move |(statement_index, stmt)| {
-                let StatementKind::PlaceMention(place) = &stmt.kind else { return None };
-                Some((Location { block, statement_index }, place.as_local()?))
-            })
-        }).collect(),
+        
         stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                 let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
                 let callee = callee_name(tcx, func, *fn_span)?;
@@ -6545,19 +6533,12 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
                 if !stores.contains(&store) { stores.push(store); }
                 acc
             }),
-        stored_through,
+        
         tied_only,
         places_by_locals, loop_heads,
-        loop_ends: routes.loops.iter().filter(|lp| lp.ends).map(|lp| lp.end).collect(),
-        loop_rows: routes.loops.iter().flat_map(|lp| [lp.head, lp.end]).collect(),
-        iterator_ready: facts.iterators.iter().flat_map(|it| {
-            // The desugaring's call site covers the whole loop.
-            // IntoIterator's MIR span is just the iterable expression.
-            let span = it.site;
-            let start = tcx.row_of(span).0;
-            let end = tcx.end_row_of(span).0;
-            it.bindings.iter().filter(move |_| start < end).map(move |b| (b.local, end))
-        }).collect(),
+        
+        
+        
         binding_rows: let_bindings.completions.iter().map(|(&l, c)| (l, c.row)).collect(),
         let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
         branch_forks: facts.switches.iter().filter_map(|sw| Some((branch_key(sw.branch?), sw.edge.switch)))

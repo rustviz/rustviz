@@ -18,6 +18,10 @@
 //! `NAME.svg` per body.
 mod barred;
 mod collect;
+/// (The newest commits on the lines still ask. Goes when their two branches
+/// are one.)
+pub(crate) const fn enabled() -> bool { true }
+
 pub(crate) mod marks;
 pub(crate) mod states;
 pub(crate) mod lines;
@@ -27,6 +31,3 @@ pub(crate) mod strokes;
 pub(crate) mod through;
 pub(crate) use collect::columns;
 
-pub(crate) fn enabled() -> bool {
-    std::env::var_os("RV3_GRAPH_LINES").is_some_and(|v| v == "1" || v == "only")
-}

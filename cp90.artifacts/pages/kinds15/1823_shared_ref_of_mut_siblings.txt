@@ -1,0 +1,2482 @@
+  1 | // Known bug, from the closed 2.x fix PRs (fix/codex-1599-fwd); kept as a RustViz 3 regression case.
+  2 | // Issue(s): #1823 (see known_bugs/README.md for what main draws wrong).
+  3 | // More siblings of shared_ref_of_mut_kinds_1599 (second Codex review):
+  4 | // what a holder gets through `extend`, a call, a field reborrow, a
+  5 | // coercion or another reference, and which arm lends what.
+  6 | struct S {
+  7 |     x: String,
+  8 | }
+  9 | 
+ 10 | struct H<'a> {
+ 11 |     v: Vec<&'a String>,
+ 12 | }
+ 13 | 
+ 14 | fn downgrade(s: &mut String) -> &String {
+      s@b8_p0@L14-15:line:full_privilege
+        T s holds a mutable reference here.
+        N s holds a mutable reference.
+      s@b8_p0@L14-15:bracket:full_privilege
+        T s is a mutable reference.
+        N s holds a mutable reference.
+      s@b8_p0@L14:dot:init_ref_param
+        T s receives a mutable reference from the caller.
+        N The caller passes a mutable reference as s.
+ 15 |     s
+      s@b8_p0@L15-16:line:partial_privilege
+        T *s is immutably borrowed here. You can’t change *s using s.
+        N s is a mutable reference to *s.
+      s@b8_p0@L15-16:bracket:partial_privilege
+        T s is a mutable reference.
+        N s is a mutable reference to *s.
+      s@b8_p0>caller@L15:arrow:static_borrow
+        T The return value receives an immutable reference to *s.
+        N The caller gets back an immutable reference into s, so s stays borrowed while the result is used.
+      s@b8_p0@L15:dot:static_lend+reference_return+hold_end
+        T This is the last direct use of the caller’s reference in s.
+        N The caller gets back an immutable reference into s, so s stays borrowed while the result is used.
+ 16 | }
+      s@b8_p0@L16:dot:ref_go_out_of_scope
+        T Parameter s goes out of scope when the function returns.
+        N s goes out of scope.
+ 17 | 
+ 18 | fn first<'a>(v: &Vec<&'a String>) -> &'a String {
+      v@L18-19:line:partial_privilege
+        T v is an immutable reference.
+        N v holds an immutable reference.
+      v@L18-19:bracket:partial_privilege
+        T v is an immutable reference.
+        N v holds an immutable reference.
+      v@L18:dot:init_ref_param
+        T v receives an immutable reference from the caller.
+        N The caller passes an immutable reference as v.
+ 19 |     v[0]
+      v@L19:dot:static_lend+hold_end+static_reacquire+value_transfer
+        T This is the last direct use of the reference in v. This copies v[0] to the return value. The immutable reborrow through v ends here. By the end of this reborrow, the function has finished using parameter v directly.
+        N This line reads through v.
+      v@L19:call:pass_by_static_reference
+        T Rust reborrows *v immutably for v[0].
+        N This line reads through v.
+      ↩@L19:fn:output#occ-9-1611
+        T This provides v[0] for the return value. The return value receives v[0].
+        N 
+ 20 | }
+      v@L20:dot:ref_go_out_of_scope
+        T Parameter v goes out of scope when the function returns.
+        N v goes out of scope.
+ 21 | 
+ 22 | fn hold(s: &String) -> H<'_> {
+      s@b11_p1@L22-23:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      s@b11_p1@L22-24:bracket:partial_privilege
+        T s is an immutable reference.
+        N s holds an immutable reference.
+      s@b11_p1@L22:dot:init_ref_param
+        T s receives an immutable reference from the caller.
+        N The caller passes an immutable reference as s.
+ 23 |     H { v: vec![s] }
+      s@b11_p1@L23-24:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      s@b11_p1>caller@L23:arrow:copy
+        T 
+        N The caller gets back a reference that comes from s, so s stays borrowed while the result is used.
+      s@b11_p1@L23:dot:static_lend+hold_end
+        T The immutable borrow of *s starts here. This is the last direct use of the caller’s reference in s. This provides an immutable reference to *s for element 0 of the new vector.
+        N The caller gets back a reference that comes from s, so s stays borrowed while the result is used.
+      vec!>@L23:fn:call#occ-11-1612
+        T This call to vec! produces a temporary Vec. Field v of the return value receives the result of vec!.
+        N 
+ 24 | }
+      s@b11_p1@L24:dot:ref_go_out_of_scope
+        T Parameter s goes out of scope when the function returns.
+        N s goes out of scope.
+ 25 | 
+ 26 | fn choose<'a>(x: &'a mut String, y: &'a String, flag: bool) -> &'a String {
+      x@L26-27:line:full_privilege
+        T x holds a mutable reference here.
+        N x holds a mutable reference.
+      y@L26-27:line:partial_privilege
+        T y holds an immutable reference.
+        N y holds an immutable reference.
+      flag@b12_p0@L26-27:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@L26-27:bracket:full_privilege
+        T x is a mutable reference.
+        N x holds a mutable reference.
+      y@L26-28:bracket:partial_privilege
+        T y is an immutable reference.
+        N y holds an immutable reference.
+      caller>flag@b12_p0@L26:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      x@L26:dot:init_ref_param
+        T x receives a mutable reference from the caller.
+        N The caller passes a mutable reference as x.
+      y@L26:dot:init_ref_param
+        T y receives an immutable reference from the caller.
+        N The caller passes an immutable reference as y.
+      flag@b12_p0@L26:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 27 |     if flag { x } else { y }
+      x@L27-28:line:partial_privilege
+        T While the immutable borrow of *x lasts, you can’t change *x through x.
+        N x is a mutable reference to *x.
+      y@L27-28:line:partial_privilege
+        T y holds an immutable reference.
+        N y holds an immutable reference.
+      flag@b12_p0@L27-28:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      x@L27-28:bracket:partial_privilege
+        T x is a mutable reference.
+        N x is a mutable reference to *x.
+      x>caller@L27:arrow:static_borrow
+        T When flag is true, the return value receives an immutable reference to *x.
+        N When flag is true, the caller gets back an immutable reference into x, so x stays borrowed while the result is used.
+      y>caller@L27:arrow:copy
+        T In the else branch, copy from the immutable reference in y to the return value.
+        N When flag is false, the caller gets back y, so what y points to stays borrowed while the result is used.
+      x@L27:dot:hold_end+static_lend+reference_return+tied_input
+        T The function won’t use x directly after either branch. When flag is true, this is the last direct use of the current reference in x. When flag is true, the return value receives an immutable reference to *x.
+        N When flag is true, the caller gets back an immutable reference into x, so x stays borrowed while the result is used.
+      y@L27:dot:hold_end+duplicate+reference_return+tied_input
+        T The function won’t use y directly after either branch. In the else branch, y is copied to the return value.
+        N When flag is false, the caller gets back y, so what y points to stays borrowed while the result is used.
+      flag@b12_p0@L27:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+ 28 | }
+      x@L28:dot:ref_go_out_of_scope
+        T Parameter x goes out of scope when the function returns.
+        N x goes out of scope.
+      y@L28:dot:ref_go_out_of_scope
+        T Parameter y goes out of scope when the function returns.
+        N y goes out of scope.
+      flag@b12_p0@L28:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+ 29 | 
+ 30 | fn id(s: &String) -> &String {
+      s@b14_p2@L30-31:line:partial_privilege
+        T s is an immutable reference.
+        N s holds an immutable reference.
+      s@b14_p2@L30-31:bracket:partial_privilege
+        T s is an immutable reference.
+        N s holds an immutable reference.
+      s@b14_p2@L30:dot:init_ref_param
+        T s receives an immutable reference from the caller.
+        N The caller passes an immutable reference as s.
+ 31 |     s
+      s@b14_p2>caller@L31:arrow:copy
+        T Copy from the immutable reference in s to the return value.
+        N The caller gets back s, so what s points to stays borrowed while the result is used.
+      s@b14_p2@L31:dot:duplicate+reference_return+hold_end
+        T This is the last direct use of the caller’s reference in s.
+        N The caller gets back s, so what s points to stays borrowed while the result is used.
+ 32 | }
+      s@b14_p2@L32:dot:ref_go_out_of_scope
+        T Parameter s goes out of scope when the function returns.
+        N s goes out of scope.
+ 33 | 
+ 34 | 
+ 35 | 
+ 36 | // A real `&mut i32` stored by `extend`: v can write through it.
+ 37 | fn extended() {
+ 38 |     let mut a1 = 1;
+      a1@L38-40:line:full_privilege
+        T You can read, copy, borrow or change a1 here.
+        N a1 holds an i32. You can read and change it.
+      a1@L38:dot:acquire
+        T a1 now holds an i32.
+        N a1 now holds an i32.
+ 39 |     let mut v1: Vec<&mut i32> = Vec::new();
+      v1@L39-40:line:full_privilege
+        T v1 owns its Vec.
+        N v1 owns a Vec. You can read and change it.
+      Vec::new>v1@L39:arrow:move
+        T v1 receives the value returned by Vec::new.
+        N v1 gets the Vec that Vec::new returns.
+      v1@L39:dot:acquire
+        T v1 now owns a Vec.
+        N v1 gets the Vec that Vec::new returns.
+      Vec::new>v1@L39:fn:move
+        T Vec::new
+        N v1 gets the Vec that Vec::new returns.
+ 40 |     v1.extend([&mut a1]);
+      a1@L40-41:line:revoked_privilege
+        T a1 is mutably borrowed. You can’t use it directly here.
+        N a1 is borrowed mutably by v1. Until L41, you can’t use a1.
+      v1@L40-41:line:full_privilege
+        T v1 owns its Vec.
+        N v1 owns a Vec. You can read and change it.
+      a1>v1@L40:arrow:mutable_borrow
+        T 
+        N extend borrows a1 mutably, and v1 keeps this borrow until v1’s last use on L41.
+      a1@L40:dot:mutable_lend
+        T The mutable borrow of a1 starts here (requires mut on a1). This provides a mutable reference to a1 for element 0 of extend’s argument.
+        N extend borrows a1 mutably, and v1 keeps this borrow until v1’s last use on L41.
+      v1@L40:dot:mutable_lend+mutable_borrow+mutable_reacquire
+        T extend borrows v1 mutably (requires mut on v1) until the call returns.
+        N extend borrows v1 mutably, only on this line.
+      a1@L40:call:pass_by_mutable_reference
+        T 
+        N extend borrows a1 mutably, and v1 keeps this borrow until v1’s last use on L41.
+      v1@L40:call:pass_by_mutable_reference
+        T extend borrows v1 mutably.
+        N extend borrows a1 mutably, and v1 keeps this borrow until v1’s last use on L41. extend borrows v1 mutably, only on this line.
+ 41 |     *v1[0] = 4;
+      a1@L41-42:line:full_privilege
+        T a1 holds an i32 here.
+        N a1 holds an i32. You can read and change it.
+      v1@L41-42:line:full_privilege
+        T v1 owns its Vec.
+        N v1 owns a Vec that borrows a1.
+      v1>a1@L41:arrow:mutable_die
+        T The mutable borrow of a1 ends here.
+        N v1 isn’t used after this, so the mutable borrow of a1 ends here.
+      a1@L41:dot:mutable_reacquire
+        T The mutable borrow of a1 ends here.
+        N v1 isn’t used after this, so the mutable borrow of a1 ends here.
+      v1@L41:dot:mutable_lend+mutable_die+mutable_reacquire+write_through_ref
+        T This assignment writes a new value to *v1[0]. The mutable borrow of v1 ends here.
+        N This line borrows v1 mutably. v1 isn’t used after this, so the mutable borrow of a1 ends here.
+      v1@L41:call:pass_by_mutable_reference
+        T Rust borrows v1 mutably for v1[0].
+        N This line borrows v1 mutably.
+ 42 | }
+      a1@L42:dot:owner_go_out_of_scope
+        T a1 goes out of scope.
+        N a1 goes out of scope.
+      v1@L42:dot:owner_go_out_of_scope
+        T v1 goes out of scope. Its resource is dropped.
+        N v1 goes out of scope and its Vec is dropped.
+ 43 | 
+ 44 | // A call's shared borrow next to a `&mut`-derived `&`; a `&mut` next to
+ 45 | // one.
+ 46 | fn mixed_store() {
+ 47 |     let a2 = String::from("a");
+      a2@L47-51:line:full_privilege
+        T a2 owns its String.
+        N a2 owns a String. a2 isn’t mut, so you can’t change it.
+      String::from>a2@L47:arrow:move
+        T a2 receives the value returned by String::from.
+        N a2 gets the String that String::from returns.
+      a2@L47:dot:acquire
+        T a2 now owns a String.
+        N a2 gets the String that String::from returns.
+      String::from>a2@L47:fn:move
+        T String::from
+        N a2 gets the String that String::from returns.
+ 48 |     let mut b2 = String::from("b");
+      b2@L48-50:line:full_privilege
+        T b2 owns its String.
+        N b2 owns a String. You can read and change it.
+      String::from>b2@L48:arrow:move
+        T b2 receives the value returned by String::from.
+        N b2 gets the String that String::from returns.
+      b2@L48:dot:acquire
+        T b2 now owns a String.
+        N b2 gets the String that String::from returns.
+      String::from>b2@L48:fn:move
+        T String::from
+        N b2 gets the String that String::from returns.
+ 49 |     let mut v2: Vec<(&str, &String)> = Vec::new();
+      v2@L49-51:line:full_privilege
+        T v2 owns its Vec.
+        N v2 owns a Vec. You can read and change it.
+      Vec::new>v2@L49:arrow:move
+        T v2 receives the value returned by Vec::new.
+        N v2 gets the Vec that Vec::new returns.
+      v2@L49:dot:acquire
+        T v2 now owns a Vec.
+        N v2 gets the Vec that Vec::new returns.
+      Vec::new>v2@L49:fn:move
+        T Vec::new
+        N v2 gets the Vec that Vec::new returns.
+ 50 |     let r2: &String = &mut b2;
+      b2@L50-51:line:revoked_privilege
+        T The immutable reference r2 keeps the mutable borrow of b2 active. You can’t use b2 directly here.
+        N b2 is borrowed mutably by r2. Until L53, you can’t use b2.
+      r2@L50-51:line:partial_privilege
+        T r2 holds an immutable reference here.
+        N r2 is an immutable reference to b2.
+      r2@L50-51:bracket:partial_privilege
+        T r2 is an immutable reference.
+        N r2 is an immutable reference to b2.
+      b2>r2@L50:arrow:mutable_borrow
+        T The mutable borrow of b2 starts here (requires mut on b2).
+        N r2 borrows b2 mutably until v2’s last use on L53.
+      b2@L50:dot:mutable_lend
+        T The mutable borrow of b2 starts here (requires mut on b2).
+        N r2 borrows b2 mutably until v2’s last use on L53.
+      r2@L50:dot:mutable_borrow+acquire
+        T r2 gets an immutable reference by reborrowing &amp;mut b2. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r2 borrows b2 mutably until v2’s last use on L53.
+ 51 |     v2.push((a2.as_str(), r2));
+      a2@L51-52:line:partial_privilege
+        T a2 is borrowed immutably. You can read a2, but you can’t move it, assign to it or borrow it mutably.
+        N a2 is borrowed immutably by v2. Until L53, you can read a2 but not change or move it.
+      b2@L51-53:line:revoked_privilege
+        T b2 is mutably borrowed. You can’t use it directly here.
+        N b2 is borrowed mutably by r2. Until L53, you can’t use b2.
+      v2@L51-53:line:full_privilege
+        T v2 owns its Vec.
+        N v2 owns a Vec. You can read and change it.
+      a2>v2@L51:arrow:static_borrow
+        T as_str borrows a2 immutably.
+        N as_str borrows a2 immutably, and v2 keeps this borrow until v2’s last use on L53. push gets a copy of r2.
+      r2>v2@L51:arrow:static_borrow
+        T 
+        N as_str borrows a2 immutably, and v2 keeps this borrow until v2’s last use on L53. push gets a copy of r2.
+      a2@L51:dot:static_lend
+        T as_str borrows a2 immutably.
+        N as_str borrows a2 immutably, and v2 keeps this borrow until v2’s last use on L53.
+      v2@L51:dot:mutable_lend+static_borrow+mutable_reacquire
+        T push borrows v2 mutably (requires mut on v2) until the call returns.
+        N push borrows v2 mutably, only on this line.
+      r2@L51:dot:static_lend+hold_end
+        T This is the last direct use of the reference in r2. The immutable borrow of *r2 starts here. This provides an immutable reference to *r2 for the second field of push’s argument.
+        N push gets a copy of r2.
+      a2@L51:call:pass_by_static_reference
+        T as_str borrows a2 immutably.
+        N as_str borrows a2 immutably, and v2 keeps this borrow until v2’s last use on L53.
+      r2@L51:call:pass_by_static_reference
+        T 
+        N push gets a copy of r2.
+      v2@L51:call:pass_by_mutable_reference
+        T push borrows v2 mutably.
+        N push borrows v2 mutably, only on this line. push gets a copy of r2.
+      as_str>@L51:fn:call#occ-16-1613
+        T This call to as_str produces a temporary immutable reference.
+        N 
+ 52 |     println!("{}", a2);
+      a2@L52-53:line:partial_privilege
+        T a2 is borrowed immutably. You can read a2, but you can’t move it, assign to it or borrow it mutably.
+        N a2 is borrowed immutably by v2. Until L53, you can read a2 but not change or move it.
+      a2@L52:dot:static_lend+static_reacquire
+        T The immutable borrow of a2 ends when the call in println! returns.
+        N println! borrows a2 immutably, only on this line. a2 stays borrowed through v2.
+      a2@L52:call:pass_by_static_reference
+        T println! borrows a2 immutably for formatting.
+        N println! borrows a2 immutably, only on this line. a2 stays borrowed through v2.
+ 53 |     println!("{:?}", v2);
+      a2@L53-60:line:full_privilege
+        T a2 owns its String.
+        N a2 owns a String. a2 isn’t mut, so you can’t change it.
+      b2@L53-60:line:full_privilege
+        T b2 owns its String here. You can read, borrow, change or move it.
+        N b2 owns a String. You can read and change it.
+      v2@L53-60:line:full_privilege
+        T v2 owns its Vec.
+        N v2 owns a Vec that borrows b2 and a2.
+      v2>a2@L53:arrow:static_die
+        T The immutable borrow of a2 ends when the call in println! returns.
+        N v2 isn’t used after this, so the immutable borrow of a2 ends here.
+      v2>b2@L53:arrow:mutable_die
+        T The mutable borrow of b2 ends when the call in println! returns.
+        N v2 isn’t used after this, so the mutable borrow of b2 ends here.
+      a2@L53:dot:static_reacquire
+        T The immutable borrow of a2 ends when the call in println! returns.
+        N v2 isn’t used after this, so the immutable borrow of a2 ends here.
+      b2@L53:dot:mutable_reacquire
+        T The mutable borrow of b2 ends when the call in println! returns.
+        N v2 isn’t used after this, so the mutable borrow of b2 ends here.
+      v2@L53:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of v2 ends when the call in println! returns.
+        N println! borrows v2 immutably, only on this line. v2 isn’t used after this, so the mutable borrow of b2 ends here. v2 isn’t used after this, so the immutable borrow of a2 ends here.
+      v2@L53:call:pass_by_static_reference
+        T println! borrows v2 immutably for formatting.
+        N println! borrows v2 immutably, only on this line.
+ 54 |     let mut a3 = 1;
+      a3@L54-57:line:full_privilege
+        T You can read, copy, borrow or change a3 here.
+        N a3 holds an i32. You can read and change it.
+      a3@L54:dot:acquire
+        T a3 now holds an i32.
+        N a3 now holds an i32.
+ 55 |     let mut b3 = 2;
+      b3@L55-58:line:full_privilege
+        T You can read, copy, borrow or change b3 here.
+        N b3 holds an i32. You can read and change it.
+      b3@L55:dot:acquire
+        T b3 now holds an i32.
+        N b3 now holds an i32.
+ 56 |     let mut v3: Vec<(&i32, &mut i32)> = Vec::new();
+      v3@L56-58:line:full_privilege
+        T v3 owns its Vec.
+        N v3 owns a Vec. You can read and change it.
+      Vec::new>v3@L56:arrow:move
+        T v3 receives the value returned by Vec::new.
+        N v3 gets the Vec that Vec::new returns.
+      v3@L56:dot:acquire
+        T v3 now owns a Vec.
+        N v3 gets the Vec that Vec::new returns.
+      Vec::new>v3@L56:fn:move
+        T Vec::new
+        N v3 gets the Vec that Vec::new returns.
+ 57 |     let r3: &i32 = &mut a3;
+      a3@L57-58:line:revoked_privilege
+        T The immutable reference r3 keeps the mutable borrow of a3 active. You can’t use a3 directly here.
+        N a3 is borrowed mutably by r3. Until L59, you can’t use a3.
+      r3@L57-58:line:partial_privilege
+        T r3 holds an immutable reference here.
+        N r3 is an immutable reference to a3.
+      r3@L57-58:bracket:partial_privilege
+        T r3 is an immutable reference.
+        N r3 is an immutable reference to a3.
+      a3>r3@L57:arrow:mutable_borrow
+        T The mutable borrow of a3 starts here (requires mut on a3).
+        N r3 borrows a3 mutably until v3’s last use on L59.
+      a3@L57:dot:mutable_lend
+        T The mutable borrow of a3 starts here (requires mut on a3).
+        N r3 borrows a3 mutably until v3’s last use on L59.
+      r3@L57:dot:mutable_borrow+acquire
+        T r3 gets an immutable reference by reborrowing &amp;mut a3. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r3 borrows a3 mutably until v3’s last use on L59.
+ 58 |     v3.push((r3, &mut b3));
+      a3@L58-59:line:revoked_privilege
+        T a3 is mutably borrowed. You can’t use it directly here.
+        N a3 is borrowed mutably by r3. Until L59, you can’t use a3.
+      b3@L58-59:line:revoked_privilege
+        T b3 is mutably borrowed. You can’t use it directly here.
+        N b3 is borrowed mutably by v3. Until L59, you can’t use b3.
+      v3@L58-59:line:full_privilege
+        T v3 owns its Vec.
+        N v3 owns a Vec. You can read and change it.
+      b3>v3@L58:arrow:mutable_borrow
+        T 
+        N push gets a copy of r3. push borrows b3 mutably, and v3 keeps this borrow until v3’s last use on L59.
+      r3>v3@L58:arrow:static_borrow
+        T 
+        N push gets a copy of r3. push borrows b3 mutably, and v3 keeps this borrow until v3’s last use on L59.
+      b3@L58:dot:mutable_lend
+        T The mutable borrow of b3 starts here (requires mut on b3). Rust borrows b3 mutably for a reborrow into the second field of push’s argument. This provides a mutable reference to b3 for the second field of push’s argument.
+        N push borrows b3 mutably, and v3 keeps this borrow until v3’s last use on L59.
+      v3@L58:dot:mutable_lend+mutable_borrow+static_borrow+mutable_reacquire
+        T push borrows v3 mutably (requires mut on v3) until the call returns.
+        N push borrows v3 mutably, only on this line.
+      r3@L58:dot:static_lend+hold_end
+        T This is the last direct use of the reference in r3. The immutable borrow of *r3 starts here. This provides an immutable reference to *r3 for the first field of push’s argument.
+        N push gets a copy of r3.
+      b3@L58:call:pass_by_mutable_reference
+        T 
+        N push borrows b3 mutably, and v3 keeps this borrow until v3’s last use on L59.
+      r3@L58:call:pass_by_static_reference
+        T 
+        N push gets a copy of r3.
+      v3@L58:call:pass_by_mutable_reference
+        T push borrows v3 mutably.
+        N push gets a copy of r3. push borrows b3 mutably, and v3 keeps this borrow until v3’s last use on L59. push borrows v3 mutably, only on this line.
+ 59 |     *v3[0].1 = 3;
+      a3@L59-60:line:full_privilege
+        T a3 holds an i32 here.
+        N a3 holds an i32. You can read and change it.
+      b3@L59-60:line:full_privilege
+        T b3 holds an i32 here.
+        N b3 holds an i32. You can read and change it.
+      v3@L59-60:line:full_privilege
+        T v3 owns its Vec.
+        N v3 owns a Vec that borrows a3 and b3.
+      v3>a3@L59:arrow:mutable_die
+        T The mutable borrow of a3 ends here.
+        N v3 isn’t used after this, so the mutable borrow of a3 ends here.
+      v3>b3@L59:arrow:mutable_die
+        T The mutable borrow of b3 ends here.
+        N v3 isn’t used after this, so the mutable borrow of b3 ends here.
+      a3@L59:dot:mutable_reacquire
+        T The mutable borrow of a3 ends here.
+        N v3 isn’t used after this, so the mutable borrow of a3 ends here.
+      b3@L59:dot:mutable_reacquire
+        T The mutable borrow of b3 ends here.
+        N v3 isn’t used after this, so the mutable borrow of b3 ends here.
+      v3@L59:dot:mutable_lend+borrow_end+mutable_reacquire+write_through_ref
+        T This assignment writes a new value to *v3[0].1. The mutable borrow of v3 ends here.
+        N This line borrows v3 mutably. v3 isn’t used after this, so the mutable borrows of a3 and b3 end here.
+      v3@L59:call:pass_by_mutable_reference
+        T Rust borrows v3 mutably for v3[0].
+        N This line borrows v3 mutably.
+ 60 | }
+      a2@L60:dot:owner_go_out_of_scope
+        T a2 goes out of scope. Its resource is dropped.
+        N a2 goes out of scope and its String is dropped.
+      b2@L60:dot:owner_go_out_of_scope
+        T b2 goes out of scope. Its resource is dropped.
+        N b2 goes out of scope and its String is dropped.
+      v2@L60:dot:owner_go_out_of_scope
+        T v2 goes out of scope. Its resource is dropped.
+        N v2 goes out of scope and its Vec is dropped.
+      r2@L60:dot:ref_go_out_of_scope
+        T r2 goes out of scope.
+        N r2 goes out of scope.
+      a3@L60:dot:owner_go_out_of_scope
+        T a3 goes out of scope.
+        N a3 goes out of scope.
+      b3@L60:dot:owner_go_out_of_scope
+        T b3 goes out of scope.
+        N b3 goes out of scope.
+      v3@L60:dot:owner_go_out_of_scope
+        T v3 goes out of scope. Its resource is dropped.
+        N v3 goes out of scope and its Vec is dropped.
+      r3@L60:dot:ref_go_out_of_scope
+        T r3 goes out of scope.
+        N r3 goes out of scope.
+ 61 | 
+ 62 | // The loan of what `first` copies out is the stored reference's own.
+ 63 | fn copied_out(flag: bool) {
+      flag@b17_p1@L63-64:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b17_p1@L63:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b17_p1@L63:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 64 |     let a4 = String::from("a");
+      flag@b17_p1@L64-77:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a4@L64-65:line:full_privilege
+        T a4 owns its String.
+        N a4 owns a String. a4 isn’t mut, so you can’t change it.
+      String::from>a4@L64:arrow:move
+        T a4 receives the value returned by String::from.
+        N a4 gets the String that String::from returns.
+      a4@L64:dot:acquire
+        T a4 now owns a String.
+        N a4 gets the String that String::from returns.
+      String::from>a4@L64:fn:move
+        T String::from
+        N a4 gets the String that String::from returns.
+ 65 |     let mut x4: Vec<&String> = vec![&a4];
+      a4@L65-67:line:partial_privilege
+        T a4 is borrowed immutably through x4. You can read a4, but can’t move it, assign to it or borrow it mutably.
+        N a4 is borrowed immutably by x4. Until L69, you can read a4 but not change or move it.
+      x4@L65-67:line:full_privilege
+        T x4 owns its Vec.
+        N x4 owns a Vec that borrows a4.
+      a4>x4@L65:arrow:static_borrow
+        T The immutable borrow of a4 starts here.
+        N x4 borrows a4 immutably until w4’s last use on L69.
+      a4@L65:dot:static_lend
+        T The immutable borrow of a4 starts here. Element 0 of the new vector holds this reference.
+        N x4 borrows a4 immutably until w4’s last use on L69.
+      x4@L65:dot:static_borrow+acquire
+        T x4[0] receives an immutable reference to a4. x4 now owns the Vec that vec! creates.
+        N x4 gets the Vec that vec! returns. It borrows a4, so that stays borrowed while x4 is used.
+ 66 |     let mut w4: Vec<&String> = Vec::new();
+      w4@L66-67:line:full_privilege
+        T w4 owns its Vec.
+        N w4 owns a Vec. You can read and change it.
+      Vec::new>w4@L66:arrow:move
+        T w4 receives the value returned by Vec::new.
+        N w4 gets the Vec that Vec::new returns.
+      w4@L66:dot:acquire
+        T w4 now owns a Vec.
+        N w4 gets the Vec that Vec::new returns.
+      Vec::new>w4@L66:fn:move
+        T Vec::new
+        N w4 gets the Vec that Vec::new returns.
+ 67 |     w4.push(first(&mut x4));
+      a4@L67-68:line:partial_privilege
+        T a4 is borrowed immutably through w4. You can read a4, but can’t move it, assign to it or borrow it mutably.
+        N a4 is borrowed immutably by x4. Until L69, you can read a4 but not change or move it.
+      x4@L67-77:line:full_privilege
+        T x4 owns its Vec.
+        N x4 owns a Vec that borrows a4.
+      w4@L67-69:line:full_privilege
+        T w4 owns its Vec.
+        N w4 owns a Vec. You can read and change it.
+      x4@L67:dot:mutable_lend+hold_end+mutable_reacquire
+        T The mutable borrow of x4 ends when first returns.
+        N first borrows x4 mutably, only on this line.
+      w4@L67:dot:mutable_lend+mutable_reacquire
+        T push borrows w4 mutably (requires mut on w4) until the call returns.
+        N push borrows w4 mutably, only on this line.
+      w4@L67:call:pass_by_mutable_reference
+        T push borrows w4 mutably.
+        N push borrows w4 mutably, only on this line.
+      x4@L67:call:pass_by_mutable_reference
+        T first reborrows &amp;mut x4 immutably for v. push reborrows first’s result immutably.
+        N first borrows x4 mutably, only on this line.
+ 68 |     println!("{}", a4);
+      a4@L68-69:line:partial_privilege
+        T a4 is borrowed immutably through w4. You can read a4, but can’t move it, assign to it or borrow it mutably.
+        N a4 is borrowed immutably by w4. Until L69, you can read a4 but not change or move it.
+      a4@L68:dot:static_lend+static_reacquire
+        T The immutable borrow of a4 ends when the call in println! returns.
+        N println! borrows a4 immutably, only on this line. a4 stays borrowed through w4.
+      a4@L68:call:pass_by_static_reference
+        T println! borrows a4 immutably for formatting.
+        N println! borrows a4 immutably, only on this line. a4 stays borrowed through w4.
+ 69 |     println!("{:?}", w4);
+      a4@L69-77:line:full_privilege
+        T a4 owns its String.
+        N a4 owns a String. a4 isn’t mut, so you can’t change it.
+      w4@L69-77:line:full_privilege
+        T w4 owns its Vec.
+        N w4 owns a Vec that borrows a4.
+      w4>a4@L69:arrow:static_die
+        T The immutable borrow of a4 ends when the call in println! returns.
+        N w4 isn’t used after this, so the immutable borrow of a4 ends here.
+      a4@L69:dot:static_reacquire
+        T The immutable borrow of a4 ends when the call in println! returns.
+        N w4 isn’t used after this, so the immutable borrow of a4 ends here.
+      w4@L69:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of w4 ends when the call in println! returns.
+        N println! borrows w4 immutably, only on this line. w4 isn’t used after this, so the immutable borrow of a4 ends here.
+      w4@L69:call:pass_by_static_reference
+        T println! borrows w4 immutably for formatting.
+        N println! borrows w4 immutably, only on this line.
+ 70 |     let mut a5 = String::from("a");
+      a5@L70-71:line:full_privilege
+        T a5 owns its String.
+        N a5 owns a String. You can read and change it.
+      String::from>a5@L70:arrow:move
+        T a5 receives the value returned by String::from.
+        N a5 gets the String that String::from returns.
+      a5@L70:dot:acquire
+        T a5 now owns a String.
+        N a5 gets the String that String::from returns.
+      String::from>a5@L70:fn:move
+        T String::from
+        N a5 gets the String that String::from returns.
+ 71 |     let r5: &String = &mut a5;
+      a5@L71-72:line:revoked_privilege
+        T The immutable reference r5 keeps the mutable borrow of a5 active. You can’t use a5 directly here.
+        N a5 is borrowed mutably by r5. Until L76, you can’t use a5.
+      r5@L71-72:line:partial_privilege
+        T r5 is an immutable reference.
+        N r5 is an immutable reference to a5.
+      r5@L71-72:bracket:partial_privilege
+        T r5 is an immutable reference.
+        N r5 is an immutable reference to a5.
+      a5>r5@L71:arrow:mutable_borrow
+        T The mutable borrow of a5 starts here (requires mut on a5).
+        N r5 borrows a5 mutably until w5’s last use on L76.
+      a5@L71:dot:mutable_lend
+        T The mutable borrow of a5 starts here (requires mut on a5).
+        N r5 borrows a5 mutably until w5’s last use on L76.
+      r5@L71:dot:mutable_borrow+acquire
+        T r5 gets an immutable reference by reborrowing &amp;mut a5. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r5 borrows a5 mutably until w5’s last use on L76.
+ 72 |     let x5: Vec<&String> = vec![r5];
+      a5@L72-73:line:revoked_privilege
+        T a5 is mutably borrowed through x5. You can’t use a5 directly here.
+        N a5 is borrowed mutably by r5. Until L76, you can’t use a5.
+      x5@L72-73:line:full_privilege
+        T x5 owns its Vec.
+        N x5 owns a Vec that borrows a5.
+      r5>x5@L72:arrow:static_borrow
+        T 
+        N x5 gets a copy of r5.
+      r5@L72:dot:static_lend+hold_end
+        T This is the last direct use of the reference in r5. The immutable borrow of *r5 starts here. This provides an immutable reference to *r5 for element 0 of the new vector.
+        N x5 gets a copy of r5.
+      x5@L72:dot:static_borrow+acquire
+        T x5 now owns the Vec that vec! creates. x5[0] now holds an immutable reborrow through r5.
+        N x5 gets the Vec that vec! returns. It borrows a5, so that stays borrowed while x5 is used.
+ 73 |     let rx5 = &x5;
+      a5@L73-75:line:revoked_privilege
+        T The immutable reference rx5 keeps the mutable borrow of a5 active. You can’t use a5 directly here.
+        N a5 is borrowed mutably by rx5. Until L76, you can’t use a5.
+      x5@L73-75:line:partial_privilege
+        T x5 is borrowed immutably through rx5. You can read x5, but can’t move it, assign to it or borrow it mutably.
+        N x5 is borrowed immutably by rx5. Until L75, you can read x5 but not change or move it.
+      rx5@L73-75:line:partial_privilege
+        T rx5 holds an immutable reference here.
+        N rx5 is an immutable reference to x5.
+      rx5@L73-75:bracket:partial_privilege
+        T rx5 is an immutable reference to x5.
+        N rx5 is an immutable reference to x5.
+      x5>rx5@L73:arrow:static_borrow
+        T rx5 receives an immutable reference to x5.
+        N rx5 borrows x5 immutably until rx5’s last use on L75.
+      x5@L73:dot:static_lend+hold_end
+        T 
+        N rx5 borrows x5 immutably until rx5’s last use on L75.
+      rx5@L73:dot:acquire+static_borrow
+        T rx5 now holds an immutable reference.
+        N rx5 borrows x5 immutably until rx5’s last use on L75.
+ 74 |     let mut w5: Vec<&String> = Vec::new();
+      w5@L74-75:line:full_privilege
+        T w5 owns its Vec.
+        N w5 owns a Vec. You can read and change it.
+      Vec::new>w5@L74:arrow:move
+        T w5 receives the value returned by Vec::new.
+        N w5 gets the Vec that Vec::new returns.
+      w5@L74:dot:acquire
+        T w5 now owns a Vec.
+        N w5 gets the Vec that Vec::new returns.
+      Vec::new>w5@L74:fn:move
+        T Vec::new
+        N w5 gets the Vec that Vec::new returns.
+ 75 |     w5.push(first(rx5));
+      a5@L75-76:line:revoked_privilege
+        T a5 is mutably borrowed through w5. You can’t use a5 directly here.
+        N a5 is borrowed mutably by rx5. Until L76, you can’t use a5.
+      x5@L75-77:line:full_privilege
+        T x5 still holds a value.
+        N x5 owns a Vec. x5 isn’t mut, so you can’t change it.
+      w5@L75-76:line:full_privilege
+        T w5 owns its Vec.
+        N w5 owns a Vec. You can read and change it.
+      rx5>x5@L75:arrow:static_die
+        T The immutable borrow of x5 created for rx5 ends when first returns.
+        N rx5 isn’t used after this, so the immutable borrow of x5 ends here.
+      x5@L75:dot:static_reacquire
+        T The immutable borrow of x5 created for rx5 ends when first returns.
+        N rx5 isn’t used after this, so the immutable borrow of x5 ends here.
+      rx5@L75:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in rx5. The immutable reborrow through rx5 ends when first returns.
+        N first gets a copy of rx5. rx5 isn’t used after this, so the immutable borrow of x5 ends here.
+      w5@L75:dot:mutable_lend+mutable_reacquire
+        T push borrows w5 mutably (requires mut on w5) until the call returns.
+        N push borrows w5 mutably, only on this line.
+      rx5@L75:call:pass_by_static_reference
+        T v in first receives an immutable reborrow of *rx5. push reborrows first’s result for *rx5 immutably.
+        N first gets a copy of rx5.
+      w5@L75:call:pass_by_mutable_reference
+        T push borrows w5 mutably.
+        N push borrows w5 mutably, only on this line.
+ 76 |     println!("{:?}", w5);
+      a5@L76-77:line:full_privilege
+        T a5 owns its String here. You can read, borrow, change or move it.
+        N a5 owns a String. You can read and change it.
+      w5@L76-77:line:full_privilege
+        T w5 owns its Vec.
+        N w5 owns a Vec that borrows a5.
+      w5>a5@L76:arrow:mutable_die
+        T The mutable borrow of a5 ends when the call in println! returns.
+        N w5 isn’t used after this, so the mutable borrow of a5 ends here.
+      a5@L76:dot:mutable_reacquire
+        T The mutable borrow of a5 ends when the call in println! returns.
+        N w5 isn’t used after this, so the mutable borrow of a5 ends here.
+      w5@L76:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of w5 ends when the call in println! returns.
+        N println! borrows w5 immutably, only on this line. w5 isn’t used after this, so the mutable borrow of a5 ends here.
+      w5@L76:call:pass_by_static_reference
+        T println! borrows w5 immutably for formatting.
+        N println! borrows w5 immutably, only on this line.
+ 77 | }
+      flag@b17_p1@L77:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a4@L77:dot:owner_go_out_of_scope
+        T a4 goes out of scope. Its resource is dropped.
+        N a4 goes out of scope and its String is dropped.
+      x4@L77:dot:owner_go_out_of_scope
+        T x4 goes out of scope. Its resource is dropped.
+        N x4 goes out of scope and its Vec is dropped.
+      w4@L77:dot:owner_go_out_of_scope
+        T w4 goes out of scope. Its resource is dropped.
+        N w4 goes out of scope and its Vec is dropped.
+      a5@L77:dot:owner_go_out_of_scope
+        T a5 goes out of scope. Its resource is dropped.
+        N a5 goes out of scope and its String is dropped.
+      r5@L77:dot:ref_go_out_of_scope
+        T r5 goes out of scope.
+        N r5 goes out of scope.
+      x5@L77:dot:owner_go_out_of_scope
+        T x5 goes out of scope. Its resource is dropped.
+        N x5 goes out of scope and its Vec is dropped.
+      rx5@L77:dot:ref_go_out_of_scope
+        T rx5 goes out of scope.
+        N rx5 goes out of scope.
+      w5@L77:dot:owner_go_out_of_scope
+        T w5 goes out of scope. Its resource is dropped.
+        N w5 goes out of scope and its Vec is dropped.
+ 78 | 
+ 79 | // A `&String` made from `&mut` by a call or a coercion, a field
+ 80 | // reborrowed through a `&mut`-derived `&`, a branch's call.
+ 81 | fn made_shared(flag: bool) {
+      flag@b18_p2@L81-82:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b18_p2@L81:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b18_p2@L81:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+ 82 |     let mut a6 = String::from("a");
+      flag@b18_p2@L82-97:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a6@L82-84:line:full_privilege
+        T a6 owns its String.
+        N a6 owns a String. You can read and change it.
+      String::from>a6@L82:arrow:move
+        T a6 receives the value returned by String::from.
+        N a6 gets the String that String::from returns.
+      a6@L82:dot:acquire
+        T a6 now owns a String.
+        N a6 gets the String that String::from returns.
+      String::from>a6@L82:fn:move
+        T String::from
+        N a6 gets the String that String::from returns.
+ 83 |     let mut v6: Vec<&String> = Vec::new();
+      v6@L83-84:line:full_privilege
+        T v6 owns its Vec.
+        N v6 owns a Vec. You can read and change it.
+      Vec::new>v6@L83:arrow:move
+        T v6 receives the value returned by Vec::new.
+        N v6 gets the Vec that Vec::new returns.
+      v6@L83:dot:acquire
+        T v6 now owns a Vec.
+        N v6 gets the Vec that Vec::new returns.
+      Vec::new>v6@L83:fn:move
+        T Vec::new
+        N v6 gets the Vec that Vec::new returns.
+ 84 |     v6.push(downgrade(&mut a6));
+      a6@L84-85:line:revoked_privilege
+        T a6 is mutably borrowed. You can’t use it directly here.
+        N a6 is borrowed mutably by v6. Until L85, you can’t use a6.
+      v6@L84-85:line:full_privilege
+        T v6 owns its Vec.
+        N v6 owns a Vec. You can read and change it.
+      a6>v6@L84:arrow:mutable_borrow
+        T 
+        N downgrade borrows a6 mutably, and v6 keeps this borrow until v6’s last use on L85.
+      a6@L84:dot:mutable_lend
+        T The mutable borrow of a6 starts here (requires mut on a6).
+        N downgrade borrows a6 mutably, and v6 keeps this borrow until v6’s last use on L85.
+      v6@L84:dot:mutable_lend+mutable_borrow+mutable_reacquire
+        T push borrows v6 mutably (requires mut on v6) until the call returns.
+        N push borrows v6 mutably, only on this line.
+      a6@L84:call:pass_by_mutable_reference
+        T 
+        N downgrade borrows a6 mutably, and v6 keeps this borrow until v6’s last use on L85.
+      v6@L84:call:pass_by_mutable_reference
+        T push borrows v6 mutably.
+        N push borrows v6 mutably, only on this line.
+      push>@L84:fn:call#occ-18-1614
+        T push reborrows downgrade’s result immutably.
+        N 
+ 85 |     println!("{:?}", v6);
+      a6@L85-97:line:full_privilege
+        T a6 owns its String here. You can read, borrow, change or move it.
+        N a6 owns a String. You can read and change it.
+      v6@L85-97:line:full_privilege
+        T v6 owns its Vec.
+        N v6 owns a Vec that borrows a6.
+      v6>a6@L85:arrow:mutable_die
+        T The mutable borrow of a6 ends when the call in println! returns.
+        N v6 isn’t used after this, so the mutable borrow of a6 ends here.
+      a6@L85:dot:mutable_reacquire
+        T The mutable borrow of a6 ends when the call in println! returns.
+        N v6 isn’t used after this, so the mutable borrow of a6 ends here.
+      v6@L85:dot:static_lend+mutable_die+static_reacquire
+        T The immutable borrow of v6 ends when the call in println! returns.
+        N println! borrows v6 immutably, only on this line. v6 isn’t used after this, so the mutable borrow of a6 ends here.
+      v6@L85:call:pass_by_static_reference
+        T println! borrows v6 immutably for formatting.
+        N println! borrows v6 immutably, only on this line.
+ 86 |     let mut a7 = String::from("a");
+      a7@L86-88:line:full_privilege
+        T a7 owns its String.
+        N a7 owns a String. You can read and change it.
+      String::from>a7@L86:arrow:move
+        T a7 receives the value returned by String::from.
+        N a7 gets the String that String::from returns.
+      a7@L86:dot:acquire
+        T a7 now owns a String.
+        N a7 gets the String that String::from returns.
+      String::from>a7@L86:fn:move
+        T String::from
+        N a7 gets the String that String::from returns.
+ 87 |     let mut v7: Vec<&String> = Vec::new();
+      v7@L87-88:line:full_privilege
+        T v7 owns its Vec.
+        N v7 owns a Vec. You can read and change it.
+      Vec::new>v7@L87:arrow:move
+        T v7 receives the value returned by Vec::new.
+        N v7 gets the Vec that Vec::new returns.
+      v7@L87:dot:acquire
+        T v7 now owns a Vec.
+        N v7 gets the Vec that Vec::new returns.
+      Vec::new>v7@L87:fn:move
+        T Vec::new
+        N v7 gets the Vec that Vec::new returns.
+ 88 |     v7.push(&mut a7);
+      a7@L88-89:line:revoked_privilege
+        T a7 is mutably borrowed. You can’t use it directly here.
+        N a7 is borrowed mutably by v7. Until L89, you can’t use a7.
+      v7@L88-89:line:full_privilege
+        T v7 owns its Vec.
+        N v7 owns a Vec. You can read and change it.
+      a7>v7@L88:arrow:mutable_borrow
+        T push reborrows &amp;mut a7 immutably.
+        N push borrows a7 mutably, and v7 keeps this borrow until v7’s last use on L89.
+      a7@L88:dot:mutable_lend
+        T push reborrows &amp;mut a7 immutably.
+        N push borrows a7 mutably, and v7 keeps this borrow until v7’s last use on L89.
+      v7@L88:dot:mutable_lend+mutable_borrow+mutable_reacquire
+        T push borrows v7 mutably (requires mut on v7) until the call returns.
+        N push borrows v7 mutably, only on this line.
+      a7@L88:call:pass_by_mutable_reference
+        T push reborrows &amp;mut a7 immutably.
+        N push borrows a7 mutably, and v7 keeps this borrow until v7’s last use on L89.
+      v7@L88:call:pass_by_mutable_reference
+        T push borrows v7 mutably.
+        N push borrows a7 mutably, and v7 keeps this borrow until v7’s last use on L89. push borrows v7 mutably, only on this line.
+ 89 |     println!("{:?}", v7);
+      a7@L89-97:line:full_privilege
+        T a7 owns its String here. You can read, borrow, change or move it.
+        N a7 owns a String. You can read and change it.
+      v7@L89-97:line:full_privilege
+        T v7 owns its Vec.
+        N v7 owns a Vec that borrows a7.
+      v7>a7@L89:arrow:mutable_die
+        T The mutable borrow of a7 ends when the call in println! returns.
+        N v7 isn’t used after this, so the mutable borrow of a7 ends here.
+      a7@L89:dot:mutable_reacquire
+        T The mutable borrow of a7 ends when the call in println! returns.
+        N v7 isn’t used after this, so the mutable borrow of a7 ends here.
+      v7@L89:dot:static_lend+mutable_die+static_reacquire
+        T The immutable borrow of v7 ends when the call in println! returns.
+        N println! borrows v7 immutably, only on this line. v7 isn’t used after this, so the mutable borrow of a7 ends here.
+      v7@L89:call:pass_by_static_reference
+        T println! borrows v7 immutably for formatting.
+        N println! borrows v7 immutably, only on this line.
+ 90 |     let mut a8 = S { x: String::from("a") };
+      String::from>a8.x@L90:arrow:move
+        T The value returned by String::from moves to a8.x.
+        N What String::from returns becomes a8.x.
+      a8@L90-91:line:full_privilege
+        T a8 owns its S.
+        N a8 owns a S. You can read and change it.
+      a8@L90:dot:acquire
+        T a8 now owns a S.
+        N a8 now owns a S.
+      a8.x@L90-91:line:full_privilege
+        T a8.x owns its String.
+        N a8.x owns a String. You can read and change it.
+      a8.x@L90:dot:acquire
+        T a8.x now owns a String moved from String::from’s result.
+        N a8.x gets its value as part of a8.
+      String::from>a8.x@L90:fn:move
+        T String::from
+        N What String::from returns becomes a8.x.
+ 91 |     let r8: &S = &mut a8;
+      r8@L91-93:line:partial_privilege
+        T r8 holds an immutable reference here.
+        N r8 is an immutable reference to a8.
+      r8.x@L91-93:line:full_privilege
+        T r8.x is a field of the value behind the immutable reference r8.
+        N r8.x owns a String. You can only read it, because r8 is an immutable reference.
+      r8@L91-93:bracket:partial_privilege
+        T r8 is an immutable reference.
+        N r8 is an immutable reference to a8.
+      r8@L91:dot:mutable_borrow+acquire
+        T r8 gets an immutable reference by reborrowing &amp;mut a8. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r8 borrows a8 mutably until v8’s last use on L94.
+      r8.x@L91:dot:acquire
+        T r8 gets an immutable reference by reborrowing &amp;mut a8. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r8.x gets its value as part of r8.
+      a8@L91-93:line:revoked_privilege
+        T The immutable reference r8 keeps the mutable borrow of a8 active. You can’t use a8 directly here.
+        N a8 is borrowed mutably by r8. Until L94, you can’t use a8.
+      a8>r8@L91:arrow:mutable_borrow
+        T The mutable borrow of a8 starts here (requires mut on a8).
+        N r8 borrows a8 mutably until v8’s last use on L94.
+      a8@L91:dot:mutable_lend
+        T The mutable borrow of a8 starts here (requires mut on a8).
+        N r8 borrows a8 mutably until v8’s last use on L94.
+      a8.x@L91-93:line:revoked_privilege
+        T a8 is mutably borrowed. You can’t use a8.x directly here.
+        N a8.x is borrowed mutably by r8. Until L94, you can’t use a8.x.
+ 92 |     let mut v8: Vec<&String> = Vec::new();
+      v8@L92-93:line:full_privilege
+        T v8 owns its Vec.
+        N v8 owns a Vec. You can read and change it.
+      Vec::new>v8@L92:arrow:move
+        T v8 receives the value returned by Vec::new.
+        N v8 gets the Vec that Vec::new returns.
+      v8@L92:dot:acquire
+        T v8 now owns a Vec.
+        N v8 gets the Vec that Vec::new returns.
+      Vec::new>v8@L92:fn:move
+        T Vec::new
+        N v8 gets the Vec that Vec::new returns.
+ 93 |     v8.push(&r8.x);
+      r8.x@L93-94:line:full_privilege
+        T r8.x is a field of the value behind the immutable reference r8.
+        N r8.x owns a String. You can only read it, because r8 is an immutable reference.
+      v8@L93-94:line:full_privilege
+        T v8 owns its Vec.
+        N v8 owns a Vec that borrows a8.
+      r8.x>v8@L93:arrow:static_borrow
+        T 
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94.
+      r8@L93:dot:hold_end
+        T This is the last direct use of the current reference in r8.
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94.
+      r8.x@L93:dot:static_lend
+        T 
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94.
+      v8@L93:dot:mutable_lend+static_borrow+mutable_reacquire
+        T push borrows v8 mutably (requires mut on v8) until the call returns.
+        N push borrows v8 mutably, only on this line.
+      r8@L93:call:pass_by_static_reference
+        T 
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94. push borrows v8 mutably, only on this line.
+      r8.x@L93:call:pass_by_static_reference
+        T Rust takes an immutable reference to r8.x and passes an immutable reborrow to push.
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94.
+      v8@L93:call:pass_by_mutable_reference
+        T push borrows v8 mutably.
+        N push borrows r8.x immutably, and v8 keeps this borrow until v8’s last use on L94. push borrows v8 mutably, only on this line.
+      a8@L93-94:line:revoked_privilege
+        T a8 is mutably borrowed through v8. You can’t use a8 directly here.
+        N a8 is borrowed mutably by v8. Until L94, you can’t use a8.
+      a8.x@L93-94:line:revoked_privilege
+        T a8 is mutably borrowed. You can’t use a8.x directly here.
+        N a8.x is borrowed mutably by v8. Until L94, you can’t use a8.x.
+ 94 |     println!("{:?}", v8);
+      r8.x@L94-97:line:full_privilege
+        T r8.x is a field of the value behind the immutable reference r8.
+        N r8.x owns a String. You can only read it, because r8 is an immutable reference.
+      v8@L94-97:line:full_privilege
+        T v8 owns its Vec.
+        N v8 owns a Vec that borrows a8.
+      v8>a8@L94:arrow:mutable_die
+        T The mutable borrow of a8 ends when the call in println! returns.
+        N v8 isn’t used after this, so the mutable borrow of a8 ends here.
+      v8>r8.x@L94:arrow:static_die
+        T 
+        N v8 isn’t used after this, so the immutable borrow of r8.x ends here.
+      r8.x@L94:dot:static_reacquire
+        T The immutable borrow of r8.x and its immutable reborrow end when the call in println! returns.
+        N v8 isn’t used after this, so the immutable borrow of r8.x ends here.
+      v8@L94:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of v8 ends when the call in println! returns.
+        N println! borrows v8 immutably, only on this line. v8 isn’t used after this, so the mutable borrow of a8 ends here. v8 isn’t used after this, so the immutable borrow of r8.x ends here.
+      v8@L94:call:pass_by_static_reference
+        T println! borrows v8 immutably for formatting.
+        N println! borrows v8 immutably, only on this line.
+      a8@L94-97:line:full_privilege
+        T a8 owns its S.
+        N a8 owns a S. You can read and change it.
+      a8@L94:dot:mutable_reacquire
+        T The mutable borrow of a8 ends when the call in println! returns.
+        N v8 isn’t used after this, so the mutable borrow of a8 ends here.
+      a8.x@L94-97:line:full_privilege
+        T a8.x owns its String.
+        N a8.x owns a String. You can read and change it.
+ 95 |     let mut a9 = String::from("a");
+      a9@L95-97:line:full_privilege
+        T a9 owns its String.
+        N a9 owns a String. You can read and change it.
+      String::from>a9@L95:arrow:move
+        T a9 receives the value returned by String::from.
+        N a9 gets the String that String::from returns.
+      a9@L95:dot:acquire
+        T a9 now owns a String.
+        N a9 gets the String that String::from returns.
+      String::from>a9@L95:fn:move
+        T String::from
+        N a9 gets the String that String::from returns.
+ 96 |     let e9 = String::from("e");
+      e9@L96-97:line:full_privilege
+        T e9 owns its String.
+        N e9 owns a String. e9 isn’t mut, so you can’t change it.
+      String::from>e9@L96:arrow:move
+        T e9 receives the value returned by String::from.
+        N e9 gets the String that String::from returns.
+      e9@L96:dot:acquire
+        T e9 now owns a String.
+        N e9 gets the String that String::from returns.
+      String::from>e9@L96:fn:move
+        T String::from
+        N e9 gets the String that String::from returns.
+ 97 |     let o9 = Some(if flag { downgrade(&mut a9) } else { &e9 });
+      flag@b18_p2@L97-99:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a6@L97-99:line:full_privilege
+        T a6 owns its String here. You can read, borrow, change or move it.
+        N a6 owns a String. You can read and change it.
+      v6@L97-99:line:full_privilege
+        T v6 owns its Vec.
+        N v6 owns a Vec. You can read and change it.
+      a7@L97-99:line:full_privilege
+        T a7 owns its String here. You can read, borrow, change or move it.
+        N a7 owns a String. You can read and change it.
+      v7@L97-99:line:full_privilege
+        T v7 owns its Vec.
+        N v7 owns a Vec. You can read and change it.
+      r8.x@L97-99:line:full_privilege
+        T r8.x is a field of the value behind the immutable reference r8.
+        N r8.x owns a String. You can only read it, because r8 is an immutable reference.
+      v8@L97-99:line:full_privilege
+        T v8 owns its Vec.
+        N v8 owns a Vec. You can read and change it.
+      a9@L97-98:line:revoked_privilege
+        T While the mutable borrow of a9 lasts, you can’t use a9 as a whole.
+        N a9 is borrowed mutably by o9. Until L98, you can’t use a9.
+      e9@L97-98:line:partial_privilege
+        T While the immutable borrow of e9 lasts, you can’t move e9, change it or borrow it mutably.
+        N e9 is borrowed immutably by o9. Until L98, you can read e9 but not change or move it.
+      o9@L97-98:line:full_privilege
+        T o9 holds a value of type Option here.
+        N o9 holds an Option that borrows a9 and e9.
+      downgrade>o9@L97:arrow:copy
+        T 
+        N o9 now holds an Option. It borrows a9 and e9, so they stay borrowed while o9 is used.
+      a9>o9@L97:arrow:mutable_borrow
+        T 
+        N o9 now holds an Option. It borrows a9 and e9, so they stay borrowed while o9 is used.
+      flag@b18_p2@L97:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      a9@L97:dot:mutable_lend
+        T When flag is true, the mutable borrow of a9 starts here (requires mut on a9).
+        N When flag is true, downgrade borrows a9 mutably, and o9 keeps this borrow until o9’s last use on L98.
+      e9@L97:dot:static_lend
+        T In the else branch, the immutable borrow of e9 starts here.
+        N When flag is false, o9 borrows e9 immutably until o9’s last use on L98.
+      o9@L97:dot:acquire
+        T o9 now holds the Some variant with 1 field. When flag is true, this prepares the result of downgrade for the Some payload of o9 if the assignment is reached. When flag is true, the Some payload of o9 receives the result of downgrade. In the else branch, the Some payload of o9 receives an immutable reference to e9.
+        N o9 now holds an Option. It borrows a9 and e9, so they stay borrowed while o9 is used.
+      a9@L97:call:pass_by_mutable_reference
+        T 
+        N When flag is true, downgrade borrows a9 mutably, and o9 keeps this borrow until o9’s last use on L98.
+      downgrade>o9@L97:fn:copy
+        T When flag is true, this call to downgrade produces a temporary immutable reference.
+        N o9 now holds an Option. It borrows a9 and e9, so they stay borrowed while o9 is used.
+      a8@L97-99:line:full_privilege
+        T a8 owns its S.
+        N a8 owns a S. You can read and change it.
+      a8.x@L97-99:line:full_privilege
+        T a8.x owns its String.
+        N a8.x owns a String. You can read and change it.
+ 98 |     println!("{:?}", o9);
+      a9@L98-99:line:full_privilege
+        T a9 owns its String here. You can read, borrow, change or move it.
+        N a9 owns a String. You can read and change it.
+      e9@L98-99:line:full_privilege
+        T e9 owns its String.
+        N e9 owns a String. e9 isn’t mut, so you can’t change it.
+      o9@L98-99:line:full_privilege
+        T o9 holds a value of type Option here.
+        N o9 holds an Option that borrows a9 and e9.
+      o9>a9@L98:arrow:mutable_die
+        T The checker stops tracking a possible mutable borrow of a9 here.
+        N o9 isn’t used after this, so the mutable borrow of a9 ends here.
+      o9>e9@L98:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of e9 here.
+        N o9 isn’t used after this, so the immutable borrow of e9 ends here.
+      a9@L98:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of a9 here.
+        N o9 isn’t used after this, so the mutable borrow of a9 ends here.
+      e9@L98:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of e9 here.
+        N o9 isn’t used after this, so the immutable borrow of e9 ends here.
+      o9@L98:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of o9 ends when the call in println! returns.
+        N println! borrows o9 immutably, only on this line. o9 isn’t used after this, so the mutable borrow of a9 ends here. o9 isn’t used after this, so the immutable borrow of e9 ends here.
+      o9@L98:call:pass_by_static_reference
+        T println! borrows o9 immutably for formatting.
+        N println! borrows o9 immutably, only on this line.
+ 99 | }
+      flag@b18_p2@L99:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a6@L99:dot:owner_go_out_of_scope
+        T a6 goes out of scope. Its resource is dropped.
+        N a6 goes out of scope and its String is dropped.
+      v6@L99:dot:owner_go_out_of_scope
+        T v6 goes out of scope. Its resource is dropped.
+        N v6 goes out of scope and its Vec is dropped.
+      a7@L99:dot:owner_go_out_of_scope
+        T a7 goes out of scope. Its resource is dropped.
+        N a7 goes out of scope and its String is dropped.
+      v7@L99:dot:owner_go_out_of_scope
+        T v7 goes out of scope. Its resource is dropped.
+        N v7 goes out of scope and its Vec is dropped.
+      r8@L99:dot:ref_go_out_of_scope
+        T r8 goes out of scope.
+        N r8 goes out of scope.
+      r8.x@L99:dot:owner_go_out_of_scope
+        T 
+        N r8.x goes out of scope with r8.
+      v8@L99:dot:owner_go_out_of_scope
+        T v8 goes out of scope. Its resource is dropped.
+        N v8 goes out of scope and its Vec is dropped.
+      a9@L99:dot:owner_go_out_of_scope
+        T a9 goes out of scope. Its resource is dropped.
+        N a9 goes out of scope and its String is dropped.
+      e9@L99:dot:owner_go_out_of_scope
+        T e9 goes out of scope. Its resource is dropped.
+        N e9 goes out of scope and its String is dropped.
+      o9@L99:dot:owner_go_out_of_scope
+        T o9 goes out of scope.
+        N o9 goes out of scope.
+      a8@L99:dot:owner_go_out_of_scope
+        T a8 goes out of scope. Its resource is dropped.
+        N a8 goes out of scope and its S is dropped.
+      a8.x@L99:dot:owner_go_out_of_scope
+        T a8.x goes out of scope with a8.
+        N a8 goes out of scope and a8.x is dropped with it.
+100 | 
+101 | // Through another reference; a struct field holding references; each
+102 | // arm's own lender.
+103 | fn through_refs(flag: bool) {
+      flag@b19_p3@L103-104:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b19_p3@L103:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b19_p3@L103:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+104 |     let mut a10 = String::from("a");
+      flag@b19_p3@L104-108:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a10@L104-106:line:full_privilege
+        T a10 owns its String.
+        N a10 owns a String. You can read and change it.
+      String::from>a10@L104:arrow:move
+        T a10 receives the value returned by String::from.
+        N a10 gets the String that String::from returns.
+      a10@L104:dot:acquire
+        T a10 now owns a String.
+        N a10 gets the String that String::from returns.
+      String::from>a10@L104:fn:move
+        T String::from
+        N a10 gets the String that String::from returns.
+105 |     let b10 = String::from("b");
+      b10@L105-108:line:full_privilege
+        T b10 owns its String.
+        N b10 owns a String. b10 isn’t mut, so you can’t change it.
+      String::from>b10@L105:arrow:move
+        T b10 receives the value returned by String::from.
+        N b10 gets the String that String::from returns.
+      b10@L105:dot:acquire
+        T b10 now owns a String.
+        N b10 gets the String that String::from returns.
+      String::from>b10@L105:fn:move
+        T String::from
+        N b10 gets the String that String::from returns.
+106 |     let p10 = &mut a10;
+      a10@L106-107:line:revoked_privilege
+        T While the mutable borrow of a10 from L106 lasts, you can’t use a10 directly.
+        N a10 is borrowed mutably by p10. While p10 is used, you can’t use a10.
+      p10@L106-107:line:full_privilege
+        T p10 holds a mutable reference here.
+        N p10 is a mutable reference to a10.
+      p10@L106-107:bracket:full_privilege
+        T p10 is a mutable reference to a10. You can read and change a10 through p10.
+        N p10 is a mutable reference to a10.
+      a10>p10@L106:arrow:mutable_borrow
+        T p10 receives a mutable reference to a10 (requires mut on a10).
+        N p10 borrows a10 mutably for as long as p10 uses it.
+      a10@L106:dot:mutable_lend
+        T p10 receives a mutable reference to a10 (requires mut on a10).
+        N p10 borrows a10 mutably for as long as p10 uses it.
+      p10@L106:dot:acquire+mutable_borrow
+        T p10 now holds a mutable reference.
+        N p10 borrows a10 mutably for as long as p10 uses it.
+107 |     let r10 = downgrade(p10);
+      a10@L107-108:line:revoked_privilege
+        T While the mutable borrow of a10 from L106 lasts, you can’t use a10 directly.
+        N a10 is borrowed mutably by p10. While p10 is used, you can’t use a10.
+      p10@L107-108:line:revoked_privilege
+        T While the mutable reborrow from L107 lasts, you can’t use *p10 through p10.
+        N *p10 is borrowed mutably by r10. While r10 is used, you can’t use p10.
+      r10@L107-108:line:partial_privilege
+        T r10 holds an immutable reference here.
+        N r10 is an immutable reference to a10.
+      p10@L107-109:bracket:revoked_privilege
+        T p10 is a mutable reference to a10.
+        N *p10 is borrowed mutably by r10. While r10 is used, you can’t use p10.
+      r10@L107-108:bracket:partial_privilege
+        T r10 is an immutable reference.
+        N r10 is an immutable reference to a10.
+      downgrade>r10@L107:arrow:copy
+        T r10 receives the immutable reference returned by downgrade.
+        N r10 gets the immutable reference that downgrade returns.
+      p10>r10@L107:arrow:mutable_borrow
+        T 
+        N r10 gets the immutable reference that downgrade returns.
+      p10@L107:dot:mutable_lend+hold_end
+        T This is the last direct use of the reference in p10. This call borrows *p10 mutably.
+        N downgrade borrows *p10 mutably, and r10 keeps this borrow for as long as r10 uses it.
+      r10@L107:dot:acquire
+        T r10 now holds an immutable reference. In downgrade’s signature, s (from *p10) shares a lifetime with the return type.
+        N downgrade borrows *p10 mutably, and r10 keeps this borrow for as long as r10 uses it. r10 gets the immutable reference that downgrade returns.
+      p10@L107:call:pass_by_mutable_reference
+        T 
+        N downgrade borrows *p10 mutably, and r10 keeps this borrow for as long as r10 uses it.
+      downgrade>r10@L107:fn:copy
+        T downgrade
+        N r10 gets the immutable reference that downgrade returns.
+108 |     let o10 = Some(if flag { r10 } else { &b10 });
+      flag@b19_p3@L108-117:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a10@L108-109:line:revoked_privilege
+        T While the mutable borrow of a10 from L106 lasts, you can’t use a10 directly.
+        N a10 is borrowed mutably by r10. While r10 is used, you can’t use a10.
+      b10@L108-109:line:partial_privilege
+        T While the immutable borrow of b10 lasts, you can’t move b10, change it or borrow it mutably.
+        N b10 is borrowed immutably by o10. Until L109, you can read b10 but not change or move it.
+      p10@L108-109:line:revoked_privilege
+        T While the mutable reborrow from L107 lasts, you can’t use *p10 through p10.
+        N *p10 is borrowed mutably by r10. While r10 is used, you can’t use p10.
+      o10@L108-109:line:full_privilege
+        T o10 holds a value of type Option here.
+        N o10 holds an Option that borrows a10 and b10.
+      flag@b19_p3@L108:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      a10@L108:dot:conditional_release
+        T The mutable borrow of a10 ends when flag is false and continues when flag is true.
+        N When flag is false, r10 isn’t used after this, so the mutable borrow of a10 ends here.
+      b10@L108:dot:static_lend
+        T In the else branch, the immutable borrow of b10 starts here.
+        N When flag is false, o10 borrows b10 immutably until o10’s last use on L109.
+      p10@L108:dot:conditional_release
+        T The mutable borrow of *p10 ends when flag is false and continues when flag is true.
+        N When flag is false, r10 isn’t used after this, so the mutable borrow of *p10 ends here.
+      r10@L108:dot:duplicate+hold_end+ref_last_use
+        T When flag is true, this copies the immutable reference in r10. When flag is true, this prepares a copy of r10 for the Some payload of o10 if the assignment is reached. In the else branch, there are no more direct uses of the current reference in r10. When flag is true, this is the last direct use of the current reference in r10.
+        N When flag is false, r10 isn’t used after this, so the mutable borrows of a10 and *p10 end here. When flag is true, this only reads r10.
+      o10@L108:dot:acquire
+        T o10 now holds the Some variant with 1 field. When flag is true, the Some payload of o10 receives a copy of r10. In the else branch, the Some payload of o10 receives an immutable reference to b10.
+        N o10 now holds an Option. It borrows a10 and b10, so they stay borrowed while o10 is used.
+109 |     println!("{:?}", o10);
+      a10@L109-117:line:full_privilege
+        T a10 owns its String here. You can read, borrow, change or move it.
+        N a10 owns a String. You can read and change it.
+      b10@L109-117:line:full_privilege
+        T b10 owns its String.
+        N b10 owns a String. b10 isn’t mut, so you can’t change it.
+      o10@L109-117:line:full_privilege
+        T o10 holds a value of type Option here.
+        N o10 holds an Option that borrows a10 and b10.
+      o10>a10@L109:arrow:mutable_die
+        T 
+        N o10 isn’t used after this, so the mutable borrow of a10 ends here.
+      o10>b10@L109:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of b10 here.
+        N o10 isn’t used after this, so the immutable borrow of b10 ends here.
+      o10>p10@L109:arrow:mutable_die
+        T 
+        N o10 isn’t used after this, so the mutable borrow of *p10 ends here.
+      a10@L109:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of a10 created for p10 here.
+        N o10 isn’t used after this, so the mutable borrow of a10 ends here.
+      b10@L109:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of b10 here.
+        N o10 isn’t used after this, so the immutable borrow of b10 ends here.
+      p10@L109:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of *p10 here.
+        N o10 isn’t used after this, so the mutable borrow of *p10 ends here.
+      o10@L109:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of o10 ends when the call in println! returns.
+        N println! borrows o10 immutably, only on this line. o10 isn’t used after this, so the mutable borrows of a10 and *p10 end here. o10 isn’t used after this, so the immutable borrow of b10 ends here.
+      o10@L109:call:pass_by_static_reference
+        T println! borrows o10 immutably for formatting.
+        N println! borrows o10 immutably, only on this line.
+110 |     let mut a11 = String::from("a");
+      a11@L110-111:line:full_privilege
+        T a11 owns its String.
+        N a11 owns a String. You can read and change it.
+      String::from>a11@L110:arrow:move
+        T a11 receives the value returned by String::from.
+        N a11 gets the String that String::from returns.
+      a11@L110:dot:acquire
+        T a11 now owns a String.
+        N a11 gets the String that String::from returns.
+      String::from>a11@L110:fn:move
+        T String::from
+        N a11 gets the String that String::from returns.
+111 |     let r11: &String = &mut a11;
+      a11@L111-112:line:revoked_privilege
+        T The immutable reference r11 keeps the mutable borrow of a11 active. You can’t use a11 directly here.
+        N a11 is borrowed mutably by r11. Until L113, you can’t use a11.
+      r11@L111-112:line:partial_privilege
+        T r11 is an immutable reference.
+        N r11 is an immutable reference to a11.
+      r11@L111-112:bracket:partial_privilege
+        T r11 is an immutable reference.
+        N r11 is an immutable reference to a11.
+      a11>r11@L111:arrow:mutable_borrow
+        T The mutable borrow of a11 starts here (requires mut on a11).
+        N r11 borrows a11 mutably until h11’s last use on L113.
+      a11@L111:dot:mutable_lend
+        T The mutable borrow of a11 starts here (requires mut on a11).
+        N r11 borrows a11 mutably until h11’s last use on L113.
+      r11@L111:dot:mutable_borrow+acquire
+        T r11 gets an immutable reference by reborrowing &amp;mut a11. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r11 borrows a11 mutably until h11’s last use on L113.
+112 |     let h11 = hold(r11);
+      a11@L112-113:line:revoked_privilege
+        T a11 is mutably borrowed through h11. You can’t use a11 directly here.
+        N a11 is borrowed mutably by h11. Until L113, you can’t use a11.
+      hold>h11@L112:arrow:move
+        T h11 receives the value returned by hold.
+        N h11 gets the H that hold returns. It borrows a11, so that stays borrowed while h11 is used.
+      r11>h11.v@L112:arrow:static_borrow
+        T 
+        N hold gets a copy of r11.
+      r11@L112:dot:last_use+static_lend+hold_end
+        T This is the last direct use of the reference in r11.
+        N hold gets a copy of r11.
+      r11@L112:call:pass_by_static_reference
+        T s in hold receives an immutable reborrow of *r11.
+        N hold gets a copy of r11.
+      h11@L112-113:line:full_privilege
+        T h11 still holds a value.
+        N h11 owns an H that borrows a11.
+      h11@L112:dot:acquire
+        T h11 now owns a H. In hold’s signature, s (from *r11) shares a lifetime with the return type.
+        N h11 gets the H that hold returns. It borrows a11, so that stays borrowed while h11 is used.
+      hold>h11@L112:fn:move
+        T hold
+        N h11 gets the H that hold returns. It borrows a11, so that stays borrowed while h11 is used.
+      h11.v@L112-113:line:full_privilege
+        T h11.v owns its Vec.
+        N h11.v owns a Vec. h11 isn’t mut, so you can’t change it.
+      h11.v@L112:dot:acquire
+        T h11 now owns a H.
+        N h11.v gets its value as part of h11.
+113 |     println!("{:?}", h11.v);
+      a11@L113-117:line:full_privilege
+        T a11 owns its String here. You can read, borrow, change or move it.
+        N a11 owns a String. You can read and change it.
+      a11@L113:dot:mutable_reacquire
+        T The mutable borrow of a11 ends when the call in println! returns.
+        N h11 isn’t used after this, so the mutable borrow of a11 ends here.
+      h11@L113-117:line:full_privilege
+        T h11 still holds a value.
+        N h11 owns an H that borrows a11.
+      h11>a11@L113:arrow:mutable_die
+        T The mutable borrow of a11 ends when the call in println! returns.
+        N h11 isn’t used after this, so the mutable borrow of a11 ends here.
+      h11@L113:dot:static_lend+mutable_die+static_reacquire+loan_end
+        T 
+        N println! borrows h11.v immutably, only on this line. h11 isn’t used after this, so the mutable borrow of a11 ends here.
+      h11.v@L113-117:line:full_privilege
+        T h11.v owns its Vec.
+        N h11.v owns a Vec. h11 isn’t mut, so you can’t change it.
+      h11.v@L113:dot:static_lend+static_reacquire+static_die
+        T The immutable borrow of h11.v ends when the call in println! returns.
+        N println! borrows h11.v immutably, only on this line.
+      h11.v@L113:call:pass_by_static_reference
+        T println! borrows h11.v immutably for formatting.
+        N println! borrows h11.v immutably, only on this line.
+114 |     let mut a12 = String::from("a");
+      a12@L114-116:line:full_privilege
+        T a12 owns its String.
+        N a12 owns a String. You can read and change it.
+      String::from>a12@L114:arrow:move
+        T a12 receives the value returned by String::from.
+        N a12 gets the String that String::from returns.
+      a12@L114:dot:acquire
+        T a12 now owns a String.
+        N a12 gets the String that String::from returns.
+      String::from>a12@L114:fn:move
+        T String::from
+        N a12 gets the String that String::from returns.
+115 |     let b12 = String::from("b");
+      b12@L115-117:line:full_privilege
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      String::from>b12@L115:arrow:move
+        T b12 receives the value returned by String::from.
+        N b12 gets the String that String::from returns.
+      b12@L115:dot:acquire
+        T b12 now owns a String.
+        N b12 gets the String that String::from returns.
+      String::from>b12@L115:fn:move
+        T String::from
+        N b12 gets the String that String::from returns.
+116 |     let r12: &String = &mut a12;
+      a12@L116-117:line:revoked_privilege
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by r12. While r12 is used, you can’t use a12.
+      r12@L116-117:line:partial_privilege
+        T r12 holds an immutable reference here.
+        N r12 is an immutable reference to a12.
+      r12@L116-119:bracket:partial_privilege
+        T r12 is an immutable reference.
+        N r12 is an immutable reference to a12.
+      a12>r12@L116:arrow:mutable_borrow
+        T The mutable borrow of a12 starts here (requires mut on a12).
+        N r12 borrows a12 mutably for as long as r12 uses it.
+      a12@L116:dot:mutable_lend
+        T The mutable borrow of a12 starts here (requires mut on a12).
+        N r12 borrows a12 mutably for as long as r12 uses it.
+      r12@L116:dot:mutable_borrow+acquire
+        T r12 gets an immutable reference by reborrowing &amp;mut a12. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r12 borrows a12 mutably for as long as r12 uses it.
+117 |     let o12 = if flag {
+      flag@b19_p3@L117-119:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a10@L117-119:line:full_privilege
+        T a10 owns its String.
+        N a10 owns a String. You can read and change it.
+      b10@L117-119:line:full_privilege
+        T b10 owns its String.
+        N b10 owns a String. b10 isn’t mut, so you can’t change it.
+      o10@L117-119:line:full_privilege
+        T o10 holds a value of type Option here.
+        N o10 holds an Option. o10 isn’t mut, so you can’t change it.
+      a11@L117-119:line:full_privilege
+        T a11 owns its String.
+        N a11 owns a String. You can read and change it.
+      a12@L117-118:branch_line:revoked_privilege/line
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by r12. While r12 is used, you can’t use a12.
+      a12@L117-118:branch_line:revoked_privilege#2/line
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by r12. While r12 is used, you can’t use a12.
+      a12@L117-118:branch_line:revoked_privilege
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by r12. While r12 is used, you can’t use a12.
+      a12@L117-118:branch_line:revoked_privilege#2
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by r12. While r12 is used, you can’t use a12.
+      a12@L117-119:branch_line:full_privilege_gray/line
+        T This path skips the if body.
+        N 
+      a12@L117-119:branch_line:full_privilege_gray#2/line
+        T This path skips the if body.
+        N 
+      a12@L117-119:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      a12@L117-119:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege/side1
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege/side2
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege#2/side1
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege#2/side2
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege/bevel1
+        T This line tracks b12 in the if branch.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege/bevel2
+        T This line tracks b12 in the if branch.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege#2
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L117-119:branch_line:full_privilege_gray/side1
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray/side2
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray#2/side1
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray#2/side2
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray/bevel1
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray/bevel2
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray
+        T This path skips the if body.
+        N 
+      b12@L117-119:branch_line:full_privilege_gray#2
+        T This path skips the if body.
+        N 
+      r12@L117-118:line:partial_privilege
+        T r12 holds an immutable reference.
+        N r12 is an immutable reference to a12.
+      o12@L117-118:line:full_privilege_uninit
+        T o12 has no value yet. Rust is still evaluating its initializer.
+        N 
+      o12@L117-118:line:full_privilege_uninit#2
+        T o12 has no value yet. Rust is still evaluating its initializer.
+        N 
+      o12@L117-120:line:full_privilege_uninit
+        T o12 has no value yet. Rust is still evaluating its initializer.
+        N 
+      o12@L117-120:line:full_privilege_uninit#2
+        T o12 has no value yet. Rust is still evaluating its initializer.
+        N 
+      flag@b19_p3@L117:dot:duplicate
+        T This copies the value in flag.
+        N This only reads flag.
+      h11@L117-119:line:full_privilege
+        T h11 still holds a value.
+        N h11 owns an H. h11 isn’t mut, so you can’t change it.
+      h11.v@L117-119:line:full_privilege
+        T h11.v owns its Vec.
+        N h11.v owns a Vec. h11 isn’t mut, so you can’t change it.
+      r12@L117:dot:last_use#occ-19-1615
+        T In the else branch, there are no more direct uses of the current reference in r12.
+        N 
+118 |         Some(r12)
+      a12@L118-119:branch_line:revoked_privilege/line
+        T a12 is mutably borrowed. You can’t use it directly here.
+        N a12 is borrowed mutably by o12. While o12 is used, you can’t use a12.
+      a12@L118-119:branch_line:revoked_privilege
+        T a12 is mutably borrowed. You can’t use it directly here.
+        N a12 is borrowed mutably by o12. While o12 is used, you can’t use a12.
+      r12@L118-119:line:partial_privilege
+        T r12 holds an immutable reference.
+        N r12 is an immutable reference to a12.
+      o12@L118-119:branch_line:full_privilege_uninit/side1
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows a12.
+      o12@L118-119:branch_line:full_privilege_uninit/side2
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows a12.
+      o12@L118-119:branch_line:full_privilege_uninit
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows a12.
+      r12@L118:dot:duplicate+hold_end
+        T When flag is true, this is the last direct use of the reference in r12. When flag is true, this copies the immutable reference in r12. When flag is true, this provides a copy of r12 for the Some payload of o12.
+        N This only reads r12.
+      o12@L118:dot:staged_init
+        T When flag is true, o12 holds the Some variant with 1 field once the let ends on L121. When flag is true, this prepares a copy of r12 for the Some payload of o12 before binding.
+        N o12 now holds an Option. It borrows a12, so that stays borrowed while o12 is used.
+119 |     } else {
+      flag@b19_p3@L119-121:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a10@L119-121:line:full_privilege
+        T a10 owns its String here. You can read, borrow, change or move it.
+        N a10 owns a String. You can read and change it.
+      b10@L119-121:line:full_privilege
+        T b10 owns its String.
+        N b10 owns a String. b10 isn’t mut, so you can’t change it.
+      o10@L119-121:line:full_privilege
+        T o10 holds a value of type Option here.
+        N o10 holds an Option. o10 isn’t mut, so you can’t change it.
+      a11@L119-121:line:full_privilege
+        T a11 owns its String here. You can read, borrow, change or move it.
+        N a11 owns a String. You can read and change it.
+      a12@L119-121:branch_line:full_privilege_gray/line
+        T This path skips the else branch.
+        N 
+      a12@L119-121:branch_line:full_privilege_gray#2/line
+        T This path skips the else branch.
+        N 
+      a12@L119-121:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      a12@L119-121:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      a12@L119-121:branch_line:full_privilege/line
+        T a12 owns its String here. You can read, borrow, change or move it.
+        N a12 owns a String. You can read and change it.
+      a12@L119-121:branch_line:full_privilege#2/line
+        T a12 owns its String here. You can read, borrow, change or move it.
+        N a12 owns a String. You can read and change it.
+      a12@L119-121:branch_line:full_privilege
+        T a12 owns its String here. You can read, borrow, change or move it.
+        N a12 owns a String. You can read and change it.
+      a12@L119-121:branch_line:full_privilege#2
+        T a12 owns its String here. You can read, borrow, change or move it.
+        N a12 owns a String. You can read and change it.
+      b12@L119-121:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      b12@L119-121:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      b12@L119-120:branch_line:full_privilege/side1
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L119-120:branch_line:full_privilege/side2
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      b12@L119-120:branch_line:full_privilege
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      o12@L119-121:branch_line:full_privilege_gray/side1
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray/side2
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray#2/side1
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray#2/side2
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray/bevel1
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray/bevel2
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray
+        T This path skips the else branch.
+        N 
+      o12@L119-121:branch_line:full_privilege_gray#2
+        T This path skips the else branch.
+        N 
+      a12@L119:dot:mutable_reacquire
+        T In the else branch, the mutable borrow of a12 ends here.
+        N When flag is false, r12 isn’t used after this, so the mutable borrow of a12 ends here.
+      r12@L119:dot:mutable_die
+        T 
+        N When flag is false, r12 isn’t used after this, so the mutable borrow of a12 ends here.
+      h11@L119-121:line:full_privilege
+        T h11 still holds a value.
+        N h11 owns an H. h11 isn’t mut, so you can’t change it.
+      h11.v@L119-121:line:full_privilege
+        T h11.v owns its Vec.
+        N h11.v owns a Vec. h11 isn’t mut, so you can’t change it.
+120 |         Some(&b12)
+      b12@L120-121:branch_line:partial_privilege/side1
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege/side2
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege#2/side1
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege#2/side2
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege/bevel1
+        T This line tracks b12 in the else branch.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege/bevel2
+        T This line tracks b12 in the else branch.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      b12@L120-121:branch_line:partial_privilege#2
+        T b12 is borrowed immutably. You can read b12, but you can’t move it, assign to it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      o12@L120-121:branch_line:full_privilege_uninit/side1
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit/side2
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit#2/side1
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit#2/side2
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit/bevel1
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit/bevel2
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      o12@L120-121:branch_line:full_privilege_uninit#2
+        T o12 isn’t in scope until its let ends.
+        N o12 holds an Option that borrows b12.
+      b12@L120:dot:static_lend
+        T In the else branch, the immutable borrow of b12 starts here.
+        N o12 borrows b12 immutably until o12’s last use on L122.
+      o12@L120:dot:staged_init
+        T In the else branch, o12 holds the Some variant with 1 field once the let ends on L121. In the else branch, this prepares an immutable reference to b12 for the Some payload of o12.
+        N o12 now holds an Option. It borrows b12, so that stays borrowed while o12 is used.
+121 |     };
+      flag@b19_p3@L121-123:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a10@L121-123:line:full_privilege
+        T a10 owns its String here. You can read, borrow, change or move it.
+        N a10 owns a String. You can read and change it.
+      b10@L121-123:line:full_privilege
+        T b10 owns its String.
+        N b10 owns a String. b10 isn’t mut, so you can’t change it.
+      o10@L121-123:line:full_privilege
+        T o10 holds a value of type Option here.
+        N o10 holds an Option. o10 isn’t mut, so you can’t change it.
+      a11@L121-123:line:full_privilege
+        T a11 owns its String here. You can read, borrow, change or move it.
+        N a11 owns a String. You can read and change it.
+      a12@L121-122:line:revoked_privilege
+        T While the mutable borrow of a12 from L116 lasts, you can’t use a12 directly.
+        N a12 is borrowed mutably by o12. While o12 is used, you can’t use a12.
+      b12@L121-122:line:partial_privilege
+        T While the immutable borrow of b12 lasts, you can’t move b12, change it or borrow it mutably.
+        N b12 is borrowed immutably by o12. Until L122, you can read b12 but not change or move it.
+      o12@L121-122:line:full_privilege
+        T o12 holds a value of type Option here.
+        N o12 holds an Option that borrows a12 and b12.
+      h11@L121-123:line:full_privilege
+        T h11 still holds a value.
+        N h11 owns an H. h11 isn’t mut, so you can’t change it.
+      h11.v@L121-123:line:full_privilege
+        T h11.v owns its Vec.
+        N h11.v owns a Vec. h11 isn’t mut, so you can’t change it.
+122 |     println!("{:?}", o12);
+      a12@L122-123:line:full_privilege
+        T a12 owns its String here. You can read, borrow, change or move it.
+        N a12 owns a String. You can read and change it.
+      b12@L122-123:line:full_privilege
+        T b12 owns its String.
+        N b12 owns a String. b12 isn’t mut, so you can’t change it.
+      o12@L122-123:line:full_privilege
+        T o12 holds a value of type Option here.
+        N o12 holds an Option that borrows a12 and b12.
+      o12>a12@L122:arrow:mutable_die
+        T The checker stops tracking a possible mutable borrow of a12 here.
+        N o12 isn’t used after this, so the mutable borrow of a12 ends here.
+      o12>b12@L122:arrow:static_die
+        T The checker stops tracking a possible immutable borrow of b12 here.
+        N o12 isn’t used after this, so the immutable borrow of b12 ends here.
+      a12@L122:dot:mutable_reacquire
+        T The checker stops tracking a possible mutable borrow of a12 here.
+        N o12 isn’t used after this, so the mutable borrow of a12 ends here.
+      b12@L122:dot:static_reacquire
+        T The checker stops tracking a possible immutable borrow of b12 here.
+        N o12 isn’t used after this, so the immutable borrow of b12 ends here.
+      o12@L122:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of o12 ends when the call in println! returns.
+        N println! borrows o12 immutably, only on this line. o12 isn’t used after this, so the mutable borrow of a12 ends here. o12 isn’t used after this, so the immutable borrow of b12 ends here.
+      o12@L122:call:pass_by_static_reference
+        T println! borrows o12 immutably for formatting.
+        N println! borrows o12 immutably, only on this line.
+123 | }
+      flag@b19_p3@L123:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a10@L123:dot:owner_go_out_of_scope
+        T a10 goes out of scope. Its resource is dropped.
+        N a10 goes out of scope and its String is dropped.
+      b10@L123:dot:owner_go_out_of_scope
+        T b10 goes out of scope. Its resource is dropped.
+        N b10 goes out of scope and its String is dropped.
+      p10@L123:dot:ref_go_out_of_scope
+        T p10 goes out of scope.
+        N p10 goes out of scope.
+      r10@L123:dot:ref_go_out_of_scope
+        T r10 goes out of scope.
+        N r10 goes out of scope.
+      o10@L123:dot:owner_go_out_of_scope
+        T o10 goes out of scope.
+        N o10 goes out of scope.
+      a11@L123:dot:owner_go_out_of_scope
+        T a11 goes out of scope. Its resource is dropped.
+        N a11 goes out of scope and its String is dropped.
+      r11@L123:dot:ref_go_out_of_scope
+        T r11 goes out of scope.
+        N r11 goes out of scope.
+      a12@L123:dot:owner_go_out_of_scope
+        T a12 goes out of scope. Its resource is dropped.
+        N a12 goes out of scope and its String is dropped.
+      b12@L123:dot:owner_go_out_of_scope
+        T b12 goes out of scope. Its resource is dropped.
+        N b12 goes out of scope and its String is dropped.
+      r12@L123:dot:ref_go_out_of_scope
+        T r12 goes out of scope.
+        N r12 goes out of scope.
+      o12@L123:dot:owner_go_out_of_scope
+        T o12 goes out of scope.
+        N o12 goes out of scope.
+      h11@L123:dot:owner_go_out_of_scope
+        T h11 goes out of scope. Its resource is dropped.
+        N h11 goes out of scope and its H is dropped.
+      h11.v@L123:dot:owner_go_out_of_scope
+        T h11.v goes out of scope with h11.
+        N h11 goes out of scope and h11.v is dropped with it.
+124 | 
+125 | // Each argument's own kind; a `&mut` coerced into a `&String` parameter;
+126 | // an element reborrowed through a `&mut`-derived `&`; a copy of a
+127 | // reference re-pointed on its binding row.
+128 | fn per_argument(flag: bool) {
+      flag@b20_p4@L128-129:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      caller>flag@b20_p4@L128:arrow:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+      flag@b20_p4@L128:dot:init_ref_param
+        T flag receives a value from the caller.
+        N The caller passes a bool as flag.
+129 |     let mut a13 = String::from("a");
+      flag@b20_p4@L129-132:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a13@L129-132:line:full_privilege
+        T a13 owns its String.
+        N a13 owns a String. You can read and change it.
+      String::from>a13@L129:arrow:move
+        T a13 receives the value returned by String::from.
+        N a13 gets the String that String::from returns.
+      a13@L129:dot:acquire
+        T a13 now owns a String.
+        N a13 gets the String that String::from returns.
+      String::from>a13@L129:fn:move
+        T String::from
+        N a13 gets the String that String::from returns.
+130 |     let b13 = String::from("b");
+      b13@L130-132:line:full_privilege
+        T b13 owns its String.
+        N b13 owns a String. b13 isn’t mut, so you can’t change it.
+      String::from>b13@L130:arrow:move
+        T b13 receives the value returned by String::from.
+        N b13 gets the String that String::from returns.
+      b13@L130:dot:acquire
+        T b13 now owns a String.
+        N b13 gets the String that String::from returns.
+      String::from>b13@L130:fn:move
+        T String::from
+        N b13 gets the String that String::from returns.
+131 |     let mut v13: Vec<&String> = Vec::new();
+      v13@L131-132:line:full_privilege
+        T v13 owns its Vec.
+        N v13 owns a Vec. You can read and change it.
+      Vec::new>v13@L131:arrow:move
+        T v13 receives the value returned by Vec::new.
+        N v13 gets the Vec that Vec::new returns.
+      v13@L131:dot:acquire
+        T v13 now owns a Vec.
+        N v13 gets the Vec that Vec::new returns.
+      Vec::new>v13@L131:fn:move
+        T Vec::new
+        N v13 gets the Vec that Vec::new returns.
+132 |     v13.push(choose(&mut a13, &b13, flag));
+      flag@b20_p4@L132-154:line:full_privilege
+        T flag holds a bool here.
+        N flag holds a bool. flag isn’t mut, so you can’t change it.
+      a13@L132-133:line:revoked_privilege
+        T a13 is mutably borrowed. You can’t use it directly here.
+        N a13 is borrowed mutably by v13. Until L133, you can’t use a13.
+      b13@L132-133:line:partial_privilege
+        T b13 is borrowed immutably. You can read b13, but you can’t move it, assign to it or borrow it mutably.
+        N b13 is borrowed immutably by v13. Until L133, you can read b13 but not change or move it.
+      v13@L132-133:line:full_privilege
+        T v13 owns its Vec.
+        N v13 owns a Vec that borrows a13 and b13.
+      flag@b20_p4>choose@L132:arrow:copy
+        T Copy from flag to flag in choose. flag’s type is Copy, so you can still use flag.
+        N choose gets a copy of flag.
+      a13>v13@L132:arrow:mutable_borrow
+        T 
+        N choose borrows a13 mutably, and v13 keeps this borrow until v13’s last use on L133. choose borrows b13 immutably, and v13 keeps this borrow until v13’s last use on L133.
+      b13>v13@L132:arrow:static_borrow
+        T y in choose receives an immutable reborrow of &amp;b13.
+        N choose borrows a13 mutably, and v13 keeps this borrow until v13’s last use on L133. choose borrows b13 immutably, and v13 keeps this borrow until v13’s last use on L133.
+      flag@b20_p4@L132:dot:duplicate
+        T Copy from flag to flag in choose.
+        N choose gets a copy of flag.
+      a13@L132:dot:mutable_lend
+        T The mutable borrow of a13 starts here (requires mut on a13).
+        N choose borrows a13 mutably, and v13 keeps this borrow until v13’s last use on L133.
+      b13@L132:dot:static_lend
+        T y in choose receives an immutable reborrow of &amp;b13.
+        N choose borrows b13 immutably, and v13 keeps this borrow until v13’s last use on L133.
+      v13@L132:dot:mutable_lend+mutable_borrow+static_borrow+mutable_reacquire
+        T push borrows v13 mutably (requires mut on v13) until the call returns.
+        N push borrows v13 mutably, only on this line.
+      a13@L132:call:pass_by_mutable_reference
+        T 
+        N choose borrows a13 mutably, and v13 keeps this borrow until v13’s last use on L133. choose borrows b13 immutably, and v13 keeps this borrow until v13’s last use on L133.
+      b13@L132:call:pass_by_static_reference
+        T y in choose receives an immutable reborrow of &amp;b13. push reborrows choose’s result immutably.
+        N choose borrows a13 mutably, and v13 keeps this borrow until v13’s last use on L133. choose borrows b13 immutably, and v13 keeps this borrow until v13’s last use on L133.
+      v13@L132:call:pass_by_mutable_reference
+        T push borrows v13 mutably.
+        N push borrows v13 mutably, only on this line.
+      flag@b20_p4>choose@L132:fn:copy
+        T choose
+        N choose gets a copy of flag.
+133 |     println!("{} {:?}", b13, v13);
+      a13@L133-154:line:full_privilege
+        T a13 owns its String here. You can read, borrow, change or move it.
+        N a13 owns a String. You can read and change it.
+      b13@L133-154:line:full_privilege
+        T b13 owns its String.
+        N b13 owns a String. b13 isn’t mut, so you can’t change it.
+      v13@L133-154:line:full_privilege
+        T v13 owns its Vec.
+        N v13 owns a Vec that borrows a13 and b13.
+      v13>a13@L133:arrow:mutable_die
+        T The mutable borrow of a13 ends when the call in println! returns.
+        N v13 isn’t used after this, so the mutable borrow of a13 ends here.
+      v13>b13@L133:arrow:static_die
+        T The immutable borrow of b13 used for y in choose ends when the call in println! returns.
+        N v13 isn’t used after this, so the immutable borrow of b13 ends here.
+      a13@L133:dot:mutable_reacquire
+        T The mutable borrow of a13 ends when the call in println! returns.
+        N v13 isn’t used after this, so the mutable borrow of a13 ends here.
+      b13@L133:dot:static_lend+static_reacquire
+        T The immutable borrow of b13 used for y in choose ends when the call in println! returns. The immutable borrow of b13 for formatting ends when the call in println! returns.
+        N println! borrows b13 immutably, only on this line. b13 stays borrowed through v13. v13 isn’t used after this, so the immutable borrow of b13 ends here.
+      v13@L133:dot:static_lend+borrow_end+static_reacquire
+        T println! borrows v13 immutably for formatting. The immutable borrow of v13 ends when the call in println! returns.
+        N println! borrows v13 immutably, only on this line. v13 isn’t used after this, so the mutable borrow of a13 ends here. v13 isn’t used after this, so the immutable borrow of b13 ends here.
+      b13@L133:call:pass_by_static_reference
+        T println! borrows b13 immutably for formatting.
+        N println! borrows b13 immutably, only on this line. b13 stays borrowed through v13.
+      v13@L133:call:pass_by_static_reference
+        T println! borrows v13 immutably for formatting.
+        N println! borrows v13 immutably, only on this line.
+134 |     let a14 = String::from("a");
+      a14@L134-137:line:full_privilege
+        T a14 owns its String.
+        N a14 owns a String. a14 isn’t mut, so you can’t change it.
+      String::from>a14@L134:arrow:move
+        T a14 receives the value returned by String::from.
+        N a14 gets the String that String::from returns.
+      a14@L134:dot:acquire
+        T a14 now owns a String.
+        N a14 gets the String that String::from returns.
+      String::from>a14@L134:fn:move
+        T String::from
+        N a14 gets the String that String::from returns.
+135 |     let mut b14 = String::from("b");
+      b14@L135-137:line:full_privilege
+        T b14 owns its String.
+        N b14 owns a String. You can read and change it.
+      String::from>b14@L135:arrow:move
+        T b14 receives the value returned by String::from.
+        N b14 gets the String that String::from returns.
+      b14@L135:dot:acquire
+        T b14 now owns a String.
+        N b14 gets the String that String::from returns.
+      String::from>b14@L135:fn:move
+        T String::from
+        N b14 gets the String that String::from returns.
+136 |     let mut v14: Vec<(&String, &mut String)> = Vec::new();
+      v14@L136-137:line:full_privilege
+        T v14 owns its Vec.
+        N v14 owns a Vec. You can read and change it.
+      Vec::new>v14@L136:arrow:move
+        T v14 receives the value returned by Vec::new.
+        N v14 gets the Vec that Vec::new returns.
+      v14@L136:dot:acquire
+        T v14 now owns a Vec.
+        N v14 gets the Vec that Vec::new returns.
+      Vec::new>v14@L136:fn:move
+        T Vec::new
+        N v14 gets the Vec that Vec::new returns.
+137 |     v14.extend([(&a14, &mut b14)]);
+      a14@L137-138:line:partial_privilege
+        T a14 is borrowed immutably. You can read a14, but you can’t move it, assign to it or borrow it mutably.
+        N a14 is borrowed immutably by v14. Until L139, you can read a14 but not change or move it.
+      b14@L137-139:line:revoked_privilege
+        T b14 is mutably borrowed. You can’t use it directly here.
+        N b14 is borrowed mutably by v14. Until L139, you can’t use b14.
+      v14@L137-139:line:full_privilege
+        T v14 owns its Vec.
+        N v14 owns a Vec. You can read and change it.
+      a14>v14@L137:arrow:static_borrow
+        T 
+        N extend borrows a14 immutably, and v14 keeps this borrow until v14’s last use on L139. extend borrows b14 mutably, and v14 keeps this borrow until v14’s last use on L139.
+      b14>v14@L137:arrow:mutable_borrow
+        T 
+        N extend borrows a14 immutably, and v14 keeps this borrow until v14’s last use on L139. extend borrows b14 mutably, and v14 keeps this borrow until v14’s last use on L139.
+      a14@L137:dot:static_lend
+        T The immutable borrow of a14 starts here. This provides an immutable reference to a14 for the first field of element 0 of extend’s argument.
+        N extend borrows a14 immutably, and v14 keeps this borrow until v14’s last use on L139.
+      b14@L137:dot:mutable_lend
+        T The mutable borrow of b14 starts here (requires mut on b14). This provides a mutable reference to b14 for the second field of element 0 of extend’s argument.
+        N extend borrows b14 mutably, and v14 keeps this borrow until v14’s last use on L139.
+      v14@L137:dot:mutable_lend+static_borrow+mutable_borrow+mutable_reacquire
+        T extend borrows v14 mutably (requires mut on v14) until the call returns.
+        N extend borrows v14 mutably, only on this line.
+      a14@L137:call:pass_by_static_reference
+        T 
+        N extend borrows a14 immutably, and v14 keeps this borrow until v14’s last use on L139.
+      b14@L137:call:pass_by_mutable_reference
+        T 
+        N extend borrows b14 mutably, and v14 keeps this borrow until v14’s last use on L139.
+      v14@L137:call:pass_by_mutable_reference
+        T extend borrows v14 mutably.
+        N extend borrows a14 immutably, and v14 keeps this borrow until v14’s last use on L139. extend borrows b14 mutably, and v14 keeps this borrow until v14’s last use on L139. extend borrows v14 mutably, only on this line.
+138 |     println!("{}", a14);
+      a14@L138-139:line:partial_privilege
+        T a14 is borrowed immutably. You can read a14, but you can’t move it, assign to it or borrow it mutably.
+        N a14 is borrowed immutably by v14. Until L139, you can read a14 but not change or move it.
+      a14@L138:dot:static_lend+static_reacquire
+        T The immutable borrow of a14 ends when the call in println! returns.
+        N println! borrows a14 immutably, only on this line. a14 stays borrowed through v14.
+      a14@L138:call:pass_by_static_reference
+        T println! borrows a14 immutably for formatting.
+        N println! borrows a14 immutably, only on this line. a14 stays borrowed through v14.
+139 |     v14[0].1.push('x');
+      a14@L139-154:line:full_privilege
+        T a14 owns its String.
+        N a14 owns a String. a14 isn’t mut, so you can’t change it.
+      b14@L139-154:line:full_privilege
+        T b14 owns its String here. You can read, borrow, change or move it.
+        N b14 owns a String. You can read and change it.
+      v14@L139-154:line:full_privilege
+        T v14 owns its Vec.
+        N v14 owns a Vec that borrows a14 and b14.
+      v14>a14@L139:arrow:static_die
+        T The immutable borrow of a14 ends when push returns.
+        N v14 isn’t used after this, so the immutable borrow of a14 ends here.
+      v14>b14@L139:arrow:mutable_die
+        T The mutable borrow of b14 ends when push returns.
+        N v14 isn’t used after this, so the mutable borrow of b14 ends here.
+      a14@L139:dot:static_reacquire
+        T The immutable borrow of a14 ends when push returns.
+        N v14 isn’t used after this, so the immutable borrow of a14 ends here.
+      b14@L139:dot:mutable_reacquire
+        T The mutable borrow of b14 ends when push returns.
+        N v14 isn’t used after this, so the mutable borrow of b14 ends here.
+      v14@L139:dot:mutable_lend+borrow_end+mutable_reacquire
+        T The mutable borrow of v14 ends when push returns.
+        N This line borrows v14 mutably. v14 isn’t used after this, so the immutable borrow of a14 ends here. v14 isn’t used after this, so the mutable borrow of b14 ends here.
+      v14@L139:call:pass_by_mutable_reference
+        T Rust borrows v14 mutably for v14[0]. push borrows *v14[0].1 mutably until the call returns.
+        N This line borrows v14 mutably.
+140 |     let mut a15 = String::from("a");
+      a15@L140-142:line:full_privilege
+        T a15 owns its String.
+        N a15 owns a String. You can read and change it.
+      String::from>a15@L140:arrow:move
+        T a15 receives the value returned by String::from.
+        N a15 gets the String that String::from returns.
+      a15@L140:dot:acquire
+        T a15 now owns a String.
+        N a15 gets the String that String::from returns.
+      String::from>a15@L140:fn:move
+        T String::from
+        N a15 gets the String that String::from returns.
+141 |     let mut v15: Vec<&String> = Vec::new();
+      v15@L141-142:line:full_privilege
+        T v15 owns its Vec.
+        N v15 owns a Vec. You can read and change it.
+      Vec::new>v15@L141:arrow:move
+        T v15 receives the value returned by Vec::new.
+        N v15 gets the Vec that Vec::new returns.
+      v15@L141:dot:acquire
+        T v15 now owns a Vec.
+        N v15 gets the Vec that Vec::new returns.
+      Vec::new>v15@L141:fn:move
+        T Vec::new
+        N v15 gets the Vec that Vec::new returns.
+142 |     v15.push(id(&mut a15));
+      a15@L142-143:line:revoked_privilege
+        T a15 is mutably borrowed. You can’t use it directly here.
+        N a15 is borrowed mutably by v15. Until L143, you can’t use a15.
+      v15@L142-143:line:full_privilege
+        T v15 owns its Vec.
+        N v15 owns a Vec. You can read and change it.
+      a15>v15@L142:arrow:mutable_borrow
+        T id reborrows &amp;mut a15 immutably for s.
+        N id borrows a15 mutably, and v15 keeps this borrow until v15’s last use on L143.
+      a15@L142:dot:mutable_lend
+        T id reborrows &amp;mut a15 immutably for s.
+        N id borrows a15 mutably, and v15 keeps this borrow until v15’s last use on L143.
+      v15@L142:dot:mutable_lend+mutable_borrow+mutable_reacquire
+        T push borrows v15 mutably (requires mut on v15) until the call returns.
+        N push borrows v15 mutably, only on this line.
+      a15@L142:call:pass_by_mutable_reference
+        T id reborrows &amp;mut a15 immutably for s. push reborrows id’s result immutably.
+        N id borrows a15 mutably, and v15 keeps this borrow until v15’s last use on L143.
+      v15@L142:call:pass_by_mutable_reference
+        T push borrows v15 mutably.
+        N push borrows v15 mutably, only on this line.
+143 |     println!("{:?}", v15);
+      a15@L143-154:line:full_privilege
+        T a15 owns its String here. You can read, borrow, change or move it.
+        N a15 owns a String. You can read and change it.
+      v15@L143-154:line:full_privilege
+        T v15 owns its Vec.
+        N v15 owns a Vec that borrows a15.
+      v15>a15@L143:arrow:mutable_die
+        T The mutable borrow of a15 ends when the call in println! returns.
+        N v15 isn’t used after this, so the mutable borrow of a15 ends here.
+      a15@L143:dot:mutable_reacquire
+        T The mutable borrow of a15 ends when the call in println! returns.
+        N v15 isn’t used after this, so the mutable borrow of a15 ends here.
+      v15@L143:dot:static_lend+mutable_die+static_reacquire
+        T The immutable borrow of v15 ends when the call in println! returns.
+        N println! borrows v15 immutably, only on this line. v15 isn’t used after this, so the mutable borrow of a15 ends here.
+      v15@L143:call:pass_by_static_reference
+        T println! borrows v15 immutably for formatting.
+        N println! borrows v15 immutably, only on this line.
+144 |     let mut a16 = [1, 2];
+      a16@L144-145:line:full_privilege
+        T You can read, copy, borrow or change a16 here.
+        N a16 holds an array. You can read and change it.
+      a16@L144:dot:acquire
+        T a16 now holds an array with 2 elements from constants.
+        N a16 now holds an array.
+145 |     let r16: &[i32; 2] = &mut a16;
+      a16@L145-147:line:revoked_privilege
+        T The immutable reference r16 keeps the mutable borrow of a16 active. You can’t use a16 directly here.
+        N a16 is borrowed mutably by r16. Until L148, you can’t use a16.
+      r16@L145-147:line:partial_privilege
+        T r16 holds an immutable reference here.
+        N r16 is an immutable reference to a16.
+      r16@L145-147:bracket:partial_privilege
+        T r16 is an immutable reference.
+        N r16 is an immutable reference to a16.
+      a16>r16@L145:arrow:mutable_borrow
+        T The mutable borrow of a16 starts here (requires mut on a16).
+        N r16 borrows a16 mutably until v16’s last use on L148.
+      a16@L145:dot:mutable_lend
+        T The mutable borrow of a16 starts here (requires mut on a16).
+        N r16 borrows a16 mutably until v16’s last use on L148.
+      r16@L145:dot:mutable_borrow+acquire
+        T r16 gets an immutable reference by reborrowing &amp;mut a16. Rust stops tracking the reborrow separately. The original borrow continues.
+        N r16 borrows a16 mutably until v16’s last use on L148.
+146 |     let mut v16: Vec<&i32> = Vec::new();
+      v16@L146-147:line:full_privilege
+        T v16 owns its Vec.
+        N v16 owns a Vec. You can read and change it.
+      Vec::new>v16@L146:arrow:move
+        T v16 receives the value returned by Vec::new.
+        N v16 gets the Vec that Vec::new returns.
+      v16@L146:dot:acquire
+        T v16 now owns a Vec.
+        N v16 gets the Vec that Vec::new returns.
+      Vec::new>v16@L146:fn:move
+        T Vec::new
+        N v16 gets the Vec that Vec::new returns.
+147 |     v16.push(&r16[0]);
+      a16@L147-148:line:revoked_privilege
+        T a16 is mutably borrowed through v16. You can’t use a16 directly here.
+        N a16 is borrowed mutably by r16. Until L148, you can’t use a16.
+      v16@L147-148:line:full_privilege
+        T v16 owns its Vec.
+        N v16 owns a Vec. You can read and change it.
+      r16>v16@L147:arrow:static_borrow
+        T 
+        N push borrows r16[0] immutably, and v16 keeps this borrow until v16’s last use on L148.
+      r16@L147:dot:static_lend+hold_end
+        T This is the last direct use of the reference in r16.
+        N push borrows r16[0] immutably, and v16 keeps this borrow until v16’s last use on L148.
+      v16@L147:dot:mutable_lend+static_borrow+mutable_reacquire
+        T push borrows v16 mutably (requires mut on v16) until the call returns.
+        N push borrows v16 mutably, only on this line.
+      r16@L147:call:pass_by_static_reference
+        T Rust takes an immutable reference to the indexed element of *r16 and passes an immutable reborrow to push.
+        N push borrows v16 mutably, only on this line. push borrows r16[0] immutably, and v16 keeps this borrow until v16’s last use on L148.
+      v16@L147:call:pass_by_mutable_reference
+        T push borrows v16 mutably.
+        N push borrows v16 mutably, only on this line. push borrows r16[0] immutably, and v16 keeps this borrow until v16’s last use on L148.
+148 |     println!("{:?}", v16);
+      a16@L148-154:line:full_privilege
+        T You can read, copy, borrow or change a16 here.
+        N a16 holds an array. You can read and change it.
+      v16@L148-154:line:full_privilege
+        T v16 owns its Vec.
+        N v16 owns a Vec that borrows a16.
+      v16>a16@L148:arrow:mutable_die
+        T The mutable borrow of a16 ends when the call in println! returns.
+        N v16 isn’t used after this, so the mutable borrow of a16 ends here.
+      a16@L148:dot:mutable_reacquire
+        T The mutable borrow of a16 ends when the call in println! returns.
+        N v16 isn’t used after this, so the mutable borrow of a16 ends here.
+      v16@L148:dot:static_lend+borrow_end+static_reacquire
+        T The immutable borrow of v16 ends when the call in println! returns.
+        N println! borrows v16 immutably, only on this line. v16 isn’t used after this, so the mutable borrow of a16 ends here. v16 isn’t used after this, so the immutable borrow of r16[0] ends here.
+      v16@L148:call:pass_by_static_reference
+        T println! borrows v16 immutably for formatting.
+        N println! borrows v16 immutably, only on this line.
+      r16@L148:dot:loan_end#occ-20-1616
+        T The immutable borrow of the indexed element of *r16 ends when the call in println! returns.
+        N v16 isn’t used after this, so the immutable borrow of r16[0] ends here.
+149 |     let mut a17 = String::from("a");
+      a17@L149-151:line:full_privilege
+        T a17 owns its String.
+        N a17 owns a String. You can read and change it.
+      String::from>a17@L149:arrow:move
+        T a17 receives the value returned by String::from.
+        N a17 gets the String that String::from returns.
+      a17@L149:dot:acquire
+        T a17 now owns a String.
+        N a17 gets the String that String::from returns.
+      String::from>a17@L149:fn:move
+        T String::from
+        N a17 gets the String that String::from returns.
+150 |     let b17 = String::from("b");
+      b17@L150-151:line:full_privilege
+        T b17 owns its String.
+        N b17 owns a String. b17 isn’t mut, so you can’t change it.
+      String::from>b17@L150:arrow:move
+        T b17 receives the value returned by String::from.
+        N b17 gets the String that String::from returns.
+      b17@L150:dot:acquire
+        T b17 now owns a String.
+        N b17 gets the String that String::from returns.
+      String::from>b17@L150:fn:move
+        T String::from
+        N b17 gets the String that String::from returns.
+151 |     let mut r17: &String = &mut a17; r17 = &b17;
+      a17@L151-153:line:full_privilege
+        T a17 owns its String.
+        N a17 owns a String. You can read and change it.
+      b17@L151-152:line:partial_privilege
+        T b17 is borrowed immutably. You can read b17, but you can’t move it, assign to it or borrow it mutably.
+        N b17 is borrowed immutably by r17. Until L153, you can read b17 but not change or move it.
+      r17@L151-152:line:partial_privilege
+        T r17 holds an immutable reference here.
+        N r17 is an immutable reference to b17.
+      r17@L151-152:bracket:partial_privilege
+        T r17 is an immutable reference.
+        N r17 is an immutable reference to b17.
+      a17>r17@L151:arrow:mutable_borrow
+        T The mutable borrow of a17 starts here (requires mut on a17).
+        N r17 borrows a17 mutably.
+      b17>r17@L151:arrow:static_borrow
+        T The immutable borrow of b17 starts here.
+        N r17 borrows b17 immutably until k17’s last use on L153.
+      r17>a17@L151:arrow:mutable_die
+        T The mutable borrow of a17 ends here.
+        N r17 isn’t used again with this value, so the mutable borrow of a17 ends here.
+      a17@L151:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of a17 starts here (requires mut on a17). The mutable borrow of a17 ends here.
+        N r17 borrows a17 mutably. r17 isn’t used again with this value, so the mutable borrow of a17 ends here.
+      b17@L151:dot:static_lend
+        T The immutable borrow of b17 starts here.
+        N r17 borrows b17 immutably until k17’s last use on L153.
+      r17@L151:dot:mutable_borrow+acquire+mutable_die+static_borrow
+        T r17 gets an immutable reference by reborrowing &amp;mut a17. This reborrow ends here. There are no further direct uses of this reference in r17. r17 now holds an immutable reference. r17 receives an immutable reference to b17.
+        N r17 borrows a17 mutably. r17 isn’t used again with this value, so the mutable borrow of a17 ends here. r17 borrows b17 immutably until k17’s last use on L153.
+152 |     let k17 = r17;
+      b17@L152-153:line:partial_privilege
+        T b17 is borrowed immutably through k17. You can read b17, but can’t move it, assign to it or borrow it mutably.
+        N b17 is borrowed immutably by k17. Until L153, you can read b17 but not change or move it.
+      k17@L152-153:line:partial_privilege
+        T k17 holds an immutable reference here.
+        N k17 is an immutable reference to b17.
+      k17@L152-153:bracket:partial_privilege
+        T k17 is an immutable reference.
+        N k17 is an immutable reference to b17.
+      r17>k17@L152:arrow:copy
+        T Copy from the immutable reference in r17 to k17.
+        N k17 gets a copy of r17.
+      r17@L152:dot:duplicate+hold_end
+        T This is the last direct use of the reference in r17.
+        N k17 gets a copy of r17.
+      k17@L152:dot:acquire+copy
+        T k17 now holds a copy of the immutable reference in r17.
+        N k17 gets a copy of r17.
+153 |     println!("{} {}", k17, a17);
+      a17@L153-154:line:full_privilege
+        T a17 owns its String.
+        N a17 owns a String. You can read and change it.
+      b17@L153-154:line:full_privilege
+        T b17 owns its String.
+        N b17 owns a String. b17 isn’t mut, so you can’t change it.
+      k17>b17@L153:arrow:static_die
+        T The immutable borrow of b17 ends when the call in println! returns.
+        N k17 isn’t used after this, so the immutable borrow of b17 ends here.
+      a17@L153:dot:static_lend+static_reacquire
+        T println! borrows a17 immutably for formatting. The immutable borrow of a17 ends when the call in println! returns.
+        N println! borrows a17 immutably, only on this line.
+      b17@L153:dot:static_reacquire
+        T The immutable borrow of b17 ends when the call in println! returns.
+        N k17 isn’t used after this, so the immutable borrow of b17 ends here.
+      k17@L153:dot:static_lend+static_die+static_reacquire
+        T This is the last direct use of the reference in k17. The immutable borrow of k17 ends when the call in println! returns.
+        N println! borrows k17 immutably, only on this line. k17 isn’t used after this, so the immutable borrow of b17 ends here.
+      a17@L153:call:pass_by_static_reference
+        T println! borrows a17 immutably for formatting.
+        N println! borrows a17 immutably, only on this line.
+      k17@L153:call:pass_by_static_reference
+        T println! borrows k17 immutably for formatting.
+        N println! borrows k17 immutably, only on this line.
+154 | }
+      flag@b20_p4@L154:dot:owner_go_out_of_scope
+        T Parameter flag goes out of scope when the function returns.
+        N flag goes out of scope.
+      a13@L154:dot:owner_go_out_of_scope
+        T a13 goes out of scope. Its resource is dropped.
+        N a13 goes out of scope and its String is dropped.
+      b13@L154:dot:owner_go_out_of_scope
+        T b13 goes out of scope. Its resource is dropped.
+        N b13 goes out of scope and its String is dropped.
+      v13@L154:dot:owner_go_out_of_scope
+        T v13 goes out of scope. Its resource is dropped.
+        N v13 goes out of scope and its Vec is dropped.
+      a14@L154:dot:owner_go_out_of_scope
+        T a14 goes out of scope. Its resource is dropped.
+        N a14 goes out of scope and its String is dropped.
+      b14@L154:dot:owner_go_out_of_scope
+        T b14 goes out of scope. Its resource is dropped.
+        N b14 goes out of scope and its String is dropped.
+      v14@L154:dot:owner_go_out_of_scope
+        T v14 goes out of scope. Its resource is dropped.
+        N v14 goes out of scope and its Vec is dropped.
+      a15@L154:dot:owner_go_out_of_scope
+        T a15 goes out of scope. Its resource is dropped.
+        N a15 goes out of scope and its String is dropped.
+      v15@L154:dot:owner_go_out_of_scope
+        T v15 goes out of scope. Its resource is dropped.
+        N v15 goes out of scope and its Vec is dropped.
+      a16@L154:dot:owner_go_out_of_scope
+        T a16 goes out of scope.
+        N a16 goes out of scope.
+      r16@L154:dot:ref_go_out_of_scope
+        T r16 goes out of scope.
+        N r16 goes out of scope.
+      v16@L154:dot:owner_go_out_of_scope
+        T v16 goes out of scope. Its resource is dropped.
+        N v16 goes out of scope and its Vec is dropped.
+      a17@L154:dot:owner_go_out_of_scope
+        T a17 goes out of scope. Its resource is dropped.
+        N a17 goes out of scope and its String is dropped.
+      b17@L154:dot:owner_go_out_of_scope
+        T b17 goes out of scope. Its resource is dropped.
+        N b17 goes out of scope and its String is dropped.
+      r17@L154:dot:ref_go_out_of_scope
+        T r17 goes out of scope.
+        N r17 goes out of scope.
+      k17@L154:dot:ref_go_out_of_scope
+        T k17 goes out of scope.
+        N k17 goes out of scope.
+155 | 
+156 | 
+157 | 
+158 | fn main() {
+159 |     per_argument(true);
+160 |     extended();
+161 |     mixed_store();
+162 |     copied_out(true);
+163 |     made_shared(true);
+164 |     through_refs(true);
+165 | }
+166 | 

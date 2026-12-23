@@ -1,0 +1,45 @@
+  1 | fn main() {
+  2 |     let b = Box::new(String::from("hi"));
+      b@L2-3:line:full_privilege
+        T b owns its Box here, until it moves to c on L3.
+        N b owns a Box. b isn’t mut, so you can’t change it.
+      Box::new>b@L2:arrow:move
+        T b receives Box::new’s return value, with String::from’s result moved into Box::new.
+        N b gets the Box that Box::new returns.
+      b@L2:dot:acquire
+        T b now owns a Box.
+        N b gets the Box that Box::new returns.
+      Box::new>b@L2:fn:move
+        T Box::new
+        N b gets the Box that Box::new returns.
+  3 |     let c = b;
+      c@L3-4:line:full_privilege
+        T c owns its Box.
+        N c owns a Box. c isn’t mut, so you can’t change it.
+      b>c@L3:arrow:move
+        T Move from b to c.
+        N b moves to c. You can’t use b after this.
+      b@L3:dot:move
+        T This Box value isn’t Copy, so b’s value moves to c. You can’t use b after this.
+        N b moves to c. You can’t use b after this.
+      c@L3:dot:acquire
+        T c now holds a value moved from b.
+        N c gets the Box from b.
+  4 |     println!("{}", c);
+      c@L4-5:line:full_privilege
+        T c owns its Box.
+        N c owns a Box. c isn’t mut, so you can’t change it.
+      c@L4:dot:static_lend+static_reacquire
+        T The immutable borrow of c ends when the call in println! returns.
+        N println! borrows c immutably, only on this line.
+      c@L4:call:pass_by_static_reference
+        T println! borrows c immutably for formatting.
+        N println! borrows c immutably, only on this line.
+  5 | }
+      b@L5:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope. Its value moved out on L3, so nothing is dropped here.
+      c@L5:dot:owner_go_out_of_scope
+        T c goes out of scope. Its resource is dropped.
+        N c goes out of scope and its Box is dropped.
+  6 | 

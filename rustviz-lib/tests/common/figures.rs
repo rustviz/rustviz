@@ -21,6 +21,7 @@
 //! The plugin runs with incremental compilation on, as `cargo` does for a
 //! user: some crashes need it (a type with a lifetime in a query key).
 
+use super::facts::Fact;
 use super::geometry;
 use super::marks::{self, Mark};
 use std::collections::BTreeSet;
@@ -36,8 +37,8 @@ use rustviz_lib::Rustviz;
 /// What a column's line shows. `a, b` are the rows between two source lines.
 #[derive(Clone, Copy, Debug)]
 pub enum Line {
-    /// Drawn as readable on every row from `a` to `b`: rustc accepts a read.
-    /// (A reference's line ends at its last use.)
+    /// Not drawn as unusable on any row from `a` to `b`: rustc accepts a read.
+    /// (A line can end where nothing needs the value any more.)
     Usable(&'static str, usize, usize),
     /// Not drawn as readable on any of them: rustc rejects a read.
     Unusable(&'static str, usize, usize),
@@ -45,15 +46,12 @@ pub enum Line {
     ReadableOnlyOnBypass(&'static str, usize, usize, usize),
     /// Both assignments skip the returning else, on different routes.
     SkipsReturningElse(&'static str, usize),
-    /// Drawn dashed on every one: the value was moved out, or isn't there yet.
-    /// (After a move on every path, the line just ends: `Unusable`.)
-    Dashed(&'static str, usize, usize),
     /// Drawn as a filled bar on every one: the value can be changed there.
     Solid(&'static str, usize, usize),
-    /// A dot with a painted drop notch on this line: every path that arrives
-    /// there drops a resource.
+    /// A dot with the drop mark on this line: a path that arrives or ends
+    /// there drops the value, or what is left of it.
     Notch(&'static str, usize),
-    /// No painted notch on this line: a path arrives there and drops nothing.
+    /// No drop mark on this line: nothing is dropped there.
     NoNotch(&'static str, usize),
     /// The line runs on from the dot on `a` to the dot on `b`, without a gap.
     Leads(&'static str, usize, usize),
@@ -87,12 +85,23 @@ pub enum Line {
 }
 pub use Line::*;
 
+/// A finished page: its panels, and what its marks say as data.
+pub struct Page { pub code: String, pub timeline: String, pub claims: serde_json::Value }
+
+/// A mark, and a fact its text states (`says`) or must not state (`denies`).
+pub type Stated = (&'static str, Fact);
+
 /// A mark, and a text.
 pub type Text = (&'static str, &'static str);
 
 pub struct Program {
     pub id: &'static str,
     pub note: &'static str,
+    pub says: &'static [Stated],
+    pub denies: &'static [Stated],
+    /// True, but the page doesn't say it yet, or says something else: the
+    /// test fails once it does, and the entry moves to `says`.
+    pub owed: &'static [Stated],
     pub must_contain: &'static [Text],
     pub must_not_contain: &'static [Text],
     /// The lead-in is true only together with the stated restriction.
@@ -111,6 +120,9 @@ pub struct Program {
 pub const PROGRAM: Program = Program {
     id: "",
     note: "",
+    says: &[],
+    denies: &[],
+    owed: &[],
     must_contain: &[],
     must_not_contain: &[],
     must_qualify: &[],
@@ -149,11 +161,11 @@ impl Corpus {
     }
 
     /// The panels, or the plugin's error.
-    fn run(&self, id: &str) -> Result<(String, String), String> {
+    fn run(&self, id: &str) -> Result<Page, String> {
         let path = self.path(id);
         let src = fs::read_to_string(&path).map_err(|e| format!("read {path:?}: {e}"))?;
         let rv = Rustviz::new(&src).map_err(|e| e.to_string())?;
-        Ok((rv.code_panel_string(), rv.timeline_panel_string()))
+        Ok(Page { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), claims: rv.claims().cloned().unwrap_or_default() })
     }
 
     /// What is wrong with the table itself: an entry listed twice, without
@@ -167,13 +179,13 @@ impl Corpus {
                 problems.push(format!("{} is listed twice", p.id));
             }
             let texts = p.must_contain.len() + p.must_not_contain.len() + p.known_wrong.len();
-            let checks = texts + p.lines.len() + p.known_wrong_lines.len() + p.known_wrong_marks.len()
+            let checks = p.says.len() + p.denies.len() + p.owed.len() + texts + p.lines.len() + p.known_wrong_lines.len() + p.known_wrong_marks.len()
                 + p.must_qualify.len() + p.absent_marks.len();
             if (checks == 0) != p.crashes.is_some() {
                 problems.push(format!("{}: state what the figure must show, or its crash, not both", p.id));
             }
             let named = p.must_contain.iter().chain(p.must_not_contain).chain(p.known_wrong).map(|t| t.0);
-            for mark in named.chain(p.must_qualify.iter().map(|t| t.0)) {
+            for mark in named.chain(p.must_qualify.iter().map(|t| t.0)).chain(p.says.iter().chain(p.denies).chain(p.owed).map(|t| t.0)) {
                 if marks::legacy("<svg/>", mark).is_none() {
                     problems.push(format!("{}: `{mark}` is not a mark", p.id));
                 }
@@ -216,7 +228,7 @@ impl Corpus {
             fs::create_dir_all(dump_dir).expect("create the dump folder");
         }
         env::set_var("RV_RUNNER", "local");
-        env::set_var("RV3_TOOLTIP_V2", "1");
+        env::set_var("RV_CLAIMS", "1");
         env::set_var("CARGO_INCREMENTAL", "1");
         super::use_render_cache();
     }
@@ -294,10 +306,10 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
         marks.iter().filter(|m| m.kind == kind && m.label == var && m.line == line).collect()
     };
     match line {
-        Usable(var, a, b) => (a..b).all(|row| {
-            let s = strokes(var, row);
-            !s.is_empty() && s.iter().all(|m| readable(m, row))
-        }),
+        // (Where nothing needs the value any more its line can end; beside it
+        // can run the lane of a path that skips these rows.)
+        Usable(var, a, b) => (a..b).all(|row| { let s = strokes(var, row); s.is_empty() || s.iter().any(|m| readable(m, row)) })
+            && marks.iter().any(|m| m.label == var),
         Unusable(var, a, b) => !(a..b).any(|row| strokes(var, row).iter().any(|m| readable(m, row))),
         ReadableOnlyOnBypass(var, start, a, b) => start < a && a < b && (a..b).all(|row| {
             let s = strokes(var, row);
@@ -313,18 +325,14 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
                 && m.tip == m.brief && (m.tip == outer || m.tip == inner))
                 && [outer, inner].iter().all(|&text| s.iter().any(|m| m.tip == text))
         }
-        Dashed(var, a, b) => (a..b).all(|row| {
-            let s = strokes(var, row);
-            !s.is_empty() && s.iter().all(|m| state(m, "full_privilege_uninit"))
-        }),
         Solid(var, a, b) => (a..b).all(|row| {
             let s = strokes(var, row);
             !s.is_empty() && !s.iter().any(|m| m.hollow)
         }),
-        Notch(var, line) => on("dot", var, line).iter().any(|m| m.notch),
+        Notch(var, line) => on("dot", var, line).iter().any(|m| m.notch || m.drop),
         NoNotch(var, line) => {
-            let dots = on("dot", var, line);
-            !dots.is_empty() && !dots.iter().any(|m| m.notch)
+            // (No dot at all: the line ended before, nothing is dropped.)
+            !on("dot", var, line).iter().any(|m| m.notch || m.drop)
         }
         Leads(var, a, b) => geo.path_leads(var, &a.to_string(), &b.to_string()),
         Forks(var, a, b) => geo.path_changes_lane(var, &a.to_string(), &b.to_string()),
@@ -375,12 +383,12 @@ fn shows(line: Line, marks: &[Mark], geo: &geometry::Geo) -> bool {
 }
 
 /// `<dir>/<id>.txt`, `.svg` (the timeline) and `.code.svg`; `/` in the id is `__`.
-fn dump(dir: &str, id: &str, outcome: &Result<(String, String), String>) {
+fn dump(dir: &str, id: &str, outcome: &Result<Page, String>) {
     let id = id.replace('/', "__");
     let mut out = String::new();
     match outcome {
         Err(e) => out.push_str(e),
-        Ok((code, timeline)) => {
+        Ok(Page { code, timeline, .. }) => {
             for m in marks::marks(timeline) {
                 let to = m.to_label.as_ref().map(|t| format!(">{t}")).unwrap_or_default();
                 let end = if m.line_end != m.line { format!("-{}", m.line_end) } else { String::new() };
@@ -396,9 +404,9 @@ fn dump(dir: &str, id: &str, outcome: &Result<(String, String), String>) {
     fs::write(Path::new(dir).join(format!("{id}.txt")), out).expect("write dump");
 }
 
-fn check(p: &Program, outcome: &Result<(String, String), String>, failures: &mut Vec<String>) {
+fn check(p: &Program, outcome: &Result<Page, String>, failures: &mut Vec<String>) {
     let mut fail = |what: String| failures.push(format!("{}: {what}", p.id));
-    let (code, timeline) = match (outcome, p.crashes) {
+    let Page { code, timeline, claims } = match (outcome, p.crashes) {
         (Err(e), Some(known)) if e.contains(known) => return,
         (Err(e), _) => return fail(format!("does not render: {}", e.chars().take(600).collect::<String>())),
         (Ok(_), Some(_)) => return fail("renders now. Drop `crashes`, and state what its figure must show.".into()),
@@ -452,6 +460,17 @@ fn check(p: &Program, outcome: &Result<(String, String), String>, failures: &mut
         }
     }
 
+    let states = |(mark, fact): &Stated| at(mark).iter().any(|m| claims.get(&m.id).is_some_and(|c| super::facts::holds(c, fact)));
+    let tips = |mark: &str| at(mark).into_iter().map(|m| m.tip).collect::<Vec<_>>();
+    for t in p.says.iter().filter(|t| !states(t)) {
+        fail(format!("{} must say {:?}, it says {:?}", t.0, t.1, tips(t.0)));
+    }
+    for t in p.denies.iter().filter(|t| states(t)) {
+        fail(format!("{} says {:?}, which is false: {:?}", t.0, t.1, tips(t.0)));
+    }
+    for t in p.owed.iter().filter(|t| states(t)) {
+        fail(format!("{} says {:?} now. Move it from owed to says.", t.0, t.1));
+    }
     for t in p.must_contain.iter().filter(|t| !shown(t)) {
         let tips: Vec<_> = at(t.0).into_iter().map(|m| m.tip).collect();
         fail(format!("{} must say {:?}, it says {tips:?}", t.0, t.1));

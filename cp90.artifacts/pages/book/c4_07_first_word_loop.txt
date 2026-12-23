@@ -1,0 +1,193 @@
+  1 | fn first_word(s: &String) -> usize {
+      s@b3_p0@L1-2:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      s@b3_p0@L1-8:bracket:partial_privilege
+        T s is an immutable reference.
+        N s holds an immutable reference.
+      s@b3_p0@L1:dot:init_ref_param
+        T s receives an immutable reference from the caller.
+        N The caller passes an immutable reference as s.
+  2 |     let bytes = s.as_bytes();
+      s@b3_p0@L2-3:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      bytes@L2-3:line:partial_privilege
+        T bytes holds an immutable reference here.
+        N bytes holds an immutable reference.
+      bytes@L2-3:bracket:partial_privilege
+        T bytes is an immutable reference.
+        N bytes holds an immutable reference.
+      as_bytes>bytes@L2:arrow:copy
+        T bytes receives the immutable reference returned by as_bytes.
+        N bytes gets the immutable reference that as_bytes returns.
+      s@b3_p0>bytes@L2:arrow:static_borrow
+        T In as_bytes’s signature, the receiver (from *s) shares a lifetime with the return type.
+        N bytes gets the immutable reference that as_bytes returns.
+      s@b3_p0@L2:dot:last_use+static_lend
+        T 
+        N as_bytes gets a copy of s.
+      bytes@L2:dot:acquire
+        T bytes now holds an immutable reference. In as_bytes’s signature, the receiver (from *s) shares a lifetime with the return type.
+        N bytes gets the immutable reference that as_bytes returns.
+      s@b3_p0@L2:call:pass_by_static_reference
+        T as_bytes reborrows *s immutably.
+        N as_bytes gets a copy of s.
+      as_bytes>bytes@L2:fn:copy
+        T as_bytes
+        N bytes gets the immutable reference that as_bytes returns.
+  3 |     for (i, &item) in bytes.iter().enumerate() {
+      s@b3_p0@L3-4:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      i@L3-4:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      item@L3-4:line:full_privilege
+        T item holds a u8 here.
+        N item holds a u8. item isn’t mut, so you can’t change it.
+      bytes@L3:dot:static_lend+hold_end+conditional_release
+        T This is the last direct use of the current reference in bytes.
+        N iter gets a copy of bytes.
+      i@L3:dot:acquire
+        T On each pass, i now holds the usize copied from the pair’s first field.
+        N On each pass, i now holds a usize.
+      item@L3:dot:acquire
+        T On each pass, item gets a copy of the value the pair’s second field points to.
+        N On each pass, item now holds a u8.
+      bytes@L3:call:pass_by_static_reference
+        T iter reborrows *bytes immutably. enumerate takes ownership of iter’s result for *bytes.
+        N iter gets a copy of bytes.
+      enumerate>@L3:fn:call
+        T The result of enumerate moves to the for loop.
+        N 
+  4 |         if item == b' ' {
+      s@b3_p0@L4-5:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      i@L4-5:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      item@L4-5:line:full_privilege
+        T item holds a u8 here.
+        N item holds a u8. item isn’t mut, so you can’t change it.
+      item@L4:dot:duplicate
+        T On each pass, this copies the value in item.
+        N This only reads item.
+  5 |             return i;
+      s@b3_p0@L5-6:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      i@L5-6:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      item@L5-6:line:full_privilege
+        T item holds a u8 here.
+        N item holds a u8. item isn’t mut, so you can’t change it.
+      i>caller@L5:arrow:copy
+        T When item == b' ', copy from i to the return value. usize implements Copy, so the copy leaves i initialized.
+        N The caller gets a copy of i.
+      i@L5:dot:duplicate+exit_path_scope_end
+        T When item == b' ', i goes out of scope.
+        N The caller gets a copy of i. i goes out of scope.
+      s@b3_p0@L5:dot:change#occ-3-177
+        T When item == b' ', the reborrow of *s made for as_bytes ends here. When item == b' ', no further direct use of the reference parameter s is needed.
+        N 
+  6 |         }
+      s@b3_p0@L6-7:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      i@L6-7:line:full_privilege
+        T i holds a usize here.
+        N i holds a usize. i isn’t mut, so you can’t change it.
+      item@L6-7:line:full_privilege
+        T item holds a u8 here.
+        N item holds a u8. item isn’t mut, so you can’t change it.
+  7 |     }
+      s@b3_p0@L7-8:line:partial_privilege
+        T s holds an immutable reference.
+        N s holds an immutable reference.
+      s@b3_p0@L7:dot:static_reacquire
+        T When the loop runs out of items, the reborrow of *s made for as_bytes ends here.
+        N 
+      i@L7:dot:owner_go_out_of_scope
+        T On each pass where (item == b' ') is false, i goes out of scope.
+        N i goes out of scope.
+      item@L7:dot:owner_go_out_of_scope
+        T On each pass where (item == b' ') is false, item goes out of scope. When item == b' ', item goes out of scope on return at L5.
+        N item goes out of scope.
+  8 |     s.len()
+      len>caller@L8:arrow:copy
+        T When the loop runs out of items, the call to len supplies this function’s return value.
+        N The caller gets what len returns.
+      s@b3_p0@L8:dot:static_lend+hold_end+static_reacquire
+        T When the loop runs out of items, this reborrow is the last direct use of parameter s. The immutable reborrow through s ends when len returns.
+        N len gets a copy of s.
+      s@b3_p0@L8:call:pass_by_static_reference
+        T When the loop runs out of items, len reborrows *s immutably.
+        N len gets a copy of s.
+      len>caller@L8:fn:copy
+        T len
+        N 
+  9 | }
+      s@b3_p0@L9:dot:ref_go_out_of_scope
+        T Parameter s goes out of scope when the function returns.
+        N s goes out of scope.
+      bytes@L9:dot:ref_go_out_of_scope
+        T When the loop runs out of items, bytes goes out of scope. When item == b' ', bytes goes out of scope on return at L5.
+        N bytes goes out of scope.
+ 10 | 
+ 11 | fn main() {
+ 12 |     let s = String::from("hello world");
+      s@b4_p1@L12-13:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@b4_p1@L12:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@b4_p1@L12:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@b4_p1@L12:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+ 13 |     let word = first_word(&s);
+      s@b4_p1@L13-15:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      word@L13-14:line:full_privilege
+        T word holds a usize here.
+        N word holds a usize. word isn’t mut, so you can’t change it.
+      first_word>word@L13:arrow:copy
+        T word receives the value returned by first_word.
+        N word gets the usize that first_word returns.
+      s@b4_p1@L13:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when first_word returns.
+        N first_word borrows s immutably, only on this line.
+      word@L13:dot:acquire
+        T word now holds a usize.
+        N word gets the usize that first_word returns.
+      s@b4_p1@L13:call:pass_by_static_reference
+        T Rust borrows s immutably, then reborrows it for s in first_word.
+        N first_word borrows s immutably, only on this line.
+      first_word>word@L13:fn:copy
+        T first_word
+        N word gets the usize that first_word returns.
+ 14 |     println!("{}", word);
+      word@L14-15:line:full_privilege
+        T word holds a usize here.
+        N word holds a usize. word isn’t mut, so you can’t change it.
+      word@L14:dot:static_lend+static_reacquire
+        T The immutable borrow of word ends when the call in println! returns.
+        N println! borrows word immutably, only on this line.
+      word@L14:call:pass_by_static_reference
+        T println! borrows word immutably for formatting.
+        N println! borrows word immutably, only on this line.
+ 15 | }
+      s@b4_p1@L15:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+      word@L15:dot:owner_go_out_of_scope
+        T word goes out of scope.
+        N word goes out of scope.
+ 16 | 

@@ -25,7 +25,7 @@
 //! write them to as well.
 
 mod body;
-pub(crate) use body::{box_allocates, drop_input};
+pub(crate) use body::{drop_input};
 pub(crate) mod availability;
 pub mod claims;
 pub(crate) mod semantics;

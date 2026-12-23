@@ -1,0 +1,52 @@
+  1 | fn main() {
+  2 |     let mut stack = vec![1, 2, 3];
+      stack@L2-3:line:full_privilege
+        T stack owns its Vec.
+        N stack owns a Vec. You can read and change it.
+      stack@L2:dot:acquire
+        T stack now owns the new Vec and its 3 elements.
+        N stack gets the Vec that vec! returns.
+  3 |     while let Some(top) = stack.pop() {
+      stack@L3-5:line:full_privilege
+        T stack owns its Vec.
+        N stack owns a Vec. You can read and change it.
+      top@L3-4:line:full_privilege
+        T top holds an i32 here.
+        N top holds an i32. top isn’t mut, so you can’t change it.
+      pop>top@L3:arrow:copy
+        T On each pass, top receives a copy of the payload from pop’s result.
+        N On each pass, top now holds an i32.
+      stack@L3:dot:mutable_lend+mutable_reacquire
+        T pop borrows stack mutably (requires mut on stack) until the call returns.
+        N pop borrows stack mutably, only on this line.
+      top@L3:dot:acquire
+        T On each pass, top now holds a copy from the Some payload of pop’s result.
+        N On each pass, top now holds an i32.
+      stack@L3:call:pass_by_mutable_reference
+        T pop borrows stack mutably.
+        N pop borrows stack mutably, only on this line.
+      pop>top@L3:fn:copy
+        T pop
+        N On each pass, top now holds an i32.
+  4 |         println!("{top}");
+      top@L4-5:line:full_privilege
+        T top holds an i32 here.
+        N top holds an i32. top isn’t mut, so you can’t change it.
+      top@L4:dot:static_lend+static_reacquire
+        T On each pass, the immutable borrow of top ends when the call in println! returns.
+        N println! borrows top immutably, only on this line.
+      top@L4:call:pass_by_static_reference
+        T On each pass, println! borrows top immutably for formatting.
+        N println! borrows top immutably, only on this line.
+  5 |     }
+      stack@L5-6:line:full_privilege
+        T stack owns its Vec.
+        N stack owns a Vec. You can read and change it.
+      top@L5:dot:owner_go_out_of_scope
+        T On each pass, top goes out of scope.
+        N top goes out of scope.
+  6 | }
+      stack@L6:dot:owner_go_out_of_scope
+        T stack goes out of scope. Its resource is dropped.
+        N stack goes out of scope and its Vec is dropped.
+  7 | 

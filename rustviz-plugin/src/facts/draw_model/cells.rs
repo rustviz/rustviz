@@ -105,8 +105,6 @@ pub(crate) struct PlaceCells {
     pub cells: BTreeMap<(PathKey, usize), Cell>,
     /// The body's exit points, by id.
     pub exits: BTreeMap<ExitId, ExitInfo>,
-    /// The body's loops: their head and closing-brace rows.
-    pub loops: Vec<(usize, usize)>,
 }
 
 /// One observation the builder consumes: a routed sample's path, drawn
@@ -139,92 +137,12 @@ impl PlaceCells {
             cell.runs |= input.runs;
             cell.samples.push(input.sample);
         }
-        Self { cells, exits: exits.iter().map(|e| (e.id, ExitInfo::of(e))).collect(), loops }
+        Self { cells, exits: exits.iter().map(|e| (e.id, ExitInfo::of(e))).collect(), }
     }
 
     /// The paths the place has a cell on.
     pub(crate) fn paths(&self) -> BTreeSet<&PathKey> { self.cells.keys().map(|(p, _)| p).collect() }
 
-    /// The exit whose path a written exit's boundary is on (by where the
-    /// exit is written, `Route::written`).
-    pub(crate) fn exit_written(&self, written: (usize, usize)) -> Option<ExitId> {
-        self.exits.iter().find(|(_, e)| e.written == written).map(|(id, _)| *id)
-    }
-
-    /// geo7core (exit wording): the paths that share a mark's cell at
-    /// `row`: those the place's state divisions (`division_of`) put in the
-    /// same group there as the mark's own path. A fork drawn only because
-    /// an exit departs (D48) is no state division (`EXIT_FORK`).
-    pub(crate) fn live_past(&self, row: usize, mut keep: impl FnMut(&PathKey, usize) -> bool) -> bool {
-        self.cells.iter().any(|((path, r), cell)| *r > row && cell.live() && keep(path, *r))
-    }
-
-    /// Whether `path` goes round a loop holding the place past `row`: it
-    /// holds a value in use leaving the row, inside a loop whose earlier
-    /// rows it held one on (the next pass runs them again).
-    pub(crate) fn goes_round(&self, path: &PathKey, row: usize) -> bool {
-        path.exit.is_none() && self.cells.get(&(path.clone(), row)).is_some_and(|c| c.after.as_ref().is_some_and(super::live_value))
-            && self.loops.iter().any(|&(head, end)| head <= row && row <= end
-                && self.cells.range((path.clone(), head)..(path.clone(), row)).any(|(_, c)| c.live()))
-    }
-}
-
-/// geo7core: what an exit mark's wording and event read off the cell table
-/// (`exit_wording`), never off whether its drawn lane goes on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExitWording {
-    /// The place goes on holding a value in use past the mark's row on a
-    /// path in the mark's division group (its own path included): an end
-    /// stated there is one path's, `exit_path_drop` / `exit_path_scope_end`.
-    pub continues: bool,
-    /// The mark is on an exit's path that ends the place there while
-    /// another path of its group goes on (past the row, or round its loop):
-    /// its clauses are qualified by the exit's condition (D10).
-    pub leaves_undivided: bool,
-}
-
-/// The mark the exit wording is asked about: its path (the model's leg) and
-/// row, and what the model says of them.
-pub(crate) struct ExitMark<'a> {
-    pub leg: &'a Leg,
-    pub row: usize,
-    /// The group an end after a join is stated in (`ModelBoundary::after_join`).
-    pub after_join: Option<&'a Leg>,
-    /// A path end (`fn_exit`) is on the mark's leg and row.
-    pub path_ends: bool,
-    /// That end is a written exit's (`Route::kind`).
-    pub written_exit: bool,
-    /// The mark's own path holds a value past the row (its intervals).
-    pub own_continues: bool,
-    /// The exit whose path the mark is on (`PlaceCells::exit_written`).
-    pub exit: Option<ExitId>,
-}
-
-/// geo7core: an exit mark's wording, from the cells (`ExitWording`). The
-/// paths that share the mark's cell are those its state divisions don't
-/// separate from the mark's path at its row (`division_of`): a fork drawn
-/// only for an exit's departure (`EXIT_FORK`) doesn't change the wording.
-pub(crate) fn exit_wording(cells: &PlaceCells, branches: &BTreeMap<BranchId, PlaceBranch>, mark: &ExitMark<'_>) -> ExitWording {
-    let own: BTreeSet<(BranchId, usize)> = mark.leg.0.iter().cloned().collect();
-    let group = mark.after_join.cloned().unwrap_or_else(|| division_of(branches, &own, mark.row));
-    let in_group = |path: &PathKey, row: usize| division_of(branches, &path.arms(), row) == group;
-    let continues = mark.own_continues || cells.live_past(mark.row, |path, row| in_group(path, row));
-    // (Another path than the mark's own, an exit's tail on a later row
-    // included, holds a value past the row; or a path that doesn't take the
-    // exit goes round its loop holding it.)
-    // (The mark's own exit path counts where its own end of the place is on
-    // a later row: it ends the place there, or a drop flag decides there
-    // whether it does, `return if c { s } else { t };`'s cleanup at the
-    // closing brace.)
-    let other = |path: &PathKey| !(path.exit.is_none() && path.arms() == own) && in_group(path, mark.row);
-    let own_exit = |path: &PathKey, row: usize| path.exit.is_some() && path.exit == mark.exit
-        && !cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.ends() || c.before.as_ref().is_some_and(|p| p.init == Init::Maybe));
-    let elsewhere = cells.live_past(mark.row, |path, row| other(path) && !own_exit(path, row))
-        || cells.cells.keys().any(|(path, row)| *row == mark.row && other(path) && cells.goes_round(path, mark.row));
-    // (A mark on its own division group's lane, the group being its leg, is
-    // no undivided arm's, unless a written exit ends its path there.)
-    let undivided = group.0.iter().cloned().collect::<BTreeSet<_>>() != own || mark.written_exit;
-    ExitWording { continues, leaves_undivided: undivided && mark.path_ends && !mark.own_continues && elsewhere }
 }
 
 /// `RV3_CELLS_DUMP=<place or *>`: the place's cells, one line each.
@@ -428,15 +346,6 @@ pub(crate) fn branchless_departures(cells: &PlaceCells, never: &BTreeSet<ExitId>
     out
 }
 
-/// The place's division group a path (by its arms) is in at `row`: the
-/// arms of the branches that divide the place's state (`PlaceBranch::forks`,
-/// not `EXIT_FORK`) while those arms run there (`arm_drawn_at`), nested
-/// under the group their branch leaves. Two paths in one group at a row
-/// share their cell there; the paths a state division separates don't.
-pub(crate) fn division_of(branches: &BTreeMap<BranchId, PlaceBranch>, arms: &BTreeSet<(BranchId, usize)>, row: usize) -> Leg {
-    group_at(branches, arms, row, false)
-}
-
 /// The lane a path (by its arms) is drawn on at `row` (`lane_of`, with the
 /// arms in any order): `division_of` with every fork, exit forks included.
 pub(crate) fn drawn_lane_of(branches: &BTreeMap<BranchId, PlaceBranch>, arms: &BTreeSet<(BranchId, usize)>, row: usize) -> Leg {
@@ -487,41 +396,6 @@ pub(crate) struct Disagreement {
     pub lane: String,
 }
 
-/// geo7c: one stroke the renderer drew for a place: a `k=stroke` handle of
-/// the final SVG (`contract::marks::drawn_strokes`), on the lane its handle
-/// names, over model rows `from..=to`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DrawnStroke {
-    pub lane: Leg,
-    pub from: usize,
-    pub to: usize,
-    /// A jump past rows that never run (D15): drawn beside those rows,
-    /// so it is on its two end rows only.
-    pub jump: bool,
-    /// Its state holds a value (`Permission::has_value`; a stroke with no
-    /// state of its own, its cell's).
-    pub holds: bool,
-}
-
-/// What the consistency check needs to know of the body besides the place.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct CheckContext {
-    /// The place is a compiler temporary's column.
-    pub temporary: bool,
-    /// The rows of the body's loops' heads and closing braces.
-    pub loop_rows: BTreeSet<usize>,
-    /// Rows where a boundary of the place drops it (a `Drop` effect that
-    /// drops something), for `exit-drop-on-going-lane`.
-    pub drop_rows: BTreeSet<usize>,
-    /// The body's closing row.
-    pub end_row: usize,
-    /// The runs of the place's lane plan the drawing leaves out, each with
-    /// the renderer's reason (`single.rs`): `fields_all_moved` (bk1 W6),
-    /// `ref_trimmed_to_last_use` (D30.2), `outside_marks` (a run before its
-    /// lane's first mark or after its last) and `after_scope_end_dot`.
-    pub undrawn: Vec<(Leg, usize, usize, &'static str)>,
-}
-
 /// geo7c: the drawing conventions the check accepts, each with why the
 /// drawing is right where a cell has no stroke of its own (or a stroke no
 /// cell of its own). A disagreement one of them explains is counted under
@@ -541,159 +415,6 @@ pub(crate) const ACCEPTED: &[(&str, &str)] = &[
     ("lent_dead_reference", "a reference past its own last use that is still lent stays drawn until its borrower's last use (the lender stays borrowed)"),
 ];
 
-/// geo7core / geo7c: the drawn strokes (`drawn`, the final SVG's) against
-/// the cell table, one place. Each cell is read on the lane its path is
-/// drawn on there (`drawn_lane_of` over the path's arms). Returns the
-/// disagreements and, per `ACCEPTED` rule, how many it explained.
-pub(crate) fn consistency(cells: &PlaceCells, branches: &BTreeMap<BranchId, PlaceBranch>, drawn: &[DrawnStroke], cx: &CheckContext)
-    -> (Vec<Disagreement>, BTreeMap<&'static str, usize>) {
-    let lane_at = |path: &PathKey, row: usize| drawn_lane_of(branches, &path.arms(), row);
-    let strokes = |lane: &Leg| drawn.iter().filter(move |s| s.holds && &s.lane == lane).collect::<Vec<_>>();
-    // (A jump stroke is on its end rows only: it passes beside the rows it
-    // jumps over.)
-    let covered = |lane: &Leg, row: usize| strokes(lane).iter().any(|s| s.from <= row && row <= s.to && (!s.jump || row == s.from || row == s.to));
-    let goes_on = |lane: &Leg, row: usize| strokes(lane).iter().any(|s| !s.jump && s.from <= row && row < s.to);
-    // (The dividing branches' fork, join and compiler join rows, by branch.)
-    let edge_row = |b: &BranchId, row: usize| branches.get(b).is_some_and(|pb| pb.divides()
-        && (pb.fork == Some(row) || pb.join == Some(row) || pb.compiler_join == Some(row)));
-    // (#2021: a branch whose arms have no rows of their own, a `while`'s,
-    // joined past its compiler join: its lanes run on beside the code after it.)
-    let late_join = |row: usize| branches.values().any(|pb| pb.divides() && pb.arms.iter().all(|a| a.rows.is_none())
-        && matches!((pb.compiler_join, pb.join), (Some(c), Some(j)) if c <= row && row < j));
-    // (The path's innermost arm, and its rows.)
-    let arm_rows = |path: &PathKey| path.route.0.last().and_then(|(b, i)| {
-        let pb = branches.get(b)?;
-        Some((pb, pb.arms.iter().find(|a| a.index == *i)?.rows))
-    });
-    // (`K`: a value carried from its branch's fork along an edge into an
-    // arm, a let-chain's failing part or a guard, to the arm's first row,
-    // with no stroke on the way. `G`: a value made on a row before its
-    // arm's first, in a guard that fails into it.)
-    let edge_cause = |path: &PathKey, row: usize| match arm_rows(path) {
-        Some((pb, Some((lo, _)))) if lo == row && pb.fork.is_some_and(|f| f < row)
-            && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(super::live_value)) => Some("K"),
-        // (An arm with no rows, an implicit `else`: to the join.)
-        Some((pb, None)) if pb.join == Some(row)
-            && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(super::live_value)) => Some("K"),
-        Some((_, Some((lo, _)))) if row < lo => Some("G"),
-        _ => None,
-    };
-    let base_cause = |path: &PathKey, row: usize| if cx.temporary { "C" } else if cx.loop_rows.contains(&row) { "B" }
-        else if path.exit.is_some() || cells.exits.values().any(|e| e.row == row) { "A" } else if late_join(row) { "L" } else { "-" };
-    // (`M`: a value that may be held, entering the closing row's drop, with
-    // no stroke to it: the scope-end run `scope_end_runs` doesn't draw, a
-    // `break`'s path from an arm to the loop's end.)
-    let maybe_end = |path: &PathKey, row: usize| (row == cx.end_row
-        && cells.cells.get(&(path.clone(), row)).is_some_and(|c| c.before.as_ref().is_some_and(|p| p.init == Init::Maybe))).then_some("M");
-    let cause = |path: &PathKey, row: usize| match base_cause(path, row) { "-" => edge_cause(path, row).or_else(|| maybe_end(path, row)).unwrap_or("-"), c => c };
-    let mut out: BTreeSet<Disagreement> = BTreeSet::new();
-    let mut accepted: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let mut push = |kind: &'static str, cause: &'static str, row: usize, path: &PathKey, lane: &Leg| {
-        out.insert(Disagreement { kind, cause, row, path: path.to_string(), lane: lane.to_string() });
-    };
-    let running = || cells.cells.iter().filter(|(_, c)| c.runs);
-    // (A place whose values in use are all on one row is drawn as that
-    // row's marks, with no stroke: no gap.)
-    let transient = running().filter(|(_, c)| c.live()).map(|((_, r), _)| *r).collect::<BTreeSet<_>>().len() <= 1;
-    let is_dead_ref = |p: &Option<Permission>| p.as_ref().is_some_and(|p| p.has_value() && p.reference_live == Some(false));
-    // (Executed paths only: a checked-only cell, `Cell::runs`, is on no
-    // path that runs.)
-    for ((path, row), cell) in running() {
-        let lane = lane_at(path, *row);
-        if path.exit.is_some() && cell.ends() {
-            // (An exit's path that ends the place: a lane that goes on past
-            // the row draws the end on a line that keeps going; a lane with
-            // no stroke there draws it on nothing.)
-            if goes_on(&lane, *row) {
-                let kind = if cx.drop_rows.contains(row) { "exit-drop-on-going-lane" } else { "exit-end-on-going-lane" };
-                push(kind, cause(path, *row), *row, path, &lane);
-            } else if !covered(&lane, *row) {
-                push("exit-end-off-lane", cause(path, *row), *row, path, &lane);
-            }
-            continue;
-        }
-        if !cell.live() || covered(&lane, *row) { continue; }
-        let begins = !cell.before.as_ref().is_some_and(super::live_value);
-        let next = cells.cells.range((path.clone(), row + 1)..).find(|((p, _), c)| p == path && c.runs).map(|(_, c)| c);
-        let reference = [&cell.before, &cell.after].iter().any(|p| p.as_ref().is_some_and(|p| p.reference_live.is_some()));
-        let dead_earlier = cells.cells.range((path.clone(), 0)..(path.clone(), *row)).any(|(_, c)| is_dead_ref(&c.after));
-        let undrawn = |reason: &str| cx.undrawn.iter().any(|(l, f, t, r)| *r == reason && *l == lane && *f <= *row && *row <= *t);
-        if late_join(*row) {
-            push("cell-without-stroke", "L", *row, path, &lane);
-            continue;
-        }
-        let rule = if undrawn("fields_all_moved") { Some("fields_all_moved") }
-            else if undrawn("ref_trimmed_to_last_use") { Some("ref_trimmed_to_last_use") }
-            else if transient { Some("one_row_place") }
-            else if (path.route.0.iter().chain(&lane.0).any(|(b, _)| edge_row(b, *row)))
-                && (0..lane.0.len()).any(|k| covered(&Leg(lane.0[..k].to_vec()), *row)) { Some("fork_join_row_on_parent") }
-            else if drawn.iter().any(|s| s.holds && s.lane.0.len() > lane.0.len() && s.lane.starts_with(&lane) && covered(&s.lane, *row)) { Some("undecided_path_on_arm_lanes") }
-            else if begins && strokes(&lane).iter().map(|s| s.from).min().is_some_and(|f| f > *row) { Some("written_before_let_completes") }
-            else if begins && !next.is_some_and(|c| c.before.as_ref().is_some_and(super::live_value)) { Some("one_row_value") }
-            else if reference && (*row == cx.end_row || dead_earlier || cell.ends() || is_dead_ref(&cell.after)) { Some("ref_live_by_region") }
-            else if *row == cx.end_row && !cell.before.as_ref().is_some_and(Permission::has_value) && cell.after.as_ref().is_some_and(|p| p.init == Init::Maybe) { Some("shared_exit_cleanup") }
-            else { None };
-        let renderer_left_out = undrawn("outside_marks") || undrawn("after_scope_end_dot");
-        match rule {
-            Some(r) => *accepted.entry(r).or_default() += 1,
-            None => push("cell-without-stroke", if renderer_left_out && cause(path, *row) == "-" { "U" } else { cause(path, *row) }, *row, path, &lane),
-        }
-    }
-    // (Rows some cell of the place is on: the rows code runs on. Rows with
-    // no code are stroked through, never judged.) Per row, the lanes a
-    // path holding a value in use there is drawn on, and the lanes of the
-    // cells holding a reference past its last use that is still lent.
-    let mut held: BTreeMap<usize, BTreeSet<Leg>> = BTreeMap::new();
-    let mut lent_dead: BTreeMap<usize, BTreeSet<Leg>> = BTreeMap::new();
-    for ((path, row), cell) in running() {
-        let lanes = held.entry(*row).or_default();
-        if cell.live() { lanes.insert(lane_at(path, *row)); }
-        if [&cell.before, &cell.after].iter().any(|p| is_dead_ref(p) && p.as_ref().is_some_and(|p| p.shared || p.mutable)) {
-            lent_dead.entry(*row).or_default().insert(lane_at(path, *row));
-        }
-    }
-    // (Only past the rows the lane's paths hold a value on: an arm's lane is
-    // drawn from its branch's fork to its join beside the other arms' rows,
-    // which are its path's edges, not phantom strokes.)
-    let extent = |lane: &Leg| {
-        let rows: Vec<usize> = held.iter().filter(|(_, lanes)| lanes.contains(lane)).map(|(r, _)| *r).collect();
-        let (mut from, mut to) = (rows.first().copied(), rows.last().copied());
-        if let Some((b, _)) = lane.0.last() {
-            if let Some(pb) = branches.get(b) {
-                let min = |a: Option<usize>, b: Option<usize>| match (a, b) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
-                from = min(from, pb.fork);
-                // (A branch every arm of which leaves has no join: the arm's
-                // lane runs to where its path leaves.)
-                let arm_end = lane.0.last().and_then(|(_, i)| pb.arms.iter().find(|a| a.index == *i))
-                    .and_then(|a| a.exit_row().or(a.rows.map(|r| r.1)));
-                to = to.max(pb.join.or(pb.compiler_join).or(arm_end));
-            }
-        }
-        (from, to)
-    };
-    let mut phantom: BTreeSet<(usize, Leg)> = BTreeSet::new();
-    for s in drawn.iter().filter(|s| s.holds && !s.jump) {
-        let (from, to) = extent(&s.lane);
-        for (row, lanes) in held.range(s.from..=s.to) {
-            let inside = from.is_some_and(|f| f <= *row) && to.is_some_and(|t| *row <= t);
-            if inside || lanes.contains(&s.lane) || !phantom.insert((*row, s.lane.clone())) { continue; }
-            let child = |at: &dyn Fn(&PlaceBranch) -> bool| branches.values().any(|pb| pb.divides() && pb.lane.as_ref() == Some(&s.lane) && at(pb));
-            let rule = if *row == s.from && child(&|pb| pb.join == Some(*row) || pb.compiler_join == Some(*row)) { Some("join_row_starts_merged_line") }
-                else if *row == s.to && child(&|pb| pb.fork == Some(*row)) { Some("line_ends_at_child_fork") }
-                else if lent_dead.get(row).is_some_and(|l| l.contains(&s.lane)) { Some("lent_dead_reference") }
-                else { None };
-            match rule {
-                Some(r) => *accepted.entry(r).or_default() += 1,
-                None => {
-                    let path = PathKey { route: s.lane.clone(), exit: None };
-                    push("stroke-without-cell", base_cause(&path, *row), *row, &path, &s.lane);
-                }
-            }
-        }
-    }
-    (out.into_iter().collect(), accepted)
-}
-
 /// geo7core: one place's inventory and disagreements, as the contract
 /// records list them (`facts["contract"]["cells"]`).
 #[derive(Clone, Debug, serde::Serialize)]
@@ -712,9 +433,4 @@ pub(crate) struct CellReport {
 }
 
 impl CellReport {
-    pub(crate) fn new(function: String, place: String, cells: &PlaceCells, disagreements: Vec<Disagreement>, accepted: BTreeMap<&'static str, usize>) -> Self {
-        let paths = cells.paths();
-        Self { function, place, paths: paths.len(), exit_paths: paths.iter().filter(|p| p.exit.is_some()).count(),
-            cells: cells.cells.values().filter(|c| c.runs).count(), live_cells: cells.cells.values().filter(|c| c.runs && c.live()).count(), disagreements, accepted }
-    }
 }

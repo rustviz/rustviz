@@ -1,0 +1,46 @@
+  1 | fn main() {
+  2 |     let config_max = Some(3u8);
+      config_max@L2-3:line:full_privilege
+        T config_max owns its Option here. This value’s type implements Copy.
+        N config_max holds an Option. config_max isn’t mut, so you can’t change it.
+      config_max@L2:dot:acquire
+        T config_max now holds the Some variant with 1 field from constants.
+        N config_max now holds an Option.
+  3 |     if let Some(max) = config_max {
+      config_max@L3-5:line:full_privilege
+        T config_max owns its Option here. This value’s type implements Copy.
+        N config_max holds an Option. config_max isn’t mut, so you can’t change it.
+      max@L3-4:line:full_privilege
+        T max holds a u8 here.
+        N max holds a u8. max isn’t mut, so you can’t change it.
+      config_max>max@L3:arrow:copy
+        T In the Some arm, copy from the Some part of config_max to max.
+        N When config_max matches Some(max), max gets a copy of the value inside config_max.
+      config_max@L3:dot:duplicate
+        T 
+        N When config_max matches Some(max), max gets a copy of the value inside config_max.
+      max@L3:dot:acquire+copy
+        T In the Some arm, max now holds a copy of the Some part of config_max.
+        N When config_max matches Some(max), max now holds a u8.
+  4 |         println!("The maximum is configured to be {max}");
+      max@L4-5:line:full_privilege
+        T max holds a u8 here.
+        N max holds a u8. max isn’t mut, so you can’t change it.
+      max@L4:dot:static_lend+static_reacquire
+        T In the Some arm, the immutable borrow of max ends when the call in println! returns.
+        N println! borrows max immutably, only on this line.
+      max@L4:call:pass_by_static_reference
+        T In the Some arm, println! borrows max immutably for formatting.
+        N println! borrows max immutably, only on this line.
+  5 |     }
+      config_max@L5-6:line:full_privilege
+        T config_max owns its Option here. This value’s type implements Copy.
+        N config_max holds an Option. config_max isn’t mut, so you can’t change it.
+      max@L5:dot:owner_go_out_of_scope
+        T In the Some arm, max goes out of scope.
+        N max goes out of scope.
+  6 | }
+      config_max@L6:dot:owner_go_out_of_scope
+        T config_max goes out of scope.
+        N config_max goes out of scope.
+  7 | 

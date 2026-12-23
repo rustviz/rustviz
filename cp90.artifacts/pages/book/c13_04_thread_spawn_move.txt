@@ -1,0 +1,33 @@
+  1 | use std::thread;
+  2 | 
+  3 | fn main() {
+  4 |     let list = vec![1, 2, 3];
+      list@L4-5:line:full_privilege
+        T list owns its Vec.
+        N list owns a Vec. list isn’t mut, so you can’t change it.
+      list@L4:dot:acquire
+        T list now owns the new Vec and its 3 elements.
+        N list gets the Vec that vec! returns.
+  5 |     thread::spawn(move || println!("From thread: {list:?}"))
+      list>thread::spawn@L5:arrow:move
+        T Move from list to the closure passed to spawn, which requires a 'static closure.
+        N list moves into thread::spawn. You can’t use list after this.
+      list@L5:dot:move+closure_body_borrow
+        T list’s resource has moved. You can’t use list. Inside the closure, println! borrows the captured list immutably for formatting. Inside the closure, the immutable borrow of the captured list ends when the call in println! returns. Inside the closure, Rust drops the captured list as part of the closure. This Vec value isn’t Copy.
+        N list moves into thread::spawn. You can’t use list after this.
+      list>thread::spawn@L5:fn:move
+        T thread::spawn
+        N list moves into thread::spawn. You can’t use list after this.
+  6 |         .join()
+      join>@L6:fn:call#occ-4-49
+        T The result of spawn moves to join.
+        N 
+  7 |         .unwrap();
+      unwrap>@L7:fn:call
+        T The result of join moves to unwrap.
+        N 
+  8 | }
+      list@L8:dot:owner_go_out_of_scope
+        T list goes out of scope.
+        N list goes out of scope. Its value moved out on L5, so nothing is dropped here.
+  9 | 

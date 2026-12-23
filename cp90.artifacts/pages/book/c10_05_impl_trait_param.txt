@@ -1,0 +1,63 @@
+  1 | use std::fmt::Display;
+  2 | 
+  3 | fn notify(item: &impl Display) {
+      item@L3-4:line:partial_privilege
+        T item is an immutable reference.
+        N item holds an immutable reference.
+      item@L3-4:bracket:partial_privilege
+        T item is an immutable reference.
+        N item holds an immutable reference.
+      item@L3:dot:init_ref_param
+        T item receives an immutable reference from the caller.
+        N The caller passes an immutable reference as item.
+  4 |     println!("Breaking news! {}", item);
+      item@L4:dot:static_lend+static_reacquire+hold_end
+        T This borrow is the last direct use of item. The immutable borrow of item ends when the call in println! returns.
+        N println! borrows item immutably, only on this line.
+      item@L4:call:pass_by_static_reference
+        T println! borrows item immutably for formatting.
+        N println! borrows item immutably, only on this line.
+  5 | }
+      item@L5:dot:ref_go_out_of_scope
+        T Parameter item goes out of scope when the function returns.
+        N item goes out of scope.
+  6 | 
+  7 | fn main() {
+  8 |     let s = String::from("x");
+      s@L8-9:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      String::from>s@L8:arrow:move
+        T s receives the value returned by String::from.
+        N s gets the String that String::from returns.
+      s@L8:dot:acquire
+        T s now owns a String.
+        N s gets the String that String::from returns.
+      String::from>s@L8:fn:move
+        T String::from
+        N s gets the String that String::from returns.
+  9 |     notify(&s);
+      s@L9-10:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L9:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when notify returns.
+        N notify borrows s immutably, only on this line.
+      s@L9:call:pass_by_static_reference
+        T Rust borrows s immutably, then reborrows it for item in notify.
+        N notify borrows s immutably, only on this line.
+ 10 |     println!("{}", s);
+      s@L10-11:line:full_privilege
+        T s owns its String.
+        N s owns a String. s isn’t mut, so you can’t change it.
+      s@L10:dot:static_lend+static_reacquire
+        T The immutable borrow of s ends when the call in println! returns.
+        N println! borrows s immutably, only on this line.
+      s@L10:call:pass_by_static_reference
+        T println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+ 11 | }
+      s@L11:dot:owner_go_out_of_scope
+        T s goes out of scope. Its resource is dropped.
+        N s goes out of scope and its String is dropped.
+ 12 | 

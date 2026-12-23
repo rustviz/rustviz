@@ -4302,7 +4302,7 @@ fn attach_folded_logo_notes(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState
         }
         if !homed {
             let row = arrow_row(arrow);
-            unhomed.push(UnhomedResult { body: body.function.body.index, row, title: title.clone(), qualifier: qual.clone(), arrow: arrow.clone(),
+            unhomed.push(UnhomedResult { body: body.function.body.index, row,   
                 producers: ats.clone(), receivers: consumers.clone() });
         }
     }

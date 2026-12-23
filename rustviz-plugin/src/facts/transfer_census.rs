@@ -152,15 +152,6 @@ pub(crate) enum ParamPart {
 }
 
 impl ParamPart {
-    pub(crate) fn words(&self, style: &dyn Fn(&str) -> String) -> String {
-        match self {
-            ParamPart::Field(name) => format!("field {}", style(name)),
-            ParamPart::Element(offset) => format!("element {offset}"),
-            ParamPart::LastElement => "the last element".to_owned(),
-            ParamPart::ElementsRange(from, last) => format!("elements {from} to {last}"),
-            ParamPart::ElementsFrom(from) => format!("the elements from {from} on"),
-        }
-    }
 }
 
 /// A parameter's value arriving from the caller where the student's
@@ -170,16 +161,7 @@ impl ParamPart {
 /// and how it is bound.
 #[derive(Clone, Debug)]
 pub(crate) struct ParamArrival {
-    pub local: Local,
     pub at: Location,
-    /// The part of the argument, outermost last, and whether the argument
-    /// is a reference (the part is of the value it points to).
-    pub part: Vec<ParamPart>,
-    pub through_reference: bool,
-    /// `move`, `copy`, `shared` or `mut`.
-    pub how: &'static str,
-    /// The body is a closure's: its caller is whoever calls the closure.
-    pub closure: bool,
 }
 
 /// The parts of the parameters the body's patterns bind, by binding.
@@ -226,22 +208,10 @@ pub(crate) fn param_arrivals<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: 
                 ty = ty.projection_ty(tcx, elem);
             }
             if part.is_empty() && !place.projection.is_empty() && !(through_reference && place.projection.len() == 1) { continue; }
-            out.push(ParamArrival { local: lhs.local, at: Location { block, statement_index }, part, through_reference, how, closure });
+            out.push(ParamArrival {  at: Location { block, statement_index },    });
         }
     }
     out
-}
-
-/// "field name of the argument the caller passes to f", "field 0 of the
-/// value the caller's reference points to": a parameter's part in words
-/// (`function` as the text names it).
-pub(crate) fn argument_part_words(arrival: &ParamArrival, function: &str, style: &dyn Fn(&str) -> String) -> String {
-    let root = match (arrival.through_reference, arrival.closure) {
-        (true, _) => "the value the caller's reference points to".to_owned(),
-        (false, true) => "the argument the closure is called with".to_owned(),
-        (false, false) => format!("the argument the caller passes to {function}"),
-    };
-    arrival.part.iter().fold(root, |words, p| format!("{} of {words}", p.words(style)))
 }
 
 /// The outermost function-like macro the student wrote that `span` comes
@@ -254,40 +224,6 @@ pub(crate) fn written_macro(span: rustc_span::Span) -> Option<String> {
         span = data.call_site;
     }
     written
-}
-
-/// The parameters the body never reads (`fn show(_s: &String) {}`, a
-/// `Drop::drop` that ignores `self`): a reference among them holds the
-/// caller's loan without a last use in this function (D14).
-pub(crate) fn unused_args(body: &Body<'_>) -> BTreeSet<Local> {
-    use rustc_middle::mir::visit::{PlaceContext, Visitor};
-    struct Uses(BTreeSet<Local>);
-    impl<'tcx> Visitor<'tcx> for Uses {
-        fn visit_local(&mut self, local: Local, context: PlaceContext, _: Location) {
-            if context.is_use() && !matches!(context, PlaceContext::MutatingUse(rustc_middle::mir::visit::MutatingUseContext::Drop)) { self.0.insert(local); }
-        }
-    }
-    let mut uses = Uses(BTreeSet::new());
-    uses.visit_body(body);
-    body.args_iter().filter(|a| !uses.0.contains(a)).collect()
-}
-
-/// The statements that read a value out of a union's field (`unsafe {
-/// w.u.a }`), by location.
-/// txfix14: the statements that store into a union's field (`d.a = 3`):
-/// the fields share the union's storage, so the store overwrites what the
-/// union held in place; it drops nothing and gives it no new resource.
-pub(crate) fn union_writes<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<Location> {
-    let mut out = BTreeSet::new();
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        for (statement_index, stmt) in data.statements.iter().enumerate() {
-            let StatementKind::Assign(assign) = &stmt.kind else { continue };
-            if assign.0.iter_projections().any(|(base, elem)| matches!(elem, ProjectionElem::Field(..)) && base.ty(body, tcx).ty.is_union()) {
-                out.insert(Location { block, statement_index });
-            }
-        }
-    }
-    out
 }
 
 pub(crate) fn union_reads<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<Location> {

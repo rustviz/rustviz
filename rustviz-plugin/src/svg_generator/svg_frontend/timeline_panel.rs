@@ -7,8 +7,8 @@ use crate::svg_generator::svg_frontend::line_styles::{determine_owner_line_style
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
 use super::RenderCtx;
 use super::layout::{
-    self, BracketInput, Piece,
-    BRANCH_HALF_W, BRANCH_WEIGHT, render_stop_bar,
+    self, Piece,
+    BRANCH_HALF_W, BRANCH_WEIGHT, 
 };
 pub(crate) use super::layout::get_y_axis_pos;
 use super::titles::{
@@ -20,15 +20,14 @@ use super::arrow_cost::{
 };
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use serde::Serialize;
+use std::cmp;
 
 /// The single-source renderer (round B2).
 #[path = "single.rs"]
 pub(crate) mod single;
 #[path = "source_fan.rs"]
 mod source_fan;
-use serde::Serialize;
-use std::cmp;
-
 
 /// Centres `(x, y)` of the event dots drawn so far. Ordered, so the
 /// SVG doesn't depend on hash iteration order.
@@ -682,7 +681,6 @@ struct BoxData {
     title: String
 }
 
-
 #[derive(Serialize, Clone)]
 struct VerticalLineData {
     line_class: String,
@@ -1270,7 +1268,6 @@ fn render_labels_string(
         }
     }
 }
-
 
 fn unreachable_binding(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<bool> {
     let local = rap.scope_local()?;
@@ -6314,14 +6311,6 @@ impl ColumnIndex for VisualizationData {
                 && self.places(body, r).contains(place))
     }
 
-    fn unique_temp_root(&self, body: rustc_hir::def_id::DefId, local: rustc_middle::mir::Local) -> Option<&ResourceAccessPoint> {
-        let mut roots = self.timelines.values().map(|t| &t.resource_access_point).filter(|r| {
-            r.is_temporary() && r.owner_local() == Some(local)
-                && self.fn_source_lines.get(r.hash()).is_some_and(|f| f.body == body)
-        });
-        let root = roots.next()?;
-        roots.next().is_none().then_some(root)
-    }
 }
 
 /// Whether the conditional `history[i]` (over several lines) has a
@@ -6329,47 +6318,6 @@ impl ColumnIndex for VisualizationData {
 /// line's row when no end-y override was recorded.
 fn column_event_y(hash: &u64, id: usize, line: usize, arrows: &ArrowPass) -> i64 {
     arrows.end_ys.get(&(id, *hash)).copied().unwrap_or_else(|| get_y_axis_pos(line))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn append_reference_bracket(
-    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
-    registry: &Handlebars,
-    brackets: &mut Vec<Piece>,
-    vd: &VisualizationData,
-    rap: &ResourceAccessPoint,
-    column: &TimelineColumnData,
-    (start, end): (usize, usize),
-    (y1, y2): (i64, i64),
-    state: &State,
-    token: Option<String>,
-    lender_title: Option<&str>,
-    mut identity: Identity,
-    ctx: &RenderCtx,
-) {
-    let column_ids = &ctx.column_ids;
-    let mutable = rap.is_mutref();
-    let styled = styled_name_html(rap.name());
-    let title = if mutable || matches!(state, State::FullPrivilege { .. }) {
-        hover_messages::ref_line_holds_reference(&styled, mutable)
-    } else {
-        hover_messages::ref_line_holds_immutable_reference(&styled)
-    };
-    let title = lender_title.map_or_else(|| title.clone(), |lender| format!("{title}. {lender}"));
-    let title = match unreachable_binding(vd, rap) {
-        Some(checked) => unreachable_title(checked, &title),
-        None => title,
-    };
-    if let Some(token) = token {
-        identity.claims(&[super::statement::Seg {
-            text: title.clone(), tokens: vec![token], qualifier: String::new(),
-        }]);
-    }
-    let (svg, ends) = layout::reference_bracket(registry, BracketInput {
-        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity: &identity, column_ids, drawing: &ctx.drawing,
-    });
-    brackets.extend(ends);
-    output.get_mut(&-1).unwrap().0.ref_line.push_str(&svg);
 }
 
 fn render_struct_box(
@@ -6416,7 +6364,6 @@ fn render_struct_box(
 mod tests {
     use super::*;
 
-
     /// The obstructions a repair weighs in a drawing (`route_hits`).
     fn hits(drawn: &[Drawn], dots: &DotLayer) -> BTreeSet<RouteHit> {
         route_hits(drawn, dots, &arrow_findings(drawn, dots))
@@ -6460,7 +6407,6 @@ mod tests {
         assert!(hits.contains(&RouteHit::Dot(key, 0)));
         assert!(hits.contains(&RouteHit::StopBar(key, 0)));
     }
-
 
     #[test]
     fn routing_counts_the_dots_stroke() {

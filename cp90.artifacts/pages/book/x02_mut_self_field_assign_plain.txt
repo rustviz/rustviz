@@ -1,0 +1,85 @@
+  1 | struct Counter {
+  2 |     n: u32,
+  3 | }
+  4 | 
+  5 | impl Counter {
+  6 |     fn reset(&mut self) {
+      self@L6-7:line:full_privilege
+        T self holds a mutable reference here.
+        N self holds a mutable reference.
+      self.n@L6-7:line:full_privilege
+        T self.n is a field of the value behind the mutable reference self.
+        N self.n holds a u32. You can read and change it through self.
+      self@L6-7:bracket:full_privilege
+        T self is a mutable reference.
+        N self holds a mutable reference.
+      self@L6:dot:init_ref_param
+        T self receives a mutable reference from the caller.
+        N The caller passes a mutable reference as self.
+  7 |         self.n = 0;
+      self.n@L7-8:line:full_privilege
+        T The function has finished using self directly. The self.n column continues until self goes out of scope.
+        N self.n holds a u32. You can read and change it through self.
+      self@L7:dot:hold_end+write_through_ref
+        T This is the last direct use of the caller’s reference in self.
+        N This line changes self.n through self.
+      self.n@L7:dot:acquire
+        T This assignment writes a new value to self.n.
+        N This line changes self.n through self.
+  8 |     }
+      self@L8:dot:ref_go_out_of_scope
+        T Parameter self goes out of scope when the function returns.
+        N self goes out of scope.
+  9 | }
+ 10 | 
+ 11 | fn main() {
+ 12 |     let mut c = Counter { n: 5 };
+      c@L12-13:line:full_privilege
+        T c owns its Counter.
+        N c holds a Counter. You can read and change it.
+      c@L12:dot:acquire
+        T c now owns a Counter.
+        N c now holds a Counter.
+      c.n@L12-13:line:full_privilege
+        T c.n holds a u32 here.
+        N c.n holds a u32. You can read and change it.
+      c.n@L12:dot:acquire
+        T c.n now holds a u32.
+        N c.n gets its value as part of c.
+ 13 |     c.reset();
+      c@L13-14:line:full_privilege
+        T c owns its Counter.
+        N c holds a Counter. You can read and change it.
+      c@L13:dot:mutable_lend+mutable_reacquire
+        T reset borrows c mutably (requires mut on c) until the call returns.
+        N reset borrows c mutably, only on this line.
+      c@L13:call:pass_by_mutable_reference
+        T reset borrows c mutably.
+        N reset borrows c mutably, only on this line.
+      c.n@L13-14:line:full_privilege
+        T c.n holds a u32 here.
+        N c.n holds a u32. You can read and change it.
+      c.n@L13:dot:lent_with_parent
+        T The mutable borrow of c ends when reset returns.
+        N reset borrows c mutably, only on this line.
+ 14 |     println!("{}", c.n);
+      c@L14-15:line:full_privilege
+        T c owns its Counter.
+        N c holds a Counter. You can read and change it.
+      c.n@L14-15:line:full_privilege
+        T c.n holds a u32 here.
+        N c.n holds a u32. You can read and change it.
+      c.n@L14:dot:static_lend+static_reacquire
+        T The immutable borrow of c.n ends when the call in println! returns.
+        N println! borrows c.n immutably, only on this line.
+      c.n@L14:call:pass_by_static_reference
+        T println! borrows c.n immutably for formatting.
+        N println! borrows c.n immutably, only on this line.
+ 15 | }
+      c@L15:dot:owner_go_out_of_scope
+        T c goes out of scope.
+        N c goes out of scope.
+      c.n@L15:dot:owner_go_out_of_scope
+        T c.n goes out of scope with c.
+        N c.n goes out of scope with c.
+ 16 | 

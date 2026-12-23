@@ -1,0 +1,71 @@
+  1 | fn main() {
+  2 |     let mut count = 0;
+      count@L2-3:line:full_privilege
+        T You can read, copy, borrow or change count here.
+        N count holds an i32. You can read and change it.
+      count@L2:dot:acquire
+        T count now holds an i32.
+        N count now holds an i32.
+  3 |     let mut inc = || count += 1;
+      count@L3-5:line:revoked_privilege
+        T count is mutably borrowed through inc. You can’t use count directly here.
+        N count is borrowed mutably by inc. Until L5, you can’t use count.
+      inc@L3-4:line:full_privilege
+        T inc holds a closure.
+        N inc holds a closure that borrows count.
+      count>inc@L3:arrow:mutable_borrow
+        T The closure in inc captures a mutable reference to count.
+        N The closure inc borrows count mutably until inc’s last use on L5.
+      count@L3:dot:mutable_lend+closure_write
+        T The FnMut closure writes to count through its captured mutable reference.
+        N The closure inc borrows count mutably until inc’s last use on L5.
+      inc@L3:dot:mutable_borrow+acquire
+        T inc now holds a closure.
+        N inc now holds a closure that borrows count mutably. Its body runs only when inc is called.
+  4 |     inc();
+      inc@L4-5:line:full_privilege
+        T inc holds a closure.
+        N inc holds a closure that borrows count.
+      inc@L4:dot:mutable_lend+mutable_reacquire
+        T The mutable borrow of inc ends when inc returns.
+        N This line calls inc.
+      inc@L4:call:pass_by_mutable_reference
+        T The call takes a mutable reference to the closure in inc (requires mut on inc).
+        N This line calls inc.
+  5 |     inc();
+      count@L5-6:line:full_privilege
+        T count holds an i32 here.
+        N count holds an i32. You can read and change it.
+      inc@L5-7:line:full_privilege
+        T inc holds a closure. You can’t use inc after println! on L6. That would keep count mutably borrowed across the call.
+        N inc isn’t used any more.
+      inc>count@L5:arrow:mutable_die
+        T The mutable borrow of count ends when inc returns.
+        N inc isn’t used after this, so the mutable borrow of count ends here.
+      count@L5:dot:mutable_reacquire
+        T The mutable borrow of count ends when inc returns.
+        N inc isn’t used after this, so the mutable borrow of count ends here.
+      inc@L5:dot:mutable_lend+mutable_die+mutable_reacquire
+        T The mutable borrow of inc ends when inc returns.
+        N This line calls inc. inc isn’t used after this, so the mutable borrow of count ends here.
+      inc@L5:call:pass_by_mutable_reference
+        T The call takes a mutable reference to the closure in inc (requires mut on inc).
+        N This line calls inc.
+  6 |     println!("{}", count);
+      count@L6-7:line:full_privilege
+        T count holds an i32 here.
+        N count holds an i32. You can read and change it.
+      count@L6:dot:static_lend+static_reacquire
+        T The immutable borrow of count ends when the call in println! returns.
+        N println! borrows count immutably, only on this line.
+      count@L6:call:pass_by_static_reference
+        T println! borrows count immutably for formatting.
+        N println! borrows count immutably, only on this line.
+  7 | }
+      count@L7:dot:owner_go_out_of_scope
+        T count goes out of scope.
+        N count goes out of scope.
+      inc@L7:dot:owner_go_out_of_scope
+        T inc goes out of scope.
+        N inc goes out of scope.
+  8 | 

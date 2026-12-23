@@ -1,0 +1,171 @@
+  1 | fn main() {
+  2 |     let opt = Some(String::from("hi"));
+      opt@L2-3:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      String::from>opt@L2:arrow:move
+        T The value returned by String::from moves to the String in opt.
+        N opt now owns an Option.
+      opt@L2:dot:acquire
+        T opt now owns Some(String).
+        N opt now owns an Option.
+      String::from>opt@L2:fn:move
+        T String::from
+        N opt now owns an Option.
+  3 |     match &opt {
+      opt@L3-4:branch_line:partial_privilege/side1
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege/side2
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege#2/side1
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege#2/side2
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege/bevel1
+        T This line tracks opt in the Some(s) arm.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege/bevel2
+        T This line tracks opt in the Some(s) arm.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege#2
+        T While the immutable borrow of opt from L3 lasts, you can’t move opt, change it or borrow it mutably.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L3-4:branch_line:partial_privilege_gray/side1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray/side2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray#2/side1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray#2/side2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray/bevel1
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray/bevel2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray
+        T This line skips code outside the None arm.
+        N 
+      opt@L3-4:branch_line:partial_privilege_gray#2
+        T This line skips code outside the None arm.
+        N 
+      opt@L3:dot:static_lend+branch
+        T The immutable borrow of opt starts here.
+        N s borrows opt immutably for as long as s uses it.
+  4 |         Some(s) => println!("{}", s),
+      opt@L4-5:branch_line:full_privilege/side1
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L4-5:branch_line:full_privilege/side2
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L4-5:branch_line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L4-5:branch_line:full_privilege#2/side1
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L4-5:branch_line:full_privilege#2/side2
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L4-5:branch_line:full_privilege#2
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt>s@L4:arrow:static_borrow
+        T 
+        N s borrows opt immutably for as long as s uses it.
+      s>opt@L4:arrow:static_die
+        T In the Some arm, the immutable borrow of opt ends when the call in println! returns.
+        N s isn’t used after this, so the immutable borrow of opt ends here.
+      opt@L4:dot:static_reacquire
+        T In the Some arm, the immutable borrow of opt ends when the call in println! returns.
+        N s isn’t used after this, so the immutable borrow of opt ends here.
+      s@L4:dot:acquire+static_lend+static_borrow+static_die+static_reacquire+ref_go_out_of_scope
+        T In the Some arm, s holds an immutable reference to the String in opt’s Some variant. println! borrows s immutably for formatting. This is the last direct use of s. Both borrows end when println! returns. s goes out of scope.
+        N s now holds an immutable reference. println! borrows s immutably, only on this line. s isn’t used after this, so the immutable borrow of opt ends here. s goes out of scope.
+      s@L4:call:pass_by_static_reference
+        T In the Some arm, println! borrows s immutably for formatting.
+        N println! borrows s immutably, only on this line.
+  5 |         None => println!("none"),
+      opt@L5-6:branch_line:full_privilege_gray/side1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/side2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2/side1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2/side2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/bevel1
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray/bevel2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege_gray#2
+        T This line skips code outside the Some(s) arm.
+        N 
+      opt@L5-6:branch_line:full_privilege/side1
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege/side2
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege#2/side1
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege#2/side2
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege/bevel1
+        T This line tracks opt in the None arm.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege/bevel2
+        T This line tracks opt in the None arm.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5-6:branch_line:full_privilege#2
+        T opt owns its Option.
+        N opt is borrowed immutably by s. While s is used, you can read opt but not change or move it.
+      opt@L5:dot:static_reacquire
+        T In the None arm, the immutable borrow of opt ends here.
+        N s isn’t used after this, so the immutable borrow of opt ends here.
+  6 |     }
+      opt@L6-7:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+  7 |     println!("{:?}", opt);
+      opt@L7-8:line:full_privilege
+        T opt owns its Option.
+        N opt owns an Option. opt isn’t mut, so you can’t change it.
+      opt@L7:dot:static_lend+static_reacquire
+        T The immutable borrow of opt ends when the call in println! returns.
+        N println! borrows opt immutably, only on this line.
+      opt@L7:call:pass_by_static_reference
+        T println! borrows opt immutably for formatting.
+        N println! borrows opt immutably, only on this line.
+  8 | }
+      opt@L8:dot:owner_go_out_of_scope
+        T opt goes out of scope. Its resource is dropped.
+        N opt goes out of scope and its Option is dropped.
+  9 | 

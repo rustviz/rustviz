@@ -42,8 +42,6 @@ pub(super) struct RowsAndDead {
     pub(super) dead_blocks: BTreeSet<BasicBlock>,
     pub(super) dead_lines: BTreeSet<usize>,
     pub(super) dead_regions: Vec<crate::facts::notes::DeadRegion>,
-    pub(super) partly_dead: Vec<crate::facts::notes::DeadRegion>,
-    pub(super) normal_end_dead: bool,
     pub(super) let_else_stores: Vec<crate::facts::notes::LetElseStore>,
     pub(super) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
     pub(super) effect_sites: BTreeMap<Span, Vec<(BasicBlock, bool)>>,
@@ -55,7 +53,6 @@ pub(super) struct FinalBodyExtras {
     pub(super) function_body_start: Option<(usize, usize)>,
     pub(super) value_flow: crate::facts::value_flow::ValueFlow,
     pub(super) leg_census: Option<crate::facts::legs::Census>,
-    pub(super) checked_joins: Vec<(rustc_hir::HirId, crate::facts::notes::DeadCause)>,
     pub(super) constant_ref_holders: BTreeSet<PlaceId>,
 }
 
@@ -548,7 +545,7 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
     lines.extend(block_ends.iter().copied());
     lines.extend(completed.keys().copied());
     for line in lines.into_iter().filter(|l| *l >= first_line && *l <= last_line) {
-        let mut row = Row { line, partial_drops: scope_partials.remove(&line).unwrap_or_default(), ..Default::default() };
+        let mut row = Row { line,  ..Default::default() };
         if let Some(exits) = cx.rows.exits.get(&line) {
             row.after = state_at(exits, true, false, None, None, None);
             row.provenance_points = exits.iter().flat_map(|&at| executed_successors(at)).collect();
@@ -847,8 +844,8 @@ pub(super) fn build_out_rows_and_dead_regions<'e, 'a, 'bwf, 'tcx>(
         dead_blocks,
         dead_lines,
         dead_regions,
-        partly_dead,
-        normal_end_dead,
+        
+        
         let_else_stores,
         dead_arms,
         effect_sites,
@@ -1185,7 +1182,7 @@ pub(super) fn analyze_loop_boundaries<'e, 'a, 'bwf, 'tcx>(
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
             exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
-            released_inside: released_inside.shift_remove(&id).unwrap_or_default(),
+            
             always_enters, changes,
         });
     }
@@ -1717,7 +1714,7 @@ fn analyze_conditional_join_changes<'e, 'a, 'bwf, 'tcx>(
     let continuation_row = span.contains(source).then(|| {
         tcx.row_of(source).0
     });
-    joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, checked_only, changes, assignments, unchanged_shared_refs });
+    joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, checked_only, changes, assignments, });
 
 }
 
@@ -2463,10 +2460,6 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
             }).collect();
         loan.place_words = loan.place_phrases.iter().map(|(p, ph)| (p.clone(), ph.to_plain())).collect();
     }
-    let checked_joins = joins.iter().filter(|(_, j)| j.checked_only).map(|(&hir, j)| {
-        let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
-        (hir, crate::facts::notes::join_cause(tcx, body, &executes_at, j.at.block, &incoming, &|span| cx.r.line_lo(span)))
-    }).collect();
     let constant_ref_holders = constant_refs.iter().copied().map(PlaceId::local).collect();
 
     let _ = (inscope, call_holders, inherited_holders, region_holders);
@@ -2476,7 +2469,7 @@ pub(super) fn finalize_body_facts<'a, 'bwf, 'tcx>(
         function_body_start,
         value_flow,
         leg_census,
-        checked_joins,
+        
         constant_ref_holders,
     }
 }

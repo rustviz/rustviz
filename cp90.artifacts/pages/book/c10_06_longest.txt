@@ -1,0 +1,131 @@
+  1 | fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {
+      x@L1-2:line:partial_privilege
+        T x is an immutable reference.
+        N x holds a &str.
+      y@L1-2:line:partial_privilege
+        T y is an immutable reference.
+        N y holds a &str.
+      x@L1-2:bracket:partial_privilege
+        T x is an immutable reference.
+        N x holds a &str.
+      y@L1-2:bracket:partial_privilege
+        T y is an immutable reference.
+        N y holds a &str.
+      x@L1:dot:init_ref_param
+        T x receives an immutable reference from the caller.
+        N The caller passes a &str as x.
+      y@L1:dot:init_ref_param
+        T y receives an immutable reference from the caller.
+        N The caller passes a &str as y.
+  2 |     if x.len() > y.len() { x } else { y }
+      x>caller@L2:arrow:copy
+        T When x.len() &gt; y.len(), copy from the immutable reference in x to the return value.
+        N When x.len() > y.len() is true, the caller gets back x, so what x points to stays borrowed while the result is used.
+      y>caller@L2:arrow:copy
+        T In the else branch, copy from the immutable reference in y to the return value.
+        N When x.len() > y.len() is false, the caller gets back y, so what y points to stays borrowed while the result is used.
+      x@L2:dot:static_lend+static_reacquire+hold_end+duplicate+reference_return+tied_input
+        T The immutable reborrow through x ends when len returns. The function won’t use x directly after either branch. When x.len() &gt; y.len(), x is copied to the return value.
+        N len gets a copy of x. When x.len() > y.len() is true, the caller gets back x, so what x points to stays borrowed while the result is used.
+      y@L2:dot:static_lend+static_reacquire+hold_end+duplicate+reference_return+tied_input
+        T The immutable reborrow through y ends when len returns. The function won’t use y directly after either branch. In the else branch, y is copied to the return value.
+        N len gets a copy of y. When x.len() > y.len() is false, the caller gets back y, so what y points to stays borrowed while the result is used.
+      x@L2:call:pass_by_static_reference
+        T len reborrows *x immutably.
+        N len gets a copy of x.
+      y@L2:call:pass_by_static_reference
+        T len reborrows *y immutably.
+        N len gets a copy of y.
+  3 | }
+      x@L3:dot:ref_go_out_of_scope
+        T Parameter x goes out of scope when the function returns.
+        N x goes out of scope.
+      y@L3:dot:ref_go_out_of_scope
+        T Parameter y goes out of scope when the function returns.
+        N y goes out of scope.
+  4 | 
+  5 | fn main() {
+  6 |     let string1 = String::from("abcd");
+      string1@L6-8:line:full_privilege
+        T string1 owns its String.
+        N string1 owns a String. string1 isn’t mut, so you can’t change it.
+      String::from>string1@L6:arrow:move
+        T string1 receives the value returned by String::from.
+        N string1 gets the String that String::from returns.
+      string1@L6:dot:acquire
+        T string1 now owns a String.
+        N string1 gets the String that String::from returns.
+      String::from>string1@L6:fn:move
+        T String::from
+        N string1 gets the String that String::from returns.
+  7 |     let string2 = "xyz";
+      string2@L7-8:line:partial_privilege
+        T string2 holds an immutable reference here.
+        N string2 holds a &str.
+      string2@L7-8:bracket:partial_privilege
+        T string2 is an immutable reference.
+        N string2 holds a &str.
+      string2@L7:dot:acquire
+        T string2 now holds an immutable reference to a string literal.
+        N string2 now holds a &str.
+  8 |     let result = longest(string1.as_str(), string2);
+      string1@L8-9:line:partial_privilege
+        T The signature keeps string1 immutably borrowed for result. You can read string1, but can’t move, reassign or mutably borrow it.
+        N string1 is borrowed immutably by result. Until L9, you can read string1 but not change or move it.
+      result@L8-9:line:partial_privilege
+        T result holds an immutable reference here.
+        N result is a &str into string1.
+      result@L8-9:bracket:partial_privilege
+        T result is an immutable reference.
+        N result is a &str into string1.
+      longest>result@L8:arrow:copy
+        T result receives the immutable reference returned by longest.
+        N result gets the &str that longest returns.
+      string1>result@L8:arrow:static_borrow
+        T as_str borrows string1 immutably.
+        N result gets the &str that longest returns.
+      string1@L8:dot:static_lend
+        T as_str borrows string1 immutably.
+        N as_str borrows string1 immutably, and result keeps this borrow until result’s last use on L9.
+      string2@L8:dot:last_use+static_lend
+        T This is the last direct use of the reference in string2.
+        N longest gets a copy of string2.
+      result@L8:dot:acquire
+        T result now holds an immutable reference. In longest’s signature, x shares a lifetime with the return type. In longest’s signature, y (from *string2) shares a lifetime with the return type.
+        N as_str borrows string1 immutably, and result keeps this borrow until result’s last use on L9. result gets the &str that longest returns.
+      string1@L8:call:pass_by_static_reference
+        T as_str borrows string1 immutably. x in longest receives an immutable reborrow of as_str’s result for string1.
+        N as_str borrows string1 immutably, and result keeps this borrow until result’s last use on L9.
+      string2@L8:call:pass_by_static_reference
+        T y in longest receives an immutable reborrow of *string2.
+        N longest gets a copy of string2.
+      longest>result@L8:fn:copy
+        T longest
+        N result gets the &str that longest returns.
+  9 |     println!("The longest string is {result}");
+      string1@L9-10:line:full_privilege
+        T string1 owns its String.
+        N string1 owns a String. string1 isn’t mut, so you can’t change it.
+      result>string1@L9:arrow:static_die
+        T The immutable borrow of string1 ends when the call in println! returns.
+        N result isn’t used after this, so the immutable borrow of string1 ends here.
+      string1@L9:dot:static_reacquire
+        T The immutable borrow of string1 ends when the call in println! returns.
+        N result isn’t used after this, so the immutable borrow of string1 ends here.
+      result@L9:dot:static_lend+static_die+static_reacquire+hold_end
+        T This is the last direct use of the reference in result. The immutable borrow of result ends when the call in println! returns.
+        N println! borrows result immutably, only on this line. result isn’t used after this, so the immutable borrow of string1 ends here.
+      result@L9:call:pass_by_static_reference
+        T println! borrows result immutably for formatting.
+        N println! borrows result immutably, only on this line.
+ 10 | }
+      string1@L10:dot:owner_go_out_of_scope
+        T string1 goes out of scope. Its resource is dropped.
+        N string1 goes out of scope and its String is dropped.
+      string2@L10:dot:ref_go_out_of_scope
+        T string2 goes out of scope.
+        N string2 goes out of scope.
+      result@L10:dot:ref_go_out_of_scope
+        T result goes out of scope.
+        N result goes out of scope.
+ 11 | 

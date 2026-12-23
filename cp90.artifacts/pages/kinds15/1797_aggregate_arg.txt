@@ -1,0 +1,95 @@
+  1 | fn pick<'a>(xs: [&'a i32; 2]) -> Option<&'a i32> { if *xs[0] > 5 { Some(xs[0]) } else { None } }
+      caller>xs@L1:arrow:init_ref_param
+        T xs receives a value from the caller.
+        N The caller passes an array as xs.
+      xs>caller@L1:arrow:copy
+        T When *xs[0] &gt; 5, the Some payload of the return value receives an immutable reference to the value behind the indexed element of xs.
+        N When *xs[0] > 5 is true, the caller gets a copy of xs[0].
+      xs@L1:dot:duplicate+init_ref_param+owner_go_out_of_scope
+        T This copies the value behind the indexed element of xs. When *xs[0] &gt; 5, the Some payload of the return value receives an immutable reference to the value behind the indexed element of xs.
+        N The caller passes an array as xs. This only reads *xs[0]. When *xs[0] > 5 is true, the caller gets a copy of xs[0].
+  2 | fn f() {
+  3 |     let a = 1;
+      a@L3-5:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      a@L3:dot:acquire
+        T a now holds an i32.
+        N a now holds an i32.
+  4 |     let b = 2;
+      b@L4-5:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. b isn’t mut, so you can’t change it.
+      b@L4:dot:acquire
+        T b now holds an i32.
+        N b now holds an i32.
+  5 |     let r = pick([&a, &b]);
+      a@L5-6:line:partial_privilege
+        T Rust keeps a immutably borrowed for uses of r. You can read or copy a. No reassignment or mutable borrow.
+        N a is borrowed immutably by r. Until L6, you can read a but not change it.
+      b@L5-6:line:partial_privilege
+        T Rust keeps b immutably borrowed for uses of r. You can read or copy b. No reassignment or mutable borrow.
+        N b is borrowed immutably by r. Until L6, you can read b but not change it.
+      r@L5-6:line:full_privilege
+        T r holds a value of type Option here.
+        N r holds an Option that borrows a and b.
+      pick>r@L5:arrow:copy
+        T r receives the value returned by pick.
+        N r gets the Option that pick returns. It borrows a and b, so they stay borrowed while r is used.
+      a@L5:dot:static_lend
+        T The immutable borrow of a starts here. Rust borrows a immutably for a reborrow into element 0 of xs in pick. This provides an immutable reference to a for element 0 of xs in pick.
+        N pick borrows a immutably, and r keeps this borrow until r’s last use on L6.
+      b@L5:dot:static_lend
+        T The immutable borrow of b starts here. Rust borrows b immutably for a reborrow into element 1 of xs in pick. This provides an immutable reference to b for element 1 of xs in pick.
+        N pick borrows b immutably, and r keeps this borrow until r’s last use on L6.
+      r@L5:dot:acquire
+        T r now holds an Option.
+        N r gets the Option that pick returns. It borrows a and b, so they stay borrowed while r is used.
+      a@L5:call:pass_by_static_reference
+        T 
+        N pick borrows a immutably, and r keeps this borrow until r’s last use on L6.
+      b@L5:call:pass_by_static_reference
+        T 
+        N pick borrows b immutably, and r keeps this borrow until r’s last use on L6.
+      pick>r@L5:fn:copy
+        T pick
+        N r gets the Option that pick returns. It borrows a and b, so they stay borrowed while r is used.
+  6 |     println!("{r:?}");
+      a@L6-7:line:full_privilege
+        T a holds an i32 here.
+        N a holds an i32. a isn’t mut, so you can’t change it.
+      b@L6-7:line:full_privilege
+        T b holds an i32 here.
+        N b holds an i32. b isn’t mut, so you can’t change it.
+      r@L6-7:line:full_privilege
+        T r holds a value of type Option here.
+        N r holds an Option that borrows a and b.
+      r>a@L6:arrow:static_die
+        T The immutable borrow of a ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of a ends here.
+      r>b@L6:arrow:static_die
+        T The immutable borrow of b ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of b ends here.
+      a@L6:dot:static_reacquire
+        T The immutable borrow of a ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of a ends here.
+      b@L6:dot:static_reacquire
+        T The immutable borrow of b ends when the call in println! returns.
+        N r isn’t used after this, so the immutable borrow of b ends here.
+      r@L6:dot:static_lend+static_die+static_reacquire
+        T The immutable borrow of r ends when the call in println! returns.
+        N println! borrows r immutably, only on this line. r isn’t used after this, so the immutable borrows of a and b end here.
+      r@L6:call:pass_by_static_reference
+        T println! borrows r immutably for formatting.
+        N println! borrows r immutably, only on this line.
+  7 | }
+      a@L7:dot:owner_go_out_of_scope
+        T a goes out of scope.
+        N a goes out of scope.
+      b@L7:dot:owner_go_out_of_scope
+        T b goes out of scope.
+        N b goes out of scope.
+      r@L7:dot:owner_go_out_of_scope
+        T r goes out of scope.
+        N r goes out of scope.
+  8 | 

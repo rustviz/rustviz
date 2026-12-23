@@ -19,9 +19,9 @@ pub(crate) enum Step { Arm(SourceArm), Test(BasicBlock, BasicBlock) }
 impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn site(ev: &Ev) -> Location { ev.occurrence.exit.unwrap_or(ev.occurrence.at) }
 
-    fn preds(&self, b: BasicBlock) -> Vec<BasicBlock> {
+    pub(super) fn preds(&self, b: BasicBlock) -> Vec<BasicBlock> {
         self.body.basic_blocks.predecessors()[b].iter().copied()
-            .filter(|&p| !self.body[p].is_cleanup && !self.facts.dead_blocks.contains(&p) && graph::executable(self.body, p).contains(&b)).collect()
+            .filter(|&p| !self.body[p].is_cleanup && !self.facts.dead_blocks.contains(&p) && self.executable(p).contains(&b)).collect()
     }
 
     /// The arm every real way into this block has just taken.
@@ -39,15 +39,40 @@ impl<'tcx> Account<'_, 'tcx> {
         found
     }
 
+    /// The ways out of a block that run.
+    pub(super) fn executable(&self, b: BasicBlock) -> Vec<BasicBlock> {
+        self.memo.next.get_or_init(|| self.body.basic_blocks.indices().map(|b| graph::executable(self.body, b).into_iter().collect()).collect())[b.as_usize()].clone()
+    }
+    /// Can one block come behind another? `pass`: before a loop's next pass.
+    fn comes(&self, from: BasicBlock, to: BasicBlock, pass: bool) -> bool {
+        self.memo.reach.get_or_init(|| [false, true].map(|pass| {
+            let n = self.body.basic_blocks.len();
+            let backs = self.backs();
+            self.body.basic_blocks.indices().map(|b| {
+                let mut seen = DenseBitSet::new_empty(n);
+                let mut work = vec![b];
+                while let Some(b) = work.pop() {
+                    for to in self.executable(b) { if !(pass && backs.contains(&(b, to))) && seen.insert(to) { work.push(to); } }
+                }
+                seen
+            }).collect()
+        }))[usize::from(pass)][from.as_usize()].contains(to)
+    }
     /// Every decision all ways to this point have taken, in source order.
     pub(super) fn steps(&self, at: Location, to: Option<Location>) -> Vec<Step> {
+        if let Some(s) = self.memo.steps.borrow().get(&(at, to)) { return s.clone(); }
+        let s = self.steps_there(at, to);
+        self.memo.steps.borrow_mut().insert((at, to), s.clone());
+        s
+    }
+    fn steps_there(&self, at: Location, to: Option<Location>) -> Vec<Step> {
         let dom = self.body.basic_blocks.dominators();
         let mut steps: Vec<Step> = vec![];
         let mut next = Some(at.block);
         while let Some(b) = next {
             if let Some(a) = self.arm_in(b, 0) { steps.push(Step::Arm(a)); }
             else if let [p] = self.preds(b)[..] {
-                if matches!(self.body[p].terminator().kind, TerminatorKind::SwitchInt { .. }) && graph::executable(self.body, p).len() > 1 { steps.push(Step::Test(p, b)); }
+                if matches!(self.body[p].terminator().kind, TerminatorKind::SwitchInt { .. }) && self.executable(p).len() > 1 { steps.push(Step::Test(p, b)); }
             }
             next = dom.immediate_dominator(b);
         }
@@ -86,7 +111,7 @@ impl<'tcx> Account<'_, 'tcx> {
             },
         })
     }
-    fn test_row(&self, s: Step) -> Option<usize> {
+    pub(super) fn test_row(&self, s: Step) -> Option<usize> {
         use crate::row_space::RowOf;
         Some(self.tcx.row_of(self.test_span(s)?.source_callsite()).0)
     }
@@ -119,7 +144,7 @@ impl<'tcx> Account<'_, 'tcx> {
             let end = self.body.terminator_loc(at);
             // (The bindings are part of the match.)
             if (0..=end.statement_index).any(|i| goes_on(Location { block: at, statement_index: i })) { matched = true; break; }
-            let [one] = graph::executable(self.body, at)[..] else { break };
+            let [one] = self.executable(at)[..] else { break };
             at = one;
         }
         let verb = if matched { "matches" } else { "doesn’t match" };
@@ -167,6 +192,17 @@ impl<'tcx> Account<'_, 'tcx> {
         rustc_hir::intravisit::Visitor::visit_expr(&mut jumps, body);
         never && !jumps.0 && self.tcx.end_row_of(body.span.source_callsite()).0 < row
     }
+    /// The outcome of a test that is written as `true` or `false`.
+    fn known(&self, s: Step) -> Option<bool> {
+        let Step::Arm(a) = s else { return None };
+        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+        let ExprKind::If(cond, ..) = e.kind else { return None };
+        match cond.peel_drop_temps().kind { ExprKind::Lit(l) => match l.node { rustc_ast::LitKind::Bool(b) => Some(b == (a.index == 0)), _ => None }, _ => None }
+    }
+    /// Only a way that never runs has this event (`if false { … }`).
+    pub(super) fn never_comes(&self, e: &Event<'_>) -> bool { self.steps_of(e.ev).iter().any(|s| self.never(*s)) }
+    fn never(&self, s: Step) -> bool { self.known(s) == Some(false) }
+    fn always(&self, s: Step) -> bool { self.known(s) == Some(true) }
     /// The event belongs only to a way that left above this row.
     pub(super) fn gone_before(&self, e: &Event<'_>) -> bool {
         e.ev.occurrence.exit.is_none() && self.steps_of(e.ev).iter().any(|s| self.left(*s, e.row))
@@ -211,6 +247,9 @@ impl<'tcx> Account<'_, 'tcx> {
 
     /// Can `to` be reached from `from` without passing one of `avoid`?
     pub(super) fn slips(&self, from: Location, to: Location, avoid: &[Point]) -> bool {
+        // (The two questions asked most are known for all blocks.)
+        let pass = !avoid.is_empty() && avoid.len() == self.backs().len() && avoid.iter().zip(self.backs()).all(|(a, b)| a.0.block == b.0 && a.1 == Some(b.1));
+        if avoid.is_empty() || pass { return from.block == to.block && from.statement_index <= to.statement_index || self.comes(from.block, to.block, pass); }
         let mut work = vec![from];
         let mut seen = std::collections::BTreeSet::new();
         while let Some(l) = work.pop() {
@@ -218,7 +257,7 @@ impl<'tcx> Account<'_, 'tcx> {
             let stop = avoid.iter().filter(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index).map(|p| p.0.statement_index).min();
             if to.block == l.block && to.statement_index >= l.statement_index && stop.is_none_or(|s| s >= to.statement_index) { return true; }
             if stop.is_some() { continue; }
-            work.extend(graph::executable(self.body, l.block).into_iter()
+            work.extend(self.executable(l.block).into_iter()
                 .filter(|b| !avoid.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).map(|b| b.start_location()));
         }
         false
@@ -229,9 +268,9 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     pub(super) fn can_reach(&self, from: Location, to: Location) -> bool { self.slips(from, to, &[]) }
     /// Every normal way on from `from` passes one of these.
-    pub(super) fn reaches_always(&self, from: Location, these: &[Point]) -> bool { self.reaches(from, these, None) }
+    pub(super) fn reaches_always(&self, from: Location, these: &[Point]) -> bool { self.reaches(from, these, None, false) }
     /// With a row: before the next pass of a loop around it.
-    fn reaches(&self, from: Location, these: &[Point], row: Option<usize>) -> bool {
+    fn reaches(&self, from: Location, these: &[Point], row: Option<usize>, panics: bool) -> bool {
         let dom = self.body.basic_blocks.dominators();
         let outside = |h: BasicBlock| row.is_some_and(|r| !self.points.get(&r).into_iter().flatten().any(|l| l.block == h));
         let mut work = vec![from];
@@ -239,10 +278,10 @@ impl<'tcx> Account<'_, 'tcx> {
         while let Some(l) = work.pop() {
             if !seen.insert(l) { continue; }
             if these.iter().any(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index) { continue; }
-            let next = graph::executable(self.body, l.block);
+            let next = self.executable(l.block);
             // (A way that only ends in a panic isn't one the reader follows.)
             if next.is_empty() {
-                if matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
+                if panics || matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
                 continue;
             }
             let on: Vec<BasicBlock> = next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).collect();
@@ -256,15 +295,16 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn point(&self, ev: &Ev) -> Point {
         let at = Self::site(ev);
         let to = ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none() && at == self.body.terminator_loc(at.block)
-            && graph::executable(self.body, at.block).len() > 1);
+            && self.executable(at.block).len() > 1);
         (at, to.map(|t| t.block))
     }
 
     /// Every way through this row (that has taken `given`) has the event.
-    fn every_way(&self, row: usize, these: &[Point], given: &[Step]) -> bool {
+    /// `panics`: with those that end in a panic.
+    fn every_way(&self, row: usize, these: &[Point], given: &[Step], panics: bool) -> bool {
         self.points.get(&row).into_iter().flatten()
             .filter(|q| { let s = self.steps(**q, None); given.iter().all(|g| s.contains(g)) && !s.iter().any(|x| self.left(*x, row)) })
-            .all(|q| self.reaches(*q, these, Some(row)) || self.passed(*q, these))
+            .all(|q| self.reaches(*q, these, Some(row), panics) || self.passed(*q, these))
     }
 
     /// The heading for one sentence that holds at these events: `Some("")`
@@ -274,23 +314,41 @@ impl<'tcx> Account<'_, 'tcx> {
         let row = first.row;
         let points: Vec<Point> = events.iter().map(|e| self.point(e.ev)).collect();
         let steps: Vec<Vec<Step>> = events.iter().map(|e| self.steps_of(e.ev)).collect();
+        // (`if false { … }`: no way of the program.)
+        if steps.iter().all(|w| w.iter().any(|s| self.never(*s))) { return None; }
         // A variable exists only in the arm that declares it.
         let home = first.ev.place.as_ref().map(|p| self.declared_in(p.local)).unwrap_or_default();
         let given: Vec<Step> = steps[0].iter().copied().filter(|s| steps.iter().all(|o| o.contains(s)))
-              .filter(|s| self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
-        if events.iter().all(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { .. } | crate::facts::Fact::TempDrop { .. } | crate::facts::Fact::HoldEnd { .. }) && self.exhausted(e.ev)) { return Some("After the last pass, ".into()); }
-        if self.every_way(row, &points, &given) { return Some(String::new()); }
+              .filter(|s| self.always(*s) || self.implied(*s, row) || self.implied(*s, line) || home.contains(s) && self.test_row(*s).is_some_and(|r| r < row)).collect();
+        if events.iter().all(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { .. } | crate::facts::Fact::TempDrop { .. } | crate::facts::Fact::HoldEnd { .. }) && self.exhausted(e.ev)) { return self.loops_end(first.ev); }
+        // (A guard on this row can still refuse the arm.)
+        let guard = self.guard_before(first.ev, row);
+        if self.every_way(row, &points, &given, false) {
+            // (The other side only panics: it is still a way of this row's own test.)
+            let other = guard.is_none() && !self.every_way(row, &points, &given, true);
+            let own = |s: &Step| matches!(s, Step::Arm(_)) && self.test_row(*s) == Some(row);
+            let named = if other && steps.iter().all(|w| w.iter().rev().find(|s| !given.contains(s)).is_some_and(own)) { self.last_tests(&steps, &points, &given, row) } else { None };
+            return Some(guard.or(named).unwrap_or_default());
+        }
+        match (self.last_tests(&steps, &points, &given, row), guard) {
+            (Some(h), Some(g)) if !h.is_empty() && !h.starts_with("When ") => Some(format!("{h}{}{}", g[..1].to_lowercase(), &g[1..])),
+            (_, Some(g)) => Some(g),
+            (h, None) => h,
+        }
+    }
+    /// The name of the ways that have the event, by the tests they passed.
+    fn last_tests(&self, steps: &[Vec<Step>], points: &[Point], given: &[Step], row: usize) -> Option<String> {
         // Else the last test of each way, if all it leads to here has the event.
         let mut last: Vec<Step> = vec![];
-        for way in &steps {
+        for way in steps {
             let step = *way.iter().rev().find(|s| !given.contains(s))?;
             if last.contains(&step) { continue; }
-            let mut within = given.clone();
+            let mut within = given.to_vec();
             within.push(step);
-            if !self.every_way(row, &points, &within) {
+            if !self.every_way(row, points, &within, false) {
                 if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
                     let bad: Vec<_> = self.points.get(&row).into_iter().flatten().filter(|q| { let s = self.steps(**q, None); within.iter().all(|g| s.contains(g)) })
-                        .filter(|q| !self.reaches_always(**q, &points) && !self.passed(**q, &points)).collect();
+                        .filter(|q| !self.reaches_always(**q, points) && !self.passed(**q, points)).collect();
                     eprintln!("ACCOUNT no heading: row {row} events {points:?} step {step:?} missed at {bad:?} preds {:?}", bad.iter().map(|q| self.preds(q.block)).collect::<Vec<_>>());
                 }
                 return None;
@@ -309,6 +367,23 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(format!("In the {} and {end} arms, ", names.join(", ")))
     }
 
+    /// The event is in an arm's body, and the arm's guard stands on this row.
+    fn guard_before(&self, ev: &Ev, row: usize) -> Option<String> {
+        use crate::row_space::RowOf;
+        let span = self.body.source_info(Self::site(ev)).span.source_callsite();
+        self.steps_of(ev).into_iter().rev().find_map(|s| {
+            let Step::Arm(a) = s else { return None };
+            let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+            let ExprKind::Match(_, arms, MatchSource::Normal) = e.kind else { return None };
+            let g = arms.get(a.index)?.guard?;
+            // (The pattern's variables get their values once the guard has let it through.)
+            let on = |l: Location| g.span.source_callsite().contains(self.body.source_info(l).span.source_callsite());
+            let behind = || self.body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup && matches!(d.terminator().kind, TerminatorKind::SwitchInt { .. })).map(|(b, _)| self.body.terminator_loc(b))
+                .any(|t| on(t) && self.passed(Self::site(ev), &[(t, None)]) && !on(Self::site(ev)));
+            if self.tcx.row_of(g.span.source_callsite()).0 != row || !arms[a.index].body.span.source_callsite().contains(span) && !(arms[a.index].pat.span.contains(span) && behind()) { return None; }
+            Some(match self.quote(g.span).filter(|_| !matches!(g.kind, ExprKind::Let(_))) { Some(q) => format!("When {q} is true, "), None => "When the guard lets it through, ".into() })
+        })
+    }
     fn live_arms(&self, branch: HirId) -> std::collections::BTreeSet<usize> {
         let dead = self.facts.dead_arms.get(&branch);
         self.facts.switches.iter().filter(|s| s.branch == Some(branch)).filter_map(|s| s.arm)
@@ -318,7 +393,7 @@ impl<'tcx> Account<'_, 'tcx> {
     /// `?` hands on what is inside: the variant's name, if this local is
     /// the hidden one that `?` binds.
     pub(super) fn unwrapped(&self, ev: &Ev, from: &PlaceId) -> Option<&'static str> {
-        let (id, _) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == from.local)?;
+        let id = self.declared.get(&from.local)?;
         if !self.tcx.hir_parent_iter(*id).take(7).any(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))) { return None; }
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
@@ -331,6 +406,40 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// This place is inside a loop whose last row is not below this one.
+    pub(super) fn closed_by(&self, at: Location, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        let id = self.body.location_to_hir_id(at);
+        std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).any(|n| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && self.tcx.end_row_of(e.span.source_callsite()).0 <= row))
+    }
+    /// The loop with this head is a plain `loop`.
+    pub(super) fn always_enters(&self, head: BasicBlock) -> bool {
+        let backs: Vec<BasicBlock> = self.backs().iter().filter(|b| b.1 == head).map(|b| b.0).collect();
+        backs.iter().map(|b| self.body.location_to_hir_id(self.body.terminator_loc(*b))).any(|id| std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n {
+            Node::Expr(e) => match e.kind { ExprKind::Loop(_, _, s, _) => Some(matches!(s, LoopSource::Loop)), _ => None },
+            _ => None,
+        }) == Some(true))
+    }
+    /// This test of a `for` loop comes once only: every pass leaves the loop.
+    fn runs_once(&self, a: SourceArm) -> bool {
+        !self.facts.switches.iter().filter(|s| s.branch == Some(a.branch)).any(|s| self.next_of((s.edge.switch, None)).into_iter().any(|l| self.can_reach(l, s.edge.switch)))
+    }
+    /// The loop's own test has ended it. Inside another loop: which one.
+    fn behind_loop(&self, a: SourceArm) -> Option<String> {
+        let is = |n: &Node<'_>, all: bool| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && all || matches!(e.kind, ExprKind::Closure(..)) && !all);
+        let hidden = matches!(self.tcx.hir_node(a.branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(..)));
+        let around = self.tcx.hir_parent_iter(a.branch).take_while(|(_, n)| !is(n, false)).filter(|(_, n)| is(n, true)).count();
+        let l = self.line(self.test_row(Step::Arm(a))?)?;
+        Some(if self.runs_once(a) { format!("When the loop on L{l} doesn’t run, ") } else if around > usize::from(hidden) { format!("After the loop on L{l}, ") }
+            else if hidden { "After the last pass, ".into() } else { "After the loop, ".into() })
+    }
+    /// The same for an event on the very edge out of a `for` loop.
+    fn loops_end(&self, ev: &Ev) -> Option<String> {
+        let s = self.facts.switches.iter().find(|s| s.edge.switch == ev.occurrence.at && s.arm.is_some())?;
+        let (branch, index) = s.branch.zip(s.arm)?;
+        let index = if self.no_more(SourceArm { branch, index }) { index } else { 1 - index.min(1) };
+        self.behind_loop(SourceArm { branch, index })
+    }
     /// The hidden `None => break` of a `for` loop.
     fn no_more(&self, a: SourceArm) -> bool {
         matches!(self.tcx.hir_node(a.branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, MatchSource::ForLoopDesugar)
@@ -349,6 +458,12 @@ impl<'tcx> Account<'_, 'tcx> {
         })
     }
 
+    /// A loop begins on this row of the source.
+    pub(super) fn loop_begins(&self, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        self.backs().iter().map(|b| self.body.location_to_hir_id(self.body.terminator_loc(b.0))).any(|id| std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1))
+            .any(|n| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) && self.tcx.row_of(e.span.source_callsite()).0 == row)))
+    }
     /// The value read here reaches the function's result on a straight way,
     /// and the caller's loan in `param` never ends after it.
     pub(super) fn handed_back(&self, from: Location, param: rustc_middle::mir::Local) -> bool {
@@ -374,7 +489,7 @@ impl<'tcx> Account<'_, 'tcx> {
             if let TerminatorKind::Call { args, destination, .. } = &term.kind {
                 if args.iter().any(|a| has(&carried, &a.node)) { if destination.local == RETURN_PLACE { return true; } carried.push(destination.local); }
             }
-            let [next] = graph::executable(self.body, b)[..] else { return false };
+            let [next] = self.executable(b)[..] else { return false };
             (b, i) = (next, 0);
         }
         false
@@ -429,14 +544,14 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     fn declared_in(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
+        let Some(id) = self.declared.get(&local) else { return vec![] };
         crate::facts::enclosing_arms(self.tcx, *id, false).into_iter().map(Step::Arm).collect()
     }
 
     /// The arms a variable's pattern stands in, with those of `if let`,
     /// guards and `let … else`: without them the variable doesn't exist.
     pub(super) fn home(&self, local: rustc_middle::mir::Local) -> Vec<Step> {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return vec![] };
+        let Some(id) = self.declared.get(&local) else { return vec![] };
         crate::facts::enclosing_arms(self.tcx, *id, true).into_iter().map(Step::Arm).collect()
     }
     /// The variable exists on the ways to this point.
@@ -461,7 +576,7 @@ impl<'tcx> Account<'_, 'tcx> {
     }
     /// A variable only the compiler wrote: what `?` binds.
     pub(super) fn hidden(&self, local: rustc_middle::mir::Local) -> bool {
-        let Some((id, _)) = self.facts.bindings.declarations.iter().find(|(_, l)| **l == local) else { return false };
+        let Some(id) = self.declared.get(&local) else { return false };
         self.tcx.hir_parent_iter(*id).take(4).any(|(p, n)| matches!(n, Node::Arm(_)) && self.tcx.hir_parent_iter(p).next().is_some_and(|(_, m)|
             matches!(m, Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, _, MatchSource::TryDesugar(_))))))
     }
@@ -471,7 +586,9 @@ impl<'tcx> Account<'_, 'tcx> {
         self.steps_of(ev).iter().rev().find_map(|s| {
             let Step::Arm(a) = s else { return None };
             let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return matches!(self.tcx.hir_node(a.branch), Node::LetStmt(l) if span.contains(l.span) && l.span != span).then_some(false) };
+            // (Behind the match its arms are over.)
             if !span.contains(e.span) { return None; }
+            if !e.span.source_callsite().contains(self.body.source_info(Self::site(ev)).span.source_callsite()) { return Some(false); }
             match e.kind { ExprKind::Match(_, _, MatchSource::Normal) => Some(true), ExprKind::If(..) => Some(false), _ => None }
         })
     }
@@ -480,28 +597,77 @@ impl<'tcx> Account<'_, 'tcx> {
         match p.1 {
             Some(to) => vec![to.start_location()],
             None if p.0.statement_index < self.body[p.0.block].statements.len() => vec![p.0.successor_within_block()],
-            None => graph::executable(self.body, p.0.block).into_iter().map(|b| b.start_location()).collect(),
+            None => self.executable(p.0.block).into_iter().map(|b| b.start_location()).collect(),
         }
     }
     /// Can `to` be reached from just behind `from` without one of `avoid`?
     pub(super) fn goes_on(&self, from: Point, to: Location, avoid: &[Point]) -> bool {
         self.next_of(from).into_iter().any(|s| self.slips(s, to, avoid))
     }
+    /// The arms that every way over this edge has taken.
+    pub(super) fn arms_on(&self, at: Location, to: BasicBlock) -> Vec<SourceArm> {
+        self.steps(at, Some(to.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
+    }
+    /// A guard of the match stands on this row: other ways than its arm's can
+    /// have run it.
+    pub(super) fn guard_on(&self, branch: HirId, row: usize) -> bool {
+        use crate::row_space::RowOf;
+        matches!(self.tcx.hir_node(branch), Node::Expr(e) if matches!(e.kind, ExprKind::Match(_, arms, _) if arms.iter().filter_map(|a| a.guard)
+            .any(|g| (self.tcx.row_of(g.span.source_callsite()).0..=self.tcx.end_row_of(g.span.source_callsite()).0).contains(&row))))
+    }
+    /// The nearest place before this one on its only way here that fits.
+    pub(super) fn before(&self, from: super::ways::Spot, fits: &mut dyn FnMut(&super::ways::Spot) -> bool) -> Option<super::ways::Spot> {
+        let mut at = from.0;
+        for _ in 0..40 {
+            let spot = if at.statement_index > 0 { (Location { statement_index: at.statement_index - 1, ..at }, None) } else {
+                let [p] = self.preds(at.block).into_iter().filter(|p| !self.body[*p].is_cleanup).collect::<Vec<_>>()[..] else { return None };
+                (self.body.terminator_loc(p), None)
+            };
+            if fits(&spot) { return Some(spot); }
+            at = spot.0;
+        }
+        None
+    }
+    /// The function's end can come from here.
+    pub(super) fn returns(&self, from: Location) -> bool {
+        self.body.basic_blocks.iter_enumerated().filter(|(_, d)| matches!(d.terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. })).any(|(b, _)| self.can_reach(from, self.body.terminator_loc(b)))
+    }
+    /// The nearest place behind this one on its only way on that fits.
+    pub(super) fn further_on(&self, from: super::ways::Spot, stop: &[Location], fits: &mut dyn FnMut(&super::ways::Spot) -> bool) -> Option<super::ways::Spot> {
+        let mut at = from.1.map_or(from.0, |b| b.start_location());
+        for _ in 0..40 {
+            if stop.contains(&at) { return None; }
+            let next = self.next_of((at, None));
+            let [one] = next[..] else { return None };
+            at = one;
+            if fits(&(at, None)) { return Some((at, None)); }
+        }
+        None
+    }
+    /// The arms that every way to this place has taken.
+    pub(super) fn arms_at(&self, spot: super::ways::Spot) -> Vec<SourceArm> {
+        self.steps(spot.0, spot.1.map(|b| b.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
+    }
     /// The arms whose own code this place is in, by the source. (Code from a
     /// macro has no other tie to it.)
     pub(super) fn bodies_around(&self, l: Location) -> Vec<SourceArm> {
+        let all = self.memo.bodies.get_or_init(|| {
+            let mut branches: Vec<HirId> = vec![];
+            for b in self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup) {
+                for (id, _) in self.tcx.hir_parent_iter(self.body.location_to_hir_id(self.body.terminator_loc(b))) { if !branches.contains(&id) { branches.push(id); } }
+            }
+            branches.into_iter().flat_map(|branch| self.bodies(SourceArm { branch, index: 0 }).into_iter().enumerate().map(move |(index, b)| (b.span.source_callsite(), SourceArm { branch, index }))).collect()
+        });
         let span = self.body.source_info(l).span.source_callsite();
-        let mut branches: Vec<HirId> = vec![];
-        for b in self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup) {
-            for (id, _) in self.tcx.hir_parent_iter(self.body.location_to_hir_id(self.body.terminator_loc(b))) { if !branches.contains(&id) { branches.push(id); } }
-        }
-        branches.into_iter().flat_map(|branch| self.bodies(SourceArm { branch, index: 0 }).into_iter().enumerate()
-            .filter(|(_, b)| b.span.source_callsite().contains(span)).map(move |(index, _)| SourceArm { branch, index }).collect::<Vec<_>>()).collect()
+        all.iter().filter(|b| b.0.contains(span)).map(|b| b.1).collect()
     }
     /// The rows below lie in one arm of a test, and this place is on another
     /// way of it: where that arm's code is.
     pub(super) fn beside(&self, spot: super::ways::Spot, line: usize, to: usize) -> Option<super::ways::Spot> {
         let mine = self.steps(spot.0, spot.1.map(|b| b.start_location()));
+        // (Not if its own arm runs there.)
+        let own = |l: &Location| self.bodies_around(*l).iter().any(|i| mine.contains(&Step::Arm(*i)));
+        if self.points.range(line + 1..to.max(line + 2)).flat_map(|(_, l)| l).any(own) { return None; }
         self.points.range(line + 1..=to).flat_map(|(_, l)| l).find(|l| self.bodies_around(**l).iter()
             .any(|i| mine.iter().any(|s| matches!(s, Step::Arm(a) if a.branch == i.branch && a.index != i.index)))).map(|l| (*l, None))
     }
@@ -523,9 +689,39 @@ impl<'tcx> Account<'_, 'tcx> {
         let (end, front) = names.split_last()?;
         // (The rule for a loop this place isn't in is the one of `name`.)
         self.name(Step::Arm(one(*arms.iter().next()?)), row, at)?;
-        Some(format!("In the {} and {end} arms, ", front.join(", ")))
+        let below = matches!(self.tcx.hir_node(branch), Node::Expr(e) if { use crate::row_space::RowOf; self.tcx.end_row_of(e.span.source_callsite()).0 < row });
+        Some(if below { format!("When the {} or {end} arm ran, ", front.join(", ")) } else { format!("In the {} and {end} arms, ", front.join(", ")) })
     }
 
+    /// How the condition of an `if` is called without its words: "this
+    /// condition", "the second condition"; and its lines, if it has several.
+    fn which_condition(&self, s: Step, tested: usize, row: usize) -> (String, Option<(usize, usize)>) {
+        use crate::row_space::RowOf;
+        let span = |b: HirId| match self.tcx.hir_node(b) { Node::Expr(e) => match e.kind { ExprKind::If(c, ..) if !e.span.from_expansion() => Some(c.peel_drop_temps().span.source_callsite()), _ => None }, _ => None };
+        let plain = ("this condition".to_owned(), None);
+        let Step::Arm(a) = s else { return plain };
+        let Some(own) = span(a.branch) else { return plain };
+        let last = self.tcx.end_row_of(own).0;
+        // (A line of the condition says "this" only of itself.)
+        let whole = if last > tested { self.line(tested).zip(self.line(last)) } else { None };
+        let mut all: Vec<rustc_span::Span> = vec![];
+        for b in self.facts.switches.iter().filter_map(|s| s.branch) { if let Some(s) = span(b) { if self.tcx.row_of(s).0 == tested && !all.contains(&s) { all.push(s); } } }
+        all.sort_by_key(|s| s.lo());
+        match all.iter().position(|s| *s == own).filter(|_| all.len() > 1) {
+            Some(i) => (format!("the {} condition", ["first", "second", "third", "fourth"].get(i).copied().unwrap_or("last")), whole),
+            None => ("this condition".into(), whole),
+        }
+    }
+    /// An `if` without `else` on the way that skips it: the row of its test.
+    pub(super) fn skipped_if(&self, ev: &Ev, row: usize) -> Option<usize> {
+        use crate::row_space::RowOf;
+        let steps = self.steps_of(ev);
+        let a = steps.iter().rev().find_map(|s| match s { Step::Arm(a) => Some(*a), _ => None })?;
+        let Node::Expr(e) = self.tcx.hir_node(a.branch) else { return None };
+        let ExprKind::If(_, _, None) = e.kind else { return None };
+        let tested = self.test_row(Step::Arm(a))?;
+        (a.index == 1 && tested < row && self.tcx.end_row_of(e.span.source_callsite()).0 == row).then_some(tested)
+    }
     fn quote(&self, span: rustc_span::Span) -> Option<String> {
         if span.from_expansion() { return None; }
         let s = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
@@ -546,11 +742,12 @@ impl<'tcx> Account<'_, 'tcx> {
         Some(text)
     }
 
-    fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
+    pub(super) fn name(&self, step: Step, row: usize, at: Location) -> Option<String> {
         let tcx = self.tcx;
         let tested = self.test_row(step)?;
         let here = tested == row;
         let on = if here { String::new() } else { format!(" on L{}", self.line(tested)?) };
+        let (which, whole) = self.which_condition(step, tested, row);
         let a = match step {
             Step::Arm(a) => a,
             // A plain yes/no test: `stop && ...`.
@@ -579,13 +776,8 @@ impl<'tcx> Account<'_, 'tcx> {
                 Some(if a.index == 0 { format!("When {pat} doesn’t match{on}, ") } else { format!("When {pat} matches{on}, ") })
             }
             Node::Expr(e) => match e.kind {
-                ExprKind::Loop(_, _, LoopSource::While, _) => Some(if a.index != 0 { "After the loop, ".into() } else if self.leaves(a, at) { format!("When the loop{on} runs, ") } else { "On each pass, ".into() }),
-                ExprKind::Match(_, arms, MatchSource::ForLoopDesugar) => {
-                    let _ = arms;
-                    let around = tcx.hir_parent_iter(a.branch).take_while(|(_, n)| !matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Closure(..)))).filter(|(_, n)| matches!(n, Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)))).count();
-                    // (Inside another loop: say which one is over.)
-                    Some(if self.no_more(a) { if around > 1 { format!("After the loop on L{}, ", self.line(tested)?) } else { "After the last pass, ".into() } } else if self.leaves(a, at) { format!("When the loop{on} runs, ") } else { "On each pass, ".into() })
-                }
+                ExprKind::Loop(_, _, LoopSource::While, _) => Some(if a.index != 0 { self.behind_loop(a)? } else if self.leaves(a, at) { format!("When the loop{on} runs, ") } else { "On each pass, ".into() }),
+                ExprKind::Match(_, _, MatchSource::ForLoopDesugar) => Some(if self.no_more(a) { self.behind_loop(a)? } else if self.leaves(a, at) { format!("When the loop{on} runs, ") } else { "On each pass, ".into() }),
                 _ if foreign => None,
                 ExprKind::Match(operand, arms, MatchSource::TryDesugar(_)) => {
                     if !here { return None; }
@@ -605,12 +797,15 @@ impl<'tcx> Account<'_, 'tcx> {
                 ExprKind::Match(..) => {
                     use crate::row_space::RowOf;
                     let p = self.arm_pattern(a)?;
-                    let own = match self.tcx.hir_node(a.branch) { Node::Expr(e) => match e.kind { ExprKind::Match(_, arms, _) => self.tcx.row_of(arms.get(a.index)?.span).0, _ => return None }, _ => return None };
+                    let ExprKind::Match(_, arms, _) = e.kind else { return None };
+                    let own = self.tcx.row_of(arms.get(a.index)?.span).0;
+                    // (Below the match no line is in the arm any more.)
+                    if self.tcx.end_row_of(e.span.source_callsite()).0 < row { return Some(if p.contains("(L") { format!("When the {p} arm ran, ") } else { format!("When the {p} arm on L{} ran, ", self.line(own)?) }); }
                     Some(if own == row || p.contains("(L") { format!("In the {p} arm, ") } else { format!("In the {p} arm on L{}, ", self.line(own)?) })
                 }
                 ExprKind::If(cond, ..) => {
                     let cond = cond.peel_drop_temps();
-                    if here && self.overtaken(cond, row) { return Some(format!("When this condition was {}, ", a.index == 0)); }
+                    if here && whole.is_none() && self.overtaken(cond, row) { return Some(format!("When {which} was {}, ", a.index == 0)); }
                     if let ExprKind::Let(l) = cond.kind {
                         let verb = if a.index == 0 { "matches" } else { "doesn’t match" };
                         return Some(match (self.quote(l.init.span), self.quote(l.pat.span)) {
@@ -623,8 +818,8 @@ impl<'tcx> Account<'_, 'tcx> {
                     let value = a.index == 0;
                     Some(match self.quote(cond.span) {
                         Some(c) if here => format!("When {c} is {value}, "),
-                        _ if here => format!("When this condition is {value}, "),
-                        _ => format!("When the condition{on} is {value}, "),
+                        _ if here && whole.is_none() => format!("When {which} is {value}, "),
+                        _ => match whole { Some((a, z)) => format!("When the condition on L{a} to L{z} is {value}, "), None => format!("When {}{on} is {value}, ", which.replacen("this ", "the ", 1)) },
                     })
                 }
                 ExprKind::Binary(op, lhs, _) => {

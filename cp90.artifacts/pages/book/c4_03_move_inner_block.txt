@@ -1,0 +1,67 @@
+  1 | fn main() {
+  2 |     let s1 = String::from("hello");
+      s1@L2-4:line:full_privilege
+        T s1 owns its String.
+        N s1 owns a String. s1 isn’t mut, so you can’t change it.
+      String::from>s1@L2:arrow:move
+        T s1 receives the value returned by String::from.
+        N s1 gets the String that String::from returns.
+      s1@L2:dot:acquire
+        T s1 now owns a String.
+        N s1 gets the String that String::from returns.
+      String::from>s1@L2:fn:move
+        T String::from
+        N s1 gets the String that String::from returns.
+  3 |     {
+  4 |         let s2 = s1;
+      s2@L4-5:line:full_privilege
+        T s2 owns its String.
+        N s2 owns a String. s2 isn’t mut, so you can’t change it.
+      s1>s2@L4:arrow:move
+        T Move from s1 to s2.
+        N s1 moves to s2. You can’t use s1 after this.
+      s1@L4:dot:move
+        T String isn’t Copy, so s1’s value moves to s2. You can’t use s1 after this.
+        N s1 moves to s2. You can’t use s1 after this.
+      s2@L4:dot:acquire
+        T s2 now holds a String moved from s1.
+        N s2 gets the String from s1.
+  5 |         println!("{}", s2);
+      s2@L5-6:line:full_privilege
+        T s2 owns its String.
+        N s2 owns a String. s2 isn’t mut, so you can’t change it.
+      s2@L5:dot:static_lend+static_reacquire
+        T The immutable borrow of s2 ends when the call in println! returns.
+        N println! borrows s2 immutably, only on this line.
+      s2@L5:call:pass_by_static_reference
+        T println! borrows s2 immutably for formatting.
+        N println! borrows s2 immutably, only on this line.
+  6 |     }
+      s2@L6:dot:owner_go_out_of_scope
+        T s2 goes out of scope. Its resource is dropped.
+        N s2 goes out of scope and its String is dropped.
+  7 |     let x = 5;
+      x@L7-8:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x@L7:dot:acquire
+        T x now holds an i32.
+        N x now holds an i32.
+  8 |     println!("{}", x);
+      x@L8-9:line:full_privilege
+        T x holds an i32 here.
+        N x holds an i32. x isn’t mut, so you can’t change it.
+      x@L8:dot:static_lend+static_reacquire
+        T The immutable borrow of x ends when the call in println! returns.
+        N println! borrows x immutably, only on this line.
+      x@L8:call:pass_by_static_reference
+        T println! borrows x immutably for formatting.
+        N println! borrows x immutably, only on this line.
+  9 | }
+      s1@L9:dot:owner_go_out_of_scope
+        T s1 goes out of scope.
+        N s1 goes out of scope. Its value moved out on L4, so nothing is dropped here.
+      x@L9:dot:owner_go_out_of_scope
+        T x goes out of scope.
+        N x goes out of scope.
+ 10 | 
