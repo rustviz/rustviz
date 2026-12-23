@@ -187,7 +187,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
     }
 
     /// The jumps back to a loop's head.
-    fn backs(&self) -> Vec<(BasicBlock, BasicBlock)> {
+    pub(super) fn backs(&self) -> Vec<(BasicBlock, BasicBlock)> {
         let dom = self.body.basic_blocks.dominators();
         self.body.basic_blocks.indices().filter(|b| !self.body[*b].is_cleanup && !self.facts.dead_blocks.contains(b))
             .flat_map(|b| graph::executable(self.body, b).into_iter().map(move |h| (b, h))).filter(|(b, h)| dom.dominates(*h, *b)).collect()

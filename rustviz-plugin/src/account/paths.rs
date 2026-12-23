@@ -508,6 +508,10 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn arms_on(&self, at: Location, to: BasicBlock) -> Vec<SourceArm> {
         self.steps(at, Some(to.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
     }
+    /// The arms that every way to this place has taken.
+    pub(super) fn arms_at(&self, spot: super::ways::Spot) -> Vec<SourceArm> {
+        self.steps(spot.0, spot.1.map(|b| b.start_location())).into_iter().filter_map(|s| match s { Step::Arm(a) => Some(a), _ => None }).collect()
+    }
     /// The arms whose own code this place is in, by the source. (Code from a
     /// macro has no other tie to it.)
     pub(super) fn bodies_around(&self, l: Location) -> Vec<SourceArm> {

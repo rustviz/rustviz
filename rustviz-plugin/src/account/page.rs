@@ -141,7 +141,7 @@ impl<'a> Account<'a, '_> {
     }
     /// A line from a row on starts behind all the row still does, as long
     /// as there is one way on and no later row begins.
-    fn behind_row(&self, from: Spot, line: usize, to: usize, leg: Option<crate::facts::marks::Arm>, own: &[PlaceId]) -> Spot {
+    fn behind_row(&self, from: Spot, line: usize, to: usize, leg: Option<crate::facts::marks::Arm>, own: &[PlaceId], stop: &[Location]) -> Spot {
         let mut best = from;
         let mut now = from;
         for _ in 0..400 {
@@ -169,6 +169,8 @@ impl<'a> Account<'a, '_> {
                 }
                 (l, None) => l,
             };
+            // (Where the piece ends, the next one begins.)
+            if stop.contains(&at) { return best; }
             let mut here = false;
             // (Behind a `return` the variable is gone; the line ends before that.)
             if let Some(rustc_middle::mir::StatementKind::StorageDead(l)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) { if own.iter().any(|p| p.local == *l) { return best; } }
@@ -235,8 +237,14 @@ impl<'a> Account<'a, '_> {
     /// is not below the line's first row.
     fn along(&self, m: &Mark, line: usize, to: usize, column: &[PlaceId], name: &str) -> (Option<Spot>, Option<&'a State>) {
         let mut best: Option<(usize, rustc_middle::mir::Location, usize, SegmentPoint)> = None;
+        // (Of a line along one way: a point from which its end can come only on
+        // the next pass of a loop is on another way.)
+        let backs: Vec<super::paths::Point> = self.backs().into_iter().map(|(b, h)| (self.body.terminator_loc(b), Some(h))).collect();
+        let ends: Vec<Location> = m.path.to.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { from, .. } => from }).collect();
         for &Cut { at: c, row } in m.path.from.iter().chain(&m.path.on) {
             if row > line { continue; }
+            let p = self.cut_point(c);
+            if !ends.is_empty() && !ends.iter().any(|e| p.0 == *e || self.goes_on(p, *e, if self.can_reach(*e, p.0) { &backs } else { &[] })) { continue; }
             let (at, after) = match c { SegmentPoint::Before(l) => (l, 0), SegmentPoint::After(l) => (l, 1), SegmentPoint::Edge { from, .. } => (from, 2) };
             let key = (row, at, after, c);
             // The later one on the way: what the graph says, not the row.
@@ -269,13 +277,17 @@ impl<'a> Account<'a, '_> {
             SegmentPoint::After(l) if l.statement_index < self.body[l.block].statements.len() => (l.successor_within_block(), None),
             SegmentPoint::After(l) => (l, crate::facts::graph::executable(self.body, l.block).first().copied()),
         };
-        let spot = self.behind_row(near, line, to, m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true })), column);
-        // (A piece known only by its end: what it shows says on which side of
-        // its row's own events it lies.)
-        let spot = match (m.state, column.first()) {
-            (Some(s), Some(p)) if start.is_some() && spot != near && !alike(self.permission(p, name, spot, line), s.shows) && alike(self.permission(p, name, near, line), s.shows) => near,
-            _ => spot,
-        };
+        let leg = m.path.arms.last().copied().filter(|_| matches!(m.kind, MarkKind::Line { beside: true }));
+        let (short, far) = (self.behind_row(near, line, to, leg, column, &ends), self.behind_row(near, line, to, leg, column, &[]));
+        // (The row's own events can lie on either side of a point the drawing
+        // took: what the line shows says which side is meant.)
+        let shown = |spot: &Spot| match (m.state, column.first()) { (Some(s), Some(p)) => alike(self.permission(p, name, *spot, line), s.shows), _ => true };
+        // (A lane lies on its arm's way.)
+        let entered = |s: &Spot| leg.is_none_or(|l| self.arms_at(*s).iter().any(|a| a.branch.local_id.as_u32() == l.branch && a.index == l.index));
+        let mut sides = vec![short, far];
+        if start.is_some() { sides.push(near); }
+        if sides.iter().any(entered) { sides.retain(entered); }
+        let spot = if short == far && start.is_none() { short } else { sides.iter().copied().find(shown).unwrap_or(far) };
         // The one line of a variable that no arm touches runs beside a body its
         // own way skips: what it says has to hold there.
         let spot = if matches!(m.kind, MarkKind::Line { beside: false }) {
