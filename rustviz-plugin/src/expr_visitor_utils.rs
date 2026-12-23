@@ -10,11 +10,13 @@ use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId, Stmt
 
 use crate::expr_visitor::{BodyRaps, RapData, RefData};
 
-/// True iff the path `raw` ends in the whole function `String::from`, not in
-/// a longer name that merely starts with it (`String::from_utf8_lossy`,
-/// `String::from_utf8`; #1631).
-fn is_string_from(raw: &str) -> bool {
-  raw == "String::from" || raw.ends_with("::String::from")
+/// Only `From::from` on the standard String is rendered without its module.
+fn is_std_string_from(tcx: &TyCtxt<'_>, expr: HirId, receiver: HirId) -> bool {
+  let types = tcx.typeck(expr.owner);
+  let from = types.type_dependent_def_id(expr).and_then(|method| tcx.trait_of_assoc(method));
+  from.is_some_and(|id| tcx.is_diagnostic_item(rustc_span::sym::From, id))
+    && types.node_type_opt(receiver).and_then(|ty| ty.ty_adt_def())
+      .is_some_and(|adt| Some(adt.did()) == tcx.lang_items().string())
 }
 
 // Best-effort name extraction from a HIR id. Originally implemented by
@@ -37,11 +39,15 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
       _ => None,
     }
   }
-  let raw = match tcx.hir_node(id) {
+  Some(match tcx.hir_node(id) {
     rustc_hir::Node::Expr(e) => match e.kind {
       ExprKind::Path(QPath::Resolved(_, path)) => name_of_path(path),
       ExprKind::Path(QPath::TypeRelative(qself, segment)) => {
         match name_of_ty(qself) {
+          // Shorten a qualified std String's constructor, but not, for example,
+          // an inherent `other::String::from` with an unrelated receiver (#1781).
+          Some(qname) if qname.ends_with("::String") && segment.ident.name == rustc_span::sym::from
+            && is_std_string_from(tcx, id, qself.hir_id) => "String::from".to_owned(),
           Some(qname) => format!("{}::{}", qname, segment.ident.as_str()),
           None => segment.ident.as_str().to_owned(),
         }
@@ -49,14 +55,7 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
       _ => return None,
     },
     n => n.ident().map(|i| i.as_str().to_owned())?,
-  };
-  // Preserve the historical normalization: the path String::from is
-  // collapsed to the bare String::from so callers don't see e.g. <String as From<&str>>::from.
-  if is_string_from(&raw) {
-    Some(String::from("String::from"))
-  } else {
-    Some(raw)
-  }
+  })
 }
 
 // BINDING NAMES
