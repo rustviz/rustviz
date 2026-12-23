@@ -81,6 +81,8 @@ fn said<'a>(sentences: &'a Value) -> Vec<Said<'a>> {
             _ => return,
         };
         // (Two forms hold another claim.)
+        // (`x may be copied`: on some way, and none has a name.)
+        if kind == "May" { let mut when = when; when.push("maybe"); return open(of, when, from, out); }
         if let Some(inner) = of.get("claim") {
             let mut when = when;
             when.extend(of.get("when").and_then(Value::as_str));
@@ -114,7 +116,9 @@ fn is(name: &str, place: &str) -> bool {
         // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
         let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
         // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
-        n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
+        let n = n.rsplit(" of ").next().unwrap_or(n);
+        // (`the String behind q`: `*q`.)
+        n.rsplit(" behind ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
     };
     let (name, place) = (bare(&name.replace('’', "'")), bare(place));
     place.is_empty() || name == place || name.trim_start_matches('*') == place.trim_start_matches('*')

@@ -255,6 +255,8 @@ pub(crate) enum Without {
     Tested,
     /// Its path ends here, that of others goes on (a `return`, a `break`).
     PathEnds,
+    /// The same, while the line of the others goes on: the tick beside the dot.
+    Tick,
     /// A call that never comes back ends the path.
     NeverReturns,
 }

@@ -109,6 +109,8 @@ impl Account<'_, '_> {
                 let what = if part && !what.starts_with("a part of") { Name::of(p, format!("a part of {what}")) } else { what };
                 Some(Claim::Goes { what, to, copied: copies || self.is_copy(q) })
             }
+            // (What a call gave goes on to the caller, or a part of it.)
+            End::Caller => Some(if copies { Claim::CopiedToCaller { caller: self.caller(), what, into: false } } else { Claim::Moves { what, to: super::claim::To::Caller(self.caller()) } }),
             End::Function(f) => Some(if copies || self.is_copy(p) { Claim::CopiedTo { what, to: f.as_str().into(), into: true } } else { Claim::Moves { what, to: super::claim::To::Call(f.clone()) } }),
             _ => None,
         }

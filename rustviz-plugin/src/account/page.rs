@@ -351,7 +351,7 @@ impl Account<'_, '_> {
         }
         if !text.is_empty() {
             // (Something happens here, and one way ends: the tick says that too.)
-            let ends = m.without.contains(&Without::PathEnds) && places.first().is_some_and(|p| p.projection.is_empty() && !self.needs_drop(p))
+            let ends = m.without.contains(&Without::Tick) && places.first().is_some_and(|p| p.projection.is_empty() && !self.needs_drop(p))
                 && !m.events.iter().any(|e| e.role == EffectKind::Move) && !text.iter().any(|s| matches!(s.claim, Claim::OutOfScope { .. } | Claim::PathEnds));
             // (By a `?` that fails, or with all of the row.)
             let ends = ends.then(|| self.scope_ends(m)).flatten().map(|s| if self.tries_on(line) {
