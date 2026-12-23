@@ -13,7 +13,7 @@ fn beside_the_point(c: &Claim) -> bool {
         Claim::Next { does, .. } => *does == Next::Read,
         Claim::Holds { owns, .. } | Claim::HoldsNow { owns, .. } => !owns,
         Claim::Reads { .. } | Claim::Tested { .. } | Claim::Is { .. } | Claim::ThisIs { .. } | Claim::LoopItems | Claim::Indexes { .. } | Claim::RunsWhenCalled { .. }
-        | Claim::PathsMeet | Claim::PathsPart | Claim::PathEnds | Claim::OneSkips { .. } | Claim::Skips { .. } | Claim::CanKeep { .. } | Claim::OnlyTheReference | Claim::CallerGetsThis { .. } => true,
+        | Claim::PathEnds | Claim::Skips { .. } | Claim::CanKeep { .. } | Claim::OnlyTheReference | Claim::CallerGetsThis { .. } => true,
         _ => false,
     }
 }
@@ -29,7 +29,8 @@ fn unnamed(when: &Case) -> bool { ["On some of the paths here, ", "On one of the
 /// then one sentence of it: a mark raises a question.
 pub(super) fn keep(texts: &mut [Text]) {
     for text in texts {
-        text.retain(|s| !s.when.as_ref().is_some_and(unnamed));
+        // (That ways meet or part says nothing about the variable: such a dot can stay silent.)
+        text.retain(|s| !s.when.as_ref().is_some_and(unnamed) && !matches!(s.claim, Claim::PathsMeet | Claim::PathsPart | Claim::OneSkips { .. }));
         if !text.iter().any(|s| !beside_the_point(&s.claim)) { text.truncate(1); continue; }
         // (What a later "it" stands for stays.)
         let stays: Vec<bool> = (0..text.len()).map(|n| !beside_the_point(&text[n].claim) || text.get(n + 1).is_some_and(|s| says_it(&s.claim))).collect();

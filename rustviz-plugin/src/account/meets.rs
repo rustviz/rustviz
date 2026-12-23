@@ -174,11 +174,8 @@ impl Account<'_, '_> {
         let other = |l: &Mark| above.iter().any(|(a, _)| shown(a) != shown(l));
         if above.len() + below.len() > 2 && !below.iter().any(|(l, _)| other(l)) { return Some(vec![if above.len() > 1 { Claim::PathsMeet } else { Claim::PathsPart }.into()]); }
         if below.len() > 1 {
-            let one = Some(Case("On one of them, ".into()));
-            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_none()).map(|s| match s.claim {
-                Claim::Skips { from, to, .. } => Claim::OneSkips { from, to }.into(),
-                claim => Sentence { when: one.clone(), claim },
-            });
+            // (What the pieces from here on say, each with the way it names; one that names none says it itself.)
+            let said = below.iter().filter(|(l, _)| other(l)).flat_map(|(_, t)| plain(t)).filter(|s| s.when.is_some() || matches!(s.claim, Claim::MayLack { .. })).fold(vec![], |mut v: Text, s| { if !v.contains(&s) { v.push(s); } v });
             return Some(std::iter::once(Claim::PathsPart.into()).chain(said).collect());
         }
         // Its line says something else from here on.
