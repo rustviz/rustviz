@@ -503,11 +503,11 @@ mod body_failure_tests {
   }
 
   /// Run `f` on `tests/<fixture>.rs` where the driver renders.
-  fn with_tcx<T: Send>(fixture: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+  pub(crate) fn with_tcx<T: Send>(fixture: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
     with_tcx_at(&format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR")), f)
   }
 
-  fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+  pub(crate) fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
     struct Run<F, T>(Option<F>, Option<T>);
     impl<T: Send, F: FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send> rustc_driver::Callbacks for Run<F, T> {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {

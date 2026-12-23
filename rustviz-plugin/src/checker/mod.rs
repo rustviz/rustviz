@@ -16,3 +16,42 @@ mod graph;
 pub(crate) use graph::*;
 mod places;
 pub(crate) use places::*;
+mod events;
+pub(crate) use events::*;
+mod dataflow;
+pub(crate) use dataflow::*;
+mod destruction;
+pub(crate) use destruction::*;
+mod loans;
+pub(crate) use loans::*;
+
+/// All identities and queries of a single borrow-checked body. The result
+/// owns no rustc context or MIR. Locations and local numbers are just keys.
+pub(crate) struct Table {
+    pub def: DefId,
+    pub name: String,
+    pub graph: Graph,
+    pub vars: Vec<Variable>,
+    pub steps: Vec<Step>,
+    pub borrows: Vec<Borrow>,
+    pub flow: Flow,
+    pub relations: Relations,
+    pub destruction: BTreeMap<Point, Destruction>,
+}
+
+pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
+    let raw = crate::portable::get_body_with_borrowck_facts(tcx, def);
+    let b = &raw.body;
+    let graph = Graph::new(tcx, b);
+    let mut p = Places::new(tcx, b);
+    let (steps, borrows) = events::read(tcx, raw, &graph, &mut p);
+    let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
+    for path in &moves.move_paths { p.intern(path.place); }
+    let destruction = destruction::read(tcx, b, &graph, &mut p);
+    let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves);
+    let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
+    Table { def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+}
+
+#[cfg(test)]
+mod tests;

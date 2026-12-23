@@ -1,0 +1,146 @@
+//! Which live origin keeps a loan. NLL is authoritative for restrictions.
+//! The borrow in force is never inferred from the holder's reference type.
+//! Polonius input also tells us what would invalidate a loan if a new use
+//! extended it beyond its present end.
+use super::*;
+use crate::loan_flow::Origin;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Kept {
+    pub loan: usize,
+    pub by: Slot,
+    pub for_drop: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Release {
+    pub loan: usize,
+    pub at: Point,
+    /// No edge means the function ends here.
+    pub edge: Option<Way>,
+    /// Every normal successor loses the loan.
+    pub certain: bool,
+    pub last: Vec<Slot>,
+}
+
+#[derive(Default)]
+pub(crate) struct Relations {
+    /// A live, possibly temporary local whose type contains the origin.
+    pub kept: Vec<Vec<Kept>>,
+    pub invalidates: Vec<Vec<usize>>,
+    pub ends: Vec<Release>,
+    pub returned: BTreeSet<usize>,
+    /// What a fresh store receives, also when no further use keeps it
+    /// live. The destination can have a different type from the source.
+    pub assigned: Vec<Vec<usize>>,
+}
+
+impl Relations {
+    pub fn holders(&self, n: Point, loan: usize) -> impl Iterator<Item=Slot> + '_ {
+        self.kept[n].iter().filter(move |k| k.loan == loan).map(|k| k.by)
+    }
+}
+
+/// The constraints on a type are used for the value written into it, also
+/// for a dead store where the variable isn't live on any outgoing edge.
+struct Subsets {
+    edges: BTreeMap<usize, Vec<usize>>,
+    rows: BTreeMap<usize, BTreeSet<usize>>,
+}
+impl Subsets {
+    fn from(&mut self, start: usize) -> &BTreeSet<usize> {
+        self.rows.entry(start).or_insert_with(|| {
+            let mut seen = BTreeSet::new();
+            let mut work = vec![start];
+            while let Some(r) = work.pop() {
+                if seen.insert(r) {
+                    crate::work::work(crate::work::Work::Holds, 1);
+                    if let Some(out) = self.edges.get(&r) { work.extend(out); }
+                }
+            }
+            seen
+        })
+    }
+}
+
+pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Places<'_>,
+                      steps: &[Step], loans: &[Borrow], flow: &Flow) -> Relations {
+    let size = g.nodes.len();
+    let mut rel = Relations { invalidates: vec![vec![]; size], kept: vec![vec![]; size],
+        assigned: vec![vec![]; size], ..Default::default() };
+    let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
+    if loans.is_empty() { return rel; }
+    let full = crate::portable::full_polonius(raw.body.source.def_id(), input);
+    for &(point, id) in &input.loan_invalidated_at {
+        if let Some(n) = g.id(table.to_location(point)) { rel.invalidates[n].push(id.index()); }
+    }
+    let mut by_drop = BTreeMap::<Local, Vec<Origin>>::new();
+    for &(l, r) in &input.drop_of_var_derefs_origin { by_drop.entry(l).or_default().push(r); }
+    let mut by_use = BTreeMap::<Local, Vec<Origin>>::new();
+    for &(l, r) in &input.use_of_var_derefs_origin { by_use.entry(l).or_default().push(r); }
+    let mut constraints = Subsets { edges: BTreeMap::new(), rows: BTreeMap::new() };
+    for (a, b) in crate::loan_flow::anywhere(&input.subset_base) {
+        constraints.edges.entry(a.index()).or_default().push(b.index());
+    }
+
+    for (n, step) in steps.iter().enumerate() {
+        let point = table.start_index(g.at(n));
+        let contents = full.origin_contains_loan_at.get(&point);
+        let mut kept = BTreeMap::new();
+        for (live, origins, for_drop) in [
+            (full.var_drop_live_on_entry.get(&point), &by_drop, true),
+            (full.var_live_on_entry.get(&point), &by_use, false),
+        ] {
+            let (Some(live), Some(contents)) = (live, contents) else { continue };
+            for &local in live {
+                let Some(regions) = origins.get(&local) else { continue };
+                for region in regions {
+                    if let Some(ids) = contents.get(region) {
+                        for id in ids {
+                            let loan = id.index();
+                            if loans[loan].how.is_some() && flow.borrows[n].iter().any(|b| b.id == loan) {
+                                kept.insert((loan, local.index()), for_drop);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rel.kept[n] = kept.into_iter().map(|((loan, by), for_drop)| Kept { loan, by, for_drop }).collect();
+        if let Some(dst) = step.dest() {
+            let var = &places.vars[dst];
+            // Ask only about the inputs to this instruction. Constraints
+            // from another assignment into the same lifetime are not an
+            // input to this one.
+            let mut incoming = BTreeSet::new();
+            for k in &rel.kept[n] {
+                if step.inputs().any(|u| places.vars[u.slot].root() == k.by) {
+                    let reaches = constraints.from(loans[k.loan].region);
+                    if var.ty.regions.iter().any(|r| reaches.contains(r)) { incoming.insert(k.loan); }
+                }
+            }
+            incoming.extend(step.loan.filter(|&l| loans[l].how.is_some()));
+            rel.assigned[n] = incoming.into_iter().collect();
+        }
+        if step.form == Form::Return {
+            rel.returned.extend(rel.kept[n].iter().filter(|k| k.by == 0).map(|k| k.loan));
+        }
+    }
+    for (n, node) in g.nodes.iter().enumerate() {
+        let mut here: BTreeSet<_> = flow.borrows[n].iter().map(|b| b.id).collect();
+        here.extend(steps[n].loan);
+        for id in here {
+            if loans[id].how.is_none() { continue; }
+            let over = |&e: &Way| !flow.along[e].iter().any(|b| b.id == id);
+            let certain = node.after.iter().all(over);
+            let last: Vec<_> = rel.holders(n, id).collect();
+            let mut record = |edge| rel.ends.push(Release { loan: id, at: n, edge, certain, last: last.clone() });
+            if node.after.is_empty() {
+                if !rel.returned.contains(&id) { record(None); }
+            } else {
+                for &e in &node.after { if over(&e) { record(Some(e)); } }
+            }
+        }
+    }
+    rel
+}

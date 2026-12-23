@@ -1,0 +1,159 @@
+use super::*;
+
+fn with(fixture: &str, test: impl FnOnce(&Table) + Send) {
+    crate::body_failure_tests::with_tcx(fixture, |tcx| {
+        let (main, _) = tcx.entry_fn(()).expect("fixture has main");
+        let t = read(tcx, main.expect_local());
+        if std::env::var_os("RV_DEBUG_TABLE").is_some() { dump(&t); }
+        test(&t)
+    })
+}
+
+fn dump(t: &Table) {
+    eprintln!("--- {}", t.name);
+    for (s, v) in t.vars.iter().enumerate() {
+        eprintln!(" {s}: {} {:?} {:?} {:?}",v.label,v.key,v.storage,v.ty.regions);
+    }
+    for b in &t.borrows { eprintln!(" {b:?}"); }
+    for (n, node) in t.graph.nodes.iter().enumerate() {
+        let a = &t.steps[n];
+        let legs: Vec<_> = node.after.iter().map(|&e| t.graph.edges[e].to).collect();
+        eprintln!(" {n} {:?} L{} {:?} {} {:?} -> {:?} {:?} has {:?} gains {:?} invalidates {:?} drop {:?}",
+            node.at,node.row,a.form,a.call.as_ref().map(|c| &*c.name).unwrap_or(""),a.uses,legs,t.flow.borrows[n],t.relations.kept[n],t.relations.assigned[n],t.relations.invalidates[n],t.destruction.get(&n));
+    }
+    eprintln!("ends {:?}",t.relations.ends);
+}
+fn var(t: &Table, label: &str) -> Slot { t.vars.iter().position(|v| v.label == label).expect("missing variable") }
+fn stores(t: &Table, s: Slot) -> impl Iterator<Item=Point> + '_ {
+    t.steps.iter().enumerate().filter(move |(_,a)| a.dest() == Some(s)).map(|(i,_)| i)
+}
+
+#[test]
+fn nll_distinguishes_two_shared_loans_from_the_later_mutable_one() {
+    with("book/c4_06_nll_shared_then_mut", |t| {
+        let s = var(t,"s");
+        let loans: Vec<_> = t.borrows.iter().filter(|l| l.place == s).collect();
+        assert_eq!(loans.iter().map(|b| b.how).collect::<Vec<_>>(), [Some(How::Shared),Some(How::Shared),Some(How::Mutable)]);
+        for (i, l) in loans.iter().enumerate() {
+            let r = var(t,&format!("r{}",i+1));
+            assert_eq!(l.into,r);
+            let n = t.graph.id(l.made).unwrap();
+            let next = t.graph.edges[t.graph.nodes[n].after[0]].to;
+            assert!(t.relations.holders(next,l.id).any(|v| v == r));
+            let ends: Vec<_> = t.relations.ends.iter().filter(|e| e.loan == l.id).collect();
+            assert!(!ends.is_empty());
+            assert!(ends.iter().all(|e| t.graph.nodes[e.at].row == if i < 2 {5} else {8}));
+        }
+    });
+}
+
+#[test]
+fn movement_is_not_an_initialization_reset() {
+    with("book/c4_12_move_then_reassign", |t| {
+        let s = var(t,"s");
+        let writes: Vec<_> = stores(t,s).collect();
+        assert_eq!(writes.len(),2);
+        let before = |n| t.flow.value(&t.graph,s,At::Before(n));
+        assert!(!before(writes[0]).ever);
+        let missing = before(writes[1]);
+        assert!(missing.absent && !missing.present && missing.ever, "{missing:?}");
+        for n in writes {
+            for &e in &t.graph.nodes[n].after { assert!(t.flow.value(&t.graph,s,At::Along(e)).whole()); }
+        }
+        let drops: Vec<_> = t.destruction.values().filter(|d| d.place == s && d.frequency != Frequency::Never).collect();
+        assert_eq!(drops.len(),1);
+        assert!(!drops[0].replaced);
+    });
+}
+
+#[test]
+fn a_missing_field_restricts_its_parent_and_does_not_leave_drop_glue_for_a_number() {
+    with("book/c4_14_partial_move_field", |t| {
+        let (p,n) = (var(t,"p"),var(t,"n"));
+        let take = stores(t,n).next().unwrap();
+        let e = t.graph.nodes[take].after[0];
+        assert!(t.flow.value(&t.graph,p,At::Along(e)).partial);
+        assert!(t.flow.value(&t.graph,var(t,"p.name"),At::Along(e)).absent);
+        assert!(t.destruction.values().all(|d| d.place != p || d.frequency == Frequency::Never));
+        assert!(t.destruction.values().any(|d| d.place == n && d.frequency == Frequency::Always));
+    });
+}
+
+#[test]
+fn reservation_remains_mutable_and_is_not_yet_active() {
+    with("reference_two_phase_reservation_1861", |t| {
+        let l = t.borrows.iter().find(|l| l.two_phase && t.graph.nodes[t.graph.id(l.made).unwrap()].row == 4).unwrap();
+        assert_eq!(l.how,Some(How::Mutable));
+        let call = t.graph.id(l.activation.unwrap()).unwrap();
+        assert!(t.flow.borrows[call].iter().any(|q| q.id == l.id && q.active));
+        assert!(t.graph.nodes[call].before.iter().all(|&e| t.flow.along[e].iter().any(|q| q.id == l.id && !q.active)));
+    });
+}
+
+#[test]
+fn both_pointees_get_a_real_drop_before_their_replacement() {
+    with("deref_write_drops_old", |t| {
+        let projected = |label| t.vars.iter().position(|v| v.parent == Some(var(t,label)) &&
+            v.key.projection.last() == Some(&Part::Deref)).unwrap();
+        for label in ["q","b"] {
+            let through = projected(label);
+            assert_eq!(t.destruction.values().filter(|d| d.replaced &&
+                d.place == through && d.frequency == Frequency::Always).count(),1,"{label}");
+        }
+        let through = projected("rq");
+        assert!(t.destruction.values().all(|d| d.place != through || d.frequency == Frequency::Never));
+    });
+}
+
+#[test]
+fn a_maybe_moved_value_gets_a_conditional_drop_before_replacement() {
+    with("reassign_after_maybe_move", |t| {
+        let s = var(t,"s");
+        let (n, old) = t.destruction.iter().find(|(_,d)| d.place == s && d.replaced).unwrap();
+        assert_eq!(old.frequency, Frequency::Sometimes);
+        let v = t.flow.value(&t.graph,s,At::Before(*n));
+        assert!(v.present && v.absent);
+        let (join, node) = t.graph.nodes.iter().enumerate().find(|(_,q)| q.before.len() == 2).unwrap();
+        let v = t.flow.value(&t.graph,s,At::Before(join));
+        assert!(v.present && v.absent);
+        let mut sides = node.before.iter().map(|&e| {
+            let v = t.flow.value(&t.graph,s,At::Along(e));
+            (v.present,v.absent)
+        }).collect::<Vec<_>>();
+        sides.sort();
+        assert_eq!(sides, [(false,true),(true,false)]);
+    });
+}
+
+#[test]
+fn a_loan_can_end_at_the_fork_only_on_the_taken_way() {
+    with("borrow_end_other_path", |t| {
+        let x = var(t,"x");
+        let l = t.borrows.iter().find(|l| l.place == x).unwrap();
+        let releases = t.relations.ends.iter().filter(|r| r.loan == l.id).collect::<Vec<_>>();
+        let early = releases.iter().find(|r| !r.certain).unwrap();
+        let last = releases.iter().find(|r| r.certain).unwrap();
+        assert_eq!(t.graph.nodes[early.at].row,9);
+        assert_eq!(t.graph.nodes[last.at].row,13);
+        assert!(t.flow.loans(At::Along(early.edge.unwrap())).iter().all(|b| b.id != l.id));
+        assert!(t.steps.iter().enumerate().filter(|(_,a)| a.dest()==Some(x)).all(|(n,_)|
+            t.flow.borrows[n].iter().all(|b| b.id != l.id)));
+    });
+}
+
+#[test]
+fn a_closure_keeps_its_capture_until_the_call() {
+    with("closure_borrow_imm", |t| {
+        let s = var(t,"s");
+        let f = var(t,"f");
+        let l = t.borrows.iter().find(|l| l.place == s).unwrap();
+        let made = stores(t,f).next().unwrap();
+        assert_eq!(t.steps[made].form,Form::Aggregate);
+        assert!(t.steps[made].closure.is_some());
+        assert!(t.relations.assigned[made].contains(&l.id));
+        let after = t.graph.edges[t.graph.nodes[made].after[0]].to;
+        assert!(t.relations.holders(after,l.id).any(|v| v == f));
+        let end = t.relations.ends.iter().find(|e| e.loan == l.id).unwrap();
+        assert_eq!(t.graph.nodes[end.at].row,7);
+    });
+}
