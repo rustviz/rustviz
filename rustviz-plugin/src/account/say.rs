@@ -150,9 +150,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
                 _ => "immutable reference".into(),
             },
             TyKind::Adt(d, _) => {
-                let name = self.tcx.item_name(d.did()).to_string();
-                // The program's own `String` must not read like the standard one.
-                if d.did().is_local() && matches!(name.as_str(), "String" | "Vec" | "Option" | "Result" | "Box" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap") { self.tcx.def_path_str(d.did()) } else { name }
+                self.adt_name(*d)
             }
             TyKind::Closure(..) => "closure".into(),
             TyKind::Array(..) => "array".into(),
@@ -160,6 +158,11 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => ty.to_string(),
             _ => "value".into(),
         })
+    }
+    pub(super) fn adt_name(&self, d: rustc_middle::ty::AdtDef<'tcx>) -> String {
+        let name = self.tcx.item_name(d.did()).to_string();
+        // The program's own `String` must not read like the standard one.
+        if d.did().is_local() && matches!(name.as_str(), "String" | "Vec" | "Option" | "Result" | "Box" | "Rc" | "Arc" | "Cell" | "RefCell" | "HashMap") { self.tcx.def_path_str(d.did()) } else { name }
     }
     pub(super) fn needs_drop(&self, p: &PlaceId) -> bool {
         self.ty(p).is_some_and(|t| t.needs_drop(self.tcx, self.body.typing_env(self.tcx)))
@@ -951,7 +954,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         use crate::row_space::RowOf;
         self.declared.get(&l).map(|id| self.tcx.row_of(self.tcx.hir_span(*id)).0)
     }
-    fn root(&self, p: &PlaceId) -> Name {
+    pub(super) fn root(&self, p: &PlaceId) -> Name {
         Name::of(&PlaceId::local(p.local), self.column_name(p.local).map_or("it".into(), |n| self.told_as(p.local, n)))
     }
     /// The parts of `p` that moved out on every way here.

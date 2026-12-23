@@ -48,6 +48,7 @@ pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
+mod used_mut;
 mod account;
 pub(crate) mod row_space;
 pub(crate) mod ty_notes;
