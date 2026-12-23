@@ -79,6 +79,8 @@ pub(super) struct DirectHolders<'a, 'tcx> {
     /// Tracked borrows, untracked borrows/constants, and caller references.
     /// An aggregate can issue several constant loans at one instruction.
     pub issues: BTreeMap<Option<Location>, Vec<(Place<'tcx>, usize)>>,
+    /// Per place, `shape`: every row asks for the same.
+    pub shapes: std::cell::RefCell<rustc_data_structures::fx::FxHashMap<Place<'tcx>, std::rc::Rc<(Vec<Place<'tcx>>, bool)>>>,
 }
 
 pub(super) fn element<'tcx>(tcx: TyCtxt<'tcx>, place: Place<'tcx>, offset: u64, len: u64) -> Place<'tcx> {
@@ -267,11 +269,8 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         Some(out)
     }
 
-    /// Contents at the same MIR boundaries used for the row state. Every
-    /// reference slot must be explained; opaque calls retain only constraints.
-    pub(super) fn occupancy(&self, boundaries: &[(Location, bool)], place: Place<'tcx>,
-        offsets: &BTreeMap<u64, BTreeSet<u64>>, restrictions: BTreeSet<usize>) -> super::semantics::Occupancy {
-        use super::semantics::Occupancy;
+    /// The reference slots of a place, and whether its type shows them all.
+    fn shape(&self, place: Place<'tcx>, offsets: &BTreeMap<u64, BTreeSet<u64>>) -> (Vec<Place<'tcx>>, bool) {
         let mut slots = Vec::new();
         reference_slots(self.stores.tcx, self.stores.body, place, offsets, &mut slots);
         fn transparent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>, seen: &mut Vec<Ty<'tcx>>, passed: &mut HashSet<Ty<'tcx>>) -> bool {
@@ -292,11 +291,27 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             if result { passed.insert(ty); }
             result
         }
-        let mut complete = !slots.is_empty() && !boundaries.is_empty()
+        let seen = !slots.is_empty()
             && transparent(self.stores.tcx, self.stores.body, place.ty(self.stores.body, self.stores.tcx).ty, &mut Vec::new(), &mut HashSet::new());
+        (slots, seen)
+    }
+
+    /// Contents at the same MIR boundaries used for the row state. Every
+    /// reference slot must be explained; opaque calls retain only constraints.
+    pub(super) fn occupancy(&self, boundaries: &[(Location, bool)], place: Place<'tcx>,
+        offsets: &BTreeMap<u64, BTreeSet<u64>>, restrictions: BTreeSet<usize>) -> super::semantics::Occupancy {
+        use super::semantics::Occupancy;
+        let known = self.shapes.borrow().get(&place).cloned();
+        let shape = known.unwrap_or_else(|| {
+            let shape = std::rc::Rc::new(self.shape(place, offsets));
+            self.shapes.borrow_mut().insert(place, shape.clone());
+            shape
+        });
+        let (slots, transparent) = &*shape;
+        let mut complete = !slots.is_empty() && !boundaries.is_empty() && *transparent;
         let mut definite = complete;
         let mut loans = BTreeSet::new();
-        for slot in slots {
+        for &slot in slots {
             let mut same = None;
             for &(at, after) in boundaries {
                 // A completed terminator is observed on its normal successor.

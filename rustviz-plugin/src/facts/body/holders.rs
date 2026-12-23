@@ -82,7 +82,7 @@ pub(super) fn collect_direct_holders_and_installations<'a, 'bwf, 'tcx>(
     let held_by_place = |place: Place<'tcx>, p: Point| pol_data.held_by_place(env, place, p);
     let published: BTreeSet<usize> = loans.iter().map(|l| l.loan).collect();
     let _ = (table, held_by_place);
-    let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new() };
+    let mut direct = DirectHolders { stores: &stores, paths: &source_slots, tracked: base, issues: BTreeMap::new(), shapes: Default::default() };
     for l in loans.iter() {
         let place = if l.loan < base {
             bwf.borrow_set.location_map().get_index(l.loan).map(|(_, bd)| bd.assigned_place())
