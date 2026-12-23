@@ -122,6 +122,10 @@ function displayTooltip(tooltip, classname) {
     let tl_svg = panelRoot(tl_obj);
     if (!tl_svg) return;
     let triggers = tl_svg.getElementsByClassName('tooltip-trigger');
+    let shared = textsOfOneSpot(triggers);
+    // The pointer hits a letter's whole box, not its ink: the ƒ above a dot
+    // hid the line behind it from one row to the next. Its circle is enough.
+    for (const f of tl_svg.querySelectorAll('#functionDot text')) f.style.pointerEvents = 'none';
 
     var time_start = null;
 
@@ -140,7 +144,8 @@ function displayTooltip(tooltip, classname) {
 
         // Fill in the text and show the box first: its size decides where it
         // can go without leaving the viewport.
-        let text = e.currentTarget.getAttributeNS(null, "data-tooltip-text");
+        let text = shared.get(e.currentTarget) || e.currentTarget.getAttribute('data-tooltip-text');
+        if (!text) return;
         tooltip.innerHTML = text;
         themeTooltip(tooltip, tl_svg);
         tooltip.style.display = "block";
@@ -194,6 +199,28 @@ function displayTooltip(tooltip, classname) {
             code_g.appendChild(emph);
         }
     }
+}
+
+// Dots and call signs drawn on one spot: the pointer finds only the last, so
+// it says what all of them say, each sentence once. (The plugin already gives
+// a dot and the one sign on it the same text.)
+function textsOfOneSpot(triggers) {
+    const spots = new Map();
+    for (const mark of triggers) {
+        if (!/^(dot|call)$/.test(mark.getAttribute('data-rv-kind'))) continue;
+        const at = mark.matches('circle, use') ? mark : mark.querySelector('circle, use');
+        if (!at) continue;
+        const spot = (at.getAttribute('cx') || at.getAttribute('x')) + ' ' + (at.getAttribute('cy') || at.getAttribute('y'));
+        spots.set(spot, [...(spots.get(spot) || []), mark]);
+    }
+    const shared = new Map();
+    for (const marks of spots.values()) {
+        const texts = new Set(marks.map(m => m.getAttribute('data-tooltip-text')).filter(t => t));
+        if (texts.size < 2) continue;
+        const sentences = new Set([...texts].flatMap(t => t.replace(/\. /g, '.\n').split('\n')));
+        for (const m of marks) shared.set(m, [...sentences].join(' '));
+    }
+    return shared;
 }
 
 // The lines a mark is about (`data-rv-line`, `data-rv-line-end`; a header has
@@ -250,7 +277,7 @@ function placeTooltip(tooltip, mouse) {
     const w = tooltip.offsetWidth;
     const h = tooltip.offsetHeight;
     let x = mouse.x + TOOLTIP_DX;
-    if (x + w > vw - margin) x = mouse.x - w;
+    if (x + w > vw - margin) x = mouse.x - TOOLTIP_DX - w;
     x = Math.max(margin, Math.min(x, vw - margin - w));
     let y = mouse.y + TOOLTIP_DY;
     if (y + h > vh - margin) y = mouse.y - TOOLTIP_UP_GAP - h;
@@ -268,42 +295,5 @@ function removeUnderline(e, classname) {
     let arr = code_root.getElementsByClassName('emph');
     for (let i = arr.length-1; i >= 0; --i) {
         arr[i].remove();
-    }
-}
-
-
-function toggleAll(turn_on) {
-    let evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    let arr = document.getElementsByClassName('toggle-button');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
-    }
-}
-
-function toggleStruct(turn_on) {
-    var evt = new MouseEvent("click", {
-      bubbles: true,
-      cancelable: true,
-      view: window
-    });
-
-    var arr = document.getElementsByClassName('non-struct');
-    for (const obj of arr) {
-        if (turn_on && obj.classList.contains('fa-toggle-off')) {
-            obj.dispatchEvent(evt);
-        }
-        else if (!turn_on && obj.classList.contains('fa-toggle-on')) {
-            obj.dispatchEvent(evt);
-        }
     }
 }
