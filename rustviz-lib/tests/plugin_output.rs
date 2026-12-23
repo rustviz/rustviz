@@ -83,3 +83,14 @@ fn an_unused_mut_is_known_and_told_only_where_the_program_asks() {
     let told = String::from_utf8_lossy(&denied.stderr);
     assert!(!denied.status.success() && told.matches(LINT).count() == 1, "{told}");
 }
+
+/// A mark that says nothing is no trigger: the page would open an empty box over it.
+#[test]
+fn a_mark_without_a_text_is_no_trigger() {
+    std::env::set_var("RV_RUNNER", "local");
+    let page = Rustviz::new(include_str!("../../rustviz-plugin/tests/alias_d_repeat.rs")).unwrap_or_else(|e| panic!("{e}")).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&page).unwrap();
+    let silent: Vec<_> = doc.descendants().filter(|n| n.attribute("data-tooltip-text").is_none_or(str::is_empty)).collect();
+    let bad: Vec<_> = silent.iter().filter(|n| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "tooltip-trigger"))).map(|n| n.attribute("data-rv-id")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}

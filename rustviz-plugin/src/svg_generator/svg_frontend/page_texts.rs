@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 const TEXT: &str = "data-tooltip-text=\"";
 
 /// `texts.of[n]` belongs to `marks.list[n]`. A mark nothing is said about gets
-/// none: only a call's sign and a frame keep their name, and a header shows its
+/// none and answers no pointer: only a call's sign and a frame keep their name, and a header shows its
 /// own (not the drawing's "x, immutable": `account::names`).
 pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
@@ -39,6 +39,13 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `tag` without its text (`tag[from..to]`) and without the class that makes
+/// the page listen to it.
+fn no_trigger(tag: &str, from: usize, to: usize) -> String {
+    let tag = format!("{}{}", tag[..from].trim_end(), &tag[to..]);
+    tag.replacen(" class=\"tooltip-trigger\"", "", 1).replacen(" tooltip-trigger\"", "\"", 1)
 }
 
 /// The dots and call signs that lie on each other, as indices into `marks.list`:
@@ -105,6 +112,7 @@ mod tests {
         assert_eq!(on_one_spot(svg, &marks), [(0, 1)]);
     }
 
+    /// (And a mark without one is no trigger.)
     #[test]
     fn a_text_goes_on_its_own_element() {
         let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, without: Vec::new(), asked: None, because: Vec::new(), gone: Vec::new() };
