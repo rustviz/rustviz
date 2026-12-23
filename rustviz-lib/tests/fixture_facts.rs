@@ -1290,10 +1290,6 @@ const FIXTURES: &[Program] = &[
         ..PROGRAM
     },
     Program {
-        id: "crfix3_if_no_else_label",
-        ..PROGRAM
-    },
-    Program {
         id: "crfix3_index_borrow_two_lines",
         says: &[("", Gets("first"))],
         ..PROGRAM

@@ -750,6 +750,13 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
         }))
     }
 
+    /// The end of a borrow, if it ends on every way here.
+    pub(super) fn plain_end(&self, e: &Event<'_>, l: &LoanInfo) -> Option<Claim> {
+        if !matches!(self.lent(&self.ending(l, e), (self.point(e.ev).0, None), e.row), None | Some(Told::One(true))) { return None; }
+        let why = self.ending_by(e, l).map(|(v, f)| self.why(v, &f)).or_else(|| self.loop_over(l, e).then_some(Why::LoopOver));
+        Some(Claim::BorrowEnds { why, how: how(l.kind), of: vec![self.place(l.lender_place.as_ref(), &l.lender, l.issue?)], line: None })
+    }
+
     /// The variable that kept this borrow last, and what happens to it: the
     /// reason for the end. Nothing if the ways here differ or no variable did.
     fn ending_by(&self, e: &Event<'_>, l: &LoanInfo) -> Option<(rustc_middle::mir::Local, Fate)> {

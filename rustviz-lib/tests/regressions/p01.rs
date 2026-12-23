@@ -357,8 +357,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "rv3_issues/1634_unwrap_or_else_closure_ref",
         note: "assigning to b before L6 is E0506 as well: r may hold the closure's reference to b",
         says: &[("b@L5:dot", Borrows("b", Shared)), ("a@L6:dot", Ends("a", Shared)), ("b@L6:dot", Ends("b", Shared))],
-        lines: &[ReadOnly("a", 4, 6), ReadOnly("b", 5, 6), Usable("b", 6, 7), Arrow("r", "a", 6)],
-        known_wrong_lines: &[Arrow("r", "b", 6)],
+        lines: &[Arrow("r", "b", 6), ReadOnly("a", 4, 6), ReadOnly("b", 5, 6), Usable("b", 6, 7), Arrow("r", "a", 6)],
         ..PROGRAM
     },
     // d's drop writes through its reference: n is borrowed up to the drop, also on the return.
@@ -639,8 +638,7 @@ pub const PROGRAMS: &[Program] = &[
         // slot_holder borrows the variable slot, not x behind it.
         absent_marks: &["x>slot_holder@L118:arrow"],
         // A holder keeps what its closure argument lent, each by its own kind and to its last use.
-        lines: &[ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf", "p.0", 16), Arrow("dst", "p.0", 40), Arrow("dst", "extra", 40), ReadOnly("a", 48, 49), Unusable("b", 48, 49), Usable("b", 49, 52), Arrow("value", "a", 49), Arrow("value", "b", 49), Unusable("ignored", 57, 58), Usable("ignored", 58, 60), ReadOnly("shared", 66, 70), Usable("shared", 70, 72), Unusable("exclusive_b", 77, 79), Usable("exclusive_b", 79, 81), Arrow("moved", "exclusive_b", 79), Unusable("assigned", 89, 90), Usable("assigned", 90, 92), Arrow("replacement", "assigned", 90), Unusable("left", 101, 102), Unusable("right", 101, 102), Arrow("joined", "left", 102), Arrow("joined", "right", 102), Unusable("maybe", 109, 110), Arrow("maybe_ref", "maybe", 110), Arrow("slot", "slot_holder", 118), Unusable("slot", 118, 119), Arrow("item", "packaged.item", 134), Unusable("item", 134, 136), Arrow("element", "tuple.1", 139), Unusable("element", 139, 140), ReadOnly("both", 149, 150), ReadOnly("both", 151, 153), Arrow("separate", "both", 150), Arrow("same", "both", 153), Unusable("nested_item", 163, 164), Usable("nested_item", 164, 165), Arrow("nested.inner.0", "nested_item", 164), Unusable("new_item", 167, 168), Arrow("nested.inner.0", "new_item", 168)],
-        known_wrong_lines: &[Arrow("packaged", "item", 136)],
+        lines: &[Arrow("packaged", "item", 136), ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf", "p.0", 16), Arrow("dst", "p.0", 40), Arrow("dst", "extra", 40), ReadOnly("a", 48, 49), Unusable("b", 48, 49), Usable("b", 49, 52), Arrow("value", "a", 49), Arrow("value", "b", 49), Unusable("ignored", 57, 58), Usable("ignored", 58, 60), ReadOnly("shared", 66, 70), Usable("shared", 70, 72), Unusable("exclusive_b", 77, 79), Usable("exclusive_b", 79, 81), Arrow("moved", "exclusive_b", 79), Unusable("assigned", 89, 90), Usable("assigned", 90, 92), Arrow("replacement", "assigned", 90), Unusable("left", 101, 102), Unusable("right", 101, 102), Arrow("joined", "left", 102), Arrow("joined", "right", 102), Unusable("maybe", 109, 110), Arrow("maybe_ref", "maybe", 110), Arrow("slot", "slot_holder", 118), Unusable("slot", 118, 119), Arrow("item", "packaged.item", 134), Unusable("item", 134, 136), Arrow("element", "tuple.1", 139), Unusable("element", 139, 140), ReadOnly("both", 149, 150), ReadOnly("both", 151, 153), Arrow("separate", "both", 150), Arrow("same", "both", 153), Unusable("nested_item", 163, 164), Usable("nested_item", 164, 165), Arrow("nested.inner.0", "nested_item", 164), Unusable("new_item", 167, 168), Arrow("nested.inner.0", "new_item", 168)],
         // The return's fn mark has no data-rv-to ("caller", docs/element-ids.md).
         ..PROGRAM
     },

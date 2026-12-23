@@ -293,6 +293,8 @@ pub(crate) struct SingleBody {
     pub storage_starts: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>>,
     /// Whether a `Return` runs: the body can return to its caller.
     pub returns: bool,
+    /// The statements that build the value the caller gets.
+    pub gives: BTreeSet<Location>,
     /// The blocks that run, with their runtime successors (`running_successors`).
     pub running: BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>,
     /// The callees of the calls the desugaring makes (D13), by name.
@@ -2416,6 +2418,10 @@ pub(crate) fn single_body<'tcx>(
             }
             starts
         },
+        gives: running.keys().filter(|&&bb| !body.basic_blocks[bb].is_cleanup && !body.return_ty().is_unit()).flat_map(|&bb| {
+            body.basic_blocks[bb].statements.iter().enumerate().filter(|(_, s)| matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(rustc_middle::mir::RETURN_PLACE)))
+                .map(move |(i, _)| Location { block: bb, statement_index: i })
+        }).collect(),
         returns: running.keys().any(|&bb| matches!(body.basic_blocks[bb].terminator().kind, rustc_middle::mir::TerminatorKind::Return)),
         running,
         array_copies: array_copies(tcx, body, facts),
