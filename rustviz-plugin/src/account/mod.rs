@@ -86,6 +86,10 @@ struct Memo {
     looped: std::cell::RefCell<BTreeMap<usize, bool>>,
     /// The last row of the loop that closes first around an instruction.
     closes: std::cell::RefCell<BTreeMap<Location, Option<usize>>>,
+    /// Every place that needs a `mut`.
+    needs: std::cell::OnceCell<Vec<names::Need>>,
+    /// Each variable with the rows its name can be meant on, and that name.
+    scopes: std::cell::OnceCell<Vec<(rustc_middle::mir::Local, usize, usize, String)>>,
 }
 
 /// One function's account.

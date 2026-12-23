@@ -585,17 +585,24 @@ impl Account<'_, '_> {
 
     /// The variables of these rows whose name no other variable has there.
     fn alone(&self, from: usize, to: usize) -> std::collections::BTreeSet<rustc_middle::mir::Local> {
+        let there = || self.names_there().iter().filter(|x| x.1 <= to && x.2 >= from);
+        let mut of: BTreeMap<&str, usize> = BTreeMap::new();
+        for x in there() { *of.entry(&x.3).or_default() += 1; }
+        there().filter(|x| of[x.3.as_str()] == 1).map(|x| x.0).collect()
+    }
+    fn names_there(&self) -> &[(rustc_middle::mir::Local, usize, usize, String)] {
         use crate::row_space::RowOf;
-        let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
-        // (Where a name can be meant: from its declaration to the end of its scope.)
-        let Some(id) = self.facts.def_id.as_local() else { return Default::default() };
-        let tree = self.tcx.region_scope_tree(id);
-        let there: Vec<(rustc_middle::mir::Local, String)> = self.declared.keys().filter_map(|l| {
-            let start = self.declared_on(*l)?;
-            let end = tree.var_scope(self.declared.get(l)?.local_id).map(|v| self.tcx.end_row_of(v.span(self.tcx, tree).source_callsite()).0)?;
-            (start <= to && end >= from).then(|| Some((*l, base(self.facts.bindings.locals.get(l)?))))?
-        }).collect();
-        there.iter().filter(|(l, n)| !there.iter().any(|(o, m)| o != l && m == n)).map(|x| x.0).collect()
+        self.memo.scopes.get_or_init(|| {
+            let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
+            // (Where a name can be meant: from its declaration to the end of its scope.)
+            let Some(id) = self.facts.def_id.as_local() else { return vec![] };
+            let tree = self.tcx.region_scope_tree(id);
+            self.declared.keys().filter_map(|l| {
+                let start = self.declared_on(*l)?;
+                let end = tree.var_scope(self.declared.get(l)?.local_id).map(|v| self.tcx.end_row_of(v.span(self.tcx, tree).source_callsite()).0)?;
+                Some((*l, start, end, base(self.facts.bindings.locals.get(l)?)))
+            }).collect()
+        })
     }
     /// A column's name in the source.
     pub(super) fn told<'c>(&'c self, column: &'c Column) -> &'c str {
