@@ -291,7 +291,7 @@ fn quiet_ends(pieces: &mut Vec<Piece>, row: &dyn Fn(usize) -> usize, events: &Ev
 
 /// R7: which pieces show. A state with a value always; one with none only
 /// from a fork on, and only if it meets a path with a value and the place may
-/// have one after that.
+/// have one after that, or gets a new one before.
 fn shown(pieces: &[Piece]) -> Vec<bool> {
     let has = |p: &Piece| value(&p.state);
     let from = |n: usize| pieces.iter().filter(move |q| q.from == n);
@@ -310,7 +310,14 @@ fn shown(pieces: &[Piece]) -> Vec<bool> {
             if to(n).any(has) || from(n).any(has) || from(n).count() > 1 { leaves = true; continue; }
             work.extend(to(n).map(|q| q.from));
         }
-        meets && leaves
+        // (Or it gets a new one on that way: a lane begins where the line of the
+        // old value parts, not out of nothing.)
+        let anew = || {
+            let (mut done, mut work) = (BTreeSet::new(), vec![p.to]);
+            while let Some(n) = work.pop() { if done.insert(n) { if from(n).any(has) { return true; } work.extend(from(n).map(|q| q.to)); } }
+            false
+        };
+        meets && leaves || from(p.from).any(has) && to(p.from).any(has) && anew()
     }).collect()
 }
 

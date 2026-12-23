@@ -17,6 +17,7 @@ pub const RULES: &[Rule] = &[
     Rule { name: "triangle-missing", says: "a value is dropped on every way that comes here, and there is no filled triangle", look: triangle_missing },
     Rule { name: "triangle-too-sure", says: "a filled triangle, and on a way that comes here nothing is left to drop", look: triangle_too_sure },
     Rule { name: "maybe-unsaid", says: "a value is dropped on some of the ways that come here, and there is no triangle", look: maybe_unsaid },
+    Rule { name: "arms-on-one-line", says: "on one lane something happens on two ways that exclude each other", look: arms_on_one_line },
     Rule { name: "arrival-unsaid", says: "a value comes from another column, and no arrow leads from there", look: arrival_unsaid },
 ];
 
@@ -152,6 +153,76 @@ fn triangle_missing(p: &Program) -> Vec<Found> {
 fn brought(p: &Program, hash: u64) -> Vec<(&super::read::Dot, Triangle, BTreeSet<Has>)> {
     let drops = drops(p, hash);
     drop_dots(p, hash).into_iter().map(|(d, t, at)| (d, t, drops.iter().filter(|x| at.contains(&x.at)).flat_map(|x| x.ways.iter().copied()).collect())).collect()
+}
+
+/// Pairs of dots on one lane whose events exclude each other: one run has the
+/// one or the other, or on several passes of a loop either first.
+fn arms_on_one_line(p: &Program) -> Vec<Found> {
+    let same_lane = |a: &super::read::Dot, b: &super::read::Dot| (a.at.0 - b.at.0).abs() < 1.0;
+    let mut out: BTreeMap<String, Found> = BTreeMap::new();
+    for (up, low) in excluding(p) {
+        if same_lane(up, low) { out.insert(low.said.id.clone(), found(&low.said.id, format!("and {}: {} | {}", up.said.id, p.text(up.said.line), p.text(low.said.line)))); }
+    }
+    out.into_values().collect()
+}
+
+/// The pairs of dots of a column whose events exclude each other, the upper
+/// one first.
+pub fn excluding(p: &Program) -> Vec<(&super::read::Dot, &super::read::Dot)> {
+    let mut out = Vec::new();
+    for (hash, _, body) in p.columns() {
+        let ways = Ways::of(body);
+        let mut dots: Vec<(&super::read::Dot, BTreeSet<usize>)> = p.page.dots.iter().filter(|d| d.said.hash == hash).filter_map(|d| {
+            let at: BTreeSet<usize> = p.mark(&d.said.id)?.events.iter().filter(|e| ["Move", "Copy", "Borrow", "Init", "Read"].contains(&e.role.as_str())).map(|e| e.at.0).collect();
+            (!at.is_empty()).then_some((d, at))
+        }).collect();
+        dots.sort_by(|a, b| a.0.at.1.total_cmp(&b.0.at.1));
+        for (i, (low, l)) in dots.iter().enumerate() {
+            let above = dots[..i].iter().filter(|u| u.0.said.line != low.said.line);
+            out.extend(above.filter(|(_, u)| !u.iter().any(|&a| l.iter().any(|&b| ways.in_order(a, b)))).map(|(up, _)| (*up, *low)));
+        }
+    }
+    out
+}
+
+/// The blocks of a body that run, and how they follow each other.
+struct Ways { next: BTreeMap<usize, BTreeSet<usize>>, above: BTreeMap<usize, BTreeSet<usize>> }
+
+impl Ways {
+    fn of(body: &Body) -> Ways {
+        let next: BTreeMap<usize, BTreeSet<usize>> = body.instructions().filter(|&l| body.end(l.0) == l).map(|l| (l.0, body.next[&l].iter().map(|x| x.0).collect())).collect();
+        // The blocks every way to a block comes through.
+        let all: BTreeSet<usize> = next.keys().copied().collect();
+        let mut above: BTreeMap<usize, BTreeSet<usize>> = all.iter().map(|&b| (b, if b == 0 { BTreeSet::from([0]) } else { all.clone() })).collect();
+        loop {
+            let mut more = false;
+            for &b in all.iter().filter(|b| **b != 0) {
+                let mut new = next.iter().filter(|(_, to)| to.contains(&b)).map(|(a, _)| above[a].clone()).reduce(|a, b| &a & &b).unwrap_or_default();
+                new.insert(b);
+                if new != above[&b] { above.insert(b, new); more = true; }
+            }
+            if !more { break; }
+        }
+        Ways { next, above }
+    }
+
+    fn leads(&self, from: usize, to: usize, not: &BTreeSet<usize>) -> bool {
+        let (mut met, mut work) = (BTreeSet::new(), vec![from]);
+        while let Some(b) = work.pop() {
+            for &x in self.next.get(&b).into_iter().flatten() { if x == to { return true; } if !not.contains(&x) && met.insert(x) { work.push(x); } }
+        }
+        false
+    }
+
+    /// One surely comes before the other: within a pass (not back through what
+    /// both come from), or whatever pass it is.
+    fn in_order(&self, a: usize, b: usize) -> bool {
+        if a == b { return true; }
+        let (Some(x), Some(y)) = (self.above.get(&a), self.above.get(&b)) else { return true };
+        let both: BTreeSet<usize> = x & y;
+        let none = BTreeSet::new();
+        both.contains(&a) || both.contains(&b) || self.leads(a, b, &both) || self.leads(b, a, &both) || self.leads(a, b, &none) && !self.leads(b, a, &none)
+    }
 }
 
 /// The dots to which some ways bring a value to drop, and others nothing.

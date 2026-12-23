@@ -323,6 +323,8 @@ pub const DAMAGES: &[Damage] = &[
         dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace("fill: none; stroke: var(--rv-drop-notch)", "fill: var(--rv-drop-notch); stroke: none"))) } },
     Damage { rule: "maybe-unsaid", what: "a hollow triangle is missing", hurt: |p| { let unsure = super::events::unsure(p);
         dots(p, |d| d.triangle == Triangle::Hollow && unsure.contains(&d.said.id), |r, d| edit(&mut r.timeline, &d.said.id, |e| { let (a, b) = (e.find("<polygon").unwrap(), e.rfind("</g>").unwrap()); format!("{}{}", &e[..a], &e[b..]) })) } },
+    Damage { rule: "arms-on-one-line", what: "the dots of two arms stand on one lane", hurt: |p| super::events::excluding(p).into_iter().filter(|(up, low)| (up.at.0 - low.at.0).abs() > 1.0)
+        .map(|(up, low)| hurt(move |r| edit(&mut r.timeline, &low.said.id, |e| e.replacen(&format!("cx=\"{}\"", low.at.0), &format!("cx=\"{}\"", up.at.0), 1)))).collect() },
     Damage { rule: "arrival-unsaid", what: "an arrow leads to another column than the value", hurt: |p| {
         let named = |h: u64| { let (body, local) = variable(p, h); p.body(body).is_some_and(|b| b.is_named(local)) };
         let arrivals = super::events::arrivals(p);

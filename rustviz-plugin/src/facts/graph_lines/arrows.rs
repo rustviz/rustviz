@@ -53,7 +53,8 @@ pub(crate) type Called<'a> = &'a dyn Fn(Location) -> Option<Sign>;
 #[derive(Clone, Copy)]
 enum Role { Does, Gets, Back }
 
-struct List<'a> { lines: &'a Lines, places: Vec<&'a [PlaceId]>, of: BTreeMap<(Tip, Tip, What), Arrow> }
+/// (`on`: the calls whose result goes straight into another call.)
+struct List<'a> { lines: &'a Lines, places: Vec<&'a [PlaceId]>, of: BTreeMap<(Tip, Tip, What), Arrow>, on: BTreeSet<(Location, Location)> }
 
 impl List<'_> {
     fn column(&self, p: &PlaceId) -> Option<usize> { self.places.iter().position(|all| all.contains(p)) }
@@ -77,7 +78,7 @@ impl List<'_> {
 /// `places`: each column's. `loan`: the one made at an instruction. `given`: the
 /// parameters that aren't references.
 pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], held: &[Held], back: &[End], called: Called<'_>, loan: &dyn Fn(Location) -> Option<usize>, given: &[PlaceId]) -> Vec<Arrow> {
-    let mut list = List { lines, places, of: BTreeMap::new() };
+    let mut list = List { lines, places, of: BTreeMap::new(), on: BTreeSet::new() };
     for p in given {
         let Some(c) = list.column(p) else { continue };
         let first = lines.columns[c].drawn.dots.iter().position(|d| d.what.contains("param"));
@@ -98,7 +99,7 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
             Goal::Caller => Some(Tip::Caller),
         };
         let (Some(from), Some(to)) = (from, to) else { continue };
-        if matches!((from, to), (Tip::Call(_), Tip::Call(_))) { continue; }
+        if let (Tip::Call(a), Tip::Call(b)) = (from, to) { list.on.insert((a, b)); continue; }
         if let (Tip::Dot(a, _), Tip::Dot(b, _)) = (from, to) { if a == b { continue; } }
         let what = match f.how { How::Move => What::Move, How::Copy => What::Copy, How::Shared => What::Lend { mutable: false }, How::Mut => What::Lend { mutable: true } };
         list.add(from, to, what, (out, f.into), if f.how.lends() { loan(f.out) } else { None });
@@ -143,7 +144,7 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
                 if arrives(list, lender, tail, head) { continue; }
                 // (Not one that got it together with it.)
                 let before = e.by.iter().filter(|_| !own_row).filter_map(|p| list.column(p)).filter(|&c| c != to && c != lender)
-                    .filter(|&c| dots(c, Role::Gets).any(|(d2, l)| row(c, d2) < row(to, d) && leads(&lines.onward, e.made, l) && leads(&lines.onward, l, into)))
+                    .filter(|&c| e.puts.iter().any(|(h, l)| *l != into && list.column(h) == Some(c) && leads(&lines.onward, e.made, *l) && leads(&lines.onward, *l, into)))
                     .filter_map(|c| dots(c, Role::Does).filter(|&(d2, l)| row(c, d2) <= row(to, d) && leads(&lines.onward, l, into)).map(|(d2, l)| (row(c, d2), l, Tip::Dot(c, d2))).max()).max();
                 // (Or it had it itself.)
                 if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && leads(&lines.onward, e.made, l) && leads(&lines.onward, l, into)) { continue; }
@@ -177,6 +178,7 @@ fn arrives(list: &List<'_>, lender: usize, tail: Tip, head: Tip) -> bool {
             _ => on.push((a, *from, *to)),
         }
     }
+    on.extend(list.on.iter().map(|&(a, b)| (Step::Call(a), Tip::Call(a), Tip::Call(b))));
     let mut met: BTreeSet<Step> = BTreeSet::new();
     let mut open: Vec<Tip> = on.iter().filter(|x| step(tail).is_some_and(|s| meets(s, x.0)) && list.row(x.1) == list.row(tail)).map(|x| x.2).collect();
     while let Some(t) = open.pop() {
