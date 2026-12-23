@@ -60,6 +60,42 @@
     findAll();
     document.addEventListener('DOMContentLoaded', findAll);
 
+    // Opened from disk, every file is a stranger to the others: the browser
+    // keeps the panels' marks and their texts from this page. Say so, once,
+    // where the figures promise more on hover.
+    function fromDisk() {
+        var panel = document.querySelector('object.tl_panel');
+        if (!panel || panel.contentDocument || document.querySelector('.rv-from-disk')) return;
+        var p = document.createElement('p');
+        p.className = 'rv-note rv-from-disk';
+        p.innerHTML = '<b>Note:</b> This page was opened from disk, where the browser doesn\u2019t let it show ' +
+            'the explanations of its figures. They appear on hover when the book comes from a web server; ' +
+            '<code>mdbook serve</code> in the book\u2019s folder starts one.';
+        var figure = panel.closest('.vis_block') || panel;
+        figure.parentNode.insertBefore(p, figure);
+    }
+    if (location.protocol === 'file:') window.addEventListener('load', fromDisk);
+
+    // A figure is wider than the text's column, by up to 75px on each side, as
+    // far as the page has them beside it (the sidebar takes and gives room).
+    function room() {
+        var column = document.querySelector('main');
+        var page = column && column.parentElement;
+        if (!page) return;
+        var c = column.getBoundingClientRect(), p = page.getBoundingClientRect();
+        var free = Math.min(c.left - p.left, p.left + page.clientWidth - c.right);
+        var px = Math.max(0, Math.min(75, Math.floor(free) - 5));
+        document.documentElement.style.setProperty('--rv-room', px + 'px');
+    }
+    function watchRoom() {
+        room();
+        var column = document.querySelector('main');
+        if (column && window.ResizeObserver) new ResizeObserver(room).observe(column.parentElement);
+        else window.addEventListener('resize', room);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchRoom);
+    else watchRoom();
+
     var current = bookTheme();
     function themeAll() {
         document.querySelectorAll('object.code_panel, object.tl_panel').forEach(function (o) {

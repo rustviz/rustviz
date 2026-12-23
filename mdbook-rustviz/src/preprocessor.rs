@@ -225,8 +225,7 @@ fn base64url(bytes: &[u8]) -> String {
 	out
 }
 
-/// Right-aligned (to the figure's edge: same -75px side margins as the
-/// figure block, so the link lines up with the box above it) small "Open in Playground" link placed under a figure;
+/// Right-aligned small "Open in Playground" link placed under a figure;
 /// empty when `playground_url` is empty (links disabled). `code` is the
 /// figure's source exactly as written in the block.
 fn playground_link(playground_url: &str, code: &str) -> String {
@@ -234,7 +233,7 @@ fn playground_link(playground_url: &str, code: &str) -> String {
 		return String::new();
 	}
 	format!(
-		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em -75px 0 -75px; font-size: 0.85em\">\
+		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em calc(-1 * var(--rv-room, 0px)) 0 0; font-size: 0.85em\">\
 		<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
 		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a></div>",
 		html_attr_escape(playground_url),
@@ -262,17 +261,31 @@ fn svg_width(svg: &str) -> Option<u32> {
 /// left it ~30px, with the code scrolled out of view. When both don't
 /// fit, the whole figure scrolls sideways instead.
 ///
+/// It is as wide as the text's column, and wider by `--rv-room` on each side
+/// where the page has the room (theme.js).
+///
 /// `to_root` leads from the chapter's page to the book's root (`../` for each
 /// folder), where `examples/` is.
-fn figure_div(id_attr: &str, height: i32, to_root: &str, dir: &str, code_width: Option<u32>) -> String {
+fn figure_div(id_attr: &str, figure: &Figure, to_root: &str, dir: &str) -> String {
+	let Figure { height, code_width, name } = figure;
 	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {}px)", w));
-	format!("<div class=\"flex-container vis_block\"{} 
-      style=\"position:relative; margin-left:-75px; margin-right:-75px; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {}px\">
-      <div style=\"flex: 1 1 auto; min-width: {}; overflow-x: auto; overflow-y: hidden\">
-      <object type=\"image/svg+xml\" class=\"{} code_panel\" data=\"{}examples/{}/vis_code.svg\" style=\"display: block; min-width: 100%\"></object>
-      </div>
-      <object type=\"image/svg+xml\" class=\"{} tl_panel\" data=\"{}examples/{}/vis_timeline.svg\" style=\"width: auto; flex-grow: 0; flex-shrink: 0\" onmouseenter=\"helpers('{}')\"></object>
-      </div>", id_attr, height, floor, dir, to_root, dir, dir, to_root, dir, dir)
+	let name = html_attr_escape(name);
+	// (`min-height`: a scroll bar takes room of its own, not the last line's.
+	// `tabindex`: nothing in a panel can be reached by keyboard yet.)
+	format!("<div class=\"flex-container vis_block\"{id_attr} role=\"group\" aria-label=\"RustViz figure\" \
+		style=\"position: relative; margin: 0 calc(-1 * var(--rv-room, 0px)); display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; min-height: {height}px\">\
+		<div role=\"group\" aria-label=\"Rust code\" style=\"flex: 1 1 auto; min-width: {floor}; overflow-x: auto; overflow-y: hidden\">\
+		<object type=\"image/svg+xml\" class=\"{dir} code_panel\" data=\"{to_root}examples/{dir}/vis_code.svg\" tabindex=\"-1\" style=\"display: block; min-width: 100%\"></object>\
+		</div>\
+		<object type=\"image/svg+xml\" class=\"{dir} tl_panel\" data=\"{to_root}examples/{dir}/vis_timeline.svg\" tabindex=\"-1\" role=\"img\" aria-label=\"{name}\" style=\"width: auto; flex-grow: 0; flex-shrink: 0\" onmouseenter=\"helpers('{dir}')\"></object>\
+		</div>")
+}
+
+/// What the page has to know of a figure.
+struct Figure<'a> {
+	height: i32,
+	code_width: Option<u32>,
+	name: &'a str,
 }
 
 /// `../` for each folder the chapter at `path` is in.
@@ -306,7 +319,7 @@ fn rustviz_handler(code_string: &str, a_dir: &PathBuf, to_root: &str, ex_counter
       info!("successfully created visualization for example {}", ex_counter);
       // Only with telemetry on: names the figure in usage events.
       let id_attr = figure_id.map(|id| format!(" data-rv-figure-id=\"{}\"", id)).unwrap_or_default();
-      let visualization_div = figure_div(&id_attr, rv.height(), to_root, &example_dir_str, svg_width(&rv.code_panel_string()));
+      let visualization_div = figure_div(&id_attr, &Figure { height: rv.height(), code_width: svg_width(&rv.code_panel_string()), name: rv.description() }, to_root, &example_dir_str);
     
       let notes: String = rv.notes().iter()
         .map(|n| format!("\n<p class=\"rv-note\"><b>Note:</b> {}</p>", html_escape(n))).collect();
@@ -351,10 +364,8 @@ ex_counter: &mut u32) -> Result<String, pulldown_cmark_to_cmark::Error> {
 	// list or a quote every line is a text event of its own.
 	let mut program: Option<String> = None;
 	let to_root = to_root(chapter.path.as_deref());
-	// On narrow screens the -75px side margins would push the link past the
-	// viewport edge, so keep it inside the text column there.
 	let mut buf = format!(
-		"<style>@media (max-width: 640px) {{ .rv-playground-row {{ margin-left: 0 !important; margin-right: 0 !important; }} }}</style>\n{}\n{}",
+		"{}\n{}",
 		helpers_script(),
 		telemetry.map_or("", |t| t.script.as_str())
 	); // inject the helpers script (and, if configured, telemetry) directly into the page
@@ -522,6 +533,27 @@ mod tests {
 		}
 	}
 
+	/// The figure sticks out of the text's column only as far as there is room,
+	/// and scrolls there, whole; it has a name, and Tab doesn't stop on its panels.
+	#[test]
+	fn a_figure_keeps_to_its_column_and_has_a_name() {
+		let (html, _) = chapter("column", "a.md", &block("", ""));
+		assert!(!html.contains("-75px") && html.contains("margin: 0 calc(-1 * var(--rv-room, 0px))"), "{html}");
+		assert!(THEME_JS.contains("--rv-room"));
+		let figure = html.split_once("<div class=\"flex-container vis_block\"").unwrap().1;
+		let style = figure.split_once("style=\"").unwrap().1.split_once('"').unwrap().0;
+		assert!(style.contains("overflow-x: auto") && style.contains("min-height: ") && !style.contains("; height: "), "{style}");
+		// (Both boxes can scroll; then Tab stops there, and says at what.)
+		assert_eq!(figure.matches("role=\"group\" aria-label=\"").count(), 2, "{html}");
+		assert_eq!(html.matches("<object").count(), html.matches("tabindex=\"-1\"").count(), "{html}");
+		assert!(html.contains("aria-label=\"Timeline of ownership and borrowing for the variables s and t, beside 6 lines of Rust code.\""), "{html}");
+	}
+
+	#[test]
+	fn a_book_opened_from_disk_says_what_is_missing() {
+		assert!(THEME_JS.contains("location.protocol === 'file:'") && THEME_JS.contains("rv-from-disk"));
+	}
+
 	/// A chapter's figures are where its page finds them.
 	#[test]
 	fn figures_are_found_from_a_folder() {
@@ -550,11 +582,11 @@ mod tests {
 		// its own width), and the figure scrolls when both don't fit.
 		let svg = "<svg width=\"715px\" height=\"455px\" xmlns=\"http://www.w3.org/2000/svg\">";
 		assert_eq!(svg_width(svg), Some(715));
-		let div = figure_div("", 455, "", "example-0", svg_width(svg));
+		let div = figure_div("", &Figure { height: 455, code_width: svg_width(svg), name: "" }, "", "example-0");
 		assert!(div.contains("min-width: min(50%, 715px)"), "{}", div);
 		assert!(!div.contains("min-width: 0;"), "{}", div);
-		assert!(div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: 455px"), "{}", div);
-		assert!(figure_div("", 1, "", "e", None).contains("min-width: 50%"));
+		assert!(div.contains("flex-shrink: 0; overflow-x: auto; overflow-y: hidden; min-height: 455px"), "{}", div);
+		assert!(figure_div("", &Figure { height: 1, code_width: None, name: "" }, "", "e").contains("min-width: 50%"));
 	}
 
 	#[test]

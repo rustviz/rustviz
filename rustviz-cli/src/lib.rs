@@ -188,16 +188,13 @@ fn render_html(input: &Path, output: Option<&Path>, title: Option<&str>) -> Resu
     // `getElementsByClassName('example-1')[0|1]` lookup matches.
     let code_panel = annotate_panel(&rv.code_panel_string(), "example-1 code_panel");
     let tl_panel = annotate_panel(&rv.timeline_panel_string(), "example-1 tl_panel");
-    let height = rv.height();
 
     let mut html = String::new();
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>");
     html.push_str(&html_escape(title));
     html.push_str("</title>\n  <style>\n");
     html.push_str(STYLE_CSS);
-    html.push_str("  </style>\n</head>\n<body>\n  <div class=\"vis-container\" style=\"height: ");
-    html.push_str(&height.to_string());
-    html.push_str("px\" onmouseenter=\"helpers('example-1')\">\n");
+    html.push_str("  </style>\n</head>\n<body>\n  <div class=\"vis-container\" onmouseenter=\"helpers('example-1')\">\n");
     html.push_str(&code_panel);
     html.push_str("\n");
     html.push_str(&tl_panel);
@@ -245,11 +242,12 @@ fn html_escape(s: &str) -> String {
 
 const STYLE_CSS: &str = r#"
     body { margin: 1em; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-    .vis-container { display: flex; align-items: flex-start; gap: 1em; }
-    .vis-container > svg { background: var(--rv-bg); }
+    /* As wide as its panels: a page wider than the window scrolls. */
+    .vis-container { display: flex; align-items: flex-start; gap: 1em; width: max-content; }
+    .vis-container > svg { flex-shrink: 0; background: var(--rv-bg); }
     /* The panels switch to their navy palette when the system prefers
-       dark (no data-rv-theme set); match the page to it. */
-    @media (prefers-color-scheme: dark) {
+       dark (no data-rv-theme set); match the page to it. Paper is white. */
+    @media screen and (prefers-color-scheme: dark) {
         body { background: #161923; color: #bcbdd0; }
     }
 "#;

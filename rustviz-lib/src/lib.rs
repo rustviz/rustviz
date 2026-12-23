@@ -456,6 +456,7 @@ pub struct Rustviz {
     code_panel: String,
     timeline_panel: String,
     height: i32,
+    description: String,
     facts: Option<serde_json::Value>,
     claims: Option<serde_json::Value>,
     checks: Option<serde_json::Value>,
@@ -505,6 +506,13 @@ impl Rustviz {
     /// and dots for events.
     pub fn timeline_panel_string(&self) -> String {
         self.timeline_panel.clone()
+    }
+
+    /// What the figure shows, in one sentence: its name for a screen reader.
+    /// The timeline panel's root has it as its `aria-label`; give it to an
+    /// element that embeds the panel as a file.
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     /// Height in pixels needed to render both panels without
@@ -853,6 +861,34 @@ struct PluginOutput {
     notes: Vec<String>,
 }
 
+/// One sentence on what the two panels show: the variables, each name once, and
+/// how much code there is.
+fn describe(code: &str, timeline: &str) -> String {
+    const NAMED: usize = 8;
+    let mut all: Vec<String> = Vec::new();
+    for (at, _) in timeline.match_indices("data-rv-kind=\"header\"") {
+        let tag = &timeline[timeline[..at].rfind('<').unwrap_or(at)..];
+        // (The last attribute's quote ends the tag: a `>` can stand in a value.)
+        let tag = &tag[..tag.find("\">").map_or(tag.len(), |end| end + 1)];
+        let value = |name: &str| tag.split_once(name)?.1.split('"').next();
+        let Some(name) = value(" data-rv-label=\"").or_else(|| value(" data-rv-var=\"")) else { continue };
+        let name = name.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    let more = all.len().saturating_sub(NAMED);
+    let rest = (more > 0).then(|| format!("{more} more"));
+    let names: Vec<String> = all.into_iter().take(NAMED).chain(rest).collect();
+    let of = match &names[..] {
+        [] => String::new(),
+        [one] => format!(" for the variable {one}"),
+        [first @ .., last] => format!(" for the variables {} and {last}", first.join(", ")),
+    };
+    let lines = code.matches("data-rv-kind=\"code_line\"").count();
+    format!("Timeline of ownership and borrowing{of}, beside {lines} line{} of Rust code.", if lines == 1 { "" } else { "s" })
+}
+
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
     if stdout.iter().all(u8::is_ascii_whitespace) {
         // Not a version mismatch (an old plugin prints something): cargo
@@ -868,9 +904,12 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
              or `cargo install --locked --force --path rustviz-plugin`)"
         ))
     })?;
+    let description = describe(&out.code_panel, &out.timeline_panel);
+    let name = description.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
     Ok(Rustviz {
         code_panel: out.code_panel,
-        timeline_panel: out.timeline_panel,
+        timeline_panel: out.timeline_panel.replacen("<svg", &format!("<svg role=\"img\" aria-label=\"{name}\""), 1),
+        description,
         height: out.height,
         facts: out.facts,
         claims: out.claims,
@@ -896,7 +935,8 @@ mod tests {
         );
         let rv = parse_output(out.as_bytes()).expect("parse");
         assert_eq!(rv.code_panel, code);
-        assert_eq!(rv.timeline_panel, timeline);
+        // (It gets its name.)
+        assert_eq!(rv.timeline_panel, timeline.replacen("<svg", &format!("<svg role=\"img\" aria-label=\"{}\"", rv.description()), 1));
         assert_eq!(rv.height, 42);
     }
 

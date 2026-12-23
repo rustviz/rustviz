@@ -94,3 +94,25 @@ fn a_mark_without_a_text_is_no_trigger() {
     let bad: Vec<_> = silent.iter().filter(|n| n.attribute("class").is_some_and(|c| c.split(' ').any(|c| c == "tooltip-trigger"))).map(|n| n.attribute("data-rv-id")).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
+
+/// A screen reader is told what the figure shows, in one sentence.
+#[test]
+fn a_figure_has_a_name() {
+    std::env::set_var("RV_RUNNER", "local");
+    for (src, name) in [
+        ("fn main() {\n    let s = String::from(\"a\");\n    let t = s;\n    drop(t);\n}\n",
+         "Timeline of ownership and borrowing for the variables s and t, beside 5 lines of Rust code."),
+        ("fn main() {}\n", "Timeline of ownership and borrowing, beside 1 line of Rust code."),
+        // Names as the page shows them; one that two functions have, once.
+        ("fn main() {\n    let v = vec![1];\n    let v = v.len();\n    drop(v);\n}\n",
+         "Timeline of ownership and borrowing for the variables v and v₂, beside 5 lines of Rust code."),
+        ("fn a(v: String) {\n    drop(v);\n}\nfn b(v: String) {\n    drop(v);\n}\n",
+         "Timeline of ownership and borrowing for the variable v, beside 6 lines of Rust code."),
+    ] {
+        let rv = Rustviz::new(src).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(rv.description(), name);
+        let page = rv.timeline_panel_string();
+        let root = roxmltree::Document::parse(&page).unwrap();
+        assert_eq!((root.root_element().attribute("role"), root.root_element().attribute("aria-label")), (Some("img"), Some(name)));
+    }
+}

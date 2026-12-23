@@ -75,7 +75,7 @@ impl Program {
             for (end, text) in [("code.svg", &rv.code_panel_string()), ("svg", &rv.timeline_panel_string()), ("json", &checks.to_string())] { fs::write(format!("{}.{end}", base.display()), text).unwrap(); }
         }
         let bodies = checks["rustc"].as_array().into_iter().flatten().map(|b| rustc::Body::read(b, &source)).collect();
-        let render = Render { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), marks: checks["marks"].take(), warnings: rv.warnings().to_vec() };
+        let render = Render { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), marks: checks["marks"].take(), warnings: rv.notes().to_vec() };
         Self::read(name, source.lines().map(str::to_owned).collect(), render, Rc::new(bodies), Rc::default())
     }
     /// The same program with another page.

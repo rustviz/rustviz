@@ -77,3 +77,20 @@ fn the_html_page_says_what_is_left_out() {
         assert_eq!(shown, notes, "{name}");
     }
 }
+
+/// A page wider than the window scrolls: the panels keep their width, and
+/// nothing has a fixed height a scroll bar would cut into. On paper it is light.
+#[test]
+fn a_wide_figure_is_not_cut_off() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wide");
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("wide.rs");
+    fs::write(&input, "fn main() {}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_rustviz")).arg("html").arg(&input).env("RV_RUNNER", "local").output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let page = fs::read_to_string(dir.join("wide.html")).unwrap();
+    let style = page.split_once("<style>").unwrap().1.split_once("</style>").unwrap().0;
+    assert!(style.contains(".vis-container > svg { flex-shrink: 0;") && style.contains("width: max-content;"), "{style}");
+    assert!(style.contains("@media screen and (prefers-color-scheme: dark)"), "{style}");
+    assert!(page.contains("<div class=\"vis-container\" onmouseenter="), "a fixed height");
+}

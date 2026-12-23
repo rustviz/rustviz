@@ -1225,7 +1225,7 @@ const App: React.FC = () => {
           {isErr && error ? (
             <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
           ) : (
-            <div className="viz-content">
+            <div className="viz-content" role="group" aria-label="Visualization">
               {notes.map(n => (
                 <p key={n} className="viz-note" role="status">
                   <b>Note:</b> {n}
