@@ -1130,7 +1130,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of),   ..Default::default() };
         #[cfg(test)]
         {
-            rc.completed_bindings = r.completed_bindings.iter().flat_map(cells_of).collect();
+            rc.completed_bindings = r.completed_bindings.iter().flat_map(|s| cells_of(s).iter().map(|(p, c)| (p.clone(), c.clone())).collect::<Vec<_>>()).collect();
             rc.completed_let = r.completed_let;
         }
         rc.leg_entries = leg_cells(&r.leg_entries);

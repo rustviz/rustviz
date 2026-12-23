@@ -173,7 +173,8 @@ pub(crate) fn in_full(input: &PoloniusInput) -> PoloniusInput {
   full
 }
 
-/// How many points the function has.
+/// How many points the function has. (Each is on an edge: an instruction has
+/// one from its start to its middle.)
 fn points(input: &PoloniusInput) -> usize {
   input.cfg_edge.iter().flat_map(|e| [e.0.index(), e.1.index()])
     .chain(input.subset_base.iter().map(|s| s.2).filter(|p| *p != EVERYWHERE).map(|p| p.index())).chain(input.loan_issued_at.iter().map(|l| l.2.index()))
@@ -481,7 +482,9 @@ mod tests {
       some!(6, path_assigned_at_base, (path(below(paths)), Point::from_usize(below(points))));
       some!(5, path_moved_at_base, (path(below(paths)), Point::from_usize(below(points))));
       compare(&input);
-      // Written down once, all is the same.
+      // Written down once, all is the same. (Here every point is on an edge,
+      // as rustc's are.)
+      input.cfg_edge.push((Point::from_usize(points - 1), Point::from_usize(below(points))));
       let mut short = input.clone();
       once(&mut short);
       if round % 2 == 0 { assert!(short.subset_base.len() <= input.subset_base.len()); }
