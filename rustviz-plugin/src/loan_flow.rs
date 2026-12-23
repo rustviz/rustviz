@@ -101,6 +101,7 @@ impl Order {
     let mut queue: BinaryHeap<(u32, u32)> = (0..n as u32).map(|p| (key(p), p)).collect();
     while let Some((_, p)) = queue.pop() {
       if !std::mem::take(&mut waits[p as usize]) { continue; }
+      crate::work::work(crate::work::Work::Loans, 1);
       if step(p as usize) { for &q in to.of(p as usize) { if !std::mem::replace(&mut waits[q as usize], true) { queue.push((key(q), q)); } } }
     }
   }
@@ -220,6 +221,7 @@ impl Outlives {
 struct Added<'a> { whole: &'a Outlives, pairs: Vec<Pair>, on: Vec<Vec<usize>> }
 impl<'a> Added<'a> {
   fn new(whole: &'a Outlives, pairs: Vec<Pair>) -> Self {
+    crate::work::work(crate::work::Work::Reach, pairs.len() * pairs.len());
     let direct: Vec<Vec<usize>> = pairs.iter().map(|x| (0..pairs.len()).filter(|&j| whole.reaches(x.1, pairs[j].0)).collect()).collect();
     let on = (0..pairs.len()).map(|i| {
       let mut seen = vec![false; pairs.len()];

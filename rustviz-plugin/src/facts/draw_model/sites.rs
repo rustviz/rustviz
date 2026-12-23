@@ -297,6 +297,7 @@ impl SiteArena {
     #[expect(clippy::too_many_arguments, reason = "a site's fields")]
     pub(crate) fn site(&mut self, place: PlaceIx, origin: SiteOrigin, route: RouteId, row: usize,
         before: Option<CellRef>, after: Option<CellRef>, effects: Vec<EffectIx>) -> SiteId {
+        crate::work::work(crate::work::Work::Site, 1);
         // (A compiler observation is one site whatever row or route asks
         // for it; a control, structural or derived site is the route's and
         // the row's.)

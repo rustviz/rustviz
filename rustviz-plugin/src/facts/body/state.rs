@@ -113,6 +113,7 @@ impl<'tcx> Ways<'tcx> {
         let (mut round, mut again) = (0, true);
         while std::mem::take(&mut again) {
             round += 1;
+            crate::work::work(crate::work::Work::Ahead, out.len());
             for &block in &self.order {
                 let data = &blocks[block];
                 let first = self.first[block.index()];
@@ -547,6 +548,7 @@ impl<'e, 'a, 'bwf, 'tcx> StateEval<'e, 'a, 'bwf, 'tcx> {
         adjacent: Option<&BTreeMap<Location, Location>>,
         point: Option<SegmentPoint>,
     ) -> State {
+        crate::work::work(crate::work::Work::State, (self.cols.columns.len() + self.cols.synth.len()) * exits.len().max(1));
         let mut work = self.eval_columns_and_synth(exits, after, imaginary, runtime, point);
         self.eval_live_loans(&mut work, exits, after, imaginary, adjacent, point);
         self.eval_polonius_holders(&mut work, exits, after, imaginary, adjacent, point);

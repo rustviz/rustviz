@@ -126,13 +126,13 @@ fn too_large_function_is_left_out() {
 }
 fn small(n: u32) -> u32 { n }
 ";
-    let names = |v: &serde_json::Value| ["Move from s to a", "Copy from n to the return value"]
+    let names = |v: &serde_json::Value| ["The caller moves a String into s.", "The caller passes a u32 as n."]
         .map(|said| v["timeline_panel"].as_str().unwrap().contains(said));
     let all = drive(SRC, &[]);
     assert_eq!((names(&all), &all["notes"]), ([true, true], &serde_json::Value::Null));
-    // The borrow checker's work, known before the first solve, and the
-    // figure's cells, known with the columns and rows.
-    for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8")] {
+    // The borrow checker's work, known before anything else, the cells,
+    // known with the columns, and the steps, counted on the way.
+    for bound in [("RV3_MAX_WORK", "300"), ("RV3_MAX_CELLS", "8"), ("RV3_MAX_STEPS", "30000")] {
         let some = drive(SRC, &[bound]);
         assert_eq!(names(&some), [false, true], "{bound:?}");
         assert_eq!(some["notes"], serde_json::json!(["This function is too large for RustViz to draw (the code its macros make counts too): `big`."]));

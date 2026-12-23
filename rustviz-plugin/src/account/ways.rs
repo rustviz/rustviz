@@ -210,6 +210,7 @@ impl<'a, 'tcx> Account<'a, 'tcx> {
             if seen.len() > 3000 { self.gave_up.set(self.gave_up.get() + 1); return None; }
             seen.insert(now.clone());
             let (p, mut s, mut x) = now;
+            crate::work::work(crate::work::Work::Ways, 1 + stops.get(&p).map_or(0, Vec::len));
             let blocks = &pieces.blocks[p];
             let mut run = |i: usize| {
                 let end = self.body.terminator_loc(blocks[i]);

@@ -245,6 +245,7 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
             && a.argument == b.argument && a.unknown == b.unknown;
         let mut changed = true;
         while std::mem::take(&mut changed) {
+            crate::work::work(crate::work::Work::Definitions, base.len());
             for (n, (own, through)) in base.iter().enumerate() {
                 let from = |at: &Option<usize>, out: &Definitions| at.map_or(&entry, |i| &out[i]).clone();
                 // (Nothing happens to the slot on the only way here.)

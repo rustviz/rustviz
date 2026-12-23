@@ -275,6 +275,7 @@ impl<'tcx> Account<'_, 'tcx> {
         let mut seen = vec![false; self.pieces().blocks.len()];
         while let Some((piece, begin)) = work.pop() {
             if begin == (0, 0) && std::mem::replace(&mut seen[piece], true) { continue; }
+            crate::work::work(crate::work::Work::Ways, 1);
             let stop = stops.get(stops.partition_point(|s| *s < (piece, (begin.0, begin.1, 0)))).filter(|s| s.0 == piece).map(|s| s.1);
             if here(piece, begin, stop) { return true; }
             if stop.is_some() { continue; }

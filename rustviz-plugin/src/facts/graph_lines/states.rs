@@ -314,6 +314,7 @@ impl<'a, 'tcx> States<'a, 'tcx> {
 
     /// What a place shows on an edge.
     pub(super) fn of(&self, look: &Look, edge: usize, point: Point) -> State {
+        crate::work::work(crate::work::Work::Line, 1);
         let (at, place) = (point.at, &look.place);
         let parts = self.parts(look, edge);
         let there = |p: &(u8, u8)| p.0 & (THERE | OTHER) != 0;

@@ -218,19 +218,21 @@ pub(crate) fn get_body_with_borrowck_facts<'tcx>(
   })
 }
 
-/// The most `body_work` a function may ask for.
-const MAX_BODY_WORK: usize = 15_000_000;
+/// The most `body_work` a function may ask for. (Our own programs stay under
+/// 5 million, three hundred lines under 45 million. rustc's tests have an
+/// expression ten thousand levels deep, with 4,600 million.)
+const MAX_BODY_WORK: usize = 400_000_000;
 
-/// What the size of a figure grows with, known before the first solve: every
-/// variable and field of one, at every point of the function.
+/// What the borrow checker's own analyses take, known before the first of
+/// ours: every variable and field of one, at every point of the function.
+/// (What we do with it counts itself, `work`.)
 fn body_work(input: &PoloniusInput) -> usize {
   input.cfg_edge.len() * (input.path_is_var.len() + input.child_path.len()) + input.subset_base.len()
 }
 
 /// Whether the function `def_id` is in, closures included, is too large to
-/// draw. Its facts would take minutes and more memory than there is, so the
-/// function is left out and the page says so (`TOO_LARGE`). Known before
-/// the first solve. (`RV3_MAX_WORK`: a smaller bound, for tests.)
+/// draw, known before anything is worked out about it. The function is left
+/// out and the page says so (`WhyLeftOut::TooLarge`). (`RV3_MAX_WORK`: a smaller bound, for tests.)
 fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
   let key = root.local_def_index.as_u32();

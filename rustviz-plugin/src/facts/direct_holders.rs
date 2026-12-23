@@ -394,6 +394,7 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         let mut out = Origins::default();
         let mut seen = HashSet::new();
         while let Some((at, slot, site, path)) = work.pop() {
+            crate::work::work(crate::work::Work::Origin, 1);
             let value_path = path == Path::Value;
             let Some(slot) = self.stores.slot_before(at, slot) else {
                 out.unknown |= value_path;

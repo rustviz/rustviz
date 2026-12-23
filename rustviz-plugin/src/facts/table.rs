@@ -672,6 +672,7 @@ impl StateTable {
     pub(crate) fn row_plan_cell(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
     ) -> Option<ObservedCell<'_>> {
+        crate::work::work(crate::work::Work::Cell, 1);
         self.bodies.get(&function.body)?.point(point, column)
     }
 

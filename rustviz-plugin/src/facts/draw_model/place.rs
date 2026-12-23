@@ -502,10 +502,10 @@ fn collect_sample_observations(p: &PlaceCtx<'_>, st: &mut PlaceState, arena: &mu
         // (Only where no deeper leg runs in between: rows a nested
         // branch's arms run aren't this leg's to carry.)
 
-        let nested_between = |from: usize, to: usize| per_leg.iter()
+        let nested_between = |from: usize, to: usize| { crate::work::work(crate::work::Work::Legs, per_leg.len()); per_leg.iter()
             .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l != &label && l.starts_with(&label))
                 // (The samples come by their rows.)
-                && ps.get(ps.partition_point(|o| o.row <= from)).is_some_and(|o| o.row < to));
+                && ps.get(ps.partition_point(|o| o.row <= from)).is_some_and(|o| o.row < to)) };
         let nested_fork = |from: usize| nested_between(from, row);
         // (Asked only where the answer counts: all other legs are looked at.)
         let last = per_leg.get(&label).and_then(|ps| ps.last());
@@ -1348,6 +1348,7 @@ fn build_leg_intervals_and_terminals(p: &PlaceCtx<'_>, st: &mut PlaceState, aren
     } = st;
     let mut holes = Vec::new();
     let mut legs = BTreeMap::new();
+    crate::work::work(crate::work::Work::Legs, per_leg.len() * per_leg.len() + per_leg.values().map(Vec::len).sum::<usize>());
     let row_points = leg_row_states(&per_leg);
     // D9/D10 terminal: a leg whose last arm returns from the function
     // ends the place there; a scope-end boundary at its last row, unless

@@ -640,7 +640,8 @@ pub(crate) fn texts<'tcx>(
         // (An arrow from a call to the caller names no event: its row is in one function.)
         let owner = m.body.or_else(|| accounts.iter().filter(|(_, a)| (a.facts.first_line..=a.facts.last_line).contains(&line))
             .min_by_key(|(_, a)| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
-        let Some(a) = owner.and_then(|o| accounts.get(&o)) else { unlinked += 1; continue };
+        let Some((o, a)) = owner.and_then(|o| Some((o, accounts.get(&o)?))) else { unlinked += 1; continue };
+        crate::working_on(Some(rustc_hir::def_id::LocalDefId { local_def_index: rustc_hir::def_id::DefIndex::from_u32(o) }));
         let gave_up = a.gave_up.get();
         texts[n] = match (m.kind, m.column()) {
             (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, &dots[&c.hash], c, line),
@@ -650,6 +651,7 @@ pub(crate) fn texts<'tcx>(
         };
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
+    crate::working_on(None);
     super::closures::tell(&accounts, &marks.list, &mut texts);
     super::meets::tell(&accounts, &marks.list, &mut texts);
     super::arrows::tell(&accounts, &marks.list, &mut texts);

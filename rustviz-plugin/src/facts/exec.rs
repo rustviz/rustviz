@@ -151,6 +151,7 @@ fn compute_reach(
     let mut row = vec![0u64; words];
     let mut again = true;
     while std::mem::take(&mut again) {
+        crate::work::work(crate::work::Work::Reach, order.len() * words);
         for &i in &order {
             let (b, on) = &next[i];
             row.copy_from_slice(&bits[b * words..(b + 1) * words]);
