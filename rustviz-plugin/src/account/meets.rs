@@ -27,7 +27,7 @@ pub(super) fn tell(accounts: &BTreeMap<u32, Account<'_, '_>>, marks: &[Mark], te
     // A piece that stands only for code that never runs.
     for (m, text) in marks.iter().zip(&mut *texts).filter(|(m, t)| t.is_empty() && matches!(m.kind, MarkKind::Line { .. } | MarkKind::Dot)) {
         let Some(a) = m.body.and_then(|b| accounts.get(&b)) else { continue };
-        let mut at = m.path.from.iter().chain(&m.path.on).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
+        let mut at = m.path.from.iter().chain(m.path.on.iter()).map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).peekable();
         let dead_row = m.rows.is_some_and(|r| a.facts.dead_lines.contains(&r.0.0));
         if dead_row || at.peek().is_some() && at.all(|l| a.facts.dead_blocks.contains(&l.block)) { *text = vec![Claim::WayNeverRuns.into()]; }
     }
@@ -88,10 +88,10 @@ impl Account<'_, '_> {
     /// The use of what this variable borrows that ends all use of it: on this
     /// row (`here`), or the last one before it.
     fn barred(&self, p: &PlaceId, name: &str, row: usize, here: bool) -> Option<Claim> {
-        let had = |loan: usize| self.events.iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|q| q.local == p.local))
-            .any(|e| self.next_of(self.point(e.ev)).into_iter().any(|l| self.named_keepers(loan, (l, None)).contains(&p.local)));
+        let had: BTreeSet<usize> = self.events_of(p.local).filter(|e| matches!(e.ev.fact, Fact::Init { .. }))
+            .flat_map(|e| self.next_of(self.point(e.ev))).flat_map(|l| self.kept_by(p.local, (l, None))).collect();
         let lent: Vec<&crate::facts::LoanInfo> = self.facts.loans.iter().filter(|l| l.lender_place.as_ref().is_some_and(|q| q.local != p.local) && self.copied(l).is_none())
-            .filter(|l| l.direct_holders.iter().any(|h| h.local == p.local) || had(l.loan)).collect();
+            .filter(|l| l.direct_holders.iter().any(|h| h.local == p.local) || had.contains(&l.loan)).collect();
         let acts = self.events.iter().filter(|e| if here { e.row == row } else { e.row <= row }).filter_map(|e| {
             let l = lent.iter().find(|l| l.issue != Some(e.ev.occurrence.at) && l.lender_place.as_ref().is_some_and(|q| e.ev.place.as_ref().is_some_and(|x| q.contains(x) || x.contains(q))))?;
             let does = self.next(e, l.lender_place.as_ref()?)?;
@@ -237,7 +237,7 @@ impl Account<'_, '_> {
         let from: Vec<Location> = m.path.on.iter().map(|c| match c.at { SegmentPoint::Before(l) | SegmentPoint::After(l) => l, SegmentPoint::Edge { to, .. } => to }).collect();
         if from.is_empty() { return None; }
         let dead = |l: &Location| self.body[l.block].statements.get(l.statement_index).is_some_and(|s| matches!(s.kind, StatementKind::StorageDead(d) if d == p.local));
-        let ends: Vec<Location> = self.body.basic_blocks.indices().flat_map(|b| (0..self.body[b].statements.len()).map(move |i| Location { block: b, statement_index: i })).filter(dead).collect();
+        let ends: Vec<Location> = self.mentions(p.local).iter().copied().flat_map(|b| (0..self.body[b].statements.len()).map(move |i| Location { block: b, statement_index: i })).filter(dead).collect();
         let on: BTreeSet<Location> = from.iter().flat_map(|l| self.reached(*l, &ends)).collect();
         if self.events.iter().any(|e| on.contains(&e.ev.occurrence.at) && !from.contains(&e.ev.occurrence.at) && !ends.contains(&e.ev.occurrence.at) && self.next(e, p).is_some()) { return None; }
         let row = m.rows?.0.0;

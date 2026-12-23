@@ -52,7 +52,7 @@ impl Account<'_, '_> {
         for (i, (s, es)) in groups.iter_mut().enumerate() {
             let (Said::End { why, still, when: When::Every, .. }, Fact::BorrowEnd { loan, .. }) = (s, &es[0].ev.fact) else { continue };
             if !es.iter().all(|e| matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)) || self.heading(es, line).as_deref() == Some("") { continue; }
-            let all: Vec<&Event<'_>> = self.events.iter().filter(|e| e.row == es[0].row && matches!(&e.ev.fact, Fact::BorrowEnd { loan: l, .. } if l == loan)).collect();
+            let all: Vec<&Event<'_>> = self.ends_of(*loan).filter(|e| e.row == es[0].row).collect();
             if all.len() < 2 || self.heading(&all, line).as_deref() != Some("") { continue; }
             if !self.same_end(&all) { *why = None; still.clear(); }
             everywhere[i] = true;
@@ -188,9 +188,13 @@ impl Account<'_, '_> {
 
     /// The events of a column on a row, with their sentences: those of the
     /// row itself, and those a mark names although their row has no mark.
-    fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize, named: &dyn Fn(&Event<'_>) -> bool) -> Vec<(&'e Event<'e>, Said)> {
+    fn slice<'e>(&'e self, column: &[PlaceId], label: &str, row: usize, named: &[EffectId]) -> Vec<(&'e Event<'e>, Said)> {
         let mut out: Vec<(&Event<'_>, Rel, Said)> = vec![];
-        for e in self.events.iter().filter(|e| e.row == row || e.row < row && matches!(e.ev.fact, Fact::BorrowEnd { .. }) && named(e)) {
+        // (In the account's order: what ended above comes first.)
+        let mut above: Vec<&Event<'_>> = vec![];
+        for t in named { for e in self.events_at(t.occurrence.at).filter(|e| e.row < row && matches!(e.ev.fact, Fact::BorrowEnd { .. }) && matches(e, t, false)) { if !above.iter().any(|x| std::ptr::eq(*x, e)) { above.push(e); } } }
+        above.sort_by_key(|e| std::ptr::from_ref(*e));
+        for e in above.into_iter().chain(self.events_in(row)) {
             if matches!(e.ev.fact, Fact::Drop { .. } | Fact::ScopeEnd { .. }) && self.gone_before(e) { continue; }
             let rel = e.ev.place.as_ref().and_then(|p| self.rel(column, p));
             let said = match (&e.ev.fact, rel) {
@@ -229,13 +233,13 @@ impl Account<'_, '_> {
 impl Account<'_, '_> {
     /// A field whose value is ready before its struct is.
     pub(super) fn completed(&self, c: &crate::facts::ColumnInfo, line: usize) -> Option<Claim> {
-        let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
+        let whole = self.events_of(c.place.local).find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
         Some(Claim::Completed { what: self.column_as(&c.place, &c.name), whole: self.column_as(&PlaceId::local(c.place.local), c.name.split('.').next()?), line: self.line(whole.row)? })
     }
     /// A call's result that waits for the value it becomes a part of.
     fn prepared(&self, f: &str, c: &crate::facts::ColumnInfo, line: usize) -> Option<Text> {
-        let whole = self.events.iter().find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
-        let from = self.events.iter().filter(|e| e.row == line).map(|e| e.ev.occurrence.at).next().or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
+        let whole = self.events_of(c.place.local).find(|e| e.row >= line && matches!(e.ev.fact, Fact::Init { .. }) && e.ev.place.as_ref().is_some_and(|p| p.contains(&c.place)))?;
+        let from = self.events_in(line).first().map(|e| e.ev.occurrence.at).or_else(|| self.body.basic_blocks.indices().map(|b| self.body.terminator_loc(b))
             .find(|l| { use crate::row_space::RowOf; self.tcx.row_of(self.body.source_info(*l).span.source_callsite()).0 == line }))?;
         self.reaches_always(from, &[self.point(whole.ev)]).then(|| self.tell(vec![(whole, self.delivered(f, c, line).into())], line)).filter(|t| !t.is_empty())
     }
@@ -270,7 +274,7 @@ impl<'a> Account<'a, '_> {
     }
     /// Of the edges a piece starts with, the one the others lead to: paths that
     /// meet on its first row have met there.
-    fn last_of(&self, from: &[Cut]) -> Option<SegmentPoint> {
+    fn last_of(&self, from: &crate::facts::marks::Cuts) -> Option<SegmentPoint> {
         let ends = |c: &Cut| match c.at { SegmentPoint::Edge { from, to } => (from, self.edge(from, to)), SegmentPoint::Before(l) | SegmentPoint::After(l) => (l, (l, None)) };
         from.iter().max_by_key(|b| from.iter().filter(|a| a.at != b.at && { let (at, (_, spot)) = (ends(b).0, ends(a)); self.before_next_pass(spot.1.map_or(spot.0, |b| b.start_location()), at) }).count()).map(|c| c.at)
     }
@@ -327,13 +331,12 @@ fn today(svg: &str) -> Vec<(String, String, String)> {
 impl Account<'_, '_> {
     /// A dot: what happens to its column on its row. An event that several
     /// dots could tell is told once, by the one that stands for it.
-    fn dot(&self, marks: &[Mark], n: usize, column: &Column, line: usize) -> Text {
+    fn dot(&self, marks: &[Mark], n: usize, mine: &[usize], column: &Column, line: usize) -> Text {
         if self.facts.dead_lines.contains(&line) { return vec![Claim::NeverRuns.into()]; }
         let (m, places) = (&marks[n], &column.places[..]);
         let label = self.told(column);
         let names = |i: usize, e: &Event<'_>, loose: bool| marks[i].events.iter().any(|t| matches(e, t, loose));
-        let mine: Vec<usize> = (0..marks.len()).filter(|&i| marks[i].kind == MarkKind::Dot && marks[i].column().is_some_and(|c| c.hash == column.hash)).collect();
-        let mut items = self.slice(places, label, line, &|e| names(n, e, false));
+        let mut items = self.slice(places, label, line, &m.events);
         let twins: Vec<usize> = mine.iter().copied().filter(|&i| marks[i].rows.map(|r| r.0) == m.rows.map(|r| r.0)).collect();
         let me = twins.iter().position(|&i| i == n);
         items.retain(|(e, _)| {
@@ -372,7 +375,7 @@ impl Account<'_, '_> {
         let Some(p) = self.on_the_line(&column.places, line) else { return vec![] };
         let known = column.places.iter().find_map(|p| self.facts.column(p).filter(|c| c.place == *p));
         let (at, state) = self.along(m, line, &column.places, known.map_or(self.told(column), |c| c.name.as_str()));
-        if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
+        if super::why() {
             eprintln!("ACCOUNT {} {line}-{end}: {:?} {:?}, at {at:?}, known {}, state {:?}", self.told(column), m.path, m.state, known.is_some(), state.map(|s| s.state.get(self.told(column))));
         }
         let one = m.asked.is_some();
@@ -401,7 +404,7 @@ impl Account<'_, '_> {
         if let Some(when) = self.of_its_way(at, m, p, name, line, end, state, &claims) {
             return match when { Some(when) => claims.into_iter().map(|claim| Sentence { when: Some(when.clone()), claim }).collect(), None if self.is_ref(p) => text(self.plainly(p)), None => text(Some(claims)) };
         }
-        if claims.is_empty() && std::env::var_os("RV3_ACCOUNT_WHY").is_some() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.state.is_some()); }
+        if claims.is_empty() && super::why() { eprintln!("ACCOUNT silent {name} {line}-{end} at {at:?} sampled {} mark {m:?}", state.state.is_some()); }
         if claims.is_empty() && m.kind == MarkKind::Bracket { return text(self.plainly(p)); }
         // A bracket stands beside several rows: what it says has to hold on each.
         if m.kind == MarkKind::Bracket && end > line + 1 && !claims.is_empty() {
@@ -527,8 +530,9 @@ impl Account<'_, '_> {
         };
         let mut found: Vec<&Event<'_>> = vec![];
         for t in &m.events {
-            let exact: Vec<_> = self.events.iter().filter(|e| matches(e, t, false)).collect();
-            let near: Vec<_> = if exact.is_empty() { self.events.iter().filter(|e| matches(e, t, true)
+            let about = self.events_about(t.occurrence.at);
+            let exact: Vec<_> = about.iter().copied().filter(|e| matches(e, t, false)).collect();
+            let near: Vec<_> = if exact.is_empty() { about.into_iter().filter(|e| matches(e, t, true)
                 || matches!(&e.ev.dest, Some(crate::facts::FactDest::Call(c)) if t.occurrence.at == *c
                     && matches!(t.slot, EffectSlot::Operand(_)) && EffectKind::of(&e.ev.fact) == t.role)).collect() } else { exact };
             for e in near { if !found.iter().any(|f| std::ptr::eq(*f, e)) { found.push(e); } }
@@ -569,11 +573,11 @@ impl Account<'_, '_> {
         let Some(c) = m.to.as_ref().and_then(End::column).and_then(|to| { let q = self.which(m, to); self.facts.columns.iter().find(|c| Some(&c.place) == q).or(self.facts.columns.iter().find(|c| to.places.contains(&c.place))) }) else { return text };
         if m.on == Some(End::Caller) { return self.parameter(&c.place, &c.name).into_iter().map(Sentence::from).collect(); }
         // A result that arrives through a hidden step.
-        let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Init { .. })
+        let items: Vec<_> = self.events_in(line).iter().filter(|e| matches!(e.ev.fact, Fact::Init { .. })
             && e.ev.place.as_ref().is_some_and(|p| *p == c.place)).filter_map(|e| Some((e, one(e)?))).collect();
         let text = self.tell(items, line);
         if !text.is_empty() { return text; }
-        let items: Vec<_> = self.events.iter().filter(|e| e.row == line && matches!(e.ev.fact, Fact::Borrow { loan, .. }
+        let items: Vec<_> = self.events_in(line).iter().filter(|e| matches!(e.ev.fact, Fact::Borrow { loan, .. }
             if its(loan) && self.loan(loan).is_some_and(|l| self.keeper(l).is_some_and(|k| k == c.place)))).filter_map(|e| Some((e, one(e)?))).collect();
         let text = self.tell(items, line);
         if text.is_empty() && from_call { self.prepared(label, c, line).unwrap_or_default() } else { text }
@@ -581,17 +585,24 @@ impl Account<'_, '_> {
 
     /// The variables of these rows whose name no other variable has there.
     fn alone(&self, from: usize, to: usize) -> std::collections::BTreeSet<rustc_middle::mir::Local> {
+        let there = || self.names_there().iter().filter(|x| x.1 <= to && x.2 >= from);
+        let mut of: BTreeMap<&str, usize> = BTreeMap::new();
+        for x in there() { *of.entry(&x.3).or_default() += 1; }
+        there().filter(|x| of[x.3.as_str()] == 1).map(|x| x.0).collect()
+    }
+    fn names_there(&self) -> &[(rustc_middle::mir::Local, usize, usize, String)] {
         use crate::row_space::RowOf;
-        let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
-        // (Where a name can be meant: from its declaration to the end of its scope.)
-        let Some(id) = self.facts.def_id.as_local() else { return Default::default() };
-        let tree = self.tcx.region_scope_tree(id);
-        let there: Vec<(rustc_middle::mir::Local, String)> = self.declared.keys().filter_map(|l| {
-            let start = self.declared_on(*l)?;
-            let end = tree.var_scope(self.declared.get(l)?.local_id).map(|v| self.tcx.end_row_of(v.span(self.tcx, tree).source_callsite()).0)?;
-            (start <= to && end >= from).then(|| Some((*l, base(self.facts.bindings.locals.get(l)?))))?
-        }).collect();
-        there.iter().filter(|(l, n)| !there.iter().any(|(o, m)| o != l && m == n)).map(|x| x.0).collect()
+        self.memo.scopes.get_or_init(|| {
+            let base = |n: &str| n.trim_end_matches(|c: char| ('₀'..='₉').contains(&c) || c == '\u{e000}').to_owned();
+            // (Where a name can be meant: from its declaration to the end of its scope.)
+            let Some(id) = self.facts.def_id.as_local() else { return vec![] };
+            let tree = self.tcx.region_scope_tree(id);
+            self.declared.keys().filter_map(|l| {
+                let start = self.declared_on(*l)?;
+                let end = tree.var_scope(self.declared.get(l)?.local_id).map(|v| self.tcx.end_row_of(v.span(self.tcx, tree).source_callsite()).0)?;
+                Some((*l, start, end, base(self.facts.bindings.locals.get(l)?)))
+            }).collect()
+        })
     }
     /// A column's name in the source.
     pub(super) fn told<'c>(&'c self, column: &'c Column) -> &'c str {
@@ -650,6 +661,8 @@ pub(crate) fn texts<'tcx>(
     }).collect();
     let accounts: BTreeMap<u32, Account<'_, '_>> = known.iter().map(|(id, raw, f, moves)| (id.index.as_u32(), Account::new(tcx, raw, f, moves, printed.clone()))).collect();
     let (mut unlinked, mut too_many) = (0, 0);
+    let mut dots: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (n, m) in marks.list.iter().enumerate().filter(|(_, m)| m.kind == MarkKind::Dot) { if let Some(c) = m.column() { dots.entry(c.hash).or_default().push(n); } }
     let mut texts: Vec<Text> = vec![vec![]; marks.list.len()];
     for (n, m) in marks.list.iter().enumerate() {
         if let Some(End::Static(name)) = &m.on { texts[n] = of_a_static(tcx, name); continue; }
@@ -663,10 +676,11 @@ pub(crate) fn texts<'tcx>(
         // (An arrow from a call to the caller names no event: its row is in one function.)
         let owner = m.body.or_else(|| accounts.iter().filter(|(_, a)| (a.facts.first_line..=a.facts.last_line).contains(&line))
             .min_by_key(|(_, a)| a.facts.last_line - a.facts.first_line).map(|(id, _)| *id));
-        let Some(a) = owner.and_then(|o| accounts.get(&o)) else { unlinked += 1; continue };
+        let Some((o, a)) = owner.and_then(|o| Some((o, accounts.get(&o)?))) else { unlinked += 1; continue };
+        crate::working_on(Some(rustc_hir::def_id::LocalDefId { local_def_index: rustc_hir::def_id::DefIndex::from_u32(o) }));
         let gave_up = a.gave_up.get();
         texts[n] = match (m.kind, m.column()) {
-            (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, c, line),
+            (MarkKind::Dot, Some(c)) => a.dot(&marks.list, n, &dots[&c.hash], c, line),
             (MarkKind::Line { .. }, Some(c)) => {
                 let text = a.stretch(m, c, line, end);
                 // (Another piece of it stands beside this one and shows something else, on the rows
@@ -681,6 +695,7 @@ pub(crate) fn texts<'tcx>(
         };
         if a.gave_up.get() > gave_up { too_many += 1; }
     }
+    crate::working_on(None);
     super::closures::tell(&accounts, &marks.list, &mut texts);
     super::meets::tell(&accounts, &marks.list, &mut texts);
     super::arrows::tell(&accounts, &marks.list, &mut texts);

@@ -40,11 +40,12 @@ impl<'tcx> Account<'_, 'tcx> {
     }
 
     /// The ways out of a block that run.
-    pub(super) fn executable(&self, b: BasicBlock) -> Vec<BasicBlock> {
-        self.memo.next.get_or_init(|| self.body.basic_blocks.indices().map(|b| graph::executable(self.body, b).into_iter().collect()).collect())[b.as_usize()].clone()
+    pub(super) fn executable(&self, b: BasicBlock) -> Vec<BasicBlock> { self.ways_on(b).to_vec() }
+    pub(super) fn ways_on(&self, b: BasicBlock) -> &[BasicBlock] {
+        &self.memo.next.get_or_init(|| self.body.basic_blocks.indices().map(|b| graph::executable(self.body, b).into_iter().collect()).collect())[b.as_usize()]
     }
     /// Can one block come behind another? `pass`: before a loop's next pass.
-    fn comes(&self, from: BasicBlock, to: BasicBlock, pass: bool) -> bool {
+    pub(super) fn comes(&self, from: BasicBlock, to: BasicBlock, pass: bool) -> bool {
         self.memo.reach.get_or_init(|| [false, true].map(|pass| {
             let n = self.body.basic_blocks.len();
             let backs = self.backs();
@@ -289,15 +290,38 @@ impl<'tcx> Account<'_, 'tcx> {
         // (The two questions asked most are known for all blocks.)
         let pass = !avoid.is_empty() && avoid.len() == self.backs().len() && avoid.iter().zip(self.backs()).all(|(a, b)| a.0.block == b.0 && a.1 == Some(b.1));
         if avoid.is_empty() || pass { return from.block == to.block && from.statement_index <= to.statement_index || self.comes(from.block, to.block, pass); }
-        let mut work = vec![from];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            let stop = avoid.iter().filter(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index).map(|p| p.0.statement_index).min();
-            if to.block == l.block && to.statement_index >= l.statement_index && stop.is_none_or(|s| s >= to.statement_index) { return true; }
+        let at = self.place_in(to);
+        self.on_ways(from, avoid, &mut |piece, begin, stop| at.is_some_and(|(p, i)| p == piece && i >= begin && stop.is_none_or(|s| i <= (s.0, s.1))), &mut |_, _| false)
+    }
+    /// An instruction's place in the graph's straight pieces.
+    fn place_in(&self, l: Location) -> Option<(usize, (usize, usize))> { self.pieces().of[l.block].map(|(p, i)| (p, (i, l.statement_index))) }
+    /// Goes on from an instruction, piece by piece, until `avoid`: `here` gets
+    /// the piece, where in it the way begins, and where it is stopped, if it
+    /// is; `end` the last block of a piece and the ways on. Whether one of the
+    /// two said that it has its answer.
+    fn on_ways(&self, from: Location, avoid: &[Point], here: &mut dyn FnMut(usize, (usize, usize), Option<(usize, usize, u8)>) -> bool, end: &mut dyn FnMut(BasicBlock, &[BasicBlock]) -> bool) -> bool {
+        // (An edge that is stopped at lies behind all of its block.)
+        let mut stops: Vec<(usize, (usize, usize, u8))> = avoid.iter().filter_map(|p| {
+            let (piece, i) = self.pieces().of[p.0.block]?;
+            match p.1 { None => Some((piece, (i, p.0.statement_index, 0))), Some(n) => (self.pieces().blocks[piece].get(i + 1) == Some(&n)).then_some((piece, (i, usize::MAX, 1))) }
+        }).collect();
+        stops.sort_unstable();
+        let mut edges: Vec<(BasicBlock, BasicBlock)> = avoid.iter().filter_map(|p| Some((p.0.block, p.1?))).collect();
+        edges.sort_unstable();
+        let Some((first, begin)) = self.place_in(from) else { return false };
+        let mut work = vec![(first, begin)];
+        // (Only the first piece can begin in its middle.)
+        let mut seen = vec![false; self.pieces().blocks.len()];
+        while let Some((piece, begin)) = work.pop() {
+            if begin == (0, 0) && std::mem::replace(&mut seen[piece], true) { continue; }
+            crate::work::work(crate::work::Work::Ways, 1);
+            let stop = stops.get(stops.partition_point(|s| *s < (piece, (begin.0, begin.1, 0)))).filter(|s| s.0 == piece).map(|s| s.1);
+            if here(piece, begin, stop) { return true; }
             if stop.is_some() { continue; }
-            work.extend(self.executable(l.block).into_iter()
-                .filter(|b| !avoid.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).map(|b| b.start_location()));
+            let last = *self.pieces().blocks[piece].last().unwrap();
+            let on: Vec<BasicBlock> = self.ways_on(last).iter().copied().filter(|b| edges.binary_search(&(last, *b)).is_err()).collect();
+            if end(last, &on) { return true; }
+            work.extend(on.into_iter().filter_map(|b| Some((self.pieces().of[b]?.0, (0, 0)))));
         }
         false
     }
@@ -317,29 +341,19 @@ impl<'tcx> Account<'_, 'tcx> {
     fn reaches(&self, from: Location, these: &[Point], row: Option<usize>, panics: bool) -> bool {
         let dom = self.body.basic_blocks.dominators();
         let outside = |h: BasicBlock| row.is_some_and(|r| !self.points.get(&r).into_iter().flatten().any(|l| l.block == h));
-        let mut work = vec![from];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(l) = work.pop() {
-            if !seen.insert(l) { continue; }
-            if these.iter().any(|p| p.1.is_none() && p.0.block == l.block && p.0.statement_index >= l.statement_index) { continue; }
-            let next = self.executable(l.block);
+        !self.on_ways(from, these, &mut |_, _, _| false, &mut |b, on| {
             // (A way that only ends in a panic isn't one the reader follows.)
-            if next.is_empty() {
-                if panics || matches!(self.body[l.block].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }) { return false; }
-                continue;
-            }
-            let on: Vec<BasicBlock> = next.into_iter().filter(|b| !these.iter().any(|p| p.0.block == l.block && p.1 == Some(*b))).collect();
-            if on.iter().any(|h| dom.dominates(*h, l.block) && outside(*h)) { return false; }
-            work.extend(on.into_iter().map(|b| b.start_location()));
-        }
-        true
+            if self.ways_on(b).is_empty() { return panics || matches!(self.body[b].terminator().kind, TerminatorKind::Return | TerminatorKind::TailCall { .. }); }
+            on.iter().any(|h| dom.dominates(*h, b) && outside(*h))
+        })
     }
 
     /// Where an event is: an instruction, or one way out of it.
-    pub(super) fn point(&self, ev: &Ev) -> Point {
+    pub(super) fn point(&self, ev: &Ev) -> Point { self.point_of(ev) }
+    pub(super) fn point_of(&self, ev: &Ev) -> Point {
         let at = Self::site(ev);
         let to = ev.occurrence.successor.filter(|_| ev.occurrence.exit.is_none() && at == self.body.terminator_loc(at.block)
-            && self.executable(at.block).len() > 1);
+            && self.ways_on(at.block).len() > 1);
         (at, to.map(|t| t.block))
     }
 
@@ -391,7 +405,7 @@ impl<'tcx> Account<'_, 'tcx> {
             let mut within = given.to_vec();
             within.push(step);
             if !self.every_way(row, points, &within, false) {
-                if std::env::var_os("RV3_ACCOUNT_WHY").is_some() {
+                if super::why() {
                     let bad: Vec<_> = self.points.get(&row).into_iter().flatten().filter(|q| { let s = self.steps(**q, None); within.iter().all(|g| s.contains(g)) })
                         .filter(|q| !self.reaches_always(**q, points) && !self.passed(**q, points)).collect();
                     eprintln!("ACCOUNT no heading: row {row} events {points:?} step {step:?} missed at {bad:?} preds {:?}", bad.iter().map(|q| self.preds(q.block)).collect::<Vec<_>>());
@@ -454,8 +468,10 @@ impl<'tcx> Account<'_, 'tcx> {
     /// The last row of the innermost loop around this place.
     pub(super) fn loop_closes(&self, at: Location) -> Option<usize> {
         use crate::row_space::RowOf;
-        let id = self.body.location_to_hir_id(at);
-        std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n { Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => Some(self.tcx.end_row_of(e.span.source_callsite()).0), _ => None })
+        *self.memo.closes.borrow_mut().entry(at).or_insert_with(|| {
+            let id = self.body.location_to_hir_id(at);
+            std::iter::once(self.tcx.hir_node(id)).chain(self.tcx.hir_parent_iter(id).map(|x| x.1)).find_map(|n| match n { Node::Expr(e) if matches!(e.kind, ExprKind::Loop(..)) => Some(self.tcx.end_row_of(e.span.source_callsite()).0), _ => None })
+        })
     }
     /// The loop with this head is a plain `loop`.
     pub(super) fn always_enters(&self, head: BasicBlock) -> bool {
@@ -518,7 +534,7 @@ impl<'tcx> Account<'_, 'tcx> {
     pub(super) fn handed_back(&self, from: Location, param: rustc_middle::mir::Local) -> bool {
         use rustc_middle::mir::{Operand, Rvalue, StatementKind, RETURN_PLACE};
         let Some(loan) = self.facts.loans.iter().find(|l| l.source == crate::facts::schema::LoanSource::Caller && l.lender_local == Some(param)) else { return false };
-        if self.events.iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::BorrowEnd { loan: k, .. } if k == loan.loan) && self.can_reach(from, e.ev.occurrence.at)) { return false; }
+        if self.ends_of(loan.loan).any(|e| self.can_reach(from, e.ev.occurrence.at)) { return false; }
         let mut carried: Vec<rustc_middle::mir::Local> = vec![];
         let has = |c: &[rustc_middle::mir::Local], o: &Operand<'_>| o.place().is_some_and(|p| c.contains(&p.local));
         let (mut b, mut i) = (from.block, from.statement_index);
@@ -588,7 +604,7 @@ impl<'tcx> Account<'_, 'tcx> {
         // (The visitor needs the arena's lifetime.)
         if let Node::Expr(c) = self.tcx.hir_node(cond.hir_id) { rustc_hir::intravisit::Visitor::visit_expr(&mut names, c); }
         let locals: Vec<_> = names.0.iter().filter_map(|id| self.facts.bindings.declarations.get(id)).collect();
-        self.events.iter().any(|e| e.row == row && matches!(e.ev.fact, crate::facts::Fact::Init { reassign: true, .. } | crate::facts::Fact::Borrow { kind: crate::facts::FactBorrowKind::Mut, .. })
+        self.events_in(row).iter().any(|e| matches!(e.ev.fact, crate::facts::Fact::Init { reassign: true, .. } | crate::facts::Fact::Borrow { kind: crate::facts::FactBorrowKind::Mut, .. })
             && e.ev.place.as_ref().is_some_and(|p| locals.contains(&&p.local)) && !cond.span.contains(self.body.source_info(e.ev.occurrence.at).span))
     }
 

@@ -5002,6 +5002,7 @@ fn build_place_models<'a, 'tcx>(
     // Per place: boundaries, intervals per leg, forks, holes.
     // (Task A: every observation is a site of the body's arena.)
     let mut arena = SiteArena::default();
+    arena.proof = cfg!(test) || crate::facts::enabled() || crate::facts::claims::export() || debug().site_dump;
     arena.exits.clone_from(&st.param_exits);
     for s in &bctx.facts.switches {
         if let (Some(branch), Some(arm)) = (s.branch, s.arm) {
@@ -6252,9 +6253,9 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
     let FinalizedArrows { release_notes, branch_result_transfers } = finalized;
     // Task A: each registered place's typed MIR places, and each site's
     // value (the definitions reaching its place at its MIR point).
-    for i in 0..arena.sites.len() {
+    for i in if arena.proof { 0..arena.sites.len() } else { 0..0 } {
         let site = &arena.sites[i];
-        let point = match site.after.or(site.before) {
+        let point = match site.after().or(site.before()) {
             Some(CellRef::Point(p)) => Some(p),
             _ => arena.point(site.id),
         };
@@ -6272,7 +6273,7 @@ fn collect_source_stores_and_assemble_model<'a, 'tcx>(
             }
         }
         if let Ok(all) = definitions.as_mut() { all.sort(); all.dedup(); }
-        arena.sites[i].value = Some(sites::ValueId { place, definitions });
+        arena.sites[i].value = Some(Box::new(sites::ValueId { place, definitions }));
     }
     if debug().site_dump {
         eprintln!("RV3_SITE_DUMP {}:{} {}", function.body.index.as_u32(), tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());

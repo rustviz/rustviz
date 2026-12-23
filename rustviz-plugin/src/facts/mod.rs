@@ -62,6 +62,7 @@ pub(crate) mod graph;
 mod rows;
 mod runtime;
 pub mod schema;
+pub(crate) mod shared;
 pub mod table;
 pub(crate) mod value_flow;
 pub(crate) mod teaching;

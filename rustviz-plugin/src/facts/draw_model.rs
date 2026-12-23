@@ -1757,6 +1757,8 @@ pub(crate) struct CallArrival {
 /// declaration span.
 #[derive(Default)]
 pub(crate) struct Routes {
+    /// What each sample's row depends on besides its place (`place::SampleRows`).
+    sample_rows: std::cell::OnceCell<place::SampleRows>,
     pub exit_rows: BTreeMap<usize, usize>,
     /// The body's loops (`body_loops`).
     pub loops: Vec<LoopSpan>,
@@ -3496,7 +3498,7 @@ impl Default for ModelBoundary {
 }
 
 /// Body-local compiler identity. Display text is emitted only for diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BranchId(pub u32);
 
 impl std::fmt::Display for BranchId {
@@ -3512,21 +3514,14 @@ impl Serialize for BranchId {
 // Keep the established presentation traversal order, without using formatted
 // ids as keys. Decimal digits compare lexically; equality is the compiler id.
 fn decimal_order(a: u64, b: u64) -> std::cmp::Ordering {
+    let digits = |n: u64| n.checked_ilog10().unwrap_or(0);
+    let (la, lb) = (digits(a), digits(b));
     // Fixed-width decimal keys sort numerically.
-    if a == b || a.checked_ilog10() == b.checked_ilog10() { return a.cmp(&b); }
-    fn digits(mut n: u64) -> ([u8; 20], usize) {
-        let mut out = [0; 20];
-        let mut start = 20;
-        loop {
-            start -= 1;
-            out[start] = (n % 10) as u8;
-            n /= 10;
-            if n == 0 { return (out, start); }
-        }
-    }
-    let (a, ai) = digits(a);
-    let (b, bi) = digits(b);
-    a[ai..].cmp(&b[bi..])
+    if la == lb { return a.cmp(&b); }
+    // The longer one counts as far as the shorter goes. With the same
+    // digits so far, the shorter comes first.
+    if la < lb { a.cmp(&(b / 10u64.pow(lb - la))).then(std::cmp::Ordering::Less) }
+    else { (a / 10u64.pow(la - lb)).cmp(&b).then(std::cmp::Ordering::Greater) }
 }
 impl Ord for BranchId {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering { decimal_order(self.0.into(), other.0.into()) }
@@ -4677,7 +4672,7 @@ pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<Leg, PlaceLane>
         for span in &mut lane.spans {
             span.cells = span.row_sites.iter().filter_map(|&(row, site)| {
                 let s = arena.get(site);
-                let cell = s.after.or(s.before)?;
+                let cell = s.after().or(s.before())?;
                 let leg = arena.routes.get(s.route.0 as usize).map(|r| r.drawn.clone())?;
                 Some((row, SpanCell {   }))
             }).collect();
@@ -5298,15 +5293,7 @@ fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Ve
 /// source).
 fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
     if a.block == b.block { return a.statement_index < b.statement_index; }
-    let doms = body.basic_blocks.dominators();
-    let forward = |from: rustc_middle::mir::BasicBlock| crate::facts::graph::borrow_edges(body[from].terminator()).filter(move |&to| !doms.dominates(to, from));
-    let mut seen = BTreeSet::new();
-    let mut work: Vec<_> = forward(a.block).collect();
-    while let Some(block) = work.pop() {
-        if block == b.block { return true; }
-        if seen.insert(block) { work.extend(forward(block)); }
-    }
-    false
+    crate::portable::in_pass(body).has(a.block, b.block)
 }
 
 fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::mir::Location> {
@@ -6847,13 +6834,14 @@ impl BodyModel {
         // loop's closing brace too.)
         let declared_in = |span: rustc_span::Span| !locals.is_empty()
             && locals.iter().all(|l| routes.bindings.contains(l) && routes.decl_spans.get(l).is_some_and(|d| span.contains(*d)));
+        let all_continuations = continuations;
         let own: Vec<SourceArm> = continuations.iter().copied().filter(|arm| !routes.continuation_spans.iter()
             .any(|(a, left, branch)| a == arm && declared_in(*left) && !declared_in(*branch))).collect();
         let left_arms = continuations.iter().filter(|arm| !own.contains(arm)).map(|arm| (branch_key(arm.branch), arm.index)).collect();
         let continuations = &own[..];
         let mut model = place::build_place(place::PlaceInput {
             name, column, locals, samples, by_sample, ctx, fork_rows, extra, terminals, table, function,
-            joins_at, continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
+            joins_at, continuations, all_continuations, rpo, loop_branches, resumes, branch_rows, targets, arm_rows,
             end_rows, nesting, returning_arms, regions, dominates, after_join, dead_points,
             exit_storage_ends, exit_paths, inherited_ends, arm_ends, arm_jumps, let_bindings,
             reinit_fields, routes, emptied,

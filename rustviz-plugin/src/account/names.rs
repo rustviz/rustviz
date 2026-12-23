@@ -20,10 +20,10 @@ fn words(claims: &[Claim]) -> usize { claims.iter().map(|c| c.long().split_white
 
 /// Whose `mut` a write or a mutable borrow needs.
 #[derive(Clone, Copy, PartialEq)]
-enum Root { Local(Local), Caught(usize) }
+pub(super) enum Root { Local(Local), Caught(usize) }
 
 /// One place that needs it.
-struct Need { root: Root, at: Location, by: Needed }
+pub(super) struct Need { root: Root, at: Location, by: Needed }
 
 impl<'tcx> Account<'_, 'tcx> {
     /// What the name at the head of a column says.
@@ -78,8 +78,8 @@ impl<'tcx> Account<'_, 'tcx> {
         if !variable { return out; }
         if not_mut && !to_change { out.push(Claim::IsntMut { what: bare }); }
         else if crate::portable::uses_its_mut(self.body, p.local) == Some(true) {
-            let first = self.needs(self.body).into_iter().filter(|n| n.root == Root::Local(p.local)).filter_map(|n| Some((self.line(self.row_in(self.body, n.at))?, n.by)))
-                .min_by_key(|(line, _)| *line);
+            let first = self.memo.needs.get_or_init(|| self.needs(self.body)).iter().filter(|n| n.root == Root::Local(p.local)).filter_map(|n| Some((self.line(self.row_in(self.body, n.at))?, n)))
+                .min_by_key(|(line, _)| *line).map(|(line, n)| (line, n.by.clone()));
             match first {
                 Some((line, by)) => out.push(Claim::MustBeMut { what: bare, by, line }),
                 None if std::env::var_os("RV3_ACCOUNT_WHY").is_some() => eprintln!("ACCOUNT no line needs the mut of {bare}"),
@@ -158,9 +158,10 @@ impl<'tcx> Account<'_, 'tcx> {
     /// that does either with what it took along by value.
     fn needs(&self, body: &Body<'tcx>) -> Vec<Need> {
         let mut out = vec![];
+        let values = Values::new(body);
         let wrote = |place: &Place<'tcx>, at, out: &mut Vec<Need>| {
             let whole = place.as_local();
-            if whole.is_some_and(|l| !had_value(body, l, at)) { return; }
+            if whole.is_some_and(|l| !values.before(l, at)) { return; }
             if let Some(root) = self.whose(body, place.as_ref()) {
                 // (Of a reference one also says "changes" of what it points to.)
                 let points = whole.is_some_and(|l| body.local_decls[l].ty.is_ref());
@@ -265,27 +266,44 @@ impl<'tcx> Account<'_, 'tcx> {
     fn is_method(&self, body: &Body<'tcx>, at: Location) -> bool { self.method(body, at).is_some_and(|m| matches!(m.as_str(), "deref_mut" | "index_mut")) }
 }
 
-/// The variable can have had a value before this place, on some way.
-fn had_value(body: &Body<'_>, l: Local, at: Location) -> bool {
-    if (1..=body.arg_count).contains(&l.as_usize()) { return true; }
-    let gives = |p: Location| match body[p.block].statements.get(p.statement_index).map(|s| &s.kind) {
-        Some(StatementKind::Assign(a)) => a.0.as_local() == Some(l),
-        Some(_) => false,
-        None => matches!(&body[p.block].terminator().kind, TerminatorKind::Call { destination, .. } if destination.as_local() == Some(l)),
-    };
-    let ends = |p: Location| p.statement_index < body[p.block].statements.len() && matches!(body[p.block].statements[p.statement_index].kind, StatementKind::StorageDead(d) if d == l);
-    // Backwards from here to another value, or this one on an earlier pass.
-    let before = |p: Location| -> Vec<Location> {
-        if p.statement_index > 0 { return vec![Location { block: p.block, statement_index: p.statement_index - 1 }]; }
-        body.basic_blocks.predecessors()[p.block].iter().map(|b| body.terminator_loc(*b)).collect()
-    };
-    let (mut seen, mut work) = (BTreeSet::new(), before(at));
-    while let Some(p) = work.pop() {
-        if !seen.insert(p) || ends(p) { continue; }
-        if gives(p) { return true; }
-        if p != START_BLOCK.start_location() { work.extend(before(p)); }
+/// Where each variable gets a value as a whole, and where its storage ends.
+struct Values<'a, 'tcx> {
+    body: &'a Body<'tcx>,
+    /// In the order of the code. (`true`: a value.)
+    of: BTreeMap<Local, BTreeMap<Location, bool>>,
+    /// The blocks at whose beginning it can have one.
+    from: std::cell::RefCell<BTreeMap<Local, DenseBitSet<BasicBlock>>>,
+}
+impl<'a, 'tcx> Values<'a, 'tcx> {
+    fn new(body: &'a Body<'tcx>) -> Self {
+        let mut of: BTreeMap<Local, BTreeMap<Location, bool>> = BTreeMap::new();
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in data.statements.iter().enumerate() {
+                let (l, gives) = match &s.kind { StatementKind::Assign(a) => (a.0.as_local(), true), StatementKind::StorageDead(l) => (Some(*l), false), _ => continue };
+                if let Some(l) = l { of.entry(l).or_default().insert(Location { block, statement_index }, gives); }
+            }
+            if let TerminatorKind::Call { destination, .. } = &data.terminator().kind { if let Some(l) = destination.as_local() { of.entry(l).or_default().insert(body.terminator_loc(block), true); } }
+        }
+        Self { body, of, from: Default::default() }
     }
-    false
+
+    /// The variable can have had a value before this place, on some way.
+    fn before(&self, l: Local, at: Location) -> bool {
+        if (1..=self.body.arg_count).contains(&l.as_usize()) { return true; }
+        let Some(of) = self.of.get(&l) else { return false };
+        if let Some((_, gives)) = of.range(at.block.start_location()..at).next_back() { return *gives; }
+        self.from.borrow_mut().entry(l).or_insert_with(|| {
+            // (From the end of each block that leaves it one, on to where one of the two happens.)
+            let mut from = DenseBitSet::new_empty(self.body.basic_blocks.len());
+            let last = |b: BasicBlock| of.range(b.start_location()..=self.body.terminator_loc(b)).next_back().map(|x| *x.1);
+            let mut work: Vec<BasicBlock> = of.keys().map(|p| p.block).filter(|b| last(*b) == Some(true)).collect();
+            while let Some(b) = work.pop() {
+                // (Nothing is asked before the start of the function.)
+                for to in self.body.basic_blocks[b].terminator().successors() { if to != START_BLOCK && from.insert(to) && last(to).is_none() { work.push(to); } }
+            }
+            from
+        }).contains(at.block)
+    }
 }
 
 /// What the one assignment of a closure's temporary took its value from.

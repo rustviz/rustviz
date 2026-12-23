@@ -21,6 +21,7 @@ pub(crate) enum View {
 pub(crate) fn borrow_edges<'a, 'tcx: 'a>(
     term: &'a rustc_middle::mir::Terminator<'tcx>,
 ) -> impl Iterator<Item = BasicBlock> + 'a {
+    crate::work::work(crate::work::Work::Graph, 1);
     term.successors()
 }
 
@@ -30,11 +31,13 @@ pub(crate) fn borrow_predecessors<'a>(
     body: &'a Body<'_>,
     block: BasicBlock,
 ) -> &'a [BasicBlock] {
+    crate::work::work(crate::work::Work::Graph, 1);
     &body.basic_blocks.predecessors()[block]
 }
 
 impl View {
     pub fn successors(self, body: &Body<'_>, bb: BasicBlock) -> Vec<BasicBlock> {
+        crate::work::work(crate::work::Work::Graph, 1);
         let t = body[bb].terminator();
         if matches!(self, Self::RuntimeNormal | Self::RuntimeWithUnwind) {
             if let TerminatorKind::FalseEdge { real_target, .. }
@@ -81,6 +84,7 @@ pub(crate) fn executable(body: &Body<'_>, bb: BasicBlock) -> Vec<BasicBlock> {
 /// Whether `to` is among `executable(body, from)`, without listing them: a
 /// `match` on a character can have a thousand.
 pub(crate) fn executes(body: &Body<'_>, from: BasicBlock, to: BasicBlock) -> bool {
+    crate::work::work(crate::work::Work::Graph, 1);
     let t = body[from].terminator();
     let edge = match t.kind {
         TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == to,
@@ -122,6 +126,7 @@ pub fn is_unreachable(body: &Body<'_>, bb: BasicBlock) -> bool {
 /// questions this must be the original MIR. Layout can also query the
 /// already-projected runtime body (with imaginary edges removed).
 pub(crate) fn incoming<'a>(body: &'a Body<'_>, bb: BasicBlock) -> &'a [BasicBlock] {
+    crate::work::work(crate::work::Work::Graph, 1);
     &body.basic_blocks.predecessors()[bb]
 }
 

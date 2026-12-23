@@ -777,7 +777,7 @@ pub(super) fn collect_loan_ends_and_activations<'tcx>(
     // (The single renderer's facts only: the default output is 2.x's.)
     let outlives_body: BTreeSet<BorrowIndex> = pfacts.map(|f| {
         let mut succ: BTreeMap<Origin, BTreeSet<Origin>> = BTreeMap::new();
-        for (a, b, _) in &f.subset_base { succ.entry(*a).or_default().insert(*b); }
+        for (a, b) in crate::loan_flow::anywhere(&f.subset_base) { succ.entry(a).or_default().insert(b); }
         let targets: BTreeSet<Origin> = f.universal_region.iter().copied()
             .chain(regions_of(body.local_decls[RETURN_PLACE].ty)).collect();
         // (A constant's loan, `static`, restricts nothing: its holder's last
