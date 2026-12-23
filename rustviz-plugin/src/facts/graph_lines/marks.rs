@@ -23,6 +23,9 @@ pub(super) struct Meaning {
     /// that never returns is a mark, but no event of a column.)
     pub columns: Vec<(Vec<PlaceId>, Vec<Option<EffectId>>)>,
     pub ways: Vec<super::through::Way>,
+    /// Loans that columns hold as a part of their value: where they end, the
+    /// holder, the lender, and the loan.
+    pub back: Vec<(Location, PlaceId, PlaceId, usize)>,
 }
 
 /// One column as the page draws it.
@@ -55,6 +58,7 @@ pub(crate) struct Lines {
     pub rows: std::collections::BTreeMap<Location, usize>,
     /// The values that go from column to column through what has none.
     pub ways: Vec<super::through::Way>,
+    pub back: Vec<(Location, PlaceId, PlaceId, usize)>,
 }
 
 impl Meaning {
@@ -123,7 +127,7 @@ pub(super) fn shown(g: &Graph, drawn: Vec<Drawn>, meaning: &Meaning) -> Lines {
         }).collect();
         Shown { lines, dots, drawn: d }
     }).collect();
-    Lines { columns, rows, ways: Vec::new() }
+    Lines { columns, rows, ways: Vec::new(), back: Vec::new() }
 }
 
 /// The list alone, where no page is drawn: each mark under a name of its own.

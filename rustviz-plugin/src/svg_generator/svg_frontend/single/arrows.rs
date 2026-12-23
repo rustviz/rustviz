@@ -357,30 +357,55 @@ fn collect_body_arrows(body: &SingleBody, st: &mut ArrowEmitState<'_>) {
 /// (`graph_lines::through`): an arrow each, from the dot that lets the value go
 /// to the dot that gets it, where no arrow takes it on already.
 fn values_on_their_way(bctx: &mut BodyArrowCtx<'_>, st: &mut ArrowEmitState<'_>) {
+    use crate::facts::graph_lines::through::{How, Source};
     let body = bctx.body;
     let ix = body.function.body.index;
     let gone: BTreeSet<(u64, i64, i64)> = st.out.iter().filter_map(|(row, e)| {
         let (from, to) = e.endpoints();
-        if !matches!(rv_attrs::given_arrow_event_name(e), rv_attrs::MOVE | "copy") && !to.extract_rap().is_some_and(|r| r.is_fn()) && !matches!(to, ResourceTy::Caller) { return None; }
+        if !matches!(rv_attrs::given_arrow_event_name(e), rv_attrs::MOVE | "copy") && !to.extract_rap().is_some_and(|r| r.is_fn()) && !matches!(to, ResourceTy::Caller) || matches!(e, GivenArrow::PassByStaticReference { .. } | GivenArrow::PassByMutableReference { .. }) { return None; }
         let hash = *from.extract_rap()?.hash();
         let y = st.end_ys.get(&(e.id(), hash)).copied().unwrap_or(get_y_axis_pos(*row));
         Some((hash, *st.ends.get(&(e.id(), hash))?, y))
     }).collect();
+    // (And what is lent to whom: from each dot, and to each.)
+    let lent: BTreeSet<(u64, u64, i64)> = st.out.iter().flat_map(|(row, e)| {
+        let (from, to) = e.endpoints();
+        let (Some(from), Some(to)) = (from.extract_rap(), to.extract_rap()) else { return Vec::new() };
+        let y = |hash: u64| st.end_ys.get(&(e.id(), hash)).copied().unwrap_or(get_y_axis_pos(*row));
+        vec![(*from.hash(), *to.hash(), y(*from.hash())), (*from.hash(), *to.hash(), y(*to.hash()))]
+    }).collect();
     let mut have: BTreeSet<(u64, (i64, i64), u64, (i64, i64))> = BTreeSet::new();
+    let end = |bctx: &BodyArrowCtx<'_>, st: &ArrowEmitState<'_>, ep: &Endpoint, at: Location, what: super::Does| {
+        let n = bctx.dot_key_ep(st.vd, st.body_cols, ep)?;
+        let (_, x, y, _) = *st.doers.get(&(ix, n.clone()))?.iter().find(|d| d.0 == at && d.3 == what)?;
+        Some((n.1, (x, y)))
+    };
     for w in &body.graph.ways {
-        let crate::facts::graph_lines::through::Source::Column(from) = &w.from else { continue };
+        use super::Does;
+        let Source::Column(from) = &w.from else { continue };
         let (from, to) = (Endpoint::Place(from.clone()), Endpoint::Place(w.to.clone()));
-        let end = |ep: &Endpoint, at: Location, what: super::Does| {
-            let n = bctx.dot_key_ep(st.vd, st.body_cols, ep)?;
-            let (_, x, y, _) = *st.doers.get(&(ix, n.clone()))?.iter().find(|d| d.0 == at && d.3 == what)?;
-            Some((n.1, (x, y)))
-        };
-        let (Some(tail), Some(head)) = (end(&from, w.out, super::Does::Something), end(&to, w.into, super::Does::Gets).or_else(|| end(&to, w.lent?, super::Does::Something))) else { continue };
+        let (Some(tail), Some(head)) = (end(bctx, st, &from, w.out, Does::Something), end(bctx, st, &to, w.into, Does::Gets).or_else(|| end(bctx, st, &to, w.lent?, Does::Something))) else { continue };
         let Some(&row) = body.graph.rows.get(&w.into) else { continue };
-        if tail.0 == head.0 || gone.contains(&(tail.0, tail.1.0, tail.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
-        let arrow = if w.copy { Arrow::Copy { from, to, row } } else { Arrow::Move { from, to, row } };
+        let known = if w.how.lends() { lent.contains(&(tail.0, head.0, tail.1.1)) || lent.contains(&(tail.0, head.0, head.1.1)) } else { gone.contains(&(tail.0, tail.1.0, tail.1.1)) };
+        if tail.0 == head.0 || known || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
+        let arrow = match w.how {
+            How::Move => Arrow::Move { from, to, row },
+            How::Copy => Arrow::Copy { from, to, row },
+            How::Shared => Arrow::Borrow { lender: from, holder: to, kind: "shared", row },
+            How::Mut => Arrow::Borrow { lender: from, holder: to, kind: "mut", row },
+        };
         bctx.way = Some((w.out, w.into, w.lent));
         process_arrow_instance(bctx, st, &arrow, &[], false, None);
+        bctx.way = None;
+    }
+    // Their loans end where the value that holds them is used last.
+    for (at, holder, lender, loan) in &body.graph.back {
+        let (from, to) = (Endpoint::Place(holder.clone()), Endpoint::Place(lender.clone()));
+        let (Some(tail), Some(head)) = (end(bctx, st, &from, *at, super::Does::Something), end(bctx, st, &to, *at, super::Does::GetsBack)) else { continue };
+        let Some(&row) = body.graph.rows.get(at) else { continue };
+        if lent.contains(&(tail.0, head.0, head.1.1)) || !have.insert((tail.0, tail.1, head.0, head.1)) { continue; }
+        bctx.way = Some((*at, *at, None));
+        process_arrow_instance(bctx, st, &Arrow::Release { holder: Some(from), lender: Some(Lender::Column(to)), loan: *loan, row }, &[], false, None);
         bctx.way = None;
     }
 }
@@ -1447,7 +1472,7 @@ fn resolve_arrow_dots_and_types<'b>(
     // (A loan goes back to a lender whose line goes on. Where that has ended
     // there is nothing to go back to.)
     if crate::facts::graph_lines::enabled() && matches!(arrow, Arrow::Release { .. }) {
-        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).collect();
+        let at: BTreeSet<Location> = recs.iter().filter_map(|r| r.at).chain(bctx.way.map(|w| w.1)).collect();
         let goes_on = bctx.dot_key_ep(st.vd, st.body_cols, &to_ep).and_then(|n| st.doers.get(&(body.function.body.index, n)))
             .is_some_and(|all| all.iter().any(|d| at.contains(&d.0) && d.3 == super::Does::GetsBack));
         if !goes_on { bctx.skip(arrow, "lender_ended"); return None; }
@@ -1827,7 +1852,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             .flatten().and_then(|d| match d.as_slice() { [one] => Some(*one), _ => None });
         // (With the lines from rustc's graph a dot knows its instructions:
         // the value goes where the one that stores it is.)
-        if crate::facts::graph_lines::enabled() && !matches!(arrow, Arrow::Borrow { .. }) {
+        if crate::facts::graph_lines::enabled() && (way.is_some() || !matches!(arrow, Arrow::Borrow { .. })) {
             use super::Does;
             let does = |at: &BTreeSet<Location>, what: Does| -> Option<(i64, i64)> {
                 let found: BTreeSet<(i64, i64)> = st_doers.get(&(body.function.body.index, n.clone())).into_iter().flatten().filter(|d| at.contains(&d.0) && d.3 == what).map(|d| (d.1, d.2)).collect();
@@ -1836,6 +1861,7 @@ fn prepare_arrow_call_titles_and_sites<'b>(
             let set = |f: &dyn Fn(&crate::facts::draw_model::ArrowRecord) -> Vec<Location>| -> BTreeSet<Location> { recs.iter().flat_map(|r| f(r)).collect() };
             let found = match (way, side) {
                 (Some(w), "from") => does(&BTreeSet::from([w.0]), Does::Something),
+                (Some(w), _) if matches!(arrow, Arrow::Release { .. }) => does(&BTreeSet::from([w.1]), Does::GetsBack),
                 (Some(w), _) => does(&BTreeSet::from([w.1]), Does::Gets).or_else(|| does(&w.2.into_iter().collect(), Does::Something)),
                 (None, "to") if matches!(arrow, Arrow::Release { .. }) => does(&set(&|r| r.at.into_iter().collect()), Does::GetsBack),
                 (None, "to") => does(&set(&|r| r.at.into_iter().chain(r.producer_at().copied()).collect()), Does::Gets)

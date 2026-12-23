@@ -6933,6 +6933,16 @@ impl BodyModel {
         }).flat_map(|(at, holder, places)| places.iter().map(move |p| (at, self.lent_part(p, holder).unwrap_or_else(|| p.clone()), holder.clone()))).collect()
     }
 
+    /// The ends of loans that no column holds by itself: where, what was
+    /// lent, where it was lent, and the loan.
+    pub(crate) fn unheld_ends(&self) -> Vec<(Location, PlaceId, Location, usize)> {
+        self.arrow_records.iter().filter_map(|r| {
+            let Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), holder: None, loan, .. } = &r.arrow else { return None };
+            let made = self.arrow_records.iter().find_map(|b| (matches!(b.arrow, Arrow::Borrow { .. }) && b.loan == Some(*loan)).then_some(b.at).flatten())?;
+            Some((r.at?, l.place()?.clone(), made, *loan))
+        }).collect()
+    }
+
     /// The part of a lender its holder borrowed, where the arrow that lent it
     /// left from: the loan goes back to there, not to the whole.
     pub(crate) fn lent_part(&self, lender: &PlaceId, holder: &PlaceId) -> Option<PlaceId> {

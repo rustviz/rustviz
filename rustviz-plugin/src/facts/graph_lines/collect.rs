@@ -21,8 +21,8 @@ use rustc_mir_dataflow::move_paths::MoveData;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A body's columns, ready to be drawn.
-pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
-    let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, loan_ends, drawing);
+pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], arms: &dyn Fn(BasicBlock) -> Vec<Arm>, drawing: &DrawingColumns) -> super::marks::Lines {
+    let (graph, mut meaning) = graph(tcx, bwf, facts, jumps, loan_ends, unheld, drawing);
     meaning.arms = meaning.points.iter().map(|p| match *p {
         SegmentPoint::Edge { from, to } => { let mut all = arms(from.block); for a in arms(to.block) { if !all.contains(&a) { all.push(a); } } all }
         SegmentPoint::Before(l) | SegmentPoint::After(l) => arms(l.block),
@@ -40,6 +40,7 @@ pub(crate) fn columns<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>
     }
     let mut lines = super::marks::shown(&graph, drawn, &meaning);
     lines.ways = meaning.ways;
+    lines.back = meaning.back;
     lines
 }
 
@@ -91,7 +92,7 @@ fn stores(body: &Body<'_>) -> BTreeMap<Local, Vec<Location>> {
     out
 }
 
-fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], drawing: &DrawingColumns) -> (Graph, Meaning) {
+fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, jumps: &[ExitPoint], loan_ends: &[(Location, PlaceId, PlaceId)], unheld: &[(Location, PlaceId, Location, usize)], drawing: &DrawingColumns) -> (Graph, Meaning) {
     let body = &bwf.body;
     let rows = Rows { tcx, body };
     // (A function no path of which can run still begins: it has its
@@ -255,6 +256,10 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
     let moves = MoveData::gather_moves(body, tcx, |_| true);
     let barred = super::barred::barred(tcx, bwf, &shown.iter().map(|p| p.local).collect());
     let states = States::new(tcx, bwf, &moves, &next, &dead, &accesses, &guards, &points, made, barred);
+    let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
+    // A loan that a column holds as a part of its value ends with that value.
+    let back: Vec<(Location, PlaceId, PlaceId, usize)> = unheld.iter().flat_map(|(l, _, made, loan)| ways.iter().filter(move |w| w.how.lends() && w.out == *made)
+        .filter_map(move |w| if let super::through::Source::Column(from) = &w.from { Some((*l, w.to.clone(), from.clone(), *loan)) } else { None })).collect();
     let id = BodyId::new(facts.def_id, facts.func.clone());
     let mut columns = Vec::new();
     for hash in hashes {
@@ -290,8 +295,8 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
         }
         // A loan of it ends, whatever others still hold. (Where it has no
         // line any more, there is nothing to give back to.)
-        for (l, ..) in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)) {
-            let Some(&node) = at.get(l) else { continue };
+        for l in loan_ends.iter().filter(|(_, p, holder)| column.contains(p) && drawn(holder)).map(|x| x.0).chain(back.iter().filter(|x| column.contains(&x.2)).map(|x| x.0)) {
+            let Some(&node) = at.get(&l) else { continue };
             let has = |s: &String| s != "-" && s != "soon";
             if g.edges.iter().zip(&list).any(|(e, s)| e.1 == node && has(s)) && g.edges.iter().zip(&list).any(|(e, s)| e.0 == node && has(s)) { mark(node, "back"); }
         }
@@ -385,8 +390,7 @@ fn graph<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &Bod
             needs_drop, writable: reference != "ref" && writable(tcx, body, first), enters, given, states: list, marks });
         columns.push((column, events));
     }
-    let ways = super::through::ways(tcx, body, &runs, &|b| View::RuntimeNormal.successors(body, b), &drawn);
     let mut instruction = vec![None; g.nodes.len()];
     for (&l, &n) in at.iter().chain(&begin) { instruction[n] = Some(l); }
-    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways })
+    (g, Meaning { arms: Vec::new(), points: points.iter().map(|p| p.at).collect(), at: instruction, columns, ways, back })
 }
