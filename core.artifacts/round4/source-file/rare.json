@@ -1,0 +1,11 @@
+{
+  "base": "rare44b-full",
+  "current": "rare47c-full",
+  "programs": 28,
+  "identical files": 28,
+  "equal panels and data": 28,
+  "differing parts": {},
+  "added": [
+    "raw_marker"
+  ]
+}

@@ -2,6 +2,7 @@
 //! Nothing here depends on the layout, generated SVG or words of a tooltip.
 
 mod rows;
+pub(crate) mod file;
 pub(crate) use rows::RowOf;
 pub(crate) mod columns;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;

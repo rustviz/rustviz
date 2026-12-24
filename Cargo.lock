@@ -1932,6 +1932,7 @@ dependencies = [
  "rustviz-words",
  "serde",
  "serde_json",
+ "unicode-width",
 ]
 
 [[package]]

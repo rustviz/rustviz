@@ -3,5 +3,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::disallowed_methods, clippy::iter_over_hash_type)]
 
+pub mod code;
 pub mod data;
 pub mod rows;
+pub mod syntax;
+pub mod width;

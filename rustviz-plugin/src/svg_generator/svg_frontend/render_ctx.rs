@@ -12,7 +12,7 @@ use super::timeline_panel::{
 #[derive(Default)]
 pub(crate) struct RenderCtx {
     /// The code panel's lines and the words in them.
-    pub(crate) code: crate::annotated_source_gen::words::CodeLines,
+    pub(crate) code: rustviz_page::code::CodeLines,
     /// The figure's rows, once the code panel is laid out.
     pub(crate) rows: Option<rustviz_page::rows::SvgRows>,
     /// Single-source body models for the crate (replaces `single::BODIES`).

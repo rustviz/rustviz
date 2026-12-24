@@ -486,7 +486,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let markers = file
         .src
         .as_deref()
-        .map(|s| crate::utils::source_markers(s))
+        .map(|s| crate::checker::file::source_markers(s))
         .unwrap_or_default();
     // Keep the provenance of hidden items for the refusal ledger.
     // A hidden item is not a skipped let and does not qualify for C5.
@@ -506,7 +506,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 DefKind::Static{..}|DefKind::Const{..}|DefKind::AssocConst{..});
             let loc=tcx.sess.source_map().lookup_char_pos(span.lo());
             if item_hidden && !span.from_expansion() && loc.file.start_pos==file.start_pos &&
-                matches!(markers.get(&loc.line),Some((_,crate::utils::SkipKind::Hide))) {
+                matches!(markers.get(&loc.line),Some((_,crate::checker::file::SkipKind::Hide))) {
                 hidden_owner=Some(loc.line);
                 break;
             }
@@ -654,7 +654,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                             if let rustc_hir::Node::LetStmt(s)=node {Some(s)}else{None}
                         }){
                             let line=tcx.sess.source_map().lookup_char_pos(stmt.span.lo()).line;
-                            if !stmt.span.from_expansion() && matches!(markers.get(&line),Some((_,crate::utils::SkipKind::Skip))){
+                            if !stmt.span.from_expansion() && matches!(markers.get(&line),Some((_,crate::checker::file::SkipKind::Skip))){
                                 stmt.pat.each_binding(|_,bound,_,_|if bound==ident{v["skip"]=json!(line)});
                             }
                         }

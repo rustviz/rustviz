@@ -3684,3 +3684,137 @@ written46c Checked 4706 pages (+ 3989 rustc probes, 11 skipped) in 67.22s -> 615
 {'before': 'written44b', 'current': 'written45b', 'identical': 4706, 'originals': 480625, 'translated': 494093, 'sha256': 'a687af405081c00e44c34e52cbaa10ec7fb311f32436dafec6aa1574e48303f0'}
 written45b Checked 4706 pages (+ 3989 rustc probes, 11 skipped) in 67.12s -> 6151 findings {'total': [6151, 2094], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [67, 20], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [2, 2], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [4, 4], 'story_certainty_flip': [44, 36], 'story_drop_contradicts_state': [29, 20], 'story_after_scope_end': [10, 4], 'story_borrow_not_reflected': [26, 20], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [450, 255], 'agree_line_style': [813, 203], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [2, 1], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [190, 127], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [345, 181], 'hover_contradict_drop': [24, 23], 'hover_dangling_if_it_does': [115, 86], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [4, 4], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [3967, 1670], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'predict_rustc_disagree': [1, 1], 'predict_rustc_ref_not_mut': [0, 0]}
 2026-12-24T13:47:29Z Confirm the same strict inputs and independent reader results at both boundaries
+2026-12-24T13:47:29Z 1b3669b1ab02c257387e34e2ebd4d2fcf1315c4a Confirm the same strict inputs and independent reader results at both boundaries
+29 {'ok': 29} 0.43
+{'header': 105, 'line': 313, 'bracket': 20, 'arrow': 149, 'dot': 285, 'call': 43, 'fn': 57, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
+29 {'ok': 29} 0.39
+{'header': 105, 'line': 313, 'bracket': 20, 'arrow': 149, 'dot': 285, 'call': 43, 'fn': 57, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
+Question for the coordinator (note 75). See outbox/automatic.md for seven whole programs including a coercion with no call and receiver adjustments. All 3,967 method-name findings with whole programs in outbox/names.json.gz. Which wording for the automatic adjustments? No new name chosen yet. Page split, then note 75 before remaining older checker and driver files.
+written45b reader written44b -> written45b
+total: 6151 -> 6151
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 67 -> 67 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 2 -> 2 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 4 -> 4 (still nonzero)
+story_certainty_flip: 44 -> 44 (still nonzero)
+story_drop_contradicts_state: 29 -> 29 (still nonzero)
+story_after_scope_end: 10 -> 10 (still nonzero)
+story_borrow_not_reflected: 26 -> 26 (still nonzero)
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 450 -> 450 (still nonzero)
+agree_line_style: 813 -> 813 (still nonzero)
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 2 -> 2 (still nonzero)
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 190 -> 190 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 345 -> 345 (still nonzero)
+hover_contradict_drop: 24 -> 24 (still nonzero)
+hover_dangling_if_it_does: 115 -> 115 (still nonzero)
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 4 -> 4 (still nonzero)
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 3967 -> 3967 (still nonzero)
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+predict_rustc_disagree: 1 -> 1 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+written46c reader written45b -> written46c
+total: 6151 -> 6151
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 67 -> 67 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 2 -> 2 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 4 -> 4 (still nonzero)
+story_certainty_flip: 44 -> 44 (still nonzero)
+story_drop_contradicts_state: 29 -> 29 (still nonzero)
+story_after_scope_end: 10 -> 10 (still nonzero)
+story_borrow_not_reflected: 26 -> 26 (still nonzero)
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 450 -> 450 (still nonzero)
+agree_line_style: 813 -> 813 (still nonzero)
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 2 -> 2 (still nonzero)
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 190 -> 190 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 345 -> 345 (still nonzero)
+hover_contradict_drop: 24 -> 24 (still nonzero)
+hover_dangling_if_it_does: 115 -> 115 (still nonzero)
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 4 -> 4 (still nonzero)
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 3967 -> 3967 (still nonzero)
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+predict_rustc_disagree: 1 -> 1 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+written47c programs in the original cohort 4706 additional 29 total 4735
+{'base': 'rare44b-full', 'current': 'rare47c-full', 'programs': 28, 'identical files': 28, 'equal panels and data': 28, 'differing parts': Counter(), 'added': ['raw_marker']}
+{'base': 'written44b', 'current': 'written47c', 'programs': 4706, 'identical files': 4706, 'equal panels and data': 4706, 'differing parts': Counter(), 'added': []}
+{'before': 'written44b', 'current': 'written47c', 'identical': 4706, 'originals': 480625, 'translated': 494093, 'sha256': 'a687af405081c00e44c34e52cbaa10ec7fb311f32436dafec6aa1574e48303f0'}
+written47c Checked 4706 pages (+ 3989 rustc probes, 11 skipped) in 66.40s -> 6151 findings {'total': [6151, 2094], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [67, 20], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [2, 2], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [4, 4], 'story_certainty_flip': [44, 36], 'story_drop_contradicts_state': [29, 20], 'story_after_scope_end': [10, 4], 'story_borrow_not_reflected': [26, 20], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [450, 255], 'agree_line_style': [813, 203], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [2, 1], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [190, 127], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [345, 181], 'hover_contradict_drop': [24, 23], 'hover_dangling_if_it_does': [115, 86], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [4, 4], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [3967, 1670], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'predict_rustc_disagree': [1, 1], 'predict_rustc_ref_not_mut': [0, 0]}
+rare47c-full SVGs 29 0 issue groups (cases/programs) 
+rare47c-full all hovers / programs {'parsed with caption': [923, 29], 'sentences': [1122, 29], 'rejected extra prose': [923, 29], 'hovers': [923, 29]}
+rare47c-full deadlines {'numeric line': [35, 12], 'matching end on every way': [35, 12], 'no line line': [3, 1], 'renumbered': [2, 1]}
+{'programs': 29, 'before': Counter({'Holds': 166, 'GetsNew': 165, 'BorrowMade': 130, 'Assigning': 86, 'Moves': 84, 'OutOfScope': 75, 'BorrowEnds': 61, 'NotMut': 59, 'IsReference': 43, 'Borrowed': 38, 'MovedOut': 30, 'Declared': 28, 'ItMovedOut': 26, 'ItsDropped': 23, 'Passed': 20, 'OtherPathBeside': 20, 'CopiedTo': 19, 'CallerGetsThis': 13, 'IsBorrowing': 9, 'PassingMutable': 8, 'Reads': 8, 'Guard': 4, 'Changes': 3, 'DroppedIfThere': 3, 'OldDropped': 1}), 'after': Counter({'Holds': 166, 'GetsNew': 161, 'BorrowMade': 128, 'Assigning': 86, 'OutOfScope': 71, 'Moves': 62, 'NotMut': 59, 'BorrowEnds': 56, 'May': 47, 'IsReference': 43, 'Restricted': 38, 'Borrowed': 37, 'MovedOut': 30, 'ItMovedOut': 22, 'Passed': 20, 'ItsDropped': 20, 'OtherPathBeside': 20, 'CopiedTo': 19, 'Declared': 18, 'CallerGetsThis': 12, 'OnlyReads': 10, 'IsBorrowing': 9, 'PassingMutable': 8, 'Reads': 7, 'Guard': 4, 'Changes': 3, 'DroppedIfThere': 3, 'Old': 1}), 'originals': 1122, 'translated': 1160}
+written47c reader written46c -> written47c
+total: 6151 -> 6151
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 67 -> 67 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 2 -> 2 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 4 -> 4 (still nonzero)
+story_certainty_flip: 44 -> 44 (still nonzero)
+story_drop_contradicts_state: 29 -> 29 (still nonzero)
+story_after_scope_end: 10 -> 10 (still nonzero)
+story_borrow_not_reflected: 26 -> 26 (still nonzero)
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 450 -> 450 (still nonzero)
+agree_line_style: 813 -> 813 (still nonzero)
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 2 -> 2 (still nonzero)
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 190 -> 190 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 345 -> 345 (still nonzero)
+hover_contradict_drop: 24 -> 24 (still nonzero)
+hover_dangling_if_it_does: 115 -> 115 (still nonzero)
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 4 -> 4 (still nonzero)
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 3967 -> 3967 (still nonzero)
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+predict_rustc_disagree: 1 -> 1 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+2026-12-24T13:59:06Z rare47c-full truth-all {'confirmed': [916, 29], 'contradicted': [42, 15], 'undecided': [13, 6]} unread {'unread/': [4, 1]} 9 groups (cases/programs) act 2/2, arrow 5/5, dest 16/5, one end 7/6, place 2/1, state 5/2, stretch 2/1, type 2/1, until 1/1
+2026-12-24T14:05:44Z Read the selected source once and compose linked syntax from byte ranges

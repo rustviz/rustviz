@@ -17,13 +17,13 @@ use rustc_span::{BytePos, DesugaringKind, Span};
 use crate::checker::columns::{BodyColumnIndex, DrawingColumns};
 use crate::expr_visitor_utils::{
     fn_key, hirid_to_var_name, overloaded_by_value_binop, overloaded_comparison,
-    span_to_line, static_of_path, BindingNameCache,
+    static_of_path, BindingNameCache,
 };
 use crate::checker::RowOf;
 mod occurrences;
 pub(crate) use occurrences::Occurrences;
-pub(crate) mod words;
-use words::{CodeLines, Word};
+use rustviz_page::code::{CodeLines, Word};
+use crate::checker::file::Source;
 
 /// The std macros whose arguments the renderer traces as uses (the
 /// formatting macros and the assertion macros). Their expansions are
@@ -126,7 +126,7 @@ impl<'tcx> Visitor<'tcx> for UserArgs<'tcx> {
 
 struct BodyAnnotator<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
-    source_map: &'a BTreeMap<usize, String>,
+    source_map: &'a Source,
     annotated_lines: &'a mut CodeLines,
     id_map: &'a HashMap<String, usize>,
     cols: &'a BodyColumnIndex,
@@ -141,7 +141,7 @@ struct BodyAnnotator<'a, 'tcx> {
 pub fn annotate_body<'tcx>(
     tcx: TyCtxt<'tcx>,
     hir_body: &'tcx hir::Body<'tcx>,
-    source_map: &BTreeMap<usize, String>,
+    source_map: &Source,
     annotated_lines: &mut CodeLines,
     id_map: &HashMap<String, usize>,
     cols: &BodyColumnIndex,
@@ -195,12 +195,8 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_token(
         &mut self, s: Span, is_func: bool, hash: u64, field: Option<(HirId, bool)>,
     ) {
-        let line: usize = span_to_line(&s, &self.tcx);
-        let Some(text) = self.source_map.get(&line) else { return };
-        if self.tcx.row_of(s).0 != line {
-            return;
-        }
-        let Some((from, to)) = crate::utils::span_line_bytes(self.tcx.sess.source_map(), s, text) else { return };
+        let Some((line,from,to))=self.source_map.range(s) else{return};
+        if s.from_expansion() && self.tcx.row_of(s.source_callsite()).0 != line {return;}
         let word = Word { from, to, hash, function: is_func };
         // A closure's name-only fallback must not nest another colour
         // inside its enclosing body's typed annotation. Either visit

@@ -2,12 +2,14 @@ use crate::checker::RowOf;
 use std::collections::{HashMap, BTreeMap, HashSet};
 use simplelog::*;
 use std::fs::OpenOptions;
-use log::error;
+use std::path::PathBuf;
 use rustc_hir::ItemKind;
 use rustc_middle::ty::TyCtxt;
 use crate::checker::session;
 use crate::RVPluginArgs;
-use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annotate_struct_field};
+use crate::checker::file::Source;
+use crate::rustviz_library::rv::Rustviz;
+use crate::expr_visitor_utils::fn_key;
 
 /// True for top-level items the user did not write: anything whose
 /// span comes from a macro expansion, e.g. the `impl Debug for T`
@@ -15,27 +17,6 @@ use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annot
 /// the same trait) has a plain source span and is still visited.
 fn is_generated_item(item: &rustc_hir::Item<'_>) -> bool {
   item.span.from_expansion()
-}
-
-/// The local path of the file `span` is in, if it's a real file.
-fn file_path_of(tcx: TyCtxt, span: rustc_span::Span) -> Option<std::path::PathBuf> {
-  match tcx.sess.source_map().span_to_filename(span) {
-    rustc_span::FileName::Real(f) => f.local_path().map(|p| p.to_path_buf()),
-    _ => None,
-  }
-}
-
-/// The path rustc uses for the crate source file `wanted` (relative to
-/// the crate directory), or `None` if the crate doesn't compile it.
-fn find_compiled_file(tcx: TyCtxt, wanted: &str) -> Option<std::path::PathBuf> {
-  let want = std::fs::canonicalize(wanted).ok()?;
-  tcx.sess.source_map().files().iter().find_map(|f| match &f.name {
-    rustc_span::FileName::Real(r) => {
-      let p = r.local_path()?;
-      (std::fs::canonicalize(p).ok()? == want).then(|| p.to_path_buf())
-    }
-    _ => None,
-  })
 }
 
 // "The main function"
@@ -63,8 +44,8 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     println!("{}",serde_json::to_string(&answer).expect("compiler inventory"));
     return;
   }
-  let Some((mut testing_helper, rv)) = crate::leaving_out_failures(tcx, || render_crate(tcx, args)) else { return };
-  if let Err(e) = testing_helper.emit_vis(&rv, args.write_to_cwd) {
+  let Some((path, rv)) = crate::leaving_out_failures(tcx, || render_crate(tcx, args)) else { return };
+  if let Err(e) = rv.emit(path,args.write_to_cwd) {
     eprintln!("{}", e);
   }
 }
@@ -74,7 +55,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 pub(crate) fn render_crate(
     tcx: TyCtxt,
     args: &RVPluginArgs,
-) -> Option<(RV1Helper, crate::rustviz_library::rv::Rustviz)> {
+) -> Option<(PathBuf,Rustviz)> {
   let mut ctx = crate::svg_generator::svg_frontend::RenderCtx::new();
 
   // The visitor's `info!` trace goes to a file only when asked for:
@@ -106,53 +87,22 @@ pub(crate) fn render_crate(
     ).ok(); // (Already there when a render starts over.)
   }
 
-  // Data structures to be passed to visitor
-  let mut testing_helper: RV1Helper = RV1Helper::new();
-  // The file to visualize: `--file`, or else the crate root rustc is
-  // compiling (`src/lib.rs` or `src/main.rs`).
-  let root_file = match &args.file {
-    None => file_path_of(tcx, tcx.def_span(rustc_hir::def_id::CRATE_DEF_ID)),
-    Some(wanted) => match find_compiled_file(tcx, wanted) {
-      Some(p) => Some(p),
-      None => {
+  let Some(file)=Source::select(tcx,args.file.as_deref()) else {
+    if let Some(wanted)=&args.file {
         eprintln!("{wanted} isn't compiled as part of this crate (check its `mod` declaration)");
-        std::process::exit(1);
-      }
-    },
-  };
-  let target_file = root_file.as_ref().and_then(|p| std::fs::canonicalize(p).ok());
-  // True when `span` lies in the file being visualized; items from
-  // other files of the crate (`mod` files) are skipped, since their
-  // line numbers index a different file.
-  let in_target = |span: rustc_span::Span| -> bool {
-    match &target_file {
-      Some(t) => file_path_of(tcx, span)
-        .and_then(|p| std::fs::canonicalize(p).ok())
-        .is_some_and(|p| &p == t),
-      None => true,
+    } else {
+        eprintln!("RustViz couldn't read the crate's source file.");
     }
+    std::process::exit(1);
   };
-  let a_map: BTreeMap<usize, String> = match testing_helper.initialize_line_map(root_file) {
-    Ok(l) => l,
-    Err(e) => {
-      error!("{}", e);
-      eprintln!("RustViz couldn't read the crate's source file ({e}). RustViz visualizes a single-file crate: src/lib.rs or src/main.rs.");
-      std::process::exit(1);
-    }
-  };
-  // Lines carrying a `// rustviz: skip` or `// rustviz: hide`
-  // marker. Both kinds bypass body traversal here and visit_local
-  // suppression in the per-fn visitor; the `hide` subset is also
-  // consulted below to compute `hidden_source_lines`, which the
-  // renderer uses to drop the entire fn from the displayed source.
-  let skip_lines: HashSet<usize> = testing_helper.skip_lines.clone();
-  let hide_marker_lines: HashSet<usize> = testing_helper.hide_lines.clone();
+  let in_target=|span|file.has(span);
+  let a_map=&file.lines;
   // Filled below with every source line that belongs to a `hide`-
   // marked fn (signature through closing brace, plus the immediately
   // preceding blank line if any — keeps the surrounding spacing
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
-  let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
+  let mut a_line_map = rustviz_page::code::CodeLines::new(a_map);
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = checker::columns::DrawingColumns::default();
   let bindings = crate::expr_visitor_utils::BindingNameCache::default();
@@ -209,7 +159,7 @@ pub(crate) fn render_crate(
       {
         start -= 1;
       }
-      if (start..=first).any(|l| hide_marker_lines.contains(&l)) {
+      if (start..=first).any(|l| file.hides(l)) {
         for l in start..=last {
           hidden_source_lines.insert(l);
         }
@@ -244,7 +194,7 @@ pub(crate) fn render_crate(
     if !owners.contains(&def_id) || tcx.is_closure_like(def_id.to_def_id()) { continue; }
     let Some(fn_sig) = tcx.hir_node_by_def_id(def_id).fn_sig() else { continue };
     let fn_start_line = tcx.row_of(fn_sig.span).0;
-    if !(skip_lines.contains(&fn_start_line) && hide_marker_lines.contains(&fn_start_line)) { continue; }
+    if !file.hides(fn_start_line) { continue; }
     let body_end_line = tcx.end_row_of(tcx.hir_body_owned_by(def_id).value.span).0;
     for l in fn_start_line..=body_end_line {
       hidden_source_lines.insert(l);
@@ -267,9 +217,7 @@ pub(crate) fn render_crate(
         // annotate all the struct fields (not one a macro wrote: its
         // line is the macro's, maybe in another file)
         for field in fields.iter().filter(|f| !f.span.from_expansion()) {
-          let line = tcx.row_of(field.span).0;
-          let Some(line_str) = a_map.get(&line) else { continue };
-          annotate_struct_field(line_str, &mut owner_to_hash, &mut a_line_map, &mut rap_hash_num, field, &tcx);
+          file.field(&mut a_line_map,field.ident,&mut owner_to_hash,&mut rap_hash_num);
         }
         continue;
       }
@@ -295,7 +243,7 @@ pub(crate) fn render_crate(
     // visited), so moves into / out of it still appear.
     // (A `hide` marker's lines are in `hidden_source_lines` already,
     // from the pass above the loop.)
-    if !closure && skip_lines.contains(&fn_start_line) {
+    if !closure && file.marked(fn_start_line) {
       untraced.insert(def_id);
       continue;
     }
@@ -338,7 +286,7 @@ pub(crate) fn render_crate(
       }
       let rows=t.source.sites.iter().map(|q|q.row).collect();
       let closure_frame=t.source.frame.clone();
-      crate::annotated_source_gen::annotate_body(tcx,hir_body,&a_map,&mut a_line_map,&owner_to_hash,
+      crate::annotated_source_gen::annotate_body(tcx,hir_body,&file,&mut a_line_map,&owner_to_hash,
           &cols,&mut drawing_columns,&HashSet::new(),&bindings);
       SingleBody { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
     }));
@@ -365,10 +313,13 @@ pub(crate) fn render_crate(
       if line_span.from_expansion() || fn_ident.span.from_expansion() {
         return;
       }
-      let line = tcx.row_of(line_span).0;
-      if let Some(line_str) = a_map.get(&line) {
-        annotate_toplevel_fn(fn_ident, line_str, &drawing_columns.functions, &mut a_line_map, &mut rap_hash_num, &tcx);
-      }
+      file.mark(&mut a_line_map,fn_ident.span,true,||{
+        drawing_columns.functions.get(&fn_key(fn_ident.as_str())).copied().unwrap_or_else(||{
+          let h=rap_hash_num as u64;
+          rap_hash_num+=1;
+          h
+        })
+      });
     };
     match &item.kind {
       ItemKind::Fn { sig: fn_sig, ident: fn_ident, .. } => {
@@ -383,7 +334,9 @@ pub(crate) fn render_crate(
           // annotated for them (#907).
           let ctor_name = variant.ident.name.as_str().to_owned();
           let parent_name = tcx.hir_name(tcx.parent_hir_id(variant.hir_id)).as_str().to_owned();
-          annotate_enum_variant(ctor_name.as_str(), parent_name.as_str(), variant, &drawing_columns.functions, & mut a_line_map, &tcx);
+          if let Some(&hash)=drawing_columns.functions.get(&fn_key(&format!("{parent_name}::{ctor_name}"))){
+            file.mark(&mut a_line_map,variant.ident.span,true,||hash);
+          }
         }
       }
       ItemKind::Impl(imp) => {
@@ -415,13 +368,14 @@ pub(crate) fn render_crate(
     })).collect();
     data
   });
-  drawing_columns.occurrences.apply(&a_map,&mut a_line_map,&drawing_columns);
+  drawing_columns.occurrences.apply(&file,&mut a_line_map,&drawing_columns);
   let columns=drawing_columns.finish();
   ctx.columns=columns.places;
   ctx.column_ids=columns.aliases;
   ctx.bodies=std::rc::Rc::new(single_bodies);
-  let mut rv=testing_helper.render_vis(a_line_map,columns.timelines,panel,facts,&mut ctx)
-      .map_err(|e|eprintln!("{e}")).ok()?;
+  ctx.code=a_line_map;
+  let mut rv=Rustviz::draw(&file.tokens.syntax,columns.timelines,panel,&mut ctx);
+  rv.facts=facts;
   rv.notes=reader_notes;
   if checking {
     rv.checks=Some(serde_json::json!({"rows":ctx.rows.as_ref().map(|r|r.printed()),"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::checker::inspect::records(tcx,&in_target),"hidden":hidden}));
@@ -430,12 +384,12 @@ pub(crate) fn render_crate(
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(texts.claims(&ctx.marks)); }
   // Conditions quote source too. XML character conversion must include
   // those attributes, even when a string literal contains a control.
-  rv.timeline_panel=crate::utils::xml_chars(page_texts::put(
+  rv.timeline_panel=rustviz_page::code::xml_chars(page_texts::put(
       &rv.timeline_panel,&ctx.marks,&texts));
   if let (Some(path),Some(data))=(export.filter(|p|p!="1"),&rv.facts) {
     if let Err(e)=std::fs::write(&path,serde_json::to_vec(data).unwrap()) {
         eprintln!("Could not write the compiler table to {path:?}. {e}");
     }
   }
-  Some((testing_helper,rv))
+  Some((file.path,rv))
 }

@@ -1,5 +1,4 @@
 
-use crate::checker::RowOf;
 use std::collections::HashMap;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
@@ -272,15 +271,6 @@ pub fn fn_key(name: &str) -> String {
   format!("fn {}", name)
 }
 
-/// Line (in the user's file) where `span` starts. Spans produced by a
-/// macro expansion (`println!(..)`, `vec![..]`, ..) point into the
-/// macro's definition — for std macros a line in libstd, which the
-/// renderer then places far below the SVG. `source_callsite` maps
-/// them back to the macro call the user wrote; plain spans are
-/// returned unchanged.
-pub fn span_to_line(span:&Span, tcx: &TyCtxt) -> usize{
-  tcx.row_of(span.source_callsite()).0
-}
 /// `a <op> b` where `<op>` is an overloaded operator whose trait method
 /// takes its operands by value (`String + &str` calls
 /// `<String as Add<&str>>::add(self, rhs)`). Returns the operator's

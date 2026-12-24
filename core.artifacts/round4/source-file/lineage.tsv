@@ -1,0 +1,25 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/code.rs	0	0	0	0	73	113	186
+page/src/lib.rs	6	6	0	0	1	2	9
+page/src/syntax.rs	0	0	0	0	39	54	93
+page/src/width.rs	0	0	0	0	72	16	88
+src/annotated_source_gen.rs	676	665	1	10	0	7	672
+src/annotated_source_gen/occurrences.rs	198	142	11	45	0	6	148
+src/annotated_source_gen/words.rs	101	0	60	41	0	0	0
+src/checker/file.rs	0	0	0	0	51	180	231
+src/checker/inspect.rs	1612	1609	0	3	0	3	1612
+src/checker/mod.rs	112	112	0	0	0	1	113
+src/checker/tests.rs	591	591	0	0	0	2	593
+src/checker/tests/one_line.rs	0	0	0	0	56	26	82
+src/checker/tests/syntax.rs	0	0	0	0	146	118	264
+src/expr_visitor_utils.rs	295	285	1	9	0	0	285
+src/lib.rs	879	878	0	1	0	0	878
+src/plugin.rs	429	352	11	66	2	31	385
+src/rustviz_library/rv.rs	60	51	1	8	5	20	76
+src/svg_generator/svg_frontend/code_panel.rs	217	133	71	13	0	3	136
+src/svg_generator/svg_frontend/mod.rs	14	13	1	0	0	0	13
+src/svg_generator/svg_frontend/render_ctx.rs	34	33	0	1	0	1	34
+src/svg_generator/svg_frontend/rv_attrs.rs	585	584	0	1	0	1	585
+src/svg_generator/svg_frontend/syntax.rs	357	0	190	167	0	0	0
+src/utils.rs	342	0	98	244	0	0	0
+changed files	6508	5454	445	609	445	584	6483

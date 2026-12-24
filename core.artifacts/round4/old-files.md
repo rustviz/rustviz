@@ -77,3 +77,15 @@ The layout has its own crate now. It builds on stable Rust. The old renderer no 
 | svg_generator/data.rs | 170 | 195 | page/data keeps the geometry and endpoints. The checker hands out the three display kinds, group, source and header start. Rustc definitions and place IDs stay in the checker. |
 
 Across all changed files 366 lines moved, 534 were removed or rewritten and 515 were added or rewritten, a net reduction of 19. The three retired paths account for 354 of the moves and 338 of the deletions or rewrites.
+
+## Update 47c on reading the source
+
+One lexer in checker/file identifies markers, code and syntax. The page receives byte ranges in the displayed line and emits XML. The renderer no longer parses its own markup. Compiler references outside checker went from 291 to 259 and strings from 222 to 219.
+
+| Retired | Moved | Removed or rewritten | What remains necessary |
+|---|---:|---:|---|
+| utils.rs | 98 | 244 | The selected compiler source, line ranges and filtered comments in checker/file. Width and escaping in page. The old separate helper is gone. |
+| annotated_source_gen/words.rs | 60 | 41 | Plain code lines and linked words in page. |
+| svg_generator/svg_frontend/syntax.rs | 190 | 167 | Token classification and tests in checker, range composition and tests in page. |
+
+The three paths lost 800 nonblank lines, 348 moved and 452 removed or rewritten. Across all changed files including tests 445 moved, 609 were removed or rewritten and 584 were added or rewritten. Net change −25.

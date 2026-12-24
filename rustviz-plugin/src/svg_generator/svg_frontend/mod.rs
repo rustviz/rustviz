@@ -5,7 +5,6 @@ mod arrow_layout;
 pub mod code_panel;
 pub mod templates;
 pub mod themes;
-pub mod syntax;
 pub mod rv_attrs;
 pub(crate) mod layout;
 pub(crate) mod names;

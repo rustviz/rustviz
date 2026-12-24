@@ -3,10 +3,8 @@
 //! meet by HirId. Two static RAPs meet by the item's DefId. Neither the
 //! spelling nor the presentation subscript is a lookup key.
 use super::*;
-use crate::utils::span_line_bytes;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_lexer::{tokenize, FrontmatterAllowed, LiteralKind, TokenKind};
 
 type Token = (usize, usize, usize);
 
@@ -20,7 +18,7 @@ pub(crate) struct Occurrences {
 
 struct Collect<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
-    text: &'a BTreeMap<usize, String>,
+    text: &'a Source,
     cols: &'a BodyColumnIndex,
     dead: &'a HashSet<HirId>,
     out: &'a mut Occurrences,
@@ -32,10 +30,9 @@ impl Collect<'_, '_> {
         if span.from_expansion() || span.is_dummy() || span.is_empty() {
             return None;
         }
-        let line = self.tcx.row_of(span).0;
-        let source = self.text.get(&line)?;
+        let (line,a,z)=self.text.range(span)?;
+        let source=self.text.lines.get(&line)?;
         let sm = self.tcx.sess.source_map();
-        let (a, z) = span_line_bytes(sm, span, source)?;
         let written = source.get(a..z)?;
         if written.strip_prefix("r#").unwrap_or(written) != ident.name.as_str()
             || sm.span_to_snippet(span).ok()? != written
@@ -97,59 +94,12 @@ impl<'tcx> Visitor<'tcx> for Collect<'_, 'tcx> {
     }
 }
 
-// Lex the original lines together so that multiline raw strings and
-// comments cannot supply apparent identifiers. In a format literal
-// only rustc's exact local path inside the placeholder qualifies.
-fn identifiers(
-    lines: &BTreeMap<usize, String>,
-    uses: &BTreeMap<Token, Option<HirId>>,
-) -> HashSet<Token> {
-    let mut source = String::new();
-    let mut starts = vec![];
-    let mut captures = BTreeMap::new();
-    for (&row, s) in lines {
-        for (&key @ (_, l, r), id) in uses.range((row, 0, 0)..=(row, s.len(), s.len())) {
-            if id.is_some()
-                && l > 0
-                && s.as_bytes().get(l - 1) == Some(&b'{')
-                && matches!(s.as_bytes().get(r), Some(b'}' | b':'))
-            {
-                captures.insert(source.len() + l, key);
-            }
-        }
-        starts.push((source.len(), row));
-        source.push_str(s);
-        source.push('\n');
-    }
-    let mut valid = HashSet::new();
-    let mut a = 0;
-    for token in tokenize(&source, FrontmatterAllowed::No) {
-        let z = a + token.len as usize;
-        if matches!(token.kind, TokenKind::Ident | TokenKind::RawIdent) {
-            let (start, row) = starts[starts.partition_point(|&(i, _)| i <= a) - 1];
-            valid.insert((row, a - start, z - start));
-        } else if let TokenKind::Literal {
-            kind: LiteralKind::Str { terminated: true } | LiteralKind::RawStr { n_hashes: Some(_) },
-            suffix_start,
-        } = token.kind
-        {
-            for (&pos, &key) in captures.range(a..z) {
-                if pos + (key.2 - key.1) < a + suffix_start as usize {
-                    valid.insert(key);
-                }
-            }
-        }
-        a = z;
-    }
-    valid
-}
-
 impl Occurrences {
     pub(super) fn collect<'tcx>(
         &mut self,
         tcx: TyCtxt<'tcx>,
         body: &'tcx hir::Body<'tcx>,
-        text: &BTreeMap<usize, String>,
+        text: &Source,
         cols: &BodyColumnIndex,
         dead: &HashSet<HirId>,
     ) {
@@ -174,18 +124,17 @@ impl Occurrences {
 
     pub(crate) fn apply(
         &self,
-        lines: &BTreeMap<usize, String>,
+        file:&Source,
         marked: &mut CodeLines,
         drawing: &DrawingColumns,
     ) {
-        let valid = identifiers(lines, &self.uses);
         let mut proposals = BTreeMap::<usize, Vec<_>>::new();
         for (&(row, a, z), who) in &self.uses {
             let Some(id) = who else { continue };
             let Some(&Some(hash)) = self.bindings.get(id) else {
                 continue;
             };
-            if valid.contains(&(row, a, z)) && drawing.root(hash)
+            if file.identifier((row, a, z)) && drawing.root(hash)
             {
                 proposals.entry(row).or_default().push((a, z, hash));
             }

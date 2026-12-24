@@ -629,3 +629,6 @@ fn a_pattern_test_can_release_a_loan_on_one_way_only() {
         });
     }
 }
+
+mod syntax;
+mod one_line;

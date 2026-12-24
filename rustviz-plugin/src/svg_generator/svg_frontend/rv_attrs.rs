@@ -418,7 +418,7 @@ pub fn code_line_attrs(line: usize) -> String {
 fn code_line_id(line: usize) -> String { format!("code:L{line}") }
 
 /// The code panel's marks: its lines, and the words in them.
-pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
+pub(crate) fn code_marks(code: &rustviz_page::code::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
     let printed = rows.printed();
     for (&row, line) in &code.0 {
         let Some(number) = printed.get(&row) else { continue };

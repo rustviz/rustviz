@@ -1,0 +1,69 @@
+{
+  "start": "1b3669b1",
+  "totals": {
+    "before": 6508,
+    "same path": 5454,
+    "moved out": 445,
+    "removed or rewritten": 609,
+    "moved in": 445,
+    "added or rewritten": 584,
+    "after": 6483
+  },
+  "destinations": {
+    "src/annotated_source_gen.rs": {
+      "src/checker/tests/syntax.rs": 1
+    },
+    "src/annotated_source_gen/occurrences.rs": {
+      "src/checker/file.rs": 2,
+      "src/checker/tests/syntax.rs": 8,
+      "page/src/syntax.rs": 1
+    },
+    "src/annotated_source_gen/words.rs": {
+      "page/src/code.rs": 29,
+      "src/checker/file.rs": 22,
+      "page/src/width.rs": 2,
+      "page/src/syntax.rs": 4,
+      "src/checker/tests/one_line.rs": 1,
+      "src/checker/tests/syntax.rs": 2
+    },
+    "src/expr_visitor_utils.rs": {
+      "page/src/code.rs": 1
+    },
+    "src/plugin.rs": {
+      "page/src/code.rs": 7,
+      "src/checker/file.rs": 4
+    },
+    "src/rustviz_library/rv.rs": {
+      "page/src/code.rs": 1
+    },
+    "src/svg_generator/svg_frontend/code_panel.rs": {
+      "src/checker/tests/syntax.rs": 19,
+      "page/src/width.rs": 48,
+      "src/checker/file.rs": 1,
+      "page/src/syntax.rs": 1,
+      "src/checker/tests/one_line.rs": 1,
+      "page/src/code.rs": 1
+    },
+    "src/svg_generator/svg_frontend/mod.rs": {
+      "page/src/lib.rs": 1
+    },
+    "src/svg_generator/svg_frontend/syntax.rs": {
+      "page/src/syntax.rs": 32,
+      "page/src/code.rs": 26,
+      "page/src/width.rs": 19,
+      "src/checker/tests/one_line.rs": 3,
+      "src/checker/file.rs": 3,
+      "src/checker/tests/syntax.rs": 107
+    },
+    "src/utils.rs": {
+      "src/checker/file.rs": 19,
+      "src/plugin.rs": 2,
+      "src/checker/tests/one_line.rs": 51,
+      "src/checker/tests/syntax.rs": 9,
+      "src/rustviz_library/rv.rs": 5,
+      "page/src/code.rs": 8,
+      "page/src/syntax.rs": 1,
+      "page/src/width.rs": 3
+    }
+  }
+}

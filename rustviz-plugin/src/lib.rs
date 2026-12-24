@@ -39,7 +39,6 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod plugin;
 pub(crate) mod checker;
 pub(crate) mod drawing;
-pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
 pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;

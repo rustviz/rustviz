@@ -1,0 +1,226 @@
+{
+  "lint0": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b"
+    ],
+    "notes": [],
+    "used": [
+      [
+        false
+      ],
+      [
+        true
+      ]
+    ],
+    "unused_warnings": 0,
+    "full_hash": "f84443cb4223b5933c29ac8fc8b9b7190724cb84615e91c39253891c11932a7a"
+  },
+  "lint1": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b"
+    ],
+    "notes": [],
+    "used": [
+      [
+        false
+      ],
+      [
+        true
+      ]
+    ],
+    "unused_warnings": 0,
+    "full_hash": "a67a32b34bee055a41e343befe6fbe597788f8bcfdb20c6fc36bcca68ffde3ac"
+  },
+  "lint2": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b"
+    ],
+    "notes": [],
+    "used": [
+      [
+        false
+      ],
+      [
+        true
+      ]
+    ],
+    "unused_warnings": 0,
+    "full_hash": "986585e2b001bd7dad580d402a0e13e9e99bb330162fa5f1db512967b1fda269"
+  },
+  "lint3": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b"
+    ],
+    "notes": [],
+    "used": [
+      [
+        false
+      ],
+      [
+        true
+      ]
+    ],
+    "unused_warnings": 0,
+    "full_hash": "8cbc890002ce3783d6b13d4210448fa2edcb517835fbd9762bbd3148c72120a1"
+  },
+  "lint4": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b"
+    ],
+    "notes": [],
+    "used": [
+      [
+        false
+      ],
+      [
+        true
+      ]
+    ],
+    "unused_warnings": 0,
+    "full_hash": "b4b3a1122eb0efa2ccb6ce339353e656f8fa41e6061a0948036809eb7dd2d750"
+  },
+  "lint5": {
+    "status": 1,
+    "errors": "error: variable does not need to be mutable\n --> main.rs:2:9\n  |\n2 |     let mut a = 1;\n  |         ----^\n  |         |\n  |         help: remove this `mut`\n  |\n  = note: -Ztrack-diagnostics: created at rustviz-plugin/src/checker/mutability.rs:197:9\nnote: the lint level is defined here\n --> main.rs:1:9\n  |\n1 | #![deny(unused_mut)]fn main() {\n  |         ^^^^^^^^^^\n\nerror: aborting due to 1 previous error\n\n"
+  },
+  "bound None None": {
+    "status": 0,
+    "headers": [
+      "a",
+      "b@b3_p0",
+      "b@b4_p1",
+      "c",
+      "n",
+      "s"
+    ],
+    "notes": [],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "135536454c7f6ab7a053f446b41a6fba7a24be65c82eeaaa855d176c4001e6b9"
+  },
+  "bound RV3_MAX_WORK 300": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_CELLS 8": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_STEPS 30000": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_STEPS 10000": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_STEPS 5000": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_STEPS 2500": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "bound RV3_MAX_STEPS 1000": {
+    "status": 0,
+    "headers": [
+      "n"
+    ],
+    "notes": [
+      "Lines 1 to 6 aren’t drawn because `big` is too large for RustViz."
+    ],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "81c24cbd3ca1589a50b471f63cb999660fe92b4daf442f090ae74f8e1cd9965b"
+  },
+  "module None": {
+    "status": 0,
+    "headers": [
+      "s"
+    ],
+    "notes": [],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "97e216ede5da227458bb8c18b44e71a316878e0b7af66fc71c6d57fe6637eff7"
+  },
+  "module main.rs": {
+    "status": 0,
+    "headers": [
+      "s"
+    ],
+    "notes": [],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "97e216ede5da227458bb8c18b44e71a316878e0b7af66fc71c6d57fe6637eff7"
+  },
+  "module side.rs": {
+    "status": 0,
+    "headers": [
+      "end",
+      "value"
+    ],
+    "notes": [],
+    "used": null,
+    "unused_warnings": 0,
+    "full_hash": "8ea0b5cf16dd0ab948296cba3750833cf0236db5c7d95226954c5fea0f251f70"
+  }
+}

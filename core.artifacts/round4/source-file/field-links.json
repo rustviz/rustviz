@@ -1,0 +1,12 @@
+{
+  "by_role": {
+    "declaration": 2256,
+    "constructor": 1490,
+    "access": 205,
+    "constructor and value path": 85,
+    "value path": 5
+  },
+  "words": 4041,
+  "programs": 1076,
+  "not_parsed": {}
+}

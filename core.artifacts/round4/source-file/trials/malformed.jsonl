@@ -1,0 +1,7 @@
+["downgrade_ends_1414", "failed", "not well-formed (invalid token): line 514, column 380"]
+["inline__opt_parse_point", "failed", "not well-formed (invalid token): line 412, column 287"]
+["learner__methods_if_let_field_ref", "failed", "not well-formed (invalid token): line 411, column 449"]
+["learner__rc_shared_config", "failed", "not well-formed (invalid token): line 409, column 212"]
+["learner__results_window_or_reason", "failed", "not well-formed (invalid token): line 417, column 309"]
+["d__generic_04_pair", "failed", "not well-formed (invalid token): line 427, column 369"]
+["e1__borrow_struct_config", "failed", "not well-formed (invalid token): line 410, column 358"]
