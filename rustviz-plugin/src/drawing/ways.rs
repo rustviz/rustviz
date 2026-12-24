@@ -378,6 +378,19 @@ impl Occurrences {
             if let (Key::End(i),Some(at))=(r.fact,joined) {self.joined.insert(i,at);}
         }
     }
+    /// An edge return has one occurrence. Its holder can stop
+    /// above the written arm, at a fork with its own conditions
+    /// (e.g. a ? in an if guard). Both cases and deadlines belong
+    /// to the transfer, regardless of where its strokes stop.
+    pub fn position(&self,r:&Reason,row:usize,jump:Option<Point>)->usize {
+        if r.way.is_some() && matches!(&r.data,Fact::Event{
+            what:Event::Transfer(Passage::Back{..}),..}) {
+            // row() recorded this return on the same exit.
+            return self.transfers[&r.fact].iter().find(|(_,exit)|*exit==jump).unwrap().0;
+        }
+        row
+    }
+
     pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
         let mut r=placed(r,t,row,jump);
         if let Fact::Event {may,what,..}=&mut r.data {

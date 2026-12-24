@@ -611,9 +611,10 @@ fn on_own_paths(g: &Graph, u: &Unrolled, common: &Common, c: &Column) -> (Vec<St
                 if here == NONE { if unsure || all[node] & states[i].bit() != 0 && all[node] & NONE == 0 { states[i] = State::NOTHING; } }
                 else if unsure && !refused && !acts.contains(&node) && here.count_ones() == 1 { states[i] = State(here.trailing_zeros() as u8); }
             }
-            if separate && here==states[i].bit() {
-                paths.insert(i,before.clone());
-            }
+            // A loan held on just one input can itself change
+            // the brush at the merge. This does not change which
+            // separate predecessor this copy of the tail took.
+            if separate {paths.insert(i,before.clone());}
         }
     }
     (states,paths)

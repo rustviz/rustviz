@@ -207,6 +207,9 @@ impl Audit {
                             if !col.dots[j].causes.contains(r) {
                                 self.flag(t,"2.unrelated-dot",(tip,occurrence));
                             }
+                            if col.dots[j].following.get(&i)!=a.mark.following.get(&i) {
+                                self.flag(t,"2.different-continuation",(tip,occurrence));
+                            }
                         }
                     }
                 } else if seen {self.flag(t,"2.duplicate",r.fact);}

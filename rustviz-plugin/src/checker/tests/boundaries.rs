@@ -2490,3 +2490,88 @@ fn a_release_at_a_holder_drop_is_certain_on_either_arm() {
         });
     }
 }
+
+#[test]
+fn a_return_belongs_to_one_arm_even_where_the_condition_can_exit() {
+    use crate::drawing::{project,End,Key};
+    for (fixture,body) in [
+        ("edition2024/if_let_chain_else_try","f"),
+        ("inline/geometry_routes_ref_end_try_success_borrows","test"),
+        ("inline/geometry_routes_ref_end_try_success_borrows_2","test"),
+        ("inline/review_guards_a_renamed_binding_keeps_the_stored_value_2","f"),
+    ] {
+        in_body(fixture,body,move|t| {
+            let p=project(t);
+            let pic=p.draw(t).unwrap();
+            let mut split=0;
+            for a in &pic.arrows {
+                let (End::Dot(x,i),End::Dot(y,j))=(a.from,a.to) else {continue};
+                let (c,d)=(&pic.columns[x],&pic.columns[y]);
+                for r in &a.mark.causes {
+                    if !matches!(r.fact,Key::End(_)) || r.way.is_none() {continue;}
+                    assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
+                    assert!(c.dots[i].causes.contains(r));
+                    assert!(d.dots[j].causes.contains(r));
+                    if c.drawn.dots[i].row!=d.drawn.dots[j].row {split+=1;}
+                }
+            }
+            assert!(split>0,"{fixture}");
+            let audit=p.checked_structure(t,&pic);
+            assert!(!audit.keys().any(|k|k.starts_with("structure.")),"{audit:?}");
+        });
+    }
+}
+
+#[test]
+fn two_lenders_meet_at_the_gap_after_a_labelled_block() {
+    use crate::drawing::graph_lines::strokes::stretches;
+    use rustviz_words::{State,Stretch};
+    in_body("inline/corpus_txfix21_shared_stroke_crosses_block_join","demo",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for label in ["a","b"] {
+            let s=var(t,label);
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let intervals=c.drawn.pieces.iter().zip(&c.lines).flat_map(|(p,ms)|
+                stretches(&c.drawn,p).into_iter().zip(ms));
+            let covering=intervals.filter(|((a,b),_)|*a<=10 && *b>10).collect::<Vec<_>>();
+            assert_eq!(covering.len(),1,"{label}");
+            let line=covering[0].1;
+            assert_eq!(t.graph.point(line.point()),t.source.insertions[&11]);
+            assert!(matches!(&line.stretch,Stretch::Here(State::Lent(..))),"{label}");
+        }
+    });
+}
+
+#[test]
+fn both_ends_have_the_same_limit_after_just_one_loan_expires() {
+    use crate::drawing::{project,End,Key};
+    for (fixture,body,holder) in [
+        ("edition2024/two_ends_one_line_still_borrowed_1440","other_arm_end_while_shared","r5"),
+        ("ref_reassigned_other_ref_dead_1439","other_ref_read_before_write","x9"),
+    ] {
+        in_body(fixture,body,move|t| {
+            let p=project(t);
+            let pic=p.draw(t).unwrap();
+            let h=var(t,holder);
+            let mut checked=false;
+            for a in &pic.arrows {
+                let (End::Dot(x,i),End::Dot(y,j))=(a.from,a.to) else {continue};
+                let (c,d)=(&pic.columns[x],&pic.columns[y]);
+                if c.slot!=h {continue;}
+                for r in &a.mark.causes {
+                    let Key::End(k)=r.fact else {continue};
+                    if r.way.is_none() {continue;}
+                    assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
+                    let limit=&a.mark.following[&k];
+                    assert_eq!(c.dots[i].following.get(&k),Some(limit));
+                    assert_eq!(d.dots[j].following.get(&k),Some(limit));
+                    // The other borrow ends at this use. Its deadline
+                    // cannot be a new, future row from the earlier dot.
+                    assert!(limit.limit.line.is_none());
+                    checked=true;
+                }
+            }
+            assert!(checked);
+        });
+    }
+}

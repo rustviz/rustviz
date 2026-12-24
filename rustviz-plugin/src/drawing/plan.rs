@@ -437,13 +437,15 @@ impl Plan {
         for dot in &mut d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
-                let reason=ways.place(t,self.pins[c][m].clone(),dot.row,jump);
+                let pin=&self.pins[c][m];
+                let row=ways.position(pin,dot.row,jump);
+                let reason=ways.place(t,pin.clone(),row,jump);
                 if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains_key(&(reason.fact,jump))).is_some() {
                     mark.omitted.insert(reason.fact);
                 }
-                let duration=ways.duration(t,&self.column,dot.row,&reason);
-                self.add(t,ways,dot.row,&mut mark,reason);
-                if let Some(limit)=duration {self.add(t,ways,dot.row,&mut mark,limit);}
+                let duration=ways.duration(t,&self.column,row,&reason);
+                self.add(t,ways,row,&mut mark,reason);
+                if let Some(limit)=duration {self.add(t,ways,row,&mut mark,limit);}
             }
             mark.causes.sort_by_key(|r| {
                 if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after);}
@@ -493,12 +495,22 @@ impl Plan {
         }
         for (&row,steps) in &caller {ways.row(t,row,steps,&results,None);}
         let columns:Vec<_>=drawn.into_iter().enumerate().map(|(c,d)|self.shown(t,&ways,c,d)).collect();
+        // An assignment can receive a transfer at the same node
+        // under its own key. Both ends of a return, however, carry
+        // the exact release. Two loans on the same edge can end on
+        // this column in different roles and on different strokes.
+        #[derive(PartialEq,Eq,PartialOrd,Ord)]
+        enum Anchor { Node(usize), Release(usize) }
+        let anchor=|key,node|match key {
+            Key::End(i)=>Anchor::Release(i),
+            _=>Anchor::Node(node),
+        };
         let mut points=BTreeMap::new();
         for (c,col) in columns.iter().enumerate() {
             for (d,dot) in col.drawn.dots.iter().enumerate() {
                 for &(m,jump) in &dot.marks {
                     let node=self.graph.columns[c].marks[m].node;
-                    points.insert((c,node,jump),End::Dot(c,d));
+                    points.insert((c,anchor(self.pins[c][m].fact,node),jump),End::Dot(c,d));
                 }
             }
         }
@@ -509,7 +521,8 @@ impl Plan {
                     (_,Some(e))=>self.graph.cuts[&e],
                     _=>n,
                 };
-                self.column[s].and_then(|c|points.get(&(c,node,fact.jump)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip})
+                self.column[s].and_then(|c|points.get(&(c,anchor(fact.fact,node),fact.jump)).copied())
+                    .ok_or(MissingEndpoint {key:fact.fact,tip})
             }
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
