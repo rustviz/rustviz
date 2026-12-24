@@ -2,10 +2,10 @@
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
-use crate::facts::graph_lines::lines::{seen, NOTHING};
-use crate::facts::graph_lines::marks::{Dot, Shown};
-use crate::facts::marks::{Mark, MarkKind, Shows};
-use crate::facts::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
+use crate::drawing::graph_lines::lines::{seen, NOTHING};
+use crate::drawing::Shown;
+
+use crate::drawing::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
 use crate::svg_generator::data::LineState;
 
 type Xy = (f64, f64);
@@ -32,18 +32,16 @@ fn beside(p: &[Xy], by: f64) -> Vec<Xy> {
 }
 
 /// The words of `data-rv-state` for a stroke.
-fn state(mark: &Mark) -> State {
-    let Some(shown) = mark.state else { return State::FullPrivilege { s: LineState::Full } };
-    let s = if shown.waits { LineState::Gray } else { LineState::Full };
-    match shown.shows {
-        Shows::All => State::FullPrivilege { s },
-        Shows::ReadOnly => State::PartialPrivilege { s },
-        Shows::Lent => State::RevokedPrivilege,
-        _ => State::FullPrivilege { s: LineState::Uninit },
+fn state(stroke:&Stroke) -> State {
+    let s=if stroke.waits { LineState::Gray } else { LineState::Full };
+    match stroke.brush {
+        Brush::Solid=>State::FullPrivilege { s },
+        Brush::Hollow=>State::PartialPrivilege { s },
+        Brush::Lent=>State::RevokedPrivilege,
+        Brush::Part|Brush::Unusable=>State::FullPrivilege { s:LineState::Uninit },
     }
 }
 
-/// A stroke's element. The whole of it is one target for the pointer.
 fn paint(s: &Stroke, hash: u64, rv: &str) -> String {
     let dash = |d: &str| if d.is_empty() { String::new() } else { format!(" stroke-dasharray: {d};") };
     let waits = if s.waits { "9 5" } else { "" };
@@ -68,11 +66,13 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
         "init" | "change" => "acquire",
         "move" | "part" => rv_attrs::MOVE,
         "copy" => "duplicate",
-        "borrow" => "borrow",
-        "use" => "use",
+        "lend" | "borrow" => "borrow",
+        "back" | "gives" => "return",
+        "guard" | "raw" | "use" => "use",
+        "old" | "old-if" => "drop",
         "test" => "test",
         "scope" | "drop" | "drop-if" => if owns { "owner_go_out_of_scope" } else { "ref_go_out_of_scope" },
-        "never" => "diverges",
+        "never" => "no_drop",
         _ => return None,
     })).collect::<BTreeSet<_>>().into_iter().collect()
 }
@@ -102,7 +102,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     for s in strokes(d, &x, &y) {
         let mark = c.lines[s.of.0][s.of.1].clone();
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
-        let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&mark)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
+        let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
         ink.push_str(&paint(&s, hash, &rv));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
@@ -111,7 +111,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let [p, q, r, s] = b.points;
         let first = d.pieces.iter().position(|p| d.rows[&p.from] == b.rows.0 && seen(&p.state) != NOTHING).unwrap_or(0);
         let Some(mark) = c.lines.get(first).and_then(|l| l.first()) else { continue };
-        let mark = Mark { kind: MarkKind::Bracket, rows: Some((ModelRow(b.rows.0), ModelRow(b.rows.1))), ..mark.clone() };
+        let mark=mark.clone();
         let rv = rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&State::PartialPrivilege { s: LineState::Full }).var_for(hash, name, &rs.rctx.column_ids).rows(place(b.rows.0), place(b.rows.1)).standing_for(Some(mark)));
         let (class, dash) = if b.dashed { ("staticref", " stroke-dasharray=\"3\"") } else { ("mutref", "") };
         let d = format!("M {} {} L {} {} V {} L {} {}", p.0, p.1, q.0, q.1, r.1, s.0, s.1);
@@ -128,19 +128,16 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     }
     rs.arrow_lanes.entry(hash).or_default().extend((0..d.lanes).map(|l| x(l) as i64));
 
-    let model = body.model.column_place(rs.vd.column_places.get(&hash).map_or(&[], Vec::as_slice), rs.vd.synthetic_places.get(&hash)).map(|(p, _)| p);
-    for (k, (dot, Dot { mark, does, .. })) in d.dots.iter().zip(&c.dots).enumerate() {
+    for (k,(dot,mark)) in d.dots.iter().zip(&c.dots).enumerate() {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.tips.insert((index, n, k), (place(dot.row), cx, cy));
         rs.bottom = rs.bottom.max(cy + 5);
-        let identity = MarkIdentity { effects: mark.events.clone(), ..Default::default() };
+        let identity=Identity::of(index.as_u32(),mark);
         rs.pending_dots.push(SingleDot {
-            body: index, locals: model.map(|p| p.locals.clone()).unwrap_or_default(), at: does.clone(),
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns),
             drop: dot.falls, dead: dot.unrun,
             identity,
-            mark: Some(mark.clone()),
         });
     }
 }
@@ -150,32 +147,17 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
 /// unless an arrow of the row goes there. (A call that touches no variable has
 /// no sign.)
 pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
-    use crate::facts::exits::{ExitKind, ExitTarget};
-    for body in rs.bodies.iter().filter(|b| b.is_fn) {
-        let ix = body.function.body.index;
-        let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
-        // (`Ok(x + y)`: built here, from what no variable holds. A closure on
-        // one line of a function gives nothing at the function's edge.)
-        let within = |b: &SingleBody| b.function.body != body.function.body && b.fn_line <= body.fn_line && body.closing_line <= b.closing_line;
-        let aside = body.fn_line == body.closing_line && rs.bodies.iter().any(within);
-        for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.to_caller.contains(&(ix, **at))) {
-            let Some(&row) = body.graph.rows.get(at) else { continue };
-            let (identity, _) = out.entry(row).or_default();
-            for e in body.model.transfers.iter().filter(|t| t.returned && t.at == *at).flat_map(|t| &t.proof.effects) { identity.effect(e.clone()); }
-        }
-        for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
-            // (On the row of the `?`, not on the first one of what it looks at.)
-            let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);
-            out.entry(row).or_default().1 = true;
-        }
-        for (model_row, (identity, early)) in out {
-            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
-            if arrows.caller_rows.contains(&(ix, row)) { continue; }
-            // (A closure's way out on the row of its function's: one sign. But a
-            // `?` leaves another function than the closure on its row does.)
-            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, m, _)| m.row == row && !(early || m.early)) { have.extend(&identity); continue; }
-            let id = OWN_MARK_BASE + rs.own_marks.len();
-            rs.own_marks.push((ix, model_row, OwnMark { id, row, early, identity: Identity::default() }, identity));
+    for body in rs.bodies {
+        let ix=body.function.body.index;
+        for end in &body.graph.returns {
+            let Some(&SvgRow(row))=rs.display.get(&ModelRow(end.row)) else {continue};
+            if arrows.caller_rows.contains(&(ix,row)) {continue}
+            let identity=Identity::of(ix.as_u32(),&end.mark);
+            if let Some(m)=rs.own_marks.iter_mut().find(|m|m.row==row && m.identity.body()==Some(ix.as_u32())) {
+                m.identity=Identity::merge([m.identity.clone(),identity]);
+            } else {
+                rs.own_marks.push(OwnMark { id:OWN_MARK_BASE+rs.own_marks.len(),row,early:end.early,identity });
+            }
         }
     }
 }

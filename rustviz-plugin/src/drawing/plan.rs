@@ -66,11 +66,15 @@ pub(crate) struct Arrow {
 
 #[derive(Clone,Debug,Default)]
 pub(crate) struct Picture {
+    pub returns:Vec<Return>,
     pub columns:Vec<Shown>,
     pub arrows:Vec<Arrow>,
     pub hidden:hide::Counts,
     pub unpaired:Vec<Fact>,
 }
+
+#[derive(Clone,Debug)]
+pub(crate) struct Return { pub row:usize,pub early:bool,pub mark:Mark }
 
 pub(crate) struct Plan {
     pub graph:l::Graph,
@@ -300,6 +304,11 @@ impl Plan {
                 }
             } else { unpaired.push(e.fact); }
         }
-        Picture { columns,arrows,hidden:self.hidden.clone(),unpaired }
+        let returns=self.ledger.entries.iter().filter(|e|e.hidden.is_none()).flat_map(|e|&e.pins)
+            .filter(|p|p.slot==0 && p.tag=="init").map(|p| Return {
+                row:p.why.row,early:t.source.sites[p.why.at].jump==Some(Jump::Residual),
+                mark:Mark { causes:vec![p.why.clone()] },
+            }).collect();
+        Picture { columns,arrows,returns,hidden:self.hidden.clone(),unpaired }
     }
 }

@@ -16,11 +16,9 @@
 //! directly (`code_line_attrs`).
 
 use crate::expr_visitor_utils::display_text;
-use crate::facts::effects::EffectId;
-use crate::facts::draw_model::{sites::{effect_token, SiteId}, BodyModel, Leg};
-use crate::facts::marks::{self, End, LineState as Shown, Mark, MarkKind, Marks, Shows, Without};
-use crate::facts::graph_lines::lines::Falls;
-use crate::facts::PlaceId;
+use crate::drawing::{self,graph_lines::lines::Falls};
+use crate::checker::PlaceId;
+use serde::Serialize;
 use crate::svg_generator::data::{LineState, ResourceAccessPoint, ResourceTy, State};
 use crate::row_space::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
@@ -85,110 +83,78 @@ pub struct Rv {
     drop: Falls,
     /// Task A (single renderer only): what the element stands for.
     identity: Identity,
-    leg: Leg,
     /// Its mark, where whoever draws it has it already.
-    given: Option<Mark>,
+    given: Option<drawing::Mark>,
 }
 
-/// The identity attributes (`data-rv-{name}`) the single renderer writes
-/// on its marks: the sites (`{body}:{site}` tokens of the body's site
-/// arena), effects (`draw_model::sites::effect_token`) and loans
-/// (borrowck indices) a mark stands for, a stroke's or arrow's endpoint
-/// sites, the source of a clause with no site, a stroke's planner rules,
-/// and the decision that folds an arrow's transfers. The default renderer
-/// writes none.
-pub const IDENTITY_ATTRS: [&str; 8] =
-    ["site", "effect", "from-site", "to-site", "origin", "fold", "mark", "body"];
-
-/// Where a clause with no site of its own comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
-    Named(&'static str),
-}
-
-/// What a mark stands for in the model: collected while the drawing is
-/// planned, from wherever its parts come together.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Bodies own the identity of their facts. Two equal operand numbers
+/// in different functions remain distinct on a shared icon.
+#[derive(Clone,Debug,Default,Serialize)]
 pub(crate) struct Identity {
-    /// The function it is in (its `DefIndex`), where that is known.
-    pub body: Option<u32>,
-    /// Sites, each with its body (its `DefIndex`).
-    pub sites: Vec<(u32, SiteId)>,
-    pub effects: Vec<EffectId>,
-    pub loans: Vec<usize>,
-    /// The values that go along an arrow.
-    pub goes: Vec<crate::facts::marks::Goes>,
-    pub from: Vec<(u32, SiteId)>,
-    pub to: Vec<(u32, SiteId)>,
-    pub origins: Vec<Origin>,
-    pub rules: Vec<&'static str>,
-    /// The line goes around code its path doesn't run.
-    pub jump: bool,
-    /// Further attributes (`IDENTITY_ATTRS`): their tokens, escaped. The mark list has none
-    /// of them.
-    also: Vec<(&'static str, Vec<String>)>,
+    pub parts:Vec<(u32,drawing::Mark)>,
 }
-
-fn add<T: PartialEq + Clone>(to: &mut Vec<T>, from: &[T]) {
-    for x in from { if !to.contains(x) { to.push(x.clone()); } }
-}
-
 impl Identity {
-    /// (`tokens` are escaped.)
-    fn push(&mut self, name: &'static str, tokens: Vec<String>) {
-        let tokens = tokens.into_iter().filter(|t| !t.is_empty());
-        match self.also.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, have)) => have.extend(tokens),
-            None => self.also.push((name, tokens.collect())),
-        }
+    pub fn of(body:u32,reason:&drawing::Mark) -> Self {
+        Self { parts:vec![(body,reason.clone())] }
     }
-
-    /// Its effects, as `data-rv-effect` prints them.
-    pub(crate) fn effect_tokens(&self) -> String {
-        self.effects.iter().map(effect_token).collect::<Vec<_>>().join(" ")
-    }
-
-    /// Task A: one mark's identity from several marks' (a call icon
-    /// standing for every call that passes the column there, a joint
-    /// between two segments): each part once, in order.
-    pub(crate) fn merge(parts: impl IntoIterator<Item = Identity>) -> Self {
-        let mut all = Identity::default();
-        for p in parts {
-            add(&mut all.sites, &p.sites);
-            add(&mut all.effects, &p.effects);
-            add(&mut all.loans, &p.loans);
-            add(&mut all.goes, &p.goes);
-            add(&mut all.from, &p.from);
-            add(&mut all.to, &p.to);
-            add(&mut all.origins, &p.origins);
-            add(&mut all.rules, &p.rules);
-            all.jump |= p.jump;
-            for (name, tokens) in p.also {
-                let have = all.also.iter().find(|(n, _)| *n == name).map(|(_, t)| t.clone()).unwrap_or_default();
-                all.push(name, tokens.into_iter().filter(|t| !have.contains(t)).collect());
+    pub fn merge(parts:impl IntoIterator<Item=Self>)->Self {
+        let mut out=Self::default();
+        for id in parts {
+            for (body,reason) in id.parts {
+                if let Some((_,m))=out.parts.iter_mut().find(|p|p.0==body) {
+                    for r in reason.causes { if !m.causes.contains(&r) { m.causes.push(r); } }
+                } else { out.parts.push((body,reason)); }
             }
         }
-        all
+        out
     }
+    pub fn body(&self)->Option<u32> { self.parts.first().map(|p|p.0) }
+    pub fn text(&self)->rustviz_words::Text {
+        self.parts.iter().flat_map(|(_,m)|m.text()).collect()
+    }
+    fn attrs(&self) -> String {
+        let Some(body)=self.body() else { return String::new() };
+        let sites=self.parts.iter().flat_map(|(b,m)|m.causes.iter().map(move |r|
+            format!("b{b}p{}",r.at))).collect::<Vec<_>>().join(" ");
+        format!(" data-rv-body=\"{body}\" data-rv-site=\"{sites}\"")
+    }
+}
 
-    /// The attribute's value, escaped; empty when there is nothing to say.
-    fn value(&self, name: &str) -> String {
-        let sites = |s: &[(u32, SiteId)]| s.iter().map(|(b, s)| format!("{b}:{}", s.0)).collect::<Vec<_>>().join(" ");
-        match name {
-            "site" => sites(&self.sites),
-            "from-site" => sites(&self.from),
-            "to-site" => sites(&self.to),
-            "effect" => escape(&self.effect_tokens()),
-            "origin" => self.origins.iter().map(|o| match o {
-                Origin::Named(o) => (*o).to_owned(),
-            }).collect::<Vec<_>>().join(" "),
-            _ => self.also.iter().find(|(n, _)| *n == name).map(|(_, t)| t.join(" ")).unwrap_or_default(),
-        }
-    }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum MarkKind {
+    Header, Arrow, Line { beside:bool }, Bracket, StopBar, Call, Function, Dot, Static, Frame,
+    CodeLine, CodeWord { from:usize,to:usize },
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub(crate) struct Column {
+    pub hash:u64, pub body:Option<u32>, pub places:Vec<PlaceId>, pub label:String,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum End { Column(Column), Function(String), Frame(String), Static(String), Caller, Returned, Unnamed }
+impl End {
+    pub fn column(&self)->Option<&Column> { if let Self::Column(c)=self { Some(c) } else { None } }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum Shows { All, ReadOnly, NoValue, Lent }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) struct Shown { pub shows:Shows,pub waits:bool,pub runs:bool }
 
-    fn attrs(&self, names: &[&str]) -> String {
-        names.iter().map(|n| (n, self.value(n))).filter(|(_, v)| !v.is_empty()).map(|(n, v)| format!(" data-rv-{n}=\"{v}\"")).collect()
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct Mark {
+    pub kind:MarkKind, pub body:Option<u32>, pub on:Option<End>, pub to:Option<End>,
+    pub rows:Option<(ModelRow,ModelRow)>, pub events:Vec<&'static str>,
+    pub state:Option<Shown>, pub falls:Option<Falls>, pub reason:Identity,
+}
+impl Mark {
+    pub fn column(&self)->Option<&Column> { self.on.as_ref()?.column() }
+    pub fn bare(kind:MarkKind)->Self {
+        Self { kind,body:None,on:None,to:None,rows:None,events:vec![],state:None,falls:None,reason:Identity::default() }
     }
+}
+#[derive(Default,Debug,Serialize)]
+pub(crate) struct Marks {
+    pub list:Vec<Mark>,
+    pub elements:Vec<(String,usize)>,
 }
 
 impl Rv {
@@ -249,7 +215,7 @@ impl Rv {
     }
 
     /// The mark it draws, said by whoever planned it.
-    pub(crate) fn standing_for(mut self, mark: Option<Mark>) -> Self {
+    pub(crate) fn standing_for(mut self, mark: Option<drawing::Mark>) -> Self {
         self.given = mark;
         self
     }
@@ -275,12 +241,15 @@ impl Rv {
     }
 
     fn mark(&self, rows: Option<&SvgRows>, page: &Page<'_>) -> Mark {
-        if let Some(mark) = &self.given { return mark.clone(); }
-        let i = &self.identity;
-        let on = self.on.as_ref().map(|p| p.end(page));
-        let to = self.to.as_ref().map(|p| p.end(page));
-        let cuts = |s: &[(u32, SiteId)]| s.iter().filter_map(|(b, s)| (page.model)(*b)?.cut(*s)).collect::<Vec<_>>();
-        let without = |w: Without, holds: bool| holds.then_some(w);
+        let on=self.on.as_ref().map(|p|p.end(page));
+        let to=self.to.as_ref().map(|p|p.end(page));
+        let column=on.as_ref().and_then(End::column);
+        let body=self.identity.body().or_else(||column.and_then(|c|c.body));
+        let reason=match (self.kind,&self.given,body) {
+            (_,Some(m),Some(b))=>Identity::of(b,m),
+            (HEADER,_,Some(b))=>column.and_then(|c|(page.header)(c.hash)).map_or_else(Identity::default,|m|Identity::of(b,m)),
+            _=>self.identity.clone(),
+        };
         Mark {
             kind: match self.kind {
                 DOT => MarkKind::Dot,
@@ -296,21 +265,9 @@ impl Rv {
                 FRAME => MarkKind::Frame,
                 other => unreachable!("no kind of mark: {other}"),
             },
-            body: i.body.or_else(|| on.as_ref().and_then(End::column).and_then(|c| c.body))
-                .or_else(|| [&i.from, &i.to, &i.sites].into_iter().find_map(|s| s.first()).map(|s| s.0))
-                .or_else(|| i.effects.first().map(|e| e.body.def_index()))
-                .or_else(|| to.as_ref().and_then(End::column).and_then(|c| c.body)),
-            on, to,
-            rows: self.rows.zip(rows).map(|((a, b), rows)| (rows.model_row(SvgRow(a)), rows.model_row(SvgRow(b)))),
-            events: i.effects.clone(),
-            path: marks::Path { arms: self.leg.0.iter().map(|(b, index)| marks::Arm { branch: b.0, index: *index }).collect(), from: cuts(&i.from).into(), on: cuts(&i.sites).into(), to: cuts(&i.to) },
-            state: self.state.as_ref().map(shown),
-            asked: None, because: Vec::new(), gone: Vec::new(), goes: i.goes.clone(), falls: None,
-            without: [
-                without(Without::ParameterArrives, i.origins.contains(&Origin::Named("argument"))),
-                without(Without::FieldReady, self.events.contains(&"field_prepared")),
-                without(Without::ScopeEnds, self.events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope"))),
-            ].into_iter().flatten().collect(),
+            body,on,to,reason,events:self.events.clone(),
+            rows:self.rows.zip(rows).map(|((a,b),rows)| (rows.model_row(SvgRow(a)),rows.model_row(SvgRow(b)))),
+            state:self.state.as_ref().map(shown),falls:(self.kind==DOT).then_some(self.drop),
         }
     }
 }
@@ -334,7 +291,7 @@ impl Party {
         match self.what {
             Stands::Column(hash) => {
                 let known = page.columns.get(&hash);
-                End::Column(marks::Column { hash, body: known.map(|c| c.0), places: known.map(|c| c.1.clone()).unwrap_or_default(),
+                End::Column(Column { hash, body: known.map(|c| c.0), places: known.map(|c| c.1.clone()).unwrap_or_default(),
                     label: self.name.clone() })
             }
             Stands::Function => End::Function(self.name.clone()),
@@ -363,7 +320,7 @@ fn shown(s: &State) -> Shown {
 /// to say in the compiler's terms what a mark stands for.
 pub(crate) struct Page<'a> {
     pub columns: &'a BTreeMap<u64, (u32, Vec<PlaceId>)>,
-    pub model: &'a dyn Fn(u32) -> Option<&'a BodyModel>,
+    pub header: &'a dyn Fn(u64) -> Option<&'a drawing::Mark>,
 }
 
 /// The elements described so far. (A pass that only measures describes
@@ -467,13 +424,13 @@ pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, r
     for (&row, line) in &code.0 {
         let Some(number) = printed.get(&row) else { continue };
         let mark = |kind, on: Option<End>| Mark { kind, body: on.as_ref().and_then(End::column).and_then(|c| c.body), on, to: None,
-            rows: Some((ModelRow(row), ModelRow(row))), events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), gone: Vec::new(), goes: Vec::new(), falls: None, without: Vec::new() };
+            rows: Some((ModelRow(row), ModelRow(row))), ..Mark::bare(kind) };
         marks.elements.push((code_line_id(*number), marks.list.len()));
         marks.list.push(mark(MarkKind::CodeLine, None));
         for w in &line.words {
             let text = line.text[w.from..w.to].to_owned();
             let on = if w.function { Some(End::Function(text)) } else {
-                page.columns.get(&w.hash).map(|(body, places)| End::Column(marks::Column { hash: w.hash, body: Some(*body), places: places.clone(), label: text }))
+                page.columns.get(&w.hash).map(|(body, places)| End::Column(Column { hash: w.hash, body: Some(*body), places: places.clone(), label: text }))
             };
             marks.list.push(mark(MarkKind::CodeWord { from: w.from, to: w.to }, on));
         }
@@ -567,9 +524,10 @@ pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, pag
             }
         }
         if let Some(said) = drop_word(rv.drop) { out.push_str(&format!(" data-rv-drop=\"{said}\"")); }
-        out.push_str(&rv.identity.attrs(&IDENTITY_ATTRS));
+        let mark=rv.mark(rows,page);
+        out.push_str(&mark.reason.attrs());
         marks.elements.push((unescape(&id), marks.list.len()));
-        marks.list.push(rv.mark(rows, page));
+        marks.list.push(mark);
     }
     out.push_str(rest);
     (out, marks)
@@ -602,7 +560,7 @@ mod tests {
 
     fn page() -> Page<'static> {
         static NONE: BTreeMap<u64, (u32, Vec<PlaceId>)> = BTreeMap::new();
-        Page { columns: &NONE, model: &|_| None }
+        Page { columns: &NONE, header: &|_| None }
     }
 
     #[test]
@@ -640,7 +598,7 @@ mod tests {
         let rows = test_rows(&[None, Some(1), Some(2)]);
         let d = Drawing::default();
         let columns = BTreeMap::from([(7, (3, vec![PlaceId { local: rustc_middle::mir::Local::from_usize(2), projection: Vec::new() }]))]);
-        let page = Page { columns: &columns, model: &|_| None };
+        let page = Page { columns: &columns, header: &|_| None };
         let names = BTreeMap::from([(7, "s@b3_p0".to_owned())]);
         let line = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2);
         let _measured = d.slot(Rv::new(DOT).var_for(7, "s", &names).row(1));

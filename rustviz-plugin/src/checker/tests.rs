@@ -528,3 +528,17 @@ fn invalidating_one_alternative_does_not_make_the_other_address_certain() {
         assert_eq!(t.state(r,At::Along(e)).target,None);
     });
 }
+
+#[test]
+fn alternatives_deliver_distinct_mutable_references_to_one_binding() {
+    with("refused/or_pattern_mut_ref",|t| {
+        let r=var(t,"r");
+        let sources:BTreeSet<_>=stores(t,r).flat_map(|n|t.steps[n].inputs()).map(|u| {
+            assert_eq!(u.op,Operation::Move);
+            t.vars[u.slot].key.projection.clone()
+        }).collect();
+        assert_eq!(sources,BTreeSet::from([vec![Part::Field(0)],vec![Part::Field(1)]]));
+        let made=t.borrows.iter().filter(|b|b.how==Some(How::Mutable) && [var(t,"a"),var(t,"b")].contains(&b.place)).count();
+        assert_eq!(made,2);
+    });
+}

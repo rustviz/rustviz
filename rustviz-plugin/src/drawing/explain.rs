@@ -34,7 +34,7 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Claim> {
     rules
 }
 
-pub(super) fn call_name(t:&Table,n:Point) -> String {
+pub(crate) fn call_name(t:&Table,n:Point) -> String {
     let call = t.steps[n].call.as_ref().expect("call endpoint");
     if t.source.sites[n].generated==Written::For { return "the loop".into(); }
     if call.macro_def.is_some() { return call.written.clone(); }

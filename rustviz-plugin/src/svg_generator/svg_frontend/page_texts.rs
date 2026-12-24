@@ -1,7 +1,17 @@
 //! Puts a text on each element of the finished page, by the mark it draws.
 use super::rv_attrs::escape;
-use crate::account::Texts;
-use crate::facts::marks::{MarkKind, Marks};
+pub(crate) struct Texts { pub of:Vec<String> }
+impl Texts {
+    pub fn from_marks(marks:&Marks)->Self {
+        Self { of:marks.list.iter().map(|m| rustviz_words::print(&m.reason.text())).collect() }
+    }
+}
+
+pub(crate) fn claims(marks:&Marks) -> serde_json::Value {
+    let map:BTreeMap<_,_>=marks.elements.iter().map(|(id,i)|(id,marks.list[*i].reason.text())).collect();
+    serde_json::to_value(map).unwrap()
+}
+use crate::svg_generator::svg_frontend::rv_attrs::{MarkKind, Marks};
 use std::collections::{BTreeMap, HashMap};
 
 const TEXT: &str = "data-tooltip-text=\"";
@@ -43,6 +53,7 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
 
 /// The dots and call signs that lie on each other, as indices into `marks.list`:
 /// (the dot, the sign).
+#[cfg(test)]
 pub(crate) fn on_one_spot(svg: &str, marks: &Marks) -> Vec<(usize, usize)> {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     let value = |tag: &str, name: &str| { let from = tag.find(name)? + name.len(); Some(tag[from..from + tag[from..].find('"')?].to_owned()) };
@@ -94,11 +105,11 @@ fn unescape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::marks::Mark;
+    use crate::svg_generator::svg_frontend::rv_attrs::Mark;
 
     #[test]
     fn a_sign_lies_on_the_dot_under_it() {
-        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, asked: None, because: Vec::new(), falls: None, gone: Vec::new(), goes: Vec::new(), without: Vec::new() };
+        let mark = Mark::bare;
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Call), mark(MarkKind::Dot), mark(MarkKind::Call)],
             elements: vec![("v@L1:dot".into(), 0), ("v@L1:call".into(), 1), ("w@L1:dot".into(), 2), ("w@L2:call".into(), 3)] };
         let svg = "<g data-rv-id=\"v@L1:dot\"><circle cx=\"70\" cy=\"5\"/></g><circle cx=\"90\" cy=\"5\" data-rv-id=\"w@L1:dot\"/><use data-hash=\"1\" x=\"70\" y=\"5\" data-rv-id=\"v@L1:call\"/><use x=\"90\" y=\"25\" data-rv-id=\"w@L2:call\"/>";
@@ -108,15 +119,15 @@ mod tests {
     /// (And a mark without one is no trigger.)
     #[test]
     fn a_text_goes_on_its_own_element() {
-        let mark = |kind| Mark { kind, body: None, on: None, to: None, rows: None, events: Vec::new(), path: Default::default(), state: None, without: Vec::new(), asked: None, because: Vec::new(), falls: None, gone: Vec::new(), goes: Vec::new() };
-        let column = crate::facts::marks::Column { hash: 1, body: None, places: vec![], label: "v".into() };
-        let header = Mark { on: Some(crate::facts::marks::End::Column(column)), ..mark(MarkKind::Header) };
+        let mark = Mark::bare;
+        let column = crate::svg_generator::svg_frontend::rv_attrs::Column { hash: 1, body: None, places: vec![], label: "v".into() };
+        let header = Mark { on: Some(crate::svg_generator::svg_frontend::rv_attrs::End::Column(column)), ..mark(MarkKind::Header) };
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Arrow), header],
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
         let svg = "<g><circle data-tooltip-text=\"\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
-        let out = put(svg, &marks, &Texts { refused: vec![], of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0, vars: Default::default(), plain: vec![Default::default(); 3] });
+        let out = put(svg, &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()] });
         // An id as the drawing writes it today, its `>` not escaped.
-        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { refused: vec![], of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()], claims: vec![], repaired: vec![], unlinked: 0, unnamed: 0, too_many: 0, vars: Default::default(), plain: vec![Default::default(); 3] });
+        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()] });
         assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
         assert_eq!(out, "<g><circle data-tooltip-text=\"v is a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-tooltip-text=\"\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v\" data-rv-id=\"hdr:v\">v</text></g>");
     }

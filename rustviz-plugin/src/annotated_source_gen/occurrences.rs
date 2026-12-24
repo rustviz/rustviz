@@ -154,7 +154,7 @@ impl Occurrences {
         dead: &HashSet<HirId>,
     ) {
         let owner = body.value.hir_id.owner.def_id;
-        if crate::facts::declared_static(tcx, owner).is_some() {
+        if crate::body_columns::declared_static(tcx, owner).is_some() {
             if let Some(&(hash, _)) = cols.by_static.get(&owner.to_def_id()) {
                 self.definitions.insert(owner.to_def_id(), hash);
             }

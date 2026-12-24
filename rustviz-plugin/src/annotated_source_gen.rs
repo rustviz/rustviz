@@ -161,7 +161,7 @@ pub fn annotate_body<'tcx>(
         bindings,
     };
     let owner = hir_body.value.hir_id.owner.def_id;
-    if let Some(ident) = crate::facts::declared_static(tcx, owner) {
+    if let Some(ident) = crate::body_columns::declared_static(tcx, owner) {
         if let Some((hash, _)) = cols.by_static.get(&owner.to_def_id()) {
             annotator.annotate_src(ident.span, false, *hash);
         }
@@ -175,7 +175,7 @@ pub fn annotate_body<'tcx>(
 /// Return the written name and exact identifier span. Hashes come
 /// only from the normal sequential allocator used for all call tokens.
 pub(crate) fn macro_token(tcx: TyCtxt<'_>, span: Span) -> Option<(String, Span)> {
-    let label=crate::facts::syntax_notes::user_macro_name(span)?;
+    let label=crate::checker::expansion(span)?.0;
     let site=span.source_callsite();
     let sm=tcx.sess.source_map();
     let snippet=sm.span_to_snippet(site).ok()?;
@@ -193,7 +193,8 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     // the declared reference it belongs to. A different parameter of
     // the same type can have a column with the same final field name.
     fn borrowed_field(&self, expr: &'tcx Expr<'tcx>) -> Option<u64> {
-        use crate::facts::{EndProjection, PlaceId};
+        use crate::checker::PlaceId;
+        use rustviz_words::Part as EndProjection;
         use crate::svg_generator::data::ResourceAccessPoint;
         use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 
@@ -300,7 +301,7 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                     self.annotate_src(token,true,hash);
                 }
             }
-            if crate::facts::syntax_notes::user_macro_name(expr.span)
+            if crate::checker::expansion(expr.span).map(|m|m.0)
                 .is_some_and(|m| ARG_TRACING_MACROS.contains(&m.as_str()))
             {
                 let mut found = UserArgs { args: Vec::new() };

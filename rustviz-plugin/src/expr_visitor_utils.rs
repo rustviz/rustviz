@@ -2,7 +2,7 @@
 use crate::row_space::RowOf;
 use std::collections::HashMap;
 use rustc_hir::Mutability;
-use crate::svg_generator::data::{ShadowNote, RcCall, RcKind};
+use crate::svg_generator::data::ShadowNote;
 use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
 use rustc_span::Span;
 use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId};
@@ -542,7 +542,7 @@ pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rus
   // This flag selects the noun for the referent, including unsized
   // referents and enums with a possibly empty payload.
   matches!(ref_ty.kind(), rustc_middle::ty::TyKind::Ref(_, inner, _)
-    if !crate::facts::value_flow::always_needs_drop(tcx, *inner, typing_env(tcx, owner)))
+    if tcx.type_is_copy_modulo_regions(typing_env(tcx,owner),tcx.erase_and_anonymize_regions(*inner)))
 }
 
 /// Whether `ty` is a non-`Copy` owner with nothing to drop (worded as "value",
@@ -591,63 +591,6 @@ pub fn overloaded_comparison<'tcx>(
   }
   let operands = [lhs, rhs].into_iter().enumerate().collect();
   Some((op.node.as_str(), operands))
-}
-
-/// Which `Rc` / `Arc` / `Weak` kind `ty` is, by std diagnostic item.
-fn rc_kind_of_ty(tcx: &TyCtxt, ty: rustc_middle::ty::Ty) -> Option<RcKind> {
-  use rustc_span::sym;
-  let did = ty.ty_adt_def()?.did();
-  if tcx.is_diagnostic_item(sym::Rc, did) { Some(RcKind::Rc) }
-  else if tcx.is_diagnostic_item(sym::Arc, did) { Some(RcKind::Arc) }
-  else if tcx.is_diagnostic_item(sym::RcWeak, did) { Some(RcKind::RcWeak) }
-  else if tcx.is_diagnostic_item(sym::ArcWeak, did) { Some(RcKind::ArcWeak) }
-  else { None }
-}
-
-/// Whether a resolved callee and its generic args (a MIR `Call` terminator's
-/// `func` has both) is `<Rc<T> as Clone>::clone`, `<Arc<T> as Clone>::clone`,
-/// `Rc::downgrade`, or `Arc::downgrade`.
-pub fn rc_call_of_def<'tcx>(tcx: &TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, args: rustc_middle::ty::GenericArgsRef<'tcx>) -> Option<RcCall> {
-  if tcx.lang_items().clone_fn() == Some(def_id) {
-    // The trait method `Clone::clone`; its `Self` is the first generic arg.
-    let self_ty = args.types().next()?;
-    return rc_kind_of_ty(tcx, self_ty).map(RcCall::Clone);
-  }
-  // An inherent method of `Rc` / `Arc`: the impl's self type says which.
-  if tcx.item_name(def_id).as_str() == "downgrade" {
-    let impl_id = tcx.opt_parent(def_id)?;
-    if !matches!(tcx.def_kind(impl_id), rustc_hir::def::DefKind::Impl { .. }) { return None; }
-    return rc_kind_of_ty(tcx, tcx.type_of(impl_id).skip_binder()).map(RcCall::Downgrade);
-  }
-  None
-}
-
-/// For an expression expanded from `vec![…]`, the elements the user
-/// wrote: `vec![s, t]` (an array literal inside the expansion) gives
-/// `[s, t]`, `vec![x; n]` (`from_elem(x, n)`) gives `[x]`. `None` for
-/// anything else, including `vec![]`.
-pub fn vec_macro_elems<'tcx>(tcx: TyCtxt<'tcx>, expr: &'tcx Expr<'tcx>) -> Option<&'tcx [Expr<'tcx>]> {
-  let expansion = expr.span.ctxt().outer_expn();
-  if !crate::facts::is_vec_expansion(tcx, expansion) {
-    return None;
-  }
-  fn find<'tcx>(tcx: TyCtxt<'tcx>, e: &'tcx Expr<'tcx>, expansion: rustc_span::hygiene::ExpnId) -> Option<&'tcx [Expr<'tcx>]> {
-    if e.span.ctxt().outer_expn() != expansion {
-      return None;
-    }
-    match e.kind {
-      ExprKind::Array(elems) => Some(elems),
-      ExprKind::Call(f, args) => {
-        let from_elem = matches!(f.kind, ExprKind::Path(QPath::Resolved(_, p))
-          if p.res.opt_def_id().is_some_and(|id| tcx.is_diagnostic_item(rustc_span::Symbol::intern("vec_from_elem"), id)));
-        if from_elem { args.get(..1) } else { args.iter().find_map(|arg| find(tcx, arg, expansion)) }
-      }
-      ExprKind::Block(b, _) => b.expr.and_then(|e| find(tcx, e, expansion)),
-      ExprKind::AddrOf(_, _, inner) | ExprKind::Unary(_, inner) | ExprKind::DropTemps(inner) => find(tcx, inner, expansion),
-      _ => None,
-    }
-  }
-  find(tcx, expr, expansion)
 }
 
 /// The typing environment for judging types that occur in the body of

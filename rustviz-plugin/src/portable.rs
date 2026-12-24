@@ -72,10 +72,7 @@ struct CapturedBody {
   full: OnceCell<Rc<LoanFlow>>,
   /// The variables whose `mut` nothing needs (`crate::used_mut`).
   unused_mut: std::collections::BTreeSet<rustc_middle::mir::Local>,
-  /// `nll_uses`.
-  uses: OnceCell<Option<Rc<crate::facts::nll_uses::NllUses>>>,
-  /// `in_pass`.
-  in_pass: OnceCell<Rc<crate::facts::exec::Reach>>,
+
 }
 
 thread_local! {
@@ -192,7 +189,7 @@ fn mir_borrowck(
       s.borrow_mut()
         .borrowck_facts
         .entry(def_id.local_def_index.as_u32())
-        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), unused_mut, uses: OnceCell::new(), in_pass: OnceCell::new() });
+        .or_insert_with(|| CapturedBody { facts: Box::pin(body_with_facts), full: OnceCell::new(), unused_mut });
     });
   }
   let mut providers = Providers::default();
@@ -313,7 +310,7 @@ fn too_large(tcx: TyCtxt<'_>, def_id: LocalDefId) -> bool {
 }
 
 /// From now on, leave out the function `def_id` is in, closures included
-/// (`facts::body_owners`); false if it already is.
+/// (`checker::inventory::owners`); false if it already is.
 pub(crate) fn leave_out(tcx: TyCtxt<'_>, def_id: LocalDefId, why: WhyLeftOut) -> bool {
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
   SESSION.with(|s| s.borrow_mut().left_out.insert(root.local_def_index.as_u32(), why).is_none())
@@ -324,26 +321,6 @@ pub(crate) fn left_out(tcx: TyCtxt<'_>, def_id: LocalDefId) -> Option<WhyLeftOut
   let root = tcx.typeck_root_def_id(def_id.to_def_id()).expect_local();
   SESSION.with(|s| s.borrow().left_out.get(&root.local_def_index.as_u32()).cloned())
     .or_else(|| too_large(tcx, def_id).then_some(WhyLeftOut::TooLarge))
-}
-
-/// `NllUses` of a body, built once: a function has hundreds of borrow ends
-/// that ask, and each building reads all of the borrow checker's input.
-pub(crate) fn nll_uses(bwf: &BodyWithBorrowckFacts<'_>) -> Option<Rc<crate::facts::nll_uses::NllUses>> {
-  let key = bwf.body.source.def_id().expect_local().local_def_index.as_u32();
-  SESSION.with(|s| {
-    s.borrow().borrowck_facts.get(&key).filter(|b| std::ptr::eq(&*b.facts as *const _ as *const (), bwf as *const _ as *const ()))
-      .map(|b| b.uses.get_or_init(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new)).clone())
-  }).unwrap_or_else(|| crate::facts::nll_uses::NllUses::new(bwf).map(Rc::new))
-}
-
-/// Which blocks a body gets to from which within one pass of every loop,
-/// worked out once.
-pub(crate) fn in_pass(body: &rustc_middle::mir::Body<'_>) -> Rc<crate::facts::exec::Reach> {
-  let key = body.source.def_id().as_local().map(|d| d.local_def_index.as_u32());
-  SESSION.with(|s| {
-    key.and_then(|k| s.borrow().borrowck_facts.get(&k).filter(|b| std::ptr::eq(&b.facts.body as *const _ as *const (), body as *const _ as *const ()))
-      .map(|b| b.in_pass.get_or_init(|| Rc::new(crate::facts::exec::Reach::in_pass(body))).clone()))
-  }).unwrap_or_else(|| Rc::new(crate::facts::exec::Reach::in_pass(body)))
 }
 
 /// The Polonius relations we read (`loan_flow`) on rustc's unmodified input. Both the
@@ -371,11 +348,14 @@ pub fn override_queries(_session: &rustc_session::Session, providers: &mut Provi
   clear_session();
   providers.queries.mir_borrowck = mir_borrowck;
   // (The code no edge reaches, from MIR as built: `mir_built`'s
-  // `SimplifyCfg` removes it before the borrow checker sees the body,
-  // `facts::notes::record_built`.)
+  // `SimplifyCfg` removes it before the borrow checker sees the body.)
   providers.hooks.build_mir_inner_impl = |tcx, def| {
     let built = (rustc_interface::DEFAULT_QUERY_PROVIDERS.hooks.build_mir_inner_impl)(tcx, def);
-    crate::facts::notes::record_built(tcx, def, &built);
+    let live=rustc_middle::mir::traversal::reachable_as_bitset(&built);
+    let spans=built.basic_blocks.iter_enumerated().filter(|(bb,_)|!live.contains(*bb))
+        .flat_map(|(_,data)| data.statements.iter().map(|s| s.source_info.span)
+            .chain(data.terminator.iter().map(|t| t.source_info.span))).collect();
+    record_unreachable_built(def,spans);
     built
   };
   // While the lint `tail_expr_drop_order` is on (`#![deny(..)]` in the

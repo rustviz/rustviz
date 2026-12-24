@@ -7,7 +7,7 @@
 //! in every run and on every machine, unlike a time: so is the page.
 //!
 //! A new loop over a function's points, columns or ways needs nothing if it
-//! walks the graph through `facts::graph`. Otherwise it counts its own steps.
+//! walks the graph through `checker::Graph`. Otherwise it counts its own steps.
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -70,7 +70,7 @@ thread_local! {
   static NOW: Cell<(Option<u32>, u64)> = const { Cell::new((None, 0)) };
   /// (`RV3_MAX_STEPS`: a smaller share, for tests. The checks that write
   /// down more than the page needs have none.)
-  static SHARE: u64 = if crate::facts::enabled() { u64::MAX }
+  static SHARE: u64 = if std::env::var_os("RV3_FACTS").is_some() { u64::MAX }
     else { std::env::var("RV3_MAX_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_STEPS) };
 }
 

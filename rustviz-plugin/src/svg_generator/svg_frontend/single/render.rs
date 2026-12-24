@@ -67,7 +67,7 @@ struct RenderState<'a> {
     strokes: Vec<((f64, f64), (f64, f64))>,
     /// The ways to the caller that no column shows (`graph_page::ways_out`),
     /// each with its body, its source row and what it stands for.
-    own_marks: Vec<(rustc_hir::def_id::DefIndex, usize, OwnMark, MarkIdentity)>,
+    own_marks: Vec<OwnMark>,
 }
 
 impl<'a> RenderState<'a> {
@@ -107,88 +107,15 @@ fn finalize_dots_and_render_arrows(
     arrows: ModelArrows,
 ) -> (i64, i32) {
     let RenderState {
-        bodies, output, vd, layout, registry, width, plan_only: _, rctx, bottom, mut painted,
-        arrow_lanes, mut pending_dots, strokes, mut own_marks, ..
+        output, vd, layout, registry, width, rctx, bottom, mut painted,
+        arrow_lanes, pending_dots, strokes, mut own_marks, ..
     } = rs;
     // A static a binding holds a reference to is said on the binding's dot.
     // Any other use of one has a label of its own.
-    let mut marks = BTreeSet::new();
-    for body in bodies {
-        for s in &body.static_uses {
-            let Some(&SvgRow(row)) = rs.display.get(&ModelRow(s.row)) else { continue };
-            if s.holder.is_some_and(|l| pending_dots.iter().any(|d| d.body == body.function.body.index && !d.dead && d.row == row && d.locals.contains(&l))) { continue; }
-            marks.insert(((s.item.krate.as_u32(), s.item.index.as_u32()), &s.name, row));
-        }
-    }
-    // Task C: scope ends of one column that land on one spot (each exit of
-    // a row with two `?`s, drawn on lanes that share an x) are one painted
-    // mark: each states every exit's clause, each with its own route. (Any
-    // other marks sharing a spot are distinct phases the band layout doesn't
-    // separate yet, a geometry D follow-up.)
-    let spot = |d: &SingleDot| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
-    let terminal = |d: &SingleDot| d.events.iter().all(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_scope_end" | "exit_path_drop"));
-    let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
-    for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| terminal(d)) { groups.entry(spot(d)).or_default().push(i); }
-    for group in groups.into_values().filter(|g| g.len() > 1) {
-        let mut events: Vec<&'static str> = Vec::new();
-        for &i in &group {
-            for event in &pending_dots[i].events { if !events.contains(event) { events.push(event); } }
-        }
-        for &i in &group { pending_dots[i].events = events.clone(); }
-    }
-    // A column whose last mark neither moves it nor ends its scope still
-    // has its end stated when, by MIR, no scope end of its place runs after
-    // that mark (`runs_no_further`: its last use before a call that never
-    // returns or a loop nothing leaves), or when the mark is an exit's scope
-    // end and every scope end of the place that runs is an exit's, stated on
-    // its marks (`exits_only`: no normal path reaches the scope end). The
-    // tags tell the invariant checker so; they add no text.
-    {
-        let mut columns: BTreeMap<(rustc_hir::def_id::DefIndex, u64), Vec<usize>> = BTreeMap::new();
-        for (i, d) in pending_dots.iter().enumerate() { columns.entry((d.body, d.hash)).or_default().push(i); }
-        for ((index, _), dots) in columns {
-            let Some(body) = bodies.iter().find(|b| b.function.body.index == index) else { continue };
-            let Some(last_y) = dots.iter().map(|&i| pending_dots[i].y).max() else { continue };
-            let last: Vec<usize> = dots.iter().copied().filter(|&i| pending_dots[i].y == last_y).collect();
-            if last.iter().any(|&i| pending_dots[i].events.iter().any(|e| COLUMN_ENDS.contains(e))) { continue; }
-            let locals = pending_dots[last[0]].locals.clone();
-            if locals.is_empty() { continue; }
-            let sites: BTreeSet<rustc_middle::mir::Location> = locals.iter().flat_map(|l| body.scope_end_sites.get(l).into_iter().flatten().copied()).collect();
-            let none = BTreeSet::new();
-            // (A place with no scope end that runs at all: only in a body
-            // that never returns; elsewhere its MIR may simply mark none.)
-            let tag = if sites.is_empty() && !body.returns || !sites.is_empty() && last.iter().all(|&i| !pending_dots[i].at.is_empty()
-                && pending_dots[i].at.iter().all(|&at| body.sites_after(at, &sites, &none).is_empty())) {
-                Some("runs_no_further")
-            } else if last.iter().all(|&i| pending_dots[i].events.iter().any(|e| e.starts_with("exit_path_")))
-                && !dots.iter().any(|&i| pending_dots[i].events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope")))
-                // (A parameter's scope end at the closing brace is drawn
-                // wherever a path reaches it, gd1: with none drawn, its
-                // ends are its exits'.)
-                {
-                // (A scope end the marks state, and the rest of that exit's
-                // scope end after it: its storage ending, up to the place's
-                // next lifetime.)
-                let stated: BTreeSet<Location> = dots.iter().flat_map(|&i| {
-                    let d = &pending_dots[i];
-                    d.at.iter().copied().chain(d.identity.effects.iter().map(|t| t.occurrence.at)).collect::<Vec<_>>()
-                }).collect();
-                let starts: BTreeSet<_> = locals.iter().flat_map(|l| body.storage_starts.get(l).into_iter().flatten().copied()).collect();
-                let stated_sites: Vec<_> = sites.iter().copied().filter(|at| stated.contains(at)).collect();
-                let mut covered: BTreeSet<_> = stated_sites.iter().copied().collect();
-                for &at in &stated_sites { covered.extend(body.sites_after(at, &sites, &starts)); }
-                (sites == covered).then_some("exits_only")
-            } else { None };
-            if let Some(tag) = tag {
-                for i in last { pending_dots[i].events.push(tag); }
-            }
-        }
-    }
     for dot in pending_dots {
-        let identity = dot.identity.identity(dot.body.as_u32());
-        let pale = dot.dead && dot.mark.is_some();
+        let pale=dot.dead;
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
-            .identity(&identity).standing_for(dot.mark));
+            .identity(&dot.identity));
         // (On a way that never runs it is as pale as its line.)
         let rv = if pale { format!("{rv} opacity=\"0.4\"") } else { rv };
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
@@ -205,28 +132,8 @@ fn finalize_dots_and_render_arrows(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    own_marks.sort_by_key(|(_, row, ..)| *row);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, _, m, id)| { let mut identity = id.identity(b.as_u32()); identity.body = Some(b.as_u32()); OwnMark { identity, ..m } }).collect());
-    // Statics have no local lifetime column. Give each static its
-    // own labelled marks at the MIR operations, beyond the painted
-    // lanes and call icons. Never attach a write to a nearby local.
-    let mut right = width;
-    let mut previous = None;
-    let mut x = width;
-    for (item, name, row) in marks {
-        if previous != Some(item) {
-            x = right + 8;
-            right = x + 12 * name.chars().count() as i32 + 12;
-            previous = Some(item);
-        }
-        let y = get_y_axis_pos(row) + 5;
-        let rv = rctx.drawing.slot(Rv::new(rv_attrs::STATIC).on(Stands::Static, name).row(row));
-        let label = rv_attrs::escape(name);
-        ensure_owner_entry(output, -1);
-        output.get_mut(&-1).unwrap().0.dots.push_str(&format!(
-            r#"<text x="{x}" y="{y}" class="label tooltip-trigger" data-tooltip-text=""{rv} data-underline="none">{label}</text>"#));
-    }
-    (bottom.max(painted.ceil() as i64), right)
+    own_marks.sort_by_key(|m|m.row);
+    let (painted,width)=render_given_arrows(output,vd,layout,registry,arrows.events,arrows.ends,arrows.end_ys,arrows.identities,
+        arrow_lanes,painted,width,rctx,own_marks);
+    (bottom.max(painted.ceil() as i64),width)
 }
-

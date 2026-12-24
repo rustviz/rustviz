@@ -40,7 +40,6 @@ pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod checker;
 pub(crate) mod drawing;
-pub(crate) mod facts;
 mod rustc_events;
 pub(crate) mod utils;
 pub(crate) mod expr_visitor_utils;
@@ -49,7 +48,6 @@ pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 pub(crate) mod portable;
 mod used_mut;
-mod account;
 mod loan_flow;
 pub(crate) mod row_space;
 
@@ -596,7 +594,7 @@ mod body_failure_tests {
     for path in list.lines() {
       let render = |name: Option<&str>| with_tcx_at(path, |tcx| {
         let args = RVPluginArgs::parse_from(["rv-plugin"]);
-        let names: Vec<_> = facts::body_owners(tcx, &|_| true).into_iter().filter(|d| !tcx.is_closure_like(d.to_def_id()))
+        let names: Vec<_> = checker::inventory::owners(tcx).into_iter().filter(|d| !tcx.is_closure_like(d.to_def_id()))
           .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
         if let Some(name) = name {
           let d = names.iter().find(|(n, _)| n == name).unwrap().1;
@@ -627,7 +625,11 @@ mod body_failure_tests {
   /// request to report it.
   #[test]
   fn refusals_are_not_worded_as_crashes() {
-    let msg = render("refused/or_pattern_mut_ref").expect_err("the or-pattern is refused");
+    // The checker accepts this program. The two assignments to the
+    // pattern binding used to be outside the renderer's model. Keep the
+    // exact refusal formatting check with the former reason as input.
+    assert_eq!(render("refused/or_pattern_mut_ref"),Ok(()));
+    let msg = catch_plugin_panic(|| refuse("or-patterns that bind the mutable reference `r` from different places in the value being matched aren't supported yet".into())).expect_err("an explicit refusal fails");
     assert_eq!(msg, format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet: or-patterns that bind the mutable \
       reference `r` from different places in the value being matched aren't supported yet."));
     let crash = catch_plugin_panic(|| panic!("internal state: no column for x")).expect_err("a panic fails");
@@ -856,7 +858,7 @@ mod render_ctx_tests {
             // Removing all issuances must produce different relations,
             // even under the same body id. Only V2 needs a second read.
             let mut checked = false;
-            for id in crate::facts::body_owners(tcx, &|_| true) {
+            for id in crate::checker::inventory::owners(tcx) {
               let bwf = portable::get_body_with_borrowck_facts(tcx, id);
               let Some(input) = bwf.input_facts.as_deref() else { continue };
               if input.loan_issued_at.is_empty() { continue; }

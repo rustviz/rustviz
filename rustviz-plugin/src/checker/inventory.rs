@@ -28,7 +28,7 @@ impl Inventory {
         }
     }
 
-    fn add(&mut self, t: &Table, b: &Body<'_>, full: bool) {
+    pub(crate) fn add(&mut self, t: &Table, b: &Body<'_>, full: bool) {
         self.one("bodies");
         self.many("places",t.vars.len());
         self.many("edges",t.graph.edges.len());

@@ -297,7 +297,7 @@ pub(crate) fn render_svg(
     let bodies = std::rc::Rc::clone(&ctx.bodies);
     let page = rv_attrs::Page {
         columns: &ctx.columns,
-        model: &|body| bodies.iter().find(|b| b.function.body.index.as_u32() == body).map(|b| &b.model),
+        header: &|hash| bodies.iter().flat_map(|b| &b.graph.columns).find(|c| c.drawn.hash==hash).map(|c|&c.header),
     };
     let (timeline_panel_string, marks) =
         rv_attrs::finalize(&timeline_panel_string, &ctx.drawing, visualization_data.rows.as_ref(), &page);

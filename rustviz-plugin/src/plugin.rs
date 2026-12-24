@@ -148,45 +148,26 @@ pub(crate) fn render_crate(
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = crate::body_columns::DrawingColumns::default();
   let mut rap_hash_num: usize = 1;
-  // RustViz 3 fact layer: feeds the state table, single-source renderer, and
-  // (when `RV3_FACTS` asks for them) the JSON dump.
+  use crate::{checker,drawing,body_columns};
+  use crate::svg_generator::svg_frontend::{page_texts,timeline_panel::single::{self,SingleBody}};
+  use crate::svg_generator::data::ResourceTy;
   crate::rustc_events::dump(tcx, &in_target);
-  let crate_facts = crate::facts::collect_crate(tcx, &in_target, &ctx.bindings);
-  // A body the fact layer failed on would be drawn without its facts (or
-  // not at all): fail the render instead, naming it.
-  if let Some(failure) = crate_facts.errors.first() {
-    failure.clone().fail();
-  }
-  let state_table = crate::facts::table::StateTable::from_facts(&crate_facts);
-  // MIR locations and loan ids are local to the exact body.
-  let body_facts = |def_id: rustc_hir::def_id::LocalDefId| {
-    crate_facts.bodies.iter().find(|b| b.def_id == def_id.to_def_id())
-  };
-  // Every body's model for the single-source renderer.
-  let mut single_bodies: Vec<crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody> = Vec::new();
-
-  // The bodies drawn: every fn and method body the fact layer covers
-  // (`facts::body_owners`), so facts and drawing cover the same bodies:
-  // free fns (nested and in inline `mod`s too), impl methods and trait
-  // default methods. Closures are drawn inside the body they are in.
-  let owners = crate::facts::body_owners(tcx, &in_target);
-  // V2 leaves async code out and says so (`body_columns::omits_async`).
-  let mut drawn: HashSet<rustc_hir::def_id::LocalDefId> = owners.iter().copied()
-    .filter(|d| !tcx.is_closure_like(d.to_def_id()))
-    .filter(|d| !crate::facts::in_async(tcx, *d)).collect();
-  // clos1: a closure written directly in a drawn body (not an `async`
-  // block's or closure's coroutine) is drawn inline, right after that body:
-  // its own locals get columns on its rows, and its captures' effects are
-  // drawn on the enclosing body's columns (`single::closure_captures`).
-  let mut inline_closures: HashMap<rustc_hir::def_id::LocalDefId, Vec<rustc_hir::def_id::LocalDefId>> = HashMap::new();
-  for d in owners.iter().copied().filter(|d| crate::facts::draws_inline(tcx, *d)) {
-    let Some(parent) = tcx.opt_parent(d.to_def_id()).and_then(|p| p.as_local()) else { continue };
-    if drawn.contains(&parent) {
-      let mut root=parent;
-      while tcx.is_closure_like(root.to_def_id()) {root=tcx.local_parent(root)}
-      inline_closures.entry(root).or_default().push(d);
-      drawn.insert(d);
-    }
+  let export=std::env::var_os("RV3_FACTS").filter(|v|!v.is_empty() && v!="0");
+  let mut inventory=checker::inventory::Inventory::default();
+  let mut single_bodies=Vec::new();
+  let mut reader_notes=Vec::new();
+  let mut hidden=BTreeMap::new();
+  let owners:Vec<_>=checker::inventory::owners(tcx).into_iter()
+      .filter(|&d|in_target(tcx.def_span(d).source_callsite())).collect();
+  let drawn:HashSet<_>=owners.iter().copied().collect();
+  // Keep every closure immediately beside the body that encloses it,
+  // including the body that rustc builds for an async function.
+  let mut inline_closures:HashMap<_,Vec<_>>=HashMap::new();
+  for &d in &owners {
+      let root=tcx.typeck_root_def_id(d.to_def_id()).expect_local();
+      if d!=root && tcx.is_closure_like(d.to_def_id()) {
+          inline_closures.entry(root).or_default().push(d);
+      }
   }
   // What to do, in item order (struct fields' annotations and the bodies
   // share the hash counter): `// rustviz: hide` markers are applied here.
@@ -324,108 +305,57 @@ pub(crate) fn render_crate(
         drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
       }
     }
-    let bwf = portable::get_body_with_borrowck_facts(tcx, def_id);
-    let body = &bwf.body;
-    let facts = body_facts(def_id);
-
-    // Check explicit unsupported-construct refusals (user macros, multi-place
-    // or-patterns, unsupported guard/let-chain reference reassignments).
-    crate::body_columns::check_unsupported(tcx, hir_body);
-
-    // Walk-free column registration, single_body,
-    // binding_columns, and code-panel annotation.
-    if let Some(facts) = facts {
-      let mut body_cols = crate::body_columns::register_body(
-        tcx, body, hir_body, facts, def_id, fn_start_line,
-        &skip_lines, &mut rap_hash_num, &mut drawing_columns, &ctx.bindings,
-      );
-      let shared = body_cols.shared_columns(&drawing_columns.column_places);
-      let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::maybe_fail("model", &facts.func);
-        let mut single_body = crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
-          tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared);
-        use crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline;
-        if closure {
-          single_body.closure_frame = Some(closure_inline::frame(tcx, def_id, &ctx.bindings));
+    if let Some(reason)=portable::left_out(tcx,def_id) {
+      if !closure {
+        let func=tcx.def_path_str(def_id.to_def_id());
+        let last=tcx.end_row_of(hir_body.value.span.source_callsite()).0;
+        reader_notes.push(match reason {
+          portable::WhyLeftOut::TooLarge=>format!("Lines {fn_start_line} to {last} aren’t drawn because `{func}` is too large."),
+          portable::WhyLeftOut::Refused(reason)=>format!("Lines {fn_start_line} to {last} aren’t drawn. {reason}"),
+          portable::WhyLeftOut::Failed=>format!("RustViz couldn't draw this function: `{func}`. Please report it at {}.",crate::ISSUES_URL),
+        });
+      }
+      continue;
+    }
+    let func=tcx.def_path_str(def_id.to_def_id());
+    let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      crate::maybe_fail("facts",&func);
+      let t=checker::read(tcx,def_id);
+      if export.is_some() {
+        inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
+      }
+      crate::maybe_fail("model",&func);
+      let start=body_columns::FunctionStart { body:t.def,line:fn_start_line };
+      let mut plan=drawing::project(&t);
+      let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns,&ctx.bindings);
+      let graph=plan.draw(&t);
+      assert!(graph.unpaired.is_empty(),"arrow has no endpoint in {func}: {:?}",graph.unpaired);
+      for (&reason,&n) in &graph.hidden.by { *hidden.entry(reason).or_insert(0usize)+=n; }
+      for (n,step) in t.steps.iter().enumerate() {
+        if step.unlisted==Some(checker::Outside::Assembly) {
+          reader_notes.push(format!("Line {} contains inline assembly and isn’t drawn.",t.source.sites[n].row));
         }
-        single_body
-      }));
-      let mut single_body = match built {
-        Ok(sb) => sb,
-        Err(e) if e.is::<crate::TooLarge>() => std::panic::resume_unwind(e),
-        Err(e) => crate::BodyFailure::caught(&facts.func, &*e).fail(),
-      };
-      crate::body_columns::finish_body(
-        tcx, body, hir_body, facts, &single_body, &mut body_cols,
-        def_id, fn_start_line, &mut rap_hash_num,
-        &a_map, &mut a_line_map, &mut owner_to_hash, &mut drawing_columns, &ctx.bindings,
-      );
-      single_body.graph = crate::facts::graph_lines::columns(tcx, bwf, facts, &single_body.model.exit_points, &single_body.model.loan_ends(), &single_body.model.unheld_ends(), &|b| single_body.required_arms.get(&b).into_iter()
-        .flat_map(|leg| &leg.0).map(|(branch, index)| crate::facts::marks::Arm { branch: branch.0, index: *index }).collect(),
-        &|l| { let at = single_body.model.macro_sites.get(&l).copied().unwrap_or(l); single_body.model.calls.get(&at).filter(|c| !c.name.is_empty() && matches!(c.protocol, None | Some("closure-call" | "index"))).map(|_| crate::facts::graph_lines::arrows::Sign { at, result: !single_body.model.macro_sites.contains_key(&l) && single_body.model.calls[&at].protocol != Some("index") }) },
-        &|l| single_body.model.calls.get(&l).map_or(String::new(), |c| c.name.clone()), &drawing_columns);
-      single_bodies.push(single_body);
-    }
+      }
+      let calls=t.steps.iter().enumerate().filter_map(|(n,s)|{
+        let key=((t.def.krate.as_u32(),t.def.index.as_u32()),t.graph.at(n),s.call.as_ref()?.operator);
+        Some((n,ResourceTy::Value(drawing_columns.call_raps[&key].clone())))
+      }).collect();
+      let rows=t.source.sites.iter().map(|q|q.row).collect();
+      let closure_frame=(closure && !t.source.coroutine && !tcx.def_span(def_id).from_expansion())
+          .then(||single::closure_inline::frame(tcx,def_id,&ctx.bindings));
+      crate::annotated_source_gen::annotate_body(tcx,hir_body,&a_map,&mut a_line_map,&owner_to_hash,
+          &cols,&mut drawing_columns,&HashSet::new(),&ctx.bindings);
+      SingleBody { function:start,fn_line:fn_start_line,closing_line:t.source.last,graph,closure_frame,calls,rows }
+    }));
+    single_bodies.push(match working {
+      Ok(body)=>body,
+      Err(e) if e.is::<crate::TooLarge>()=>std::panic::resume_unwind(e),
+      Err(e)=>crate::BodyFailure::caught(&func,&*e).fail(),
+    });
   }
-
   crate::working_on(None);
-  crate::svg_generator::svg_frontend::timeline_panel::single::closure_inline::say_who_calls(&mut single_bodies);
-
-  // #135 (walkthrough item 8): an async body RustViz omits with no note
-  // saying so is refused, never drawn as an empty or partial figure. V2
-  // says it once, beside the figure.
-  let mut reader_notes: Vec<String> = Vec::new();
-  {
-    // (Not for a fn the author hid or asked RustViz to skip.)
-    let line = |d: rustc_hir::def_id::DefId| crate::expr_visitor_utils::span_to_line(&tcx.def_span(d), &tcx);
-    let shown = |d: rustc_hir::def_id::LocalDefId| !hidden_source_lines.contains(&line(d.to_def_id()))
-      && !skip_lines.contains(&line(tcx.typeck_root_def_id(d.to_def_id())));
-    if crate::body_columns::omits_async(tcx, &owners, &skip_lines, &hidden_source_lines) {
-      reader_notes.push("RustViz doesn't draw what happens inside async code.".to_owned());
-    }
-    let missing: Vec<_> = crate::facts::written_bodies(tcx, &in_target).into_iter()
-      .filter(|d| !tcx.is_closure_like(d.to_def_id()) && shown(*d)).collect();
-    // One sentence for each reason, with all the functions it is about.
-    let mut why: Vec<(portable::WhyLeftOut, Vec<String>)> = Vec::new();
-    for &d in &missing {
-      let Some(reason) = portable::left_out(tcx, d) else { continue };
-      let name = format!("`{}`", tcx.def_path_str(d.to_def_id()));
-      match why.iter_mut().find(|(r, _)| *r == reason) { Some((_, names)) => names.push(name), None => why.push((reason, vec![name])) }
-    }
-    for (reason, names) in why {
-      let one = names.len() == 1;
-      let (these, names) = (if one { "this function" } else { "these functions" }, names.join(", "));
-      reader_notes.push(match reason {
-        portable::WhyLeftOut::Failed => format!("RustViz couldn't draw {these}: {names}. Please report it at {}.", crate::ISSUES_URL),
-        portable::WhyLeftOut::TooLarge if one => format!("This function is too large for RustViz to draw (the code its macros make counts too): {names}."),
-        portable::WhyLeftOut::TooLarge => format!("These functions are too large for RustViz to draw (the code their macros make counts too): {names}."),
-        portable::WhyLeftOut::Refused(reason) => format!("RustViz doesn't draw {these} yet: {names}. The reason: {}.", reason.trim_end_matches('.')),
-      });
-    }
-    let made: Vec<String> = crate::facts::written_by_a_macro(tcx, &in_target).into_iter()
-      .filter(|(_, call)| { let l = tcx.row_of(*call).0; !hidden_source_lines.contains(&l) && !skip_lines.contains(&l) })
-      .map(|(d, _)| format!("`{}`", tcx.def_path_str(d.to_def_id()))).collect();
-    match &made[..] {
-      [] => {}
-      [one] => reader_notes.push(format!("{one} is written by a macro, so RustViz doesn't draw it.")),
-      [first @ .., last] if made.len() <= 5 => reader_notes.push(format!("{} and {last} are written by a macro, so RustViz doesn't draw them.", first.join(", "))),
-      _ => reader_notes.push(format!("{} and {} more functions are written by a macro, so RustViz doesn't draw them.", made[..4].join(", "), made.len() - 4)),
-    }
-    if owners.iter().any(|&d| drawn.contains(&d) && shown(d) && crate::facts::has_macro_made_variable(tcx, d)) {
-      reader_notes.push("RustViz doesn't draw variables that a macro makes.".to_owned());
-    }
-    // (What the closure takes is on the page; what it does isn't.)
-    let mut inside: Vec<(String, usize, Vec<String>)> = owners.iter().filter(|&&d| drawn.contains(&d) && shown(d))
-      .flat_map(|&d| crate::body_columns::closures_of_macros(tcx, d)).collect();
-    inside.sort_by(|a, b| (a.1, &a.0, &a.2).cmp(&(b.1, &b.0, &b.2)));
-    inside.dedup();
-    for (name, line, of) in inside {
-      let of = of.iter().map(|v| format!("`{v}`")).collect::<Vec<_>>().join(", ");
-      reader_notes.push(format!("RustViz doesn't draw what the closure or `async` block that `{name}` makes on line {line} does with {of}."));
-    }
-    for note in &reader_notes {
-      rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, note.clone()).emit();
-    }
+  for note in &reader_notes {
+    rustc_errors::Diag::<()>::new(tcx.dcx(),rustc_errors::Level::Note,note.clone()).emit();
   }
 
   // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
@@ -482,43 +412,29 @@ pub(crate) fn render_crate(
     }
   }
 
-  let facts = crate::facts::dump(&crate_facts);
-  let mut facts = facts.or_else(|| Some(serde_json::json!({})));
-  if let Some(facts) = facts.as_mut().filter(|_| crate::facts::enabled()) {
-    facts["identity"] = single_bodies.iter().map(|b| serde_json::json!({"fn_line": b.fn_line, "body": b.model.function, "census": b.model.identity})).collect();
+  let facts=export.as_ref().map(|_| {
+    let mut data=serde_json::to_value(inventory).expect("inventory");
+    data["identity"]=single_bodies.iter().map(|b|serde_json::json!({
+        "fn_line":b.fn_line,"body":b.function.body.index.as_u32(),
+        "columns":b.graph.columns.iter().map(|c|(c.drawn.hash,c.slot)).collect::<Vec<_>>()
+    })).collect();
+    data
+  });
+  drawing_columns.occurrences.apply(&a_map,&mut a_line_map,&drawing_columns);
+  ctx.columns=drawing_columns.places();
+  ctx.bodies=std::rc::Rc::new(single_bodies);
+  let mut rv=testing_helper.render_vis(a_line_map,drawing_columns,hidden_source_lines,facts,&mut ctx)
+      .map_err(|e|eprintln!("{e}")).ok()?;
+  rv.notes=reader_notes;
+  if std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1") {
+    rv.checks=Some(serde_json::json!({"marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
-
-  // Pass information to svg-generator via explicit RenderCtx
-  drawing_columns.occurrences.apply(&a_map, &mut a_line_map, &drawing_columns);
-  ctx.columns = drawing_columns.places();
-  ctx.bodies = std::rc::Rc::new(single_bodies);
-    match testing_helper.render_vis(a_line_map, drawing_columns, hidden_source_lines, facts, &mut ctx) {
-    Ok(mut rv) => {
-      rv.notes = reader_notes;
-      if std::env::var_os("RV3_CHECKS").is_some_and(|v| v == "1") {
-        rv.checks = Some(serde_json::json!({ "marks": ctx.marks, "rustc": crate::rustc_events::records(tcx, &in_target) }));
-      }
-      if let Some(facts) = &mut rv.facts {
-        let bodies: Vec<_> = ctx.bodies.iter().map(|b| b.function.body).collect();
-        let mut texts = crate::account::texts(tcx, &ctx.marks, &bodies, &crate_facts, ctx.rows.as_ref());
-        texts.share(&crate::svg_generator::svg_frontend::page_texts::on_one_spot(&rv.timeline_panel, &ctx.marks));
-        if let Some(warning) = crate::account::notes::warning(&ctx.marks, &texts) {
-          rustc_errors::Diag::<()>::new(tcx.dcx(), rustc_errors::Level::Note, warning.clone()).emit();
-          rv.notes.push(warning);
-        }
-        if std::env::var_os("RV_CLAIMS").is_some_and(|v| v == "1") { rv.claims = Some(texts.as_data(&ctx.marks)); }
-        rv.timeline_panel = crate::svg_generator::svg_frontend::page_texts::put(&rv.timeline_panel, &ctx.marks, &texts);
-        if crate::account::enabled() {
-          crate::account::write(&rv.timeline_panel, &ctx.marks, &texts);
-        }
-        crate::facts::write_dump(facts);
-      }
-      if !crate::facts::enabled() { rv.facts = None; }
-      Some((testing_helper, rv))
-    }
-    Err(e) => {
-      eprintln!("{}", e);
-      None
+  if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(page_texts::claims(&ctx.marks)); }
+  rv.timeline_panel=page_texts::put(&rv.timeline_panel,&ctx.marks,&page_texts::Texts::from_marks(&ctx.marks));
+  if let (Some(path),Some(data))=(export.filter(|p|p!="1"),&rv.facts) {
+    if let Err(e)=std::fs::write(&path,serde_json::to_vec(data).unwrap()) {
+        eprintln!("Could not write the compiler table to {path:?}. {e}");
     }
   }
+  Some((testing_helper,rv))
 }

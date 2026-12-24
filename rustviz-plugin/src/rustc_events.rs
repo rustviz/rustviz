@@ -199,7 +199,7 @@ fn glue_paths<'tcx>(tcx:TyCtxt<'tcx>,body:&Body<'tcx>,moves:&MoveData<'tcx>,p:Pl
         let fields=match *ty.kind(){
             ty::Tuple(fields)=>fields.iter().collect::<Vec<_>>(),
             ty::Adt(def,args) if def.is_struct() && !def.has_dtor(tcx) =>
-                def.non_enum_variant().fields.iter().map(|f|crate::facts::type_parts::field_ty(tcx,body,f,args)).collect(),
+                def.non_enum_variant().fields.iter().map(|f|f.ty(tcx,args)).collect(),
             _=>vec![],
         };
         if fields.is_empty() {
@@ -275,7 +275,7 @@ fn plain<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
             ty::GenericArgKind::Lifetime(_) => false,
             ty::GenericArgKind::Type(t) => next(t),
             ty::GenericArgKind::Const(_) => true,
-        }) && def.all_fields().all(|f| next(crate::facts::type_parts::field_ty(tcx,ty::TypingEnv::fully_monomorphized(),f,args))),
+        }) && def.all_fields().all(|f| next(f.ty(tcx,args))),
         ty::Closure(_, args) => args.as_closure().upvar_tys().iter().all(next),
         _ => false,
     }
@@ -293,7 +293,7 @@ fn drop_parts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, p: Place<'tcx>) -> Vec
         let fields = match *ty.kind() {
             ty::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
             ty::Adt(def, args) if def.is_struct() && !def.is_box() => def.non_enum_variant().fields.iter()
-                .map(|f| crate::facts::type_parts::field_ty(tcx, body, f, args)).collect(),
+                .map(|f| f.ty(tcx,args)).collect(),
             _ => Vec::new(),
         };
         pending.extend(fields.into_iter().enumerate().map(|(i, t)| place.project_deeper(&[ProjectionElem::Field(rustc_abi::FieldIdx::from_usize(i), t)], tcx)));
@@ -968,7 +968,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                     let parts=v.fields.iter_enumerated().flat_map(|(i,f)|{
                                         let child=p.project_deeper(&[
                                             ProjectionElem::Downcast(Some(v.name),idx),
-                                            ProjectionElem::Field(i,crate::facts::type_parts::field_ty(tcx,b,f,args)),
+                                            ProjectionElem::Field(i,f.ty(tcx,args)),
                                         ],tcx);
                                         glue_paths(tcx,b,&moves,child)
                                     }).collect::<Vec<_>>();
@@ -976,7 +976,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                         "empty":v.fields.is_empty() && !adt.has_dtor(tcx),
                                         "destructor":adt.has_dtor(tcx),
                                         "glue":v.fields.iter_enumerated().filter_map(|(i,f)|{
-                                            tcx.erase_and_anonymize_regions(crate::facts::type_parts::field_ty(tcx,b,f,args)).needs_drop(tcx,b.typing_env(tcx)).then_some(i.as_u32())
+                                            tcx.erase_and_anonymize_regions(f.ty(tcx,args)).needs_drop(tcx,b.typing_env(tcx)).then_some(i.as_u32())
                                         }).collect::<Vec<_>>()})
                                 }).collect::<Vec<_>>());
                             }
@@ -999,7 +999,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                         "variant":tag.index(),"name":variant.name.to_string(),
                                         "constants":constants,"destructor":def.has_dtor(tcx),
                                     "fields":fields,"arity":arity,
-                                    "glue":variant.fields.iter().any(|f| tcx.erase_and_anonymize_regions(crate::facts::type_parts::field_ty(tcx,b,f,args)).needs_drop(tcx,b.typing_env(tcx)))
+                                    "glue":variant.fields.iter().any(|f| tcx.erase_and_anonymize_regions(f.ty(tcx,args)).needs_drop(tcx,b.typing_env(tcx)))
                                     }))
                                 }
                                 AggregateKind::Tuple => Some(json!({"kind":"tuple","arity":arity,"constants":constants})),

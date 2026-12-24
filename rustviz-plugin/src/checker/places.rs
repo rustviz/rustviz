@@ -60,6 +60,7 @@ pub(crate) struct Variable {
     pub field: bool,
     /// Closures carry the debug binding on a projection of the environment.
     pub captured: Option<Slot>,
+    #[serde(skip)] pub static_def: Option<DefId>,
     #[serde(skip)] pub span: Span,
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
@@ -169,6 +170,7 @@ impl<'tcx> Places<'tcx> {
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
                 key, storage, name, label, ty, field: false, captured:None,
+                static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
                 row: tcx.row_of(span.source_callsite()).0, parent: None, span,
                 writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
                 can_move_out: true, behind_ref: None,

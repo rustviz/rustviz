@@ -475,7 +475,7 @@ pub struct VisualizationData {
     /// the SVG. Populated from plugin.rs's merged rap_map.
     pub fn_start_lines: HashMap<u64, usize>,
     /// Exact source declaration for each column, independent of header placement.
-    pub fn_source_lines: HashMap<u64, crate::facts::table::FunctionStart>,
+    pub fn_source_lines: HashMap<u64, crate::body_columns::FunctionStart>,
 
     /// rap.hash() → what to say in the hover text of a numbered column
     /// header (`s₂`); only columns whose name is numbered have one.
@@ -494,8 +494,8 @@ pub struct VisualizationData {
     /// Walk-free column & call RAP index (Layer 2: replaces walk reads of
     /// `row_layout.{column_places, synthetic_places, call_raps, callee_raps, macro_raps}`
     /// and walk `binding_columns` for `timeline_panel` / `single`).
-    pub column_places: BTreeMap<u64, Vec<crate::facts::PlaceId>>,
-    pub synthetic_places: BTreeMap<u64, crate::facts::PlaceId>,
+    pub column_places: BTreeMap<u64, Vec<crate::checker::PlaceId>>,
+    pub synthetic_places: BTreeMap<u64, crate::checker::PlaceId>,
     pub call_raps: BTreeMap<((u32, u32), rustc_middle::mir::Location, bool), ResourceAccessPoint>,
     pub callee_raps: BTreeMap<((u32, u32), bool, Option<RcCall>, bool), ResourceAccessPoint>,
     pub macro_raps: BTreeMap<(u32, u32), ResourceAccessPoint>,

@@ -1,0 +1,705 @@
+{
+  "agreement_reason_gaps": {
+    "reason E0382 immutable": [
+      2,
+      1
+    ],
+    "reason E0382 invalidated": [
+      38,
+      14
+    ],
+    "reason E0382 uninitialized": [
+      93,
+      12
+    ],
+    "reason E0502 immutable": [
+      15,
+      3
+    ],
+    "reason E0502 moved": [
+      4,
+      1
+    ],
+    "reason E0505 cant-move-out": [
+      33,
+      12
+    ],
+    "reason E0505 moved": [
+      4,
+      1
+    ],
+    "reason E0506 immutable": [
+      33,
+      12
+    ],
+    "reason E0594 borrow": [
+      5,
+      1
+    ],
+    "reason E0596 borrow": [
+      11,
+      4
+    ],
+    "reason E0596 moved": [
+      49,
+      20
+    ]
+  },
+  "example": {
+    "assignment across dereference": [
+      "rustviz-plugin/tests/rv3_owner_lines_1852.rs",
+      36,
+      "b",
+      "assign",
+      [
+        [
+          "E0506",
+          "here",
+          "cannot assign to `b` because it is borrowed",
+          [
+            35,
+            36
+          ]
+        ]
+      ],
+      [
+        "payload_borrowed",
+        17,
+        [
+          "b",
+          34,
+          1,
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          true,
+          true,
+          false,
+          [
+            [
+              "Exclusive",
+              "the value inside b"
+            ]
+          ],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      [
+        [
+          "E0506",
+          "cannot assign to `b` because it is borrowed",
+          [
+            [
+              35,
+              13,
+              "`b` is borrowed here",
+              false
+            ],
+            [
+              36,
+              1,
+              "`b` is assigned to here but it was already borrowed",
+              true
+            ],
+            [
+              36,
+              17,
+              "borrow later used here",
+              false
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 1 previous error",
+          []
+        ]
+      ]
+    ],
+    "capture projection treated as local": [
+      "rustviz-plugin/tests/rv3_call_holder_review.rs",
+      151,
+      "x",
+      "mut",
+      [
+        [
+          "E0596",
+          "here",
+          "cannot borrow `x` as mutable, as it is not declared as mutable",
+          [
+            151
+          ]
+        ]
+      ],
+      [
+        "unique_capture::{closure#0}",
+        1,
+        [
+          "x",
+          150,
+          8,
+          [
+            true,
+            true,
+            false,
+            true
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          true,
+          false,
+          false,
+          [],
+          [],
+          [],
+          "Capture"
+        ]
+      ],
+      [
+        [
+          "E0596",
+          "cannot borrow `x` as mutable, as it is not declared as mutable",
+          [
+            [
+              151,
+              8,
+              "cannot borrow as mutable",
+              true
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 1 previous error",
+          []
+        ]
+      ]
+    ],
+    "conflict on stored reference": [
+      "rustviz-plugin/tests/known_bugs/1823_shared_ref_of_mut_hedge.rs",
+      70,
+      "p24",
+      "read",
+      [
+        [
+          "E0502",
+          "here",
+          "cannot borrow `p24` as immutable because it is also borrowed as mutable",
+          [
+            68,
+            70
+          ]
+        ]
+      ],
+      [
+        "round4",
+        289,
+        [
+          "p24",
+          65,
+          65,
+          [
+            true,
+            true,
+            true,
+            true
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          true,
+          true,
+          true,
+          [],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      [
+        [
+          "E0502",
+          "cannot borrow `p24` as immutable because it is also borrowed as mutable",
+          [
+            [
+              70,
+              8,
+              "immutable borrow occurs here",
+              true
+            ],
+            [
+              68,
+              19,
+              "mutable borrow occurs here",
+              false
+            ],
+            [
+              70,
+              8,
+              "mutable borrow later used here",
+              true
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 1 previous error",
+          []
+        ]
+      ]
+    ],
+    "first assignment inside loop or join": [
+      "rustviz-plugin/tests/loop_break_destructure_init_1396.rs",
+      71,
+      "h",
+      "assign",
+      [
+        [
+          "E0384",
+          69,
+          "cannot assign twice to immutable variable `h`",
+          [
+            69,
+            71
+          ]
+        ],
+        [
+          "E0384",
+          "here",
+          "cannot assign twice to immutable variable `h`",
+          [
+            71
+          ]
+        ]
+      ],
+      [
+        "f6",
+        32,
+        [
+          "h",
+          67,
+          3,
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          {
+            "absent": true,
+            "ever": false,
+            "partial": false,
+            "present": false,
+            "stored": true
+          },
+          false,
+          true,
+          false,
+          [],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      [
+        [
+          "E0384",
+          "cannot assign twice to immutable variable `h`",
+          [
+            [
+              71,
+              1,
+              "first assignment to `h`",
+              false
+            ],
+            [
+              69,
+              6,
+              "cannot assign twice to immutable variable",
+              true
+            ]
+          ]
+        ],
+        [
+          "E0384",
+          "cannot assign twice to immutable variable `h`",
+          [
+            [
+              71,
+              1,
+              "cannot assign twice to immutable variable",
+              true
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 2 previous errors; 1 warning emitted",
+          []
+        ]
+      ]
+    ],
+    "guard binding treated as ordinary local": [
+      "rustviz-plugin/tests/inline/break_track_break_track_from_a_guarded_arm.rs",
+      5,
+      "x",
+      "move",
+      [
+        [
+          "E0507",
+          "here",
+          "cannot move out of `x` in pattern guard",
+          [
+            5
+          ]
+        ]
+      ],
+      [
+        "f",
+        51,
+        [
+          "x",
+          4,
+          21,
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          false,
+          true,
+          true,
+          [],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      [
+        [
+          "E0507",
+          "cannot move out of `x` in pattern guard",
+          [
+            [
+              5,
+              8,
+              "move occurs because `x` has type `String`, which does not implement the `Copy` trait",
+              true
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 1 previous error",
+          []
+        ]
+      ]
+    ],
+    "invalidation overstates restriction": [
+      "rustviz-plugin/tests/p4_reference_segments.rs",
+      22,
+      "old",
+      "read",
+      [],
+      [
+        "repoint",
+        17,
+        [
+          "old",
+          20,
+          4,
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          false,
+          true,
+          false,
+          [],
+          [],
+          [
+            [
+              0,
+              13
+            ]
+          ],
+          "Binding"
+        ]
+      ],
+      []
+    ],
+    "probe moved itself in loop": [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      152,
+      "counts",
+      "move",
+      [
+        [
+          "E0382",
+          "here",
+          "use of moved value: `counts`",
+          [
+            142,
+            151,
+            152
+          ]
+        ]
+      ],
+      [
+        "main",
+        488,
+        [
+          "counts",
+          142,
+          87,
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          },
+          false,
+          true,
+          false,
+          [],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      [
+        [
+          "E0382",
+          "use of moved value: `counts`",
+          [
+            [
+              151,
+              5,
+              "inside of this loop",
+              false
+            ],
+            [
+              152,
+              8,
+              "value moved here, in previous iteration of loop",
+              true
+            ],
+            [
+              142,
+              9,
+              "move occurs because `counts` has type `HashMap<String, u32>`, which does not implement the `Copy` trait",
+              false
+            ]
+          ]
+        ],
+        [
+          null,
+          "aborting due to 1 previous error",
+          []
+        ]
+      ]
+    ],
+    "unresolved binding identity": [
+      "rustviz-plugin/tests/learner/lets_block_value_borrow.rs",
+      14,
+      "words",
+      "read",
+      [],
+      [
+        "main",
+        156,
+        [
+          "words",
+          13,
+          47,
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          {
+            "absent": true,
+            "ever": false,
+            "partial": false,
+            "present": false,
+            "stored": true
+          },
+          false,
+          true,
+          false,
+          [],
+          [],
+          [],
+          "Binding"
+        ]
+      ],
+      []
+    ],
+    "unresolved field or binding identity": [
+      "rustviz-plugin/tests/inline/move_builder.rs",
+      28,
+      "pizza.toppings",
+      "read",
+      [],
+      [
+        "main",
+        106,
+        [
+          "pizza.toppings",
+          23,
+          39,
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          {
+            "absent": true,
+            "ever": true,
+            "partial": false,
+            "present": false,
+            "stored": true
+          },
+          false,
+          true,
+          false,
+          [],
+          [
+            25
+          ],
+          [],
+          "Binding"
+        ]
+      ],
+      []
+    ],
+    "write through union": [
+      "rustviz-plugin/tests/union_basic.rs",
+      24,
+      "u._a",
+      "assign",
+      [],
+      [
+        "main",
+        42,
+        [
+          "u._a",
+          17,
+          16,
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          {
+            "absent": true,
+            "ever": true,
+            "partial": false,
+            "present": false,
+            "stored": true
+          },
+          true,
+          true,
+          true,
+          [],
+          [
+            23
+          ],
+          [],
+          "Binding"
+        ]
+      ],
+      []
+    ]
+  },
+  "questions/programs": {
+    "assignment across dereference": [
+      22,
+      7
+    ],
+    "capture projection treated as local": [
+      402,
+      58
+    ],
+    "conflict on stored reference": [
+      30,
+      4
+    ],
+    "first assignment inside loop or join": [
+      49,
+      17
+    ],
+    "guard binding treated as ordinary local": [
+      21,
+      10
+    ],
+    "invalidation overstates restriction": [
+      212,
+      52
+    ],
+    "probe moved itself in loop": [
+      811,
+      240
+    ],
+    "unresolved binding identity": [
+      25,
+      11
+    ],
+    "unresolved field or binding identity": [
+      9,
+      2
+    ],
+    "write through union": [
+      2,
+      1
+    ]
+  }
+}

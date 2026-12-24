@@ -2,9 +2,10 @@
 pub(crate) mod graph_lines;
 mod ledger;
 mod hide;
-mod explain;
+pub(crate) mod explain;
 mod events;
 mod plan;
 pub(crate) use plan::*;
 mod inspect;
 pub(crate) use inspect::inspect;
+pub(crate) use ledger::{Fact,Reason,What};

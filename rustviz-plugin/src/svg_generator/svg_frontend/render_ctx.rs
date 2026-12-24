@@ -25,9 +25,9 @@ pub(crate) struct RenderCtx {
     /// The elements described so far (`rv_attrs::Drawing::slot`).
     pub(crate) drawing: super::rv_attrs::Drawing,
     /// The page's columns: each one's body (`DefIndex`) and places.
-    pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::facts::PlaceId>)>,
+    pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::checker::PlaceId>)>,
     /// The finished page's marks (`rv_attrs::finalize`).
-    pub(crate) marks: crate::facts::marks::Marks,
+    pub(crate) marks: super::rv_attrs::Marks,
     /// The way each arrow took when the rows were planned (`arrow_layout`).
     pub(crate) arrow_ways: BTreeMap<usize, usize>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).

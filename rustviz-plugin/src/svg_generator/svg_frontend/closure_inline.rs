@@ -41,33 +41,6 @@ pub(crate) struct ClosureFrame {
 
 /// A frame's text names the library call that runs its closure (`map`,
 /// `unwrap_or_else`), where the enclosing body has that call.
-pub(crate) fn say_who_calls(bodies: &mut [super::SingleBody]) {
-    // A FnOnce bound doesn't tell us whether a callback runs. Use
-    // the library operation and its actual MIR argument on this path.
-    let mut invocations=std::collections::HashMap::new();
-    for b in bodies.iter() {
-        let label=|l| b.model.place_wording(&crate::facts::PlaceId::local(l)).map(styled_name_html);
-        for (id,call) in &b.selection.closures {
-            let what = if call.error {
-                match label(call.holder) {
-                    Some(l)=>format!("If {l} is Err, unwrap_or_else calls this closure with the error"),
-                    None=>"On Err, unwrap_or_else calls this closure with the error".into(),
-                }
-            } else {
-                "On Some, map calls this closure with the payload".into()
-            };
-            invocations.insert(*id,what);
-        }
-    }
-    for b in bodies.iter_mut() {
-        if let (Some(frame),Some(what))=(&mut b.closure_frame,invocations.get(&b.function.body)) {
-            if frame.direct_copy {
-                frame.text=format!("{what}. This closure captures nothing and is copyable.");
-            }
-        }
-    }
-}
-
 pub(crate) fn closure_name(tcx: TyCtxt<'_>, closure: LocalDefId, bindings: &crate::expr_visitor_utils::BindingNameCache) -> ClosureName {
     use rustc_hir::{ExprKind, Node, PatKind};
     let hir_id = tcx.local_def_id_to_hir_id(closure);
