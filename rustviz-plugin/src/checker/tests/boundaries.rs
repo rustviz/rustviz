@@ -331,3 +331,68 @@ fn one_insertion_can_be_inside_one_arm_on_a_row_with_two_arms() {
         assert_eq!(count,(1,1));
     });
 }
+
+#[test]
+fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
+    use crate::drawing::{project,End,Key};
+    in_body("aggregate_hold_end_1941","alternatives",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let mut seen=BTreeSet::new();
+        for arrow in &picture.arrows {
+            for r in &arrow.mark.causes {
+                let Key::End(i)=r.fact else {continue};
+                let Some(way)=r.way else {continue};
+                let b=&t.borrows[t.relations.ends[i].loan];
+                let lender=&*t.vars[b.place].label;
+                let row=match lender {"a"=>80,"b"=>77,_=>continue};
+                assert_eq!(t.source.entrance(&t.graph,way),row);
+                assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
+                for end in [arrow.from,arrow.to] {
+                    let End::Dot(column,dot)=end else {panic!("{end:?}")};
+                    let c=&picture.columns[column];
+                    assert_eq!(c.drawn.dots[dot].row,row);
+                    assert!(c.dots[dot].causes.contains(r));
+                }
+                seen.insert(lender);
+            }
+        }
+        assert_eq!(seen,BTreeSet::from(["a","b"]));
+    });
+}
+
+#[test]
+fn an_unwritten_arm_is_shown_on_its_test_with_the_actual_outcome() {
+    use rustviz_words::{Case,Fact};
+    use crate::drawing::{project,End,Key};
+    in_body("arm_ref_handoff_1333","if_let_arm",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let a=picture.arrows.iter().find(|a|a.mark.causes.iter().any(|r|
+            matches!(r.fact,Key::End(_)) && r.way.is_some())).unwrap();
+        for end in [a.from,a.to] {
+            let End::Dot(c,d)=end else {panic!("{end:?}")};
+            assert_eq!(picture.columns[c].drawn.dots[d].row,15);
+            assert!(picture.columns[c].dots[d].causes.contains(&a.mark.causes[0]));
+        }
+        assert!(matches!(&a.mark.causes[0].data,Fact::Event {
+            when:Some(Case::When {test,yes:false}),..} if test=="let Some(x2) = o2"));
+    });
+}
+
+#[test]
+fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
+    use rustviz_words::{Case,Fact,Event};
+    use crate::drawing::project;
+    in_body("arm_value_after_early_exit_1501","first",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let column=picture.columns.iter().find(|v|v.slot==var(t,"c")).unwrap();
+        let mut exits=BTreeMap::new();
+        for (dot,m) in column.drawn.dots.iter().zip(&column.dots) {
+            for r in &m.causes {
+                if let Fact::Event {when,what:Event::Leaves{..}}=&r.data {
+                    exits.insert(dot.row,when.clone());
+                }
+            }
+        }
+        assert_eq!(exits,BTreeMap::from([(9,Some(Case::When {test:"r.is_empty()".into(),yes:true})),(15,None)]));
+    });
+}

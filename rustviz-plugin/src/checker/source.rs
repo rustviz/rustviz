@@ -80,6 +80,21 @@ impl BodySource {
         arms.iter().rev().map(|&i| &self.arms[i])
             .find(|a| a.ambiguous.contains(&row)).map(|a| a.condition.clone())
     }
+
+    /// A transition can have a place of its own even when the first
+    /// instruction at its destination has no mark. An unwritten arm
+    /// has only the decision itself as a place to show its events.
+    pub fn entrance(&self,g:&Graph,way:Way) -> usize {
+        let Edge {from,to,..}=g.edges[way];
+        let test=&self.sites[from];
+        let target=&self.sites[to];
+        let arm=self.edges[way].iter().rev().find(|id|!test.arms.contains(id));
+        let Some(&id)=arm else {return test.row};
+        let a=&self.arms[id];
+        if a.span.is_empty() || !(a.first..=a.last).contains(&target.row) {
+            a.row
+        } else {target.row}
+    }
 }
 
 struct Surface<'tcx> {
@@ -261,6 +276,13 @@ impl Surface<'_> {
         let mir::TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind else { return None };
         let to = g.at(edge.to).block;
         let at = g.nodes[edge.from].span.source_callsite();
+        let into = g.nodes[edge.to].span.source_callsite();
+        if into.is_empty() && !into.is_dummy() {
+            if let Some((id,_))=self.arms.iter().enumerate().find(|(_,arm)|
+                arm.span.is_empty() && arm.span.lo()==into.lo() && contains(arm.decision,at)) {
+                return Some(id)
+            }
+        }
         let select = |f: &dyn Fn(&Case)->bool| {
             self.arms.iter().enumerate().filter(|(_,a)| f(&a.condition) &&
                 (contains(a.decision,at) || contains(at,a.decision)))
@@ -331,6 +353,17 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         } else { arms.push(id); }
     };
     let mut edges: Vec<Vec<usize>> = vec![vec![];g.edges.len()];
+    // The first source instruction in each straight segment. Lifetimes
+    // and compiler checks can precede it. Their spans can name the
+    // declaration in a different arm, so they don't identify the arm.
+    let mut entry:Vec<_>=(0..sites.len()).collect();
+    for &n in g.order.iter().rev() {
+        if sites[n].position==Position::Code {continue}
+        if let [e]=g.nodes[n].after[..] {
+            let edge=g.edges[e];
+            if !edge.again && g.nodes[edge.to].before.len()==1 {entry[n]=entry[edge.to];}
+        }
+    }
     for &n in &g.order {
         let node = &g.nodes[n];
         let mut incoming = node.before.iter().filter(|&&e| !g.edges[e].again).map(|&e| &edges[e]);
@@ -360,7 +393,9 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                 if let Some(i) = syntax.edge_arm(tcx,b,g,edge) {
                     append(&mut labels,i);
                 }
-                for &id in &sites[edge.to].arms { append(&mut labels,id); }
+                if !edge.again && g.nodes[edge.to].before.len()==1 {
+                    for &id in &sites[entry[edge.to]].arms { append(&mut labels,id); }
+                }
             }
             edges[e] = labels;
         }

@@ -42,6 +42,10 @@ impl Evidence {
         let arms = way.map_or(&site.arms,|w| &t.source.edges[w]).clone();
         Self { fact, at, way, arms, row:site.row }
     }
+    pub fn crossing(t:&Table,fact:Key,way:Way) -> Self {
+        Self {row:t.source.entrance(&t.graph,way),
+              ..Self::new(t,fact,t.graph.edges[way].to,Some(way))}
+    }
     pub fn event(self,t:&Table,what:Event<Tip>) -> Reason {
         let when=t.source.case(&self.arms,self.row);
         Reason { site:self,data:Fact::Event {what,when} }
@@ -68,6 +72,19 @@ pub(super) enum Appearance<'a> {
     Line,
 }
 impl Reason {
+    /// Only the occurrence knows which jump led down a shared exit
+    /// and which row the contraction left for this event.
+    pub(super) fn placed(mut self,t:&Table,row:usize,jump:Option<Point>) -> Self {
+        if let Fact::Event {when,..}=&mut self.data {
+            if let Some(n)=jump {
+                self.site.arms=t.source.sites[n].arms.clone();
+            }
+            *when=t.source.case(&self.site.arms,row)
+                .or_else(||t.source.case(&self.site.arms,jump.map_or(self.site.row,|n|t.source.sites[n].row)));
+        }
+        self
+    }
+
     pub fn appearance(&self) -> Appearance<'_> {
         use rustviz_words::{Destruction,Frequency,State};
         use Appearance::*;

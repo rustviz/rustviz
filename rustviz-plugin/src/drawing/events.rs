@@ -222,7 +222,8 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     };
     let branch=!r.certain;
     let edge=r.edge.filter(|_|branch);
-    let at=edge.map_or(n,|w| t.graph.edges[w].to);
+    let site=edge.map_or_else(||e.site(t),|w|Evidence::crossing(t,e.fact,w));
+    let at=site.at;
     let loan=b.words(name(t,s)).unwrap();
     let event=match reason.last.as_slice() {
         [from] if *from!=s && !t.vars[*from].temporary() => Event::Transfer(Passage::Back {
@@ -230,7 +231,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
         }),
         _=>Event::End {last,loan,branch},
     };
-    e.facts.push(Evidence::new(t,e.fact,at,edge).event(t,event));
+    e.facts.push(site.event(t,event));
     e
 }
 

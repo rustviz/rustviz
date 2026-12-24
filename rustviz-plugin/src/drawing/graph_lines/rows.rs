@@ -121,6 +121,25 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
         if edges.len() == before { break; }
     }
     let copies = index.len()..nodes.len();
+    // A cut belongs to the edge, before its successor. Both halves
+    // still refer to that exact edge for dataflow. Multiple visits to
+    // a loop test reach the same exit cut, after the last pass.
+    if !g.cuts.is_empty() {
+        let mut cut = BTreeMap::new();
+        let mut onward = Vec::new();
+        for (_, to, way) in &mut edges {
+            let Some(&node) = g.cuts.get(way) else { continue };
+            if copies.contains(to) && !g.edges[*way].2 { continue; }
+            *to = *cut.entry((*way,*to)).or_insert_with(|| {
+                let id = nodes.len();
+                nodes.push((node, nodes[*to].1));
+                kinds.push((g.nodes[node].row, g.nodes[node].kind));
+                onward.push((id, *to, *way));
+                id
+            });
+        }
+        edges.extend(onward);
+    }
     Unrolled { nodes, edges, kinds, copies, into: Vec::new(), out: Vec::new() }
 }
 

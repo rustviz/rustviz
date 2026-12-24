@@ -62,6 +62,10 @@ pub(crate) struct Graph {
     pub nodes: Vec<Node>,
     /// From, to, and whether it goes back to a loop's start.
     pub edges: Vec<(usize, usize, bool)>,
+    /// A mark on the way into a node belongs to that one edge. The
+    /// target may also be reached over other edges. Each such mark
+    /// gets a point on the edge before equal rows are contracted.
+    pub cuts: BTreeMap<usize,usize>,
     /// Per edge: no path runs it, only the borrow checker goes through.
     pub dead: Vec<bool>,
     pub start: usize,
@@ -96,7 +100,9 @@ pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<Stri
     /// the other.
     pub nodes: BTreeSet<usize>,
     /// Which of its column's marks it stands for.
-    pub marks: BTreeSet<usize>,
+    /// A tail can run once for each jump that reaches it. Keep the
+    /// jump with that occurrence, including on a shared row.
+    pub marks: BTreeSet<(usize,Option<usize>)>,
     /// Only code that never runs stands here.
     pub unrun: bool }
 /// On which of the ways through a dot something is dropped.
@@ -636,7 +642,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     // (What a loop's test does is told where it is written, not again at the
     // loop's end.)
     let again = |n: usize| u.copies.contains(&n);
-    let mut of: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut of = BTreeMap::<_, BTreeSet<_>>::new();
     // The instructions of each at which something happens.
     let mut acts: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (i, m) in c.marks.iter().enumerate() {
@@ -644,7 +650,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
             if again(n) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
-            of.entry(group[n]).or_default().insert(i);
+            of.entry(group[n]).or_default().insert((i,u.nodes[n].1));
             if !matches!(m.what.as_str(), "scope" | "gives") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
         }
     }
@@ -900,6 +906,7 @@ impl Graph {
         for (r, n, s) in &self.source { let _ = writeln!(out, "S\t{r}\t{n}\t{}", s.trim_end_matches('\n')); }
         for n in &self.nodes { let _ = writeln!(out, "N\t{}\t{}\t{:?}\t{}", n.row, n.loop_end, n.kind, n.label); }
         for ((a, b, back), dead) in self.edges.iter().zip(&self.dead) { let _ = writeln!(out, "E\t{a}\t{b}\t{}\t{}", u8::from(*back), u8::from(*dead)); }
+        for (e,n) in &self.cuts { let _ = writeln!(out, "K\t{e}\t{n}"); }
         for j in &self.jumps { let _ = writeln!(out, "J\t{j}"); }
         for n in &self.fails { let _ = writeln!(out, "F\t{n}"); }
         for (n, j) in &self.tails { let _ = writeln!(out, "T\t{n}\t{j}"); }
@@ -918,6 +925,7 @@ impl Graph {
             let n = |i: usize| f.get(i).and_then(|x| x.parse::<usize>().ok());
             match f[0] {
                 "B" => { g.start = n(1)?; g.name = f[2].to_owned(); g.body = n(3)?; }
+                "K" => {g.cuts.insert(n(1)?,n(2)?);}
                 "S" => g.source.push((n(1)?, n(2)?, f[3..].join("\t"))),
                 "N" => g.nodes.push(Node { row: n(1)?, loop_end: n(2)?, label: f[4].to_owned(),
                     kind: match f[3] { "Code" => Kind::Code, "ScopeEnd" => Kind::ScopeEnd, "Meet" => Kind::Meet, _ => Kind::Silent } }),

@@ -53,6 +53,7 @@ def wrong_declaration(r,b):
 
 def same_read_write(r,compiler,locations):
     if not (r['cause']=='act' and r['form']=='reads' and 'is written on' in r['why']):return
+    row=r['position'][1] # the source row, including any lines hidden from the panel
     cs=r.get('page') or []
     for x in cs:
         claim=x['claim']
@@ -60,18 +61,20 @@ def same_read_write(r,compiler,locations):
         p=claim['Reads']['what'].get('place')
         if p is None:continue
         if not any('Changes' in y['claim'] and y['claim']['Changes']['what'].get('place')==p and y.get('when')==x.get('when') for y in cs): continue
-        found={}
+        found=defaultdict(dict)
         for b,c in cases(r):
             if b not in locations:continue
             what=c['data'].get('Event',{}).get('what',{})
             v=variant(what)
             if v not in ['Change','Inspect'] or what[v]['what'].get('place')!=p:continue
             at=locations[b][c['at']]
+            if compiler[b]['sites']['bb%d[%d]'%tuple(at)]['line']!=row:continue
             for e in compiler[b]['events']:
                 if e.get('place')!=p or e['at']!=at: continue
                 if (v=='Change' and e['k']=='Assignment') or (v=='Inspect' and e['k']=='Copy'):
-                    found[v]=[b,e['k'],at]
-        if len(found)==2:return [p,found]
+                    found[b][v]=[b,e['k'],at]
+        for body,facts in found.items():
+            if len(facts)==2:return [p,facts,row]
 
 def type_correct(r,b):
     if r['cause']!='type' or 'raw pointer' not in r['text']:return

@@ -67,7 +67,7 @@ pub(crate) struct Plan {
     pub slots:Vec<Slot>,
     pub ledger:Ledger<Visible>,
     pub hidden:hide::Hidden,
-    pins:Vec<Vec<(Point,Reason)>>,
+    pins:Vec<Vec<Reason>>,
     pub(super) intervals:Vec<Vec<Interval>>,
     column:Vec<Option<usize>>,
 }
@@ -189,10 +189,19 @@ pub(crate) fn project(t:&Table) -> Plan {
     for e in &ledger.entries {
         for p in e.pins() {
             if let Some(c) = column[p.slot] {
-                let node = if p.tag=="param" { g.start } else { p.at };
+                let node = match (p.why.fact,p.why.way) {
+                    (Key::Entry(_),_) => g.start,
+                    (_,Some(way)) => *g.cuts.entry(way).or_insert_with(|| {
+                        let here=g.nodes.len();
+                        g.nodes.push(l::Node {row:p.why.row,loop_end:0,kind:Kind::Meet,
+                            label:format!("edge {way}")});
+                        here
+                    }),
+                    _=>p.at,
+                };
                 let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
                 g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit:None });
-                pins[c].push((p.at,p.why.clone()));
+                pins[c].push(p.why.clone());
             }
         }
     }
@@ -311,10 +320,8 @@ impl Plan {
         let mut kept=vec![];
         for dot in &d.dots {
             let mut mark=Mark::default();
-            for &m in &dot.marks {
-                let mut reason=self.pins[c][m].1.clone();
-                if let Fact::Event {when,..}=&mut reason.data { *when=t.source.case(&reason.site.arms,dot.row); }
-                mark.add(reason);
+            for &(m,jump) in &dot.marks {
+                mark.add(self.pins[c][m].clone().placed(t,dot.row,jump));
             }
             if dot.marks.is_empty() {
                 let Some(change)=self.junction(t,c,&d,dot) else {continue};
@@ -338,14 +345,21 @@ impl Plan {
         let mut points=BTreeMap::new();
         for (c,col) in columns.iter().enumerate() {
             for (d,dot) in col.drawn.dots.iter().enumerate() {
-                for &m in &dot.marks {
-                    let (at,_)=&self.pins[c][m];
-                    points.insert((c,*at),End::Dot(c,d));
+                for &(m,_) in &dot.marks {
+                    let node=self.graph.columns[c].marks[m].node;
+                    points.insert((c,node),End::Dot(c,d));
                 }
             }
         }
         let resolve=|fact:&Reason,tip| match tip {
-            Tip::Column(s,n) => self.column[s].and_then(|c|points.get(&(c,n)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip}),
+            Tip::Column(s,n) => {
+                let node=match (fact.fact,fact.way) {
+                    (Key::Entry(_),_)=>self.graph.start,
+                    (_,Some(e))=>self.graph.cuts[&e],
+                    _=>n,
+                };
+                self.column[s].and_then(|c|points.get(&(c,node)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip})
+            }
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
             Tip::Expression => Ok(End::Expression {
@@ -359,6 +373,10 @@ impl Plan {
                 let what=directed.what;
                 let (&a,&b)=directed.transfer.ends();
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
+                let fact=match from {
+                    End::Dot(c,i)=>fact.placed(t,columns[c].drawn.dots[i].row,None),
+                    _=>fact,
+                };
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
