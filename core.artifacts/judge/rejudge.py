@@ -12,9 +12,9 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from evidence import Page
-import temporary, calls, boxes, function_pointer, arm
+import temporary, calls, boxes, function_pointer, arm, patterns
 
-rules = [temporary, calls, boxes, function_pointer, arm]
+rules = [temporary, calls, boxes, function_pointer, arm, patterns]
 root = Path(sys.argv[1])
 end = int(sys.argv[2]) if len(sys.argv) > 2 else len(rules)
 assert 1 <= end <= len(rules)
@@ -34,6 +34,7 @@ def run(args):
     k, items = args
     page = Page(root, k, sources[k])
     changes = []
+    both = []
     count = Counter()
     examples = {}
     for i, rec, r in items:
@@ -42,8 +43,15 @@ def run(args):
             continue
         rule, proof = judge(x)
         if rule is None:
-            continue
-        changes.append((i, rule.title, proof))
+            revision = patterns.revision(x) if patterns in rules else None
+            if revision is None:
+                continue
+            x, expected = revision
+            rule, proof = judge(x)
+            assert rule is patterns and proof == expected
+            both.append((i, proof))
+        else:
+            changes.append((i, rule.title, proof))
         trials = 0
         for kind, y in rule.plant(x, proof):
             assert y != x
@@ -54,7 +62,7 @@ def run(args):
             count[tag] += 1
             examples.setdefault(tag, [k, i, x.mid, x.value, y.mid, y.value])
         assert trials > 0
-    return k, changes, count, examples
+    return k, changes, count, examples, both
 
 
 def main():
@@ -73,14 +81,16 @@ def main():
     before = json.loads((root / "instruction-proof.json").read_bytes())["cases"]
     assert [frozen.total(), len(frozen)] == before["review"]
     changes = {}
+    both = {}
     tests = Counter()
     pages = defaultdict(set)
     examples = {}
     with ProcessPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
-        for k, revised, count, planted in pool.map(run, jobs.items(), chunksize=6):
+        for k, revised, count, planted, mistaken in pool.map(run, jobs.items(), chunksize=6):
             for i, label, proof in revised:
                 assert i not in changes
                 changes[i] = (label, proof)
+            both.update(mistaken)
             tests.update(count)
             for tag in count:
                 pages[tag].add(k)
@@ -100,6 +110,13 @@ def main():
                 add("resolved " + rec[1], rec)
                 rec = ["measurement", name, *rec[2:-1], witness]
             elif rec[0] == "review":
+                if i in both:
+                    rec[-1] = dict(
+                        frozen=rec[-1],
+                        revised="E0382 instead of available or not yet initialized",
+                        evidence=both[i],
+                    )
+                    add("wrong on both sides", rec)
                 add("review " + rec[1], rec)
                 add("review", rec)
             else:
@@ -108,6 +125,7 @@ def main():
     assert len(records) == before["all"][0]
     assert set(changes).isdisjoint(i for i, q in enumerate(records) if q[0] != "review")
     assert stats["review"].total() + len(changes) == before["review"][0]
+    assert not set(changes).intersection(both)
     counts = {k: [v.total(), len(v)] for k, v in stats.items()}
     plants = {k: [v, len(pages[k])] for k, v in tests.items()}
     summary = dict(
@@ -128,6 +146,8 @@ def main():
         before["review"],
         counts.get("review", [0, 0]),
     )
+    if both:
+        print(root.name, "retained in review after E0382", counts["wrong on both sides"])
     for group in ("confirmed by ", "review "):
         print(
             root.name,

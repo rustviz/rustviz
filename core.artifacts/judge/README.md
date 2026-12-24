@@ -39,3 +39,11 @@ All 1,249 further alterations stayed in review, including a function item with t
 There were 95 entries on a separate row, 33 conditions matched to a boolean switch and its actual polarity, 32 entries into an empty match arm and 12 loop exits with a returning alternative. An unqualified end on the test row does not pass. All 11 judge errors about releases in the hundred have independent proofs. All seven page errors stay in review.
 
 All 1,557 additional controls stayed in review, including a surviving loan, an imaginary end, moving the end to a sibling, reversing a condition and changing the lender or holder. Total 12,132.
+
+## Possible moves through alternatives
+
+[2,098 / 812 → 2,098 / 812](review6.json). The reason changes for 74 disagreements in 23 programs. None of those 74 can leave review. The page says the value may be missing because it has yet to be initialized. The original judge says the value is available. Rustc gives E0382, a move, in every one.
+
+[The test](patterns.py) identifies two incoming assignments to the same binding, moving from different places and sharing a successor, on the edges rustc checks. The disputed field is moved on one of them. The other leaves it in place. In all 74 the move in question is on an alternative that cannot run. A use of the exact field on a separate copy must get E0382 with a secondary span at the very binding in the alternative. In 72 cases the name is already present. For two anonymous tuples the edit names a tuple of plain names first and checks that control separately. One edit serves two marks, for 73 distinct edits.
+
+All 74 proposed corrections are accepted as controls. All 444 further false changes stayed in review, including definite moves, wrong projections, wrong lines and the original uninitialized explanation. Total 12,576. The original [trace](trace.jsonl.gz), [frozen proofs](instruction-proof.jsonl.gz) and [repaired judgments](review6.jsonl.gz) align one for one, 6,720 each. In the original hundred, exactly 49 leave review. All 49 had been graded as judge faults alone. Four more now have E0382 evidence explicitly recorded and are still in review. All four had been graded as faults on both sides.
