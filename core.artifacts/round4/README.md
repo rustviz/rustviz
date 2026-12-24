@@ -384,3 +384,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## Names of types
 
 [No internal locations remain](type-names/README.md) in the 409,465 hovers. All four additional endpoint objections are real transfers to temporary storage. The original 4,706 pages and 12 new regression programs passed the structural and language checks. [The release run](../outside/names/README.md) still times out on one large match.
+
+## Closures and immutable bindings
+
+[Binding and receiver](closure-rights/README.md) covers written43b. It gives the compiler evidence for each new header warning and the source assignments behind kind 11. The raw counts include the extra flags the new words produced.

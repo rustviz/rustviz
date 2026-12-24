@@ -1,0 +1,348 @@
+{
+  "causes": {
+    "act": [
+      1,
+      1
+    ],
+    "arrow": [
+      2,
+      2
+    ],
+    "dest": [
+      8,
+      2
+    ],
+    "one end": [
+      4,
+      3
+    ],
+    "stretch": [
+      2,
+      1
+    ],
+    "type": [
+      2,
+      1
+    ]
+  },
+  "forms": {
+    "arrow/arrow": {
+      "contradicted": [
+        2,
+        2
+      ]
+    },
+    "arrow/oneend": {
+      "contradicted": [
+        4,
+        3
+      ]
+    },
+    "drop/dropped": {
+      "confirmed": [
+        18,
+        14
+      ]
+    },
+    "drop/notdropped": {
+      "confirmed": [
+        12,
+        6
+      ]
+    },
+    "drop/scope": {
+      "confirmed": [
+        47,
+        19
+      ]
+    },
+    "drop/stillmaybe": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "holder/borrowed": {
+      "confirmed": [
+        35,
+        10
+      ]
+    },
+    "holder/borrows": {
+      "confirmed": [
+        8,
+        6
+      ]
+    },
+    "holder/going": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "holder/lend": {
+      "confirmed": [
+        100,
+        15
+      ],
+      "contradicted": [
+        2,
+        1
+      ]
+    },
+    "holder/points": {
+      "confirmed": [
+        40,
+        7
+      ]
+    },
+    "move/building": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "move/callergets": {
+      "confirmed": [
+        10,
+        4
+      ]
+    },
+    "move/moves": {
+      "confirmed": [
+        40,
+        11
+      ],
+      "contradicted": [
+        8,
+        2
+      ]
+    },
+    "move/newvalue": {
+      "confirmed": [
+        108,
+        19
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "move/param": {
+      "confirmed": [
+        12,
+        5
+      ]
+    },
+    "reason/changes": {
+      "confirmed": [
+        2,
+        2
+      ]
+    },
+    "reason/reads": {
+      "confirmed": [
+        3,
+        3
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "state/limit": {
+      "confirmed": [
+        28,
+        8
+      ]
+    },
+    "state/mayhave": {
+      "confirmed": [
+        4,
+        1
+      ]
+    },
+    "state/moved": {
+      "confirmed": [
+        9,
+        5
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "state/readonly": {
+      "confirmed": [
+        7,
+        3
+      ]
+    },
+    "state/value": {
+      "confirmed": [
+        115,
+        19
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        6,
+        3
+      ]
+    },
+    "until/ends": {
+      "confirmed": [
+        48,
+        11
+      ]
+    }
+  },
+  "groups": {
+    "arrow": {
+      "contradicted": [
+        6,
+        5
+      ]
+    },
+    "drop": {
+      "confirmed": [
+        79,
+        19
+      ]
+    },
+    "holder": {
+      "confirmed": [
+        185,
+        15
+      ],
+      "contradicted": [
+        2,
+        1
+      ]
+    },
+    "move": {
+      "confirmed": [
+        172,
+        19
+      ],
+      "contradicted": [
+        9,
+        3
+      ]
+    },
+    "reason": {
+      "confirmed": [
+        5,
+        4
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "state": {
+      "confirmed": [
+        163,
+        19
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        7,
+        4
+      ]
+    },
+    "until": {
+      "confirmed": [
+        48,
+        11
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      652,
+      19
+    ],
+    "contradicted": [
+      19,
+      8
+    ],
+    "undecided": [
+      7,
+      4
+    ]
+  },
+  "witnesses": {
+    "act": {
+      "cause": "act",
+      "form": "reads",
+      "kind": "reason",
+      "mark": "count@b4_p1@L9:dot:acquire+test",
+      "program": "closure_mutable_loan",
+      "reason": "count is lent mutably on L9",
+      "sentence": "This line reads count.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "arrow": {
+      "cause": "arrow",
+      "form": "arrow",
+      "kind": "arrow",
+      "mark": "to_string>the_temporary_String@L4:arrow:move",
+      "program": "borrowed_bounds",
+      "reason": "it doesn't name the_temporary_String: nothing in it goes from to_string to the_temporary_String",
+      "sentence": "The temporary String gets a String.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "dest": {
+      "cause": "dest",
+      "form": "moves",
+      "kind": "move",
+      "mark": "s@b3_p0>the_temporary_(String,_i32)@L13:arrow:move",
+      "program": "closure_mutable_loan",
+      "reason": "s goes into , not to the temporary (String, i32)",
+      "sentence": "s moves to the temporary (String, i32).",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "one end": {
+      "cause": "one end",
+      "form": "oneend",
+      "kind": "arrow",
+      "mark": "limit@b3_p0>caller@L5:arrow:copy",
+      "program": "borrowed_opaque_callable",
+      "reason": "it doesn't name caller: nothing in it goes from limit to caller",
+      "sentence": "limit is copied into the closure.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "stretch": {
+      "cause": "stretch",
+      "form": "lend",
+      "kind": "holder",
+      "mark": "b.0@b4_p1@L7:dot:borrow",
+      "program": "box_and_member_capture",
+      "reason": "the borrow of b.0 goes on behind L7",
+      "sentence": "push reborrows b.0 mutably until it returns.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "type": {
+      "cause": "type",
+      "form": "value",
+      "kind": "state",
+      "mark": "v@L6-7:line:partial_privilege",
+      "program": "nested_local_type",
+      "reason": "L6-7: v is a `main::{closure#0}::Tag`, not a Tag",
+      "sentence": "v holds a Tag.",
+      "verdict": "contradicted",
+      "way": "read"
+    }
+  }
+}

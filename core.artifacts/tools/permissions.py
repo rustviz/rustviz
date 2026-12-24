@@ -203,6 +203,7 @@ if __name__ == "__main__":
 
     ask_more(k for k, *_ in queries)
     ask_more((*k[:-1], "Copy") for k, *_ in queries if k[-1] == "move" and not known[k])
+    diagnostics = defaultdict(list)
     examples = {}
     trials = []
     for key, want, fn, label, tag, how, _ in queries:
@@ -220,10 +221,20 @@ if __name__ == "__main__":
             assert grade(op, want, [], None) == "accepted despite limit"
             note("caught accepted " + op, f)
         item = [key, fn, label, tag, how, want, why, reply, copy]
+        if tag == "Guard" or (tag == "Borrowed" and how == "Shared"):
+            codes = sorted({str(x[0]) for x in reply if x[1] == "here"})
+            category = "/".join([tag, op, why, "+".join(codes)])
+            diagnostics[category].append(item)
         examples.setdefault(why + " " + op, item)
         if why not in ("refused here", "read allowed"):
             trials.append(item)
     summary = {k: [n, len(pages[k])] for k, n in sorted(totals.items())}
+    (run / "shared-guard.json").write_text(
+        json.dumps({k:[len(v),len({x[0][0] for x in v})] for k,v in sorted(diagnostics.items())},indent=2)+"\n"
+    )
+    (run / "shared-guard.json.gz").write_bytes(
+        gzip.compress(json.dumps(diagnostics,ensure_ascii=False).encode(),mtime=0)
+    )
     report = dict(counts=summary, examples=examples)
     (run / "permissions.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=1) + "\n"

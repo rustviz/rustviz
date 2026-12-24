@@ -23,7 +23,9 @@ for program, mark, _, why, *_ in verdicts["passage endpoints"]["added"]:
     var = b["vars"][local]
     assert arrow["kind"] == "Arrow" and not place["projection"]
     assert arrow["to"]["Column"]["label"] == "the temporary closure"
-    assert var["ty"].startswith("{closure@") and var["needs_drop"] and not var.get("names")
+    assert (
+        var["ty"].startswith("{closure@") and var["needs_drop"] and not var.get("names")
+    )
     events = [e for e in b["events"] if e["at"] == at]
     source = arrow["on"]
     if "Function" in source:
@@ -41,16 +43,32 @@ for program, mark, _, why, *_ in verdicts["passage endpoints"]["added"]:
         assert b["vars"][sent["local"]]["ty"] == var["ty"]
     assert store["place"] == place
     assert store["place"] != dict(place, local=0)
-    dropped = [e["runtime"] for e in b["runtime"]
-               if e.get("place") == place and not e["cleanup"]]
+    dropped = [
+        e["runtime"]
+        for e in b["runtime"]
+        if e.get("place") == place and not e["cleanup"]
+    ]
     assert dropped
-    calls = [e["at"] for e in b["events"] if
-             e["k"] == "Move" and e["op"] == "Call" and e["place"] == place]
+    calls = [
+        e["at"]
+        for e in b["events"]
+        if e["k"] == "Move" and e["op"] == "Call" and e["place"] == place
+    ]
     if action == "Assignment":
         assert calls and at not in calls
-    proof.append(dict(program=program, arrow=mark, objection=why,
-                      body=b["name"], instruction=at, kind=action,
-                      origin=sent, destination=place, later_call=calls,
-                      drop_in_elaborated_mir=dropped))
+    proof.append(
+        dict(
+            program=program,
+            arrow=mark,
+            objection=why,
+            body=b["name"],
+            instruction=at,
+            kind=action,
+            origin=sent,
+            destination=place,
+            later_call=calls,
+            drop_in_elaborated_mir=dropped,
+        )
+    )
 print("new endpoint objections checked", len(proof))
 (folder / "endpoints.json").write_text(json.dumps(proof, indent=2) + "\n")

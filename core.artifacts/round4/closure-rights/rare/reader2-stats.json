@@ -1,0 +1,141 @@
+{
+  "elapsed_sec": 20.76,
+  "static_sec": 0.36,
+  "pages": 19,
+  "type_pairs_checked": 156,
+  "copy_claims_checked": 49,
+  "ref_target_cases_checked": 15,
+  "borrow_holder_cases_checked": 18,
+  "pred_total_eligible": 313,
+  "pred_eligible_by_place_kind": {
+    "straight": 279,
+    "closure": 34
+  },
+  "pred_tested": 313,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "closure": [
+      34,
+      0,
+      0
+    ],
+    "straight": [
+      279,
+      0,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      115,
+      0,
+      0
+    ],
+    "move": [
+      83,
+      0,
+      0
+    ],
+    "read": [
+      115,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      205,
+      0,
+      0
+    ],
+    "moved": [
+      21,
+      0,
+      0
+    ],
+    "lent_mut": [
+      77,
+      0,
+      0
+    ],
+    "lent_imm": [
+      10,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "closure:change": [
+      15,
+      0,
+      0
+    ],
+    "closure:move": [
+      4,
+      0,
+      0
+    ],
+    "closure:read": [
+      15,
+      0,
+      0
+    ],
+    "straight:move": [
+      79,
+      0,
+      0
+    ],
+    "straight:read": [
+      100,
+      0,
+      0
+    ],
+    "straight:change": [
+      100,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "closure:alive": [
+      31,
+      0,
+      0
+    ],
+    "closure:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:moved": [
+      18,
+      0,
+      0
+    ],
+    "straight:alive": [
+      174,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      77,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      10,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "source_compiler_method_name": 12,
+    "agree_column_subject": 7,
+    "source_phantom_column": 3,
+    "agree_line_style": 1,
+    "hover_dangling_if_it_does": 2,
+    "hover_duplicate_sentence": 1,
+    "ref_target_rustc_mismatch": 2,
+    "borrow_holder_rustc_mismatch": 2
+  }
+}

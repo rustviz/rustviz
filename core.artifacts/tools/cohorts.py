@@ -1,4 +1,5 @@
 """Require the entire original comparison AND all additional test programs."""
+
 import json
 import sys
 from pathlib import Path
@@ -27,5 +28,12 @@ assert set(same.values()).isdisjoint(added)
 suite = {str(f) for f in tests.rglob("*.rs")}
 seen = {s for s in same.values() if Path(s).is_relative_to(tests)}
 assert seen | added == suite
-print(current.name, "programs in the original cohort", len(same),
-      "additional", len(added), "total", len(added) + len(same))
+print(
+    current.name,
+    "programs in the original cohort",
+    len(same),
+    "additional",
+    len(added),
+    "total",
+    len(added) + len(same),
+)

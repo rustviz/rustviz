@@ -1,0 +1,98 @@
+{
+  "Borrowed/assign/accepted despite limit/": [
+    10,
+    5
+  ],
+  "Borrowed/assign/error elsewhere/": [
+    4,
+    2
+  ],
+  "Borrowed/assign/other refusal/E0277": [
+    10,
+    1
+  ],
+  "Borrowed/assign/other refusal/E0594": [
+    86,
+    27
+  ],
+  "Borrowed/assign/refused here/E0384+E0506": [
+    807,
+    190
+  ],
+  "Borrowed/assign/refused here/E0506": [
+    6812,
+    1156
+  ],
+  "Borrowed/assign/refused here/E0506+E0594": [
+    46,
+    16
+  ],
+  "Borrowed/move/accepted despite limit/": [
+    5,
+    3
+  ],
+  "Borrowed/move/error elsewhere/": [
+    40,
+    19
+  ],
+  "Borrowed/move/other refusal/E0277": [
+    10,
+    1
+  ],
+  "Borrowed/move/other refusal/E0507": [
+    3,
+    3
+  ],
+  "Borrowed/move/passed a Copy value/": [
+    993,
+    209
+  ],
+  "Borrowed/move/refused here/E0382+E0505": [
+    475,
+    136
+  ],
+  "Borrowed/move/refused here/E0505": [
+    6043,
+    1049
+  ],
+  "Borrowed/move/refused here/E0505+E0507": [
+    206,
+    52
+  ],
+  "Borrowed/mut/accepted despite limit/": [
+    10,
+    5
+  ],
+  "Borrowed/mut/error elsewhere/": [
+    4,
+    2
+  ],
+  "Borrowed/mut/other refusal/E0596": [
+    86,
+    27
+  ],
+  "Borrowed/mut/refused here/E0502": [
+    1262,
+    351
+  ],
+  "Borrowed/mut/refused here/E0502+E0596": [
+    6413,
+    1060
+  ],
+  "Borrowed/read/read allowed/": [
+    7775,
+    1305
+  ],
+  "Guard/assign/refused here/E0384+E0510": [
+    1,
+    1
+  ],
+  "Guard/assign/refused here/E0510+E0594": [
+    2,
+    1
+  ],
+  "Guard/mut/refused here/E0510+E0596": [
+    3,
+    1
+  ]
+}

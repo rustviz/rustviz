@@ -7,7 +7,7 @@ its wire claim, and the text on the element. Include every unresolved match.
 """
 
 from collections import Counter, defaultdict
-import gzip, json, re, sys
+import gzip, html, json, re, sys
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -31,14 +31,22 @@ def fits(claim, words):
         m = claim["Borrowed"]
         kind = "immutably" if m["how"] == "Shared" else "mutably"
         first = "may be" if m["may"] else "is"
-        return f" {first} borrowed {kind} by " in words and (
-            "can read " in words and "but not change or move it" in words
-            if m["how"] == "Shared"
-            else "can’t use " in words
-        )
+        target = m["what"]["text"]
+        if f" {first} borrowed {kind} by " not in words:
+            return False
+        if m["how"] == "Shared":
+            action = f"can only read {target} or borrow it immutably"
+        else:
+            action = f"can’t use {target}"
+        line = m.get("line")
+        ending = f"Until L{line}, you {action}." if line else f"You {action} here."
+        return ending in html.unescape(words)
     if "Reserved" in claim:
         return " borrows " in words and "can still be read" in words
-    return "Guard" in claim and "Until the guard is done" in words
+    return "Guard" in claim and (
+        f"Until the guard is done, {claim['Guard']['what']['text']} can’t be reassigned or borrowed mutably."
+        in html.unescape(words)
+    )
 
 
 def columns(path):
@@ -101,6 +109,10 @@ for file, questions in jobs.items():
                 else:
                     assert not fits(claim, "This variable owns its value.")
                     assert not fits({"Holds": {}}, words)
+                    if claim.get("Borrowed",{}).get("how") == "Shared":
+                        assert not fits(claim, words.replace("or borrow it immutably", "but not change or move it"))
+                        counts["rejected prior wording"] += 1
+                        programs["rejected prior wording"].add(file)
                     for control in (
                         "rejected neutral hover",
                         "rejected different claim",

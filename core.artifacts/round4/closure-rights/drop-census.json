@@ -1,0 +1,166 @@
+{
+ "all Drop": [
+  28118,
+  4076
+ ],
+ "unwind Drop": [
+  14352,
+  4016
+ ],
+ "normal Drop": [
+  13766,
+  3996
+ ],
+ "said": [
+  13428,
+  3964
+ ],
+ "rejected empty claim": [
+  13428,
+  3964
+ ],
+ "rejected empty hover": [
+  13428,
+  3964
+ ],
+ "rejected other place": [
+  13428,
+  3964
+ ],
+ "place local": [
+  9935,
+  3455
+ ],
+ "said / local": [
+  9473,
+  3406
+ ],
+ "place argument": [
+  1714,
+  846
+ ],
+ "said / argument": [
+  1699,
+  834
+ ],
+ "place temporary": [
+  1278,
+  554
+ ],
+ "said / temporary": [
+  1182,
+  517
+ ],
+ "place projection": [
+  1038,
+  530
+ ],
+ "said / projection": [
+  1038,
+  530
+ ],
+ "all Box": [
+  523,
+  127
+ ],
+ "hidden Desugaring(ForLoop)": [
+  463,
+  303
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  444,
+  302
+ ],
+ "unwind Box": [
+  288,
+  124
+ ],
+ "normal Box": [
+  235,
+  119
+ ],
+ "inside dropped owner": [
+  115,
+  64
+ ],
+ "inside dropped owner / Drop": [
+  94,
+  61
+ ],
+ "missing replacement through reference": [
+  51,
+  37
+ ],
+ "missing replacement through reference / temporary": [
+  51,
+  37
+ ],
+ "place environment": [
+  36,
+  29
+ ],
+ "said / environment": [
+  36,
+  29
+ ],
+ "impossible variant": [
+  35,
+  26
+ ],
+ "impossible variant / temporary": [
+  26,
+  17
+ ],
+ "inside dropped owner / Box": [
+  21,
+  15
+ ],
+ "hidden Desugaring(ForLoop) / temporary": [
+  19,
+  9
+ ],
+ "unspoken replacement Sometimes": [
+  11,
+  6
+ ],
+ "unspoken replacement Sometimes / local": [
+  11,
+  6
+ ],
+ "hidden owner": [
+  8,
+  8
+ ],
+ "hidden owner / argument": [
+  8,
+  8
+ ],
+ "impossible variant / argument": [
+  7,
+  7
+ ],
+ "hidden Desugaring(Await)": [
+  4,
+  3
+ ],
+ "hidden Desugaring(Await) / local": [
+  4,
+  3
+ ],
+ "impossible variant / local": [
+  2,
+  2
+ ],
+ "in frame": [
+  2,
+  2
+ ],
+ "unspoken replacement Always": [
+  1,
+  1
+ ],
+ "unspoken replacement Always / local": [
+  1,
+  1
+ ]
+}
