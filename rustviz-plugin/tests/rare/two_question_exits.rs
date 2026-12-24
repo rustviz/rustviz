@@ -16,3 +16,7 @@ pub fn run(mut s: String, flag: bool) -> Result<String, i32> {
     Ok(bv1)
 }
 fn main() {}
+
+// These question marks share one cleanup tail after a guard.
+// On the first early exit t still owns its Msg. On the second,
+// "If it still has its value, that is dropped here." No second t.

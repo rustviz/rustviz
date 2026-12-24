@@ -136,6 +136,7 @@ pub(crate) struct InForce {
 pub(crate) struct Flow {
     paths: Vec<Option<Path>>,
     roots: Vec<Local>,
+    permanent: BTreeSet<Slot>,
     reasons: Vec<Vec<(MoveOutIndex,Taken)>>,
     before: Vec<Values>,
     joined:BTreeMap<GapId,(Values,Vec<InForce>)>,
@@ -158,6 +159,11 @@ impl Flow {
         }
     }
     pub fn value(&self, g: &Graph, slot: Slot, at: At) -> Value {
+        // The lifetime and initialization of an item do not depend
+        // on the StorageLive/Dead of the address used to access it.
+        if self.permanent.contains(&slot) {
+            return Value { stored:true,ever:true,present:true,absent:false,partial:false };
+        }
         let v = self.values(g, at);
         let stored = v.stored.contains(self.roots[slot]);
         let Some(p) = &self.paths[slot] else { return Value { stored, ..Default::default() } };
@@ -346,5 +352,7 @@ pub(super) fn analyze<'tcx>(
             places_conflict(tcx, b, q, p.raw[s], PlaceConflictBias::Overlap)
         ).collect()
     }).collect();
-    Flow { reasons, paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
+    let permanent=p.vars.iter().enumerate().filter_map(|(s,v)|
+        (v.static_def.is_some() && v.parent.is_some()).then_some(s)).collect();
+    Flow { permanent, reasons, paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
 }

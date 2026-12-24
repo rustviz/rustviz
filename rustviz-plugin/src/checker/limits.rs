@@ -220,7 +220,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             }
             if here!=**outward { *outward=Rc::new(here); }
         });
-    Limits { certain:intervals::certain(g,flow,steps), ends, future, by,read_during,contained }
+    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,read_during,contained }
 }
 
 impl Table {
@@ -228,17 +228,24 @@ impl Table {
     /// exit may free that storage without ever entering the binding.
     /// A declaration without an initializer creates its name at once.
     pub fn in_scope(&self,s:Slot,at:At)->bool {
+        if self.vars[s].static_def.is_some() {return !self.vars[s].static_address()}
         let root=self.vars[s].root();
         let v=self.flow.value(&self.graph,root,at);
         v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
     }
 
+    pub fn scope_name(&self,s:Slot)->Option<rustviz_words::ScopedName> {
+        let v=&self.vars[s];
+        if v.static_def.is_some() || v.parent.is_some() {return None;}
+        rustviz_words::ScopedName::local(v.name.clone())
+    }
+
     /// Storage can outlast the value visible to a reader. A reference
     /// ends at its last use. A container of references also ends there
     /// if a later access invalidates a loan stored inside it.
-    pub fn scope_end(&self,s:Slot,at:At)->bool {
-        self.vars[s].ty.reference.is_none() && self.in_scope(s,at) &&
-            !self.state(s,at).spent()
+    pub fn scope_end(&self,s:Slot,at:At)->Option<rustviz_words::ScopedName> {
+        if self.vars[s].ty.reference.is_some() || !self.in_scope(s,at) || self.state(s,at).spent() {return None;}
+        self.scope_name(s)
     }
 
     fn common_end(&self,n:Point,loan:usize)->Option<usize> {
@@ -283,7 +290,7 @@ impl Table {
             let n=self.graph.point(at);
             let mut lender=stored;
             for k in self.relations.reasons(n) {
-                if k.by!=v.root() || self.relations.chains[k.chain].region!=outer {continue;}
+                if !k.possible_target || k.by!=v.root() || self.relations.chains[k.chain].region!=outer {continue;}
                 let issued=&self.borrows[k.loan];
                 if issued.source!=Source::Reference || !issued.tracked {continue;}
                 if lender.is_some_and(|p|p!=issued.place) {return Referent::Several;}

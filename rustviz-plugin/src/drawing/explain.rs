@@ -164,7 +164,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
-        let lo=|| t.loan(first.loan).unwrap();
+        let lo=|| t.restriction_on(first.loan,s).unwrap();
         match first.mode {
             Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {

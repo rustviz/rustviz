@@ -2,27 +2,54 @@
 //! contributes to. A later loan can keep up the same restriction.
 use super::*;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Must(Option<BTreeSet<usize>>);
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
+pub(super) struct Must(Option<Proof>);
 
-/// A loan may be in force at a join without having been made on every
-/// path. Meet the predecessors, intersect with rustc's live loans and
-/// generate just the loan made here. None is the unvisited top element.
-pub(super) fn certain(g: &Graph, flow: &Flow, steps: &[Step]) -> Vec<Rc<Must>> {
-    g.solve(Direction::Forward,Must(Some(BTreeSet::new())),
-        |a,b| if let Some(b) = &b.0 {
-            if let Some(a) = &mut a.0 { a.retain(|l| b.contains(l)); }
-            else { a.0 = Some(b.clone()); }
-        },
-        |n,out| {
-            let alive = |id| flow.borrows[n].iter().any(|l| l.id == id);
-            let made = steps[n].loan;
-            if made.is_none() && out.0.as_ref().is_none_or(|s| s.iter().all(|&l| alive(l))) { return; }
-            if let Some(ids) = &mut Rc::make_mut(out).0 {
-                ids.retain(|&l| alive(l));
-                ids.extend(made);
+/// Single loan numbers which occur on every incoming way. A place
+/// can also have a different loan on each way. Retain the individual
+/// numbers in that proof so that losing one can revoke it.
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
+struct Proof {
+    single:BTreeSet<usize>,
+    alternatives:BTreeMap<Slot,BTreeSet<usize>>,
+}
+
+impl Must {
+    fn meet(&mut self,other:&Self) {
+        let Some(incoming)=&other.0 else {return};
+        let Some(ours)=&mut self.0 else {*self=other.clone();return};
+        ours.single.retain(|l|incoming.single.contains(l));
+        ours.alternatives.retain(|p,ids| {
+            let Some(more)=incoming.alternatives.get(p) else {return false};
+            ids.extend(more);
+            true
+        });
+    }
+}
+
+/// Intersect with rustc's live loans and generate just the loan made
+/// here. None is the unvisited top element. Each component has to
+/// survive until the use. A new loan is itself a sufficient proof.
+pub(super) fn certain(g:&Graph,flow:&Flow,steps:&[Step],borrows:&[Borrow])->Vec<Rc<Must>> {
+    let mut seen=BTreeSet::new();
+    let repeated=borrows.iter().filter_map(|l|(!seen.insert(l.place)).then_some(l.place)).collect::<BTreeSet<_>>();
+    g.solve(Direction::Forward,Must(Some(Proof::default())),Must::meet,|n,out| {
+        let alive=|id:&usize|flow.borrows[n].iter().any(|l|l.id==*id);
+        let made=steps[n].loan;
+        if made.is_none() && out.0.as_ref().is_none_or(|proof|proof.single.iter().all(alive) &&
+            proof.alternatives.values().all(|ids|ids.iter().all(alive))) {return;}
+        if let Some(proof)=&mut Rc::make_mut(out).0 {
+            proof.single.retain(alive);
+            proof.alternatives.retain(|_,ids|ids.iter().all(alive));
+            if let Some(id)=made {
+                proof.single.insert(id);
+                let place=borrows[id].place;
+                if repeated.contains(&place) {
+                    proof.alternatives.insert(place,BTreeSet::from([id]));
+                }
             }
-        })
+        }
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -130,6 +157,24 @@ impl State {
 }
 
 impl Table {
+    /// A single loan can be certain, or all its alternatives can
+    /// establish exactly the same claim. A change of lender, mode
+    /// or holder cannot be used as evidence for that second case.
+    fn possible(&self,state:&State,restriction:Option<Restriction>,edges:impl Iterator<Item=Way>+Clone)->bool {
+        let Some(r)=restriction else {return false};
+        let group=state.limits.iter().filter(|l|Restriction::of(self,l)==r);
+        let proof=|e:Way|self.limits.certain[self.graph.edges[e].from].0.as_ref();
+        if group.clone().any(|l|edges.clone().all(|e|proof(e).is_some_and(|p|p.single.contains(&l.loan)))) {
+            return false;
+        }
+        let Some(first)=group.clone().next() else {return true};
+        if first.by.is_empty() || !group.clone().all(|l|l.by==first.by) {return true;}
+        !edges.into_iter().all(|e|proof(e).is_some_and(|p|
+            group.clone().any(|l|p.single.contains(&l.loan)) ||
+            p.alternatives.get(&r.place).is_some_and(|ids|
+                ids.iter().all(|&id|group.clone().any(|l|l.loan==id)))))
+    }
+
     /// The state just before a statement. A point with several
     /// predecessors has rustc's *joined* answer. In particular this
     /// is not the state of an arbitrary one of its incoming edges.
@@ -143,9 +188,7 @@ impl Table {
         let before=self.graph.nodes[n].before.iter().filter(|e|included.is_none_or(|set|set.contains(e)));
         let state=self.state(slot,at);
         let restriction=state.restriction(self,slot);
-        let may=restriction.is_some() && !state.limits.iter().any(|l| Some(Restriction::of(self,l))==restriction &&
-            before.clone().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
-                .is_some_and(|s|s.contains(&l.loan))));
+        let may=self.possible(&state,restriction,before.clone().copied());
         let finish=before.clone().filter(|&&e|on[e].restriction==restriction).map(|&e|on[e].finish.clone())
             .reduce(|mut a,b| {Finish::meet(&mut a,&b);a}).flatten();
         let until_new=!state.value.whole() && before.clone().any(|&e|on[e].until_new);
@@ -161,12 +204,10 @@ impl Table {
     /// last row of a restriction in one backward pass for the whole place.
     pub fn intervals(&self, slot: Slot) -> Vec<Interval> {
         let g = &self.graph;
-        let mut intervals: Vec<_> = g.edges.iter().enumerate().map(|(e,edge)| {
+        let mut intervals: Vec<_> = (0..g.edges.len()).map(|e| {
             let state = self.state(slot, At::Along(e));
             let restriction = state.restriction(self,slot);
-            let must = self.limits.certain[edge.from].0.as_ref();
-            let may = restriction.is_some() && !state.limits.iter().any(|l|
-                Some(Restriction::of(self,l))==restriction && must.is_some_and(|s| s.contains(&l.loan)));
+            let may=self.possible(&state,restriction,std::iter::once(e));
             Interval { state, restriction, may, finish:None, until_new:false,needed:false,tenure:Tenure::Within }
         }).collect();
         let v = &self.vars[slot];
@@ -236,13 +277,18 @@ impl Table {
                 }
                 if a != **out { *out = Rc::new(a); }
             });
+        // Caller-supplied storage exists even if no operation in the
+        // body needs to read it. Without any use there is no last use
+        // after which to retire this parameter's line.
+        let incoming=v.storage==Storage::Argument && v.parent.is_none() &&
+            self.routes.uses[slot].inputs.is_empty() && self.routes.uses[slot].stores.is_empty();
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
             let live=self.flow.live(slot,edge.to);
             // A live reborrow is a use of the lender even where
             // MaybeLiveLocals has no further read of its MIR local.
-            let in_use = live || !a.state.limits.is_empty();
+            let in_use = incoming || live || !a.state.limits.is_empty();
             a.needed = future.store || in_use;
             a.tenure=if a.state.spent() ||
                 (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {

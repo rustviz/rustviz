@@ -44,7 +44,7 @@ def event(x, may):
         loan = y['to']['value'] if name == 'Back' else y['loan']
         last = y['from']['value'] if name == 'Back' else y['last']
         return 'BorrowEnds', dict(how=loan['how'], what=loan['what'], last=None if may else last,
-                                  branch=not may and y['branch'])
+                                  branch=not may and y['branch'],**({'also':loan['also']} if 'also' in loan else {}))
     if name == 'Inspect':
         return 'Reads', y
     if name == 'Change':
@@ -55,6 +55,8 @@ def event(x, may):
         return 'OutOfScope', dict(what=y['what'])
     if name == 'Destruction':
         t, v = one(y)
+        if t == 'Part':
+            return ('DroppedIfThere',{}) if v['frequency']=='Conditional' else ('ItsDropped',dict(noun=v['noun']))
         if t == 'Old':
             return 'OldDropped', dict(of=v['of'], conditional=v['frequency'] == 'Conditional')
         return {'Dropped': 'ItsDropped', 'IfPresent': 'DroppedIfThere', 'Moved': 'ItMovedOut'}[t], v

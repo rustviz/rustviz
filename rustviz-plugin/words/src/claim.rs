@@ -125,7 +125,7 @@ pub enum Claim {
     BorrowMade { by: By, #[serde(flatten)] loan: Loan, then: Then,
                  #[serde(skip_serializing_if="no")] reborrow: bool },
     BorrowEnds { last: Option<Keeper>, #[serde(flatten)] loans: Loans, branch: bool },
-    OutOfScope { what: Name },
+    OutOfScope { what: crate::ScopedName },
     ItsDropped { noun: TypeName },
     DroppedIfThere,
     ItMovedOut { lines: Vec<Row> },
@@ -219,7 +219,7 @@ impl Claim {
             Holds { what, owns, noun } => fill!(if *owns { W::Own } else { W::Hold }, "x"=what,"T"=noun.label()),
             IsReference { what, how, to } => fill!(W::Reference,"r"=what,"place"=to).with(*how),
             IsBorrowing { what, noun, borrows } =>
-                fill!(W::Carry,"x"=what,"T"=noun.label(),"s"=list(&borrows.iter().map(Loan::what).collect::<Vec<_>>(),"and")),
+                fill!(W::Carry,"x"=what,"T"=noun.label(),"s"=list(&borrows.iter().flat_map(Loan::subjects).collect::<Vec<_>>(),"and")),
             NoValue { what, may } => fill!(if *may { W::MaybeEmpty } else { W::Empty },"x"=what),
             MovedOut { what, lines, may, whole, until_new } => {
                 let moved = list(what,if *may { "or" } else { "and" });
@@ -275,7 +275,7 @@ impl Claim {
                     None => fill!(if may { W::MayEnd } else { W::End },"s"=s),
                 }.with(loans.how())
             }
-            OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what),
+            OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what.name()),
             ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun.label()),
             DroppedIfThere => fill!(W::IfPresent),
             ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
@@ -371,7 +371,7 @@ mod tests {
         let maybe = |claim| Sentence { when:None, may:true, claim };
         let text = vec![
             maybe(Claim::BorrowEnds {last:None,loans:Loan::of_a_test("form.name", How::Shared).into(),branch:false}),
-            maybe(Claim::OutOfScope { what: n("x") }),
+            maybe(Claim::OutOfScope { what:crate::ScopedName::sample(n("x")) }),
             maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }),
         ];
         assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, its String is dropped.");
@@ -410,7 +410,7 @@ mod coverage {
             Reads { what:name(), discriminant:true }, Changes { what:name() },
             ChangesThrough { what:name(), through:"r".into() },
             BorrowEnds { last:None, loans:loan().into(), branch:false },
-            OutOfScope { what:name() }, ItsDropped { noun:noun() }, DroppedIfThere,
+            OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun() }, DroppedIfThere,
             ItMovedOut { lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
             Reserved { by:By::Call(Callee::written("push",0..4).unwrap()), loan:Loan::of_a_test("v",How::Mutable) },
             Guard { what:name() }, RawPointer { what:"p".into(), to:name() },
@@ -460,7 +460,7 @@ mod coverage {
 
     #[test]
     fn capitalize_the_description_without_changing_the_identifier() {
-        let leaves = |what: &str| Claim::OutOfScope { what:what.into() }.long();
+        let leaves = |what: &str| Claim::OutOfScope { what:crate::ScopedName::sample(what.into()) }.long();
         assert_eq!(leaves("what"), "what goes out of scope");
         assert_eq!(leaves("the"), "the goes out of scope");
         assert_eq!(leaves("what the points to"), "What the points to goes out of scope");
@@ -469,7 +469,7 @@ mod coverage {
 
     #[test]
     fn source_is_opaque_and_one_condition_covers_several_facts() {
-        let mut text: Text = vec![Claim::OutOfScope { what:"line".into() }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }.into()];
+        let mut text: Text = vec![Claim::OutOfScope { what:crate::ScopedName::sample("line".into()) }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }.into()];
         for s in &mut text { s.when = Some(Case::Early); }
         assert_eq!(print(&text),"When ? returns early, line goes out of scope; its String is dropped here.");
         let s = Claim::Moves { what:"v[{s}]".into(), to:To::Place("w[{x}]".into()) };

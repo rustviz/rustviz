@@ -1,0 +1,604 @@
+[
+  {
+    "source": "rustviz-plugin/tests/rare/swap_ties_lifetimes.rs",
+    "removed": [
+      "    y.push("
+    ],
+    "before": "x.push(",
+    "added": "::std::hint::black_box(&a);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `a` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            7,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_ties_lifetimes.rs",
+    "removed": [
+      "    y.push("
+    ],
+    "before": "x.push(",
+    "added": "::std::hint::black_box(&b);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `b` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_ties_lifetimes.rs",
+    "removed": [
+      "    x.push("
+    ],
+    "before": "y.push(",
+    "added": "::std::hint::black_box(&a);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `a` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            7,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_ties_lifetimes.rs",
+    "removed": [
+      "    x.push("
+    ],
+    "before": "y.push(",
+    "added": "::std::hint::black_box(&b);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `b` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_by_mutable_borrow.rs",
+    "removed": [
+      "    y.push("
+    ],
+    "before": "x.push(",
+    "added": "::std::hint::black_box(&a);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `a` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            7,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_by_mutable_borrow.rs",
+    "removed": [
+      "    y.push("
+    ],
+    "before": "x.push(",
+    "added": "::std::hint::black_box(&b);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `b` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_by_mutable_borrow.rs",
+    "removed": [
+      "    x.push("
+    ],
+    "before": "y.push(",
+    "added": "::std::hint::black_box(&a);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `a` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            7,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rare/swap_by_mutable_borrow.rs",
+    "removed": [
+      "    x.push("
+    ],
+    "before": "y.push(",
+    "added": "::std::hint::black_box(&b);",
+    "row": 10,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `b` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            10,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            11,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1625_repoint_with_live_reborrow.rs",
+    "removed": [
+      "    *a = "
+    ],
+    "before": "*r = ",
+    "added": "::std::hint::black_box(&x);",
+    "row": 7,
+    "expected": null,
+    "errors": [],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1625_repoint_with_live_reborrow.rs",
+    "removed": [
+      "    *a = "
+    ],
+    "before": "*r = ",
+    "added": "::std::hint::black_box(&y);",
+    "row": 7,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `y` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            7,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            6,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1625_repoint_with_live_reborrow.rs",
+    "removed": [
+      "    *r = "
+    ],
+    "before": "*a = ",
+    "added": "::std::hint::black_box(&x);",
+    "row": 7,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `x` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            7,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            4,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1625_repoint_with_live_reborrow.rs",
+    "removed": [
+      "    *r = "
+    ],
+    "before": "*a = ",
+    "added": "::std::hint::black_box(&y);",
+    "row": 7,
+    "expected": "E0502",
+    "errors": [
+      {
+        "code": "E0502",
+        "message": "cannot borrow `y` as immutable because it is also borrowed as mutable",
+        "labels": [
+          [
+            7,
+            true,
+            "immutable borrow occurs here"
+          ],
+          [
+            6,
+            false,
+            "mutable borrow occurs here"
+          ],
+          [
+            8,
+            false,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/inline/two_borrows_top.rs",
+    "removed": [],
+    "before": "    let r2 = &p;\n",
+    "added": "::std::mem::drop(p.b);",
+    "row": 47,
+    "expected": "E0505",
+    "errors": [
+      {
+        "code": "E0505",
+        "message": "cannot move out of `p.b` because it is borrowed",
+        "labels": [
+          [
+            47,
+            true,
+            "move out of `p.b` occurs here"
+          ],
+          [
+            46,
+            false,
+            "borrow of `p` occurs here"
+          ],
+          [
+            44,
+            false,
+            "binding `p` declared here"
+          ],
+          [
+            51,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/inline/two_borrows_top.rs",
+    "removed": [
+      "        println!(\"{}\", r2.b);"
+    ],
+    "before": "    let r2 = &p;\n",
+    "added": "::std::mem::drop(p.b);",
+    "row": 47,
+    "expected": null,
+    "errors": [],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1716_closure_unique_capture_of_struct.rs",
+    "removed": [],
+    "before": "f();",
+    "added": "::std::hint::black_box(&h);",
+    "row": 7,
+    "expected": "E0501",
+    "errors": [
+      {
+        "code": "E0501",
+        "message": "cannot borrow `h` as immutable because previous closure requires unique access",
+        "labels": [
+          [
+            7,
+            true,
+            "second borrow occurs here"
+          ],
+          [
+            6,
+            false,
+            "closure construction occurs here"
+          ],
+          [
+            6,
+            false,
+            "capture is mutable because of use here"
+          ],
+          [
+            6,
+            false,
+            "first borrow occurs due to use of `h` in closure"
+          ],
+          [
+            8,
+            false,
+            "first borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1716_closure_unique_capture_of_struct.rs",
+    "removed": [],
+    "before": "f();",
+    "added": "*h.r = 3;",
+    "row": 7,
+    "expected": "E0506",
+    "errors": [
+      {
+        "code": "E0506",
+        "message": "cannot assign to `*h.r` because it is borrowed",
+        "labels": [
+          [
+            6,
+            false,
+            "`*h.r` is borrowed here"
+          ],
+          [
+            7,
+            true,
+            "`*h.r` is assigned to here but it was already borrowed"
+          ],
+          [
+            6,
+            false,
+            "capture is mutable because of use here"
+          ],
+          [
+            6,
+            false,
+            "borrow occurs due to use in closure"
+          ],
+          [
+            8,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/rv3_issues/1716_closure_unique_capture_of_struct.rs",
+    "removed": [],
+    "before": "f();",
+    "added": "*h.r += 3;",
+    "row": 7,
+    "expected": "E0503 E0506",
+    "errors": [
+      {
+        "code": "E0503",
+        "message": "cannot use `*h.r` because it was mutably borrowed",
+        "labels": [
+          [
+            6,
+            false,
+            "`h` is borrowed here"
+          ],
+          [
+            7,
+            true,
+            "use of borrowed `h`"
+          ],
+          [
+            6,
+            false,
+            "capture is mutable because of use here"
+          ],
+          [
+            6,
+            false,
+            "borrow occurs due to use of `h` in closure"
+          ],
+          [
+            8,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      },
+      {
+        "code": "E0506",
+        "message": "cannot assign to `*h.r` because it is borrowed",
+        "labels": [
+          [
+            6,
+            false,
+            "`*h.r` is borrowed here"
+          ],
+          [
+            7,
+            true,
+            "`*h.r` is assigned to here but it was already borrowed"
+          ],
+          [
+            6,
+            false,
+            "capture is mutable because of use here"
+          ],
+          [
+            6,
+            false,
+            "borrow occurs due to use in closure"
+          ],
+          [
+            8,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "agrees": true
+  },
+  {
+    "source": "rustviz-plugin/tests/ref_static_lender_mut.rs",
+    "removed": [],
+    "before": "*r += 1;",
+    "added": "unsafe { ::std::hint::black_box(COUNTER); }",
+    "row": 9,
+    "expected": null,
+    "errors": [],
+    "agrees": true
+  }
+]

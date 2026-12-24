@@ -54,6 +54,8 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
+            Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
+            Destruction::Part {frequency:Frequency::Conditional,..} => Claim::DroppedIfThere,
             Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:frequency==Frequency::Conditional},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
@@ -114,6 +116,22 @@ pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Capt
 /// One introduction can cover more than one event. A limit belongs
 /// immediately after its end. Another event on the very same line
 /// can already end that second loan.
+fn subjects(mut sentence: Sentence)->impl Iterator<Item=Sentence> {
+    fn loan_of(s:&mut Sentence)->Option<&mut Loan> {
+        match &mut s.claim {
+            Claim::Borrowed {loan,..}|Claim::BorrowMade {loan,..}|Claim::UntilDrop {loan,..}=>Some(loan),
+            _=>None,
+        }
+    }
+    let others=loan_of(&mut sentence).map(|l|std::mem::take(&mut l.also)).unwrap_or_default();
+    let rest=(!others.is_empty()).then(||sentence.clone());
+    std::iter::once(sentence).chain(others.into_iter().map(move |name| {
+        let mut next=rest.as_ref().unwrap().clone();
+        loan_of(&mut next).unwrap().what=name;
+        next
+    }))
+}
+
 #[derive(Default)]
 struct Group {
     facts: Vec<Sentence>,
@@ -138,13 +156,15 @@ impl Group {
     }
 
     fn add(&mut self,sentence:Sentence,limit:Option<&Lending>) {
-        let i=self.record(sentence);
+        let mut i=0;
+        for s in subjects(sentence) { i=self.record(s); }
         if let Some(limit)=limit {
-            let next=Sentence::from(borrowed(limit.clone()));
+            for next in subjects(Sentence::from(borrowed(limit.clone()))) {
             if let Some((at,_))=self.limits.iter_mut().find(|(_,s)|*s==next) {
                 *at=(*at).max(i);
             } else {
                 self.limits.push((i,next));
+            }
             }
         }
     }

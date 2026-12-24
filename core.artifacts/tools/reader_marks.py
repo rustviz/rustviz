@@ -237,6 +237,54 @@ def projected_type(d, m, mid, text):
     # A payload and its container have different types on the same
     # dot. Require the complete path and the exact runtime instruction.
     for n, r in reasons(m):
+        if "Member" not in r["fact"]:
+            continue
+        w, b = body(d, n)
+        z = w["cleanup"][r["fact"]["Member"]]
+        place = z["place"]
+        if not z["member"] or not place["projection"] or z["whole"] == place:
+            continue
+        part = event(r).get("Destruction", {}).get("Part")
+        if not part or part["of"]["place"] != place or part["frequency"] != "Always":
+            continue
+        noun = part["noun"]
+        if not any(k == "ItsDropped" and v["noun"] == noun for k, v in claims(d, mid)):
+            continue
+        if not any(
+            k == "OutOfScope" and v["what"]["place"] == z["whole"]
+            for k, v in claims(d, mid)
+        ):
+            continue
+        if z["at"] != r["at"]:
+            continue
+        for item in b["runtime"]:
+            if item["cleanup"] or not item["glue"]:
+                continue
+            if (
+                item["runtime"][0] not in z["blocks"]
+                or item["at"] != w["locations"][r["at"]]
+            ):
+                continue
+            if actual(b, item) != place:
+                continue
+            # Rustc renders nested types with standard library paths.
+            ty = re.sub(
+                r"\b(?:std|alloc|core)::(?:[a-z_][a-z_0-9]*::)*", "", item["type"]
+            )
+            if ty != noun:
+                continue
+            return dict(
+                body=n,
+                root=z["whole"],
+                place=place,
+                ty=item["type"],
+                site=item["at"],
+                block=item["runtime"],
+            )
+        # A direct call of Drop::drop for a Box has no glue record.
+        # Keep it open here. The inserted type checks in scope_controls
+        # and the exact receiver in drop_paths provide separate evidence.
+    for n, r in reasons(m):
         if "Cleanup" not in r["fact"]:
             continue
         w, b = body(d, n)

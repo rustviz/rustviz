@@ -127,12 +127,23 @@ impl Case {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loan {
     what: Name,
+    also: Vec<Name>,
     how: How,
     number: Option<usize>,
 }
 impl Loan {
     pub fn record(what: Name, how: How, number: Option<usize>) -> Self {
-        Self { what, how, number }
+        Self { what, how, number, also:vec![] }
+    }
+    /// Several written reborrows can share one captured prefix and
+    /// one loan. Issue and restriction have a sentence per subject.
+    pub fn with_others(mut self,rest:impl Iterator<Item=Name>)->Self {
+        self.also.extend(rest);
+        self
+    }
+    pub fn others(&self)->&[Name] { &self.also }
+    fn subjects(&self)->impl Iterator<Item=&Name> {
+        std::iter::once(&self.what).chain(&self.also)
     }
     pub fn what(&self) -> &Name { &self.what }
     pub fn how(&self) -> How { self.how }
@@ -142,6 +153,7 @@ impl Loan {
     fn fields<S: Serializer>(&self, key: &str, s: S) -> Result<S::Ok, S::Error> {
         let mut fields = s.serialize_map(None)?;
         fields.serialize_entry(key, &self.what)?;
+        if !self.also.is_empty() { fields.serialize_entry("also", &self.also)?; }
         fields.serialize_entry("how", &self.how)?;
         if let Some(n) = self.number { fields.serialize_entry("loan", &n)?; }
         fields.end()
@@ -170,7 +182,7 @@ impl Loans {
     // subjects in the sentence coalesces equal names.
     fn names(&self) -> Vec<&Name> {
         let mut names = Vec::new();
-        for name in self.iter().map(Loan::what) {
+        for name in self.iter().flat_map(Loan::subjects) {
             if !names.contains(&name) { names.push(name); }
         }
         names
@@ -190,4 +202,4 @@ fn group<S: Serializer>(key: &str, names: Vec<&Name>, loans: &[Loan], how: Optio
 impl Serialize for Loans {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { group("of", self.names(), &self.0, Some(self.how()), s) }
 }
-fn as_borrows<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("borrows", loans.iter().map(Loan::what).collect(), loans, None, s) }
+fn as_borrows<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("borrows", loans.iter().flat_map(Loan::subjects).collect(), loans, None, s) }

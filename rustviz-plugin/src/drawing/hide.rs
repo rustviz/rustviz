@@ -4,6 +4,15 @@ use crate::checker::*;
 use super::ledger::{Entry,Key,Tip,Appearance,Directed,appearance};
 use serde::Serialize;
 
+/// A conditional drop of a field cannot be an unconditional claim
+/// on the owner. A shared exit can introduce the condition even
+/// for a field that drops on every visit to one of its callers.
+pub(super) fn conditional_part(t:&Table,key:Key,column:Slot,possible:bool)->Option<Reason> {
+    let Key::Member(i)=key else {return None};
+    let c=&t.cleanup[i];
+    (c.place!=column && (possible || c.frequency==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
+}
+
 pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     use Reason::*;
     if let Key::OffGraph(i,_) = e.fact {
@@ -11,6 +20,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     }
     let step = &t.steps[e.at];
     if let Key::Access(i) = e.fact {
+        if t.vars[e.slot].static_address() {return Some(Temporary);}
         if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
         }
@@ -27,6 +37,12 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
         if t.passing(r.loan) || t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
         if !t.limits.ends[i].visible {return Some(Desugared);}
     }
+    if let Key::Cleanup(i)=e.fact {
+        // The anonymous environment has no binding on the page.
+        // Each of its named captures has a separate drop entry.
+        if t.cleanup[i].in_parts && t.vars[e.slot].storage==Storage::Capture {return Some(Desugared);}
+    }
+    if let Some(r)=conditional_part(t,e.fact,e.slot,false) {return Some(r);}
     if let Key::Saved(i) = e.fact {
         if t.saved[i].origin!=SavedOrigin::Local { return Some(Check); }
     }

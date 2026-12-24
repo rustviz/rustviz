@@ -79,9 +79,28 @@ pub(crate) struct Variable {
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
-    pub(super) fn dereferenced(&self)->String {
-        if self.ty.is_box {self.name.inside().text} else {self.name.pointed_to().text}
+    pub(super) fn dereferenced(&self,vars:&[Variable])->String {
+        if self.ty.is_box {return self.name.inside().text}
+        let mut start=self;
+        while start.capture.is_none() && start.written.is_none() &&
+            start.key.projection.last()==Some(&Part::Deref) {
+            let Some(base)=start.parent.map(|p|&vars[p]) else {break};
+            if base.ty.reference.is_none() || base.static_address() {break;}
+            start=base;
+        }
+        if start.key==self.key {self.name.pointed_to().text}
+        else {start.name.transitively_pointed_to().text}
     }
+    /// rustc represents each use of a static by a scratch address.
+    /// Only its first dereference denotes the item in the source.
+    pub fn static_address(&self)->bool {
+        self.static_def.is_some() && self.parent.is_none()
+    }
+
+    pub fn static_item(&self)->bool {
+        self.static_def.is_some() && self.key.projection==[Part::Deref]
+    }
+
     pub fn borrowed_capture(&self, slot: Slot) -> bool {
         self.captured == Some(slot) && self.behind_ref.is_some() && !self.can_move_out && !self.ty.copy
     }
@@ -100,6 +119,7 @@ pub(super) struct Places<'tcx> {
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
     paths: BTreeMap<PlaceId, Slot>,
+    statics: std::collections::HashMap<(DefId,Vec<Part>), Slot>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
 
@@ -286,7 +306,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
                names_in_body:&super::names::BindingNameCache) -> Self {
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), statics: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
         for info in &body.var_debug_info {
@@ -485,15 +505,18 @@ impl<'tcx> Places<'tcx> {
                     }
                     Part::Field(field.index())
                 }
+                Projection::Deref if v.static_def.is_some() && v.key.projection.is_empty() => {
+                    v.can_move_out = false;
+                    v.writable = tcx.is_mutable_static(v.static_def.unwrap());
+                    Part::Deref
+                }
                 Projection::Deref => {
                     if let Some(how) = v.ty.reference {
                         v.writable = how == How::Mutable && v.behind_ref != Some(How::Shared);
                         v.behind_ref = Some(if v.writable { How::Mutable } else { How::Shared });
                     }
                     v.can_move_out &= v.ty.is_box;
-                    if v.storage != Storage::Static {
-                        v.name.text=v.dereferenced();
-                    }
+                    v.name.text=self.vars[slot].dereferenced(&self.vars);
                     Part::Deref
                 }
                 Projection::Downcast(_, i) => {
@@ -522,6 +545,12 @@ impl<'tcx> Places<'tcx> {
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
+            if let Some(id)=v.static_def {
+                // Reusing the same item in another statement creates
+                // another MIR local. Keep every operand's original key.
+                let head=*self.statics.entry((id,v.key.projection.clone())).or_insert(self.vars.len());
+                v.written=(head!=self.vars.len()).then_some(head);
+            }
             // RefForGuard records the exact binding even with equal
             // spellings in different arms. Only the implicit first
             // dereference disappears from the written place.

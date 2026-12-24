@@ -1,0 +1,18 @@
+{
+  "start": "d2acd3af",
+  "totals": {
+    "before": 7783,
+    "same path": 7664,
+    "moved out": 2,
+    "removed or rewritten": 117,
+    "moved in": 2,
+    "added or rewritten": 673,
+    "after": 8339
+  },
+  "destinations": {
+    "src/drawing/events.rs": {
+      "src/checker/events.rs": 1,
+      "src/checker/loans.rs": 1
+    }
+  }
+}

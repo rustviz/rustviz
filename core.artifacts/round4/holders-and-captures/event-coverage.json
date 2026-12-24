@@ -1,0 +1,3542 @@
+{
+  "counts": {
+    "avoiding path": [
+      6596,
+      1749
+    ],
+    "avoiding path on named lane": [
+      128,
+      62
+    ],
+    "consequence directly after receipt": [
+      52,
+      31
+    ],
+    "lane After the last pass": [
+      462,
+      292
+    ],
+    "lane On each pass": [
+      2191,
+      826
+    ],
+    "lane When ? returns early": [
+      1930,
+      360
+    ],
+    "lane When ? succeeds": [
+      670,
+      290
+    ],
+    "lane limits domain": [
+      2387,
+      388
+    ],
+    "no avoiding path": [
+      110200,
+      4706
+    ],
+    "omitted deadline on possible loan": [
+      4,
+      4
+    ],
+    "omitted uncertain old value on possible write": [
+      12,
+      6
+    ],
+    "plain different place": [
+      15,
+      6
+    ],
+    "plain limit": [
+      292,
+      68
+    ],
+    "plain no common way": [
+      1,
+      1
+    ],
+    "plain no lending": [
+      20048,
+      2366
+    ],
+    "plain same loan on other way": [
+      3,
+      1
+    ],
+    "plain ways differ": [
+      46,
+      15
+    ],
+    "possible after join": [
+      167,
+      32
+    ],
+    "possible no limit behind join": [
+      200,
+      37
+    ],
+    "possible no same-row join": [
+      2749,
+      626
+    ],
+    "qualifies a possible scope end DroppedIfThere": [
+      35,
+      21
+    ],
+    "qualifies a possible scope end ItMovedOut": [
+      93,
+      72
+    ],
+    "rejected added may": [
+      218033,
+      4706
+    ],
+    "rejected definite end on some paths": [
+      2922,
+      681
+    ],
+    "rejected end on no path": [
+      8731,
+      2430
+    ],
+    "rejected lost may": [
+      12614,
+      1749
+    ],
+    "rejected reversed receipt": [
+      52,
+      31
+    ],
+    "rejected wrong drop coverage": [
+      64,
+      37
+    ],
+    "several instructions False": [
+      17020,
+      4180
+    ],
+    "several instructions True": [
+      549,
+      299
+    ],
+    "several writes behind the receipt": [
+      2,
+      1
+    ],
+    "variant bypass": [
+      23,
+      21
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "aggregate_hold_end_1941",
+        [
+          2,
+          61,
+          [
+            [
+              "lend",
+              "[{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}]",
+              "Shared",
+              "{\"Holder\":{\"place\":{\"local\":5,\"projection\":[]},\"text\":\"items\",\"var\":\"items\"}}",
+              "{\"Borrow\":{\"reborrow\":false,\"then\":\"Made\"}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_operand_loans_1657",
+        [
+          2,
+          57,
+          [
+            [
+              "lend",
+              "[{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}]",
+              "Shared",
+              "{\"Holder\":{\"place\":{\"local\":6,\"projection\":[]},\"text\":\"either\",\"var\":\"either\"}}",
+              "{\"Borrow\":{\"reborrow\":false,\"then\":\"Made\"}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_reborrow_1657",
+        [
+          2,
+          49,
+          [
+            [
+              "lend",
+              "[{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"first\",\"var\":\"first\"}]",
+              "Shared",
+              "{\"Holder\":{\"place\":{\"local\":5,\"projection\":[]},\"text\":\"bag\",\"var\":\"bag\"}}",
+              "{\"Borrow\":{\"reborrow\":false,\"then\":\"Made\"}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_capture",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_nested",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_raw",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_replace",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_tie",
+        [
+          1,
+          7,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_unused",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_via",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "avoiding path on named lane": [
+      [
+        "c4__box_expression",
+        [
+          null,
+          10,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\"}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_else_try",
+        [
+          1,
+          15,
+          [
+            [
+              "release",
+              0
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        [
+          14,
+          12,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":14,\"projection\":[{\"downcast\":1},{\"field\":0}]},\"text\":\"the value inside Some\",\"var\":\"item\"}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "inline__edge_clauses_a_release_on_the_selected_string_pattern_cannot_cover_the",
+        [
+          4,
+          3,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}",
+              "{\"New\":{\"noun\":\"Option\"}}",
+              "Move"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__ends_tests_an_exit_on_a_later_row_is_not_on_the_failing_way",
+        [
+          3,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}",
+              "{\"Into\":\"?\"}",
+              "Copy"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__ends_tests_an_exit_on_the_fork_row_is_not_on_the_failing_way",
+        [
+          3,
+          2,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}",
+              "{\"Into\":\"?\"}",
+              "Copy"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__ends_tests_each_end_says_which_way_the_condition_went",
+        [
+          3,
+          2,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__geometry_routes_guard_residual_explicit_test_keeps_both_path_cues",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[{\"downcast\":1},{\"field\":0}]},\"text\":\"the value inside Some\",\"var\":\"opt\"}",
+              "{\"Place\":{\"place\":{\"local\":5,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}}",
+              "Move"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__geometry_routes_moving_a_drop_type_aligns_each_column_with_the_fallbac_2",
+        [
+          1,
+          4,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[{\"downcast\":1},{\"field\":0}]},\"text\":\"the value inside Some\",\"var\":\"opt\"}",
+              "{\"Place\":{\"place\":{\"local\":5,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}}",
+              "Move"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        [
+          4,
+          3,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ]
+    ],
+    "consequence directly after receipt": [
+      [
+        "edition2024__box_write_in_condition_1391",
+        [
+          "b@L17:dot:acquire+drop",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":1,\"projection\":[\"deref\"]},\"text\":\"the value inside b\",\"var\":\"b\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__chain_assign_then_move_603",
+        [
+          "z@L8:dot:acquire+drop+move",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__chain_field_write_returns_1349",
+        [
+          "r@b5_p0@L9:dot:acquire+borrow+drop",
+          [
+            "ChangesThrough",
+            "{\"through\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"r\",\"var\":\"r\"},\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"p\",\"var\":\"p\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__chain_write_then_move_603",
+        [
+          "b@L4:dot:acquire+drop+move",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[\"deref\"]},\"text\":\"the value inside b\",\"var\":\"b\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_no_else",
+        [
+          "z@L9:dot:acquire+drop",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_owner",
+        [
+          "z@L10:dot:acquire+borrow+drop",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_box_write",
+        [
+          "b@L7:dot:acquire+borrow+drop",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[\"deref\"]},\"text\":\"the value inside b\",\"var\":\"b\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_deref_write",
+        [
+          "r@L11:dot:acquire+borrow+drop",
+          [
+            "ChangesThrough",
+            "{\"through\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"r\",\"var\":\"r\"},\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}"
+          ]
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_field_write",
+        [
+          "r.name@L10:dot:acquire+borrow+drop",
+          [
+            "Changes",
+            "{\"what\":{\"place\":{\"local\":5,\"projection\":[\"deref\",{\"field\":0}]},\"text\":\"r.name\",\"var\":\"r\"}}"
+          ]
+        ]
+      ],
+      [
+        "inline__historical_claims_the_first_try_enables_the_second_move",
+        [
+          "a@L5:dot:acquire+drop+owner_go_out_of_scope",
+          [
+            "GetsNew",
+            "{\"noun\":\"Guard\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}"
+          ]
+        ]
+      ]
+    ],
+    "lane After the last pass": [
+      [
+        "adapter_loops_on_mut_1066",
+        [
+          27,
+          10,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "aggregate_iterator_controls_agg7",
+        [
+          1,
+          24,
+          [
+            [
+              "release",
+              6
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "alias_d_repeat",
+        [
+          1,
+          13,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "approx_loop_nested_853",
+        [
+          2,
+          15,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "approx_loop_one_pass_853",
+        [
+          2,
+          15,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "arrow_tracks_1300",
+        [
+          1,
+          31,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "basic_for2",
+        [
+          1,
+          6,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "basic_for3",
+        [
+          1,
+          6,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "book__c13_08_iter_mut",
+        [
+          1,
+          5,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "book__c8_04_vec_for_ref",
+        [
+          1,
+          5,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ]
+    ],
+    "lane On each pass": [
+      [
+        "adapter_loops_on_mut_1066",
+        [
+          21,
+          8,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"mutable reference\",\"what\":{\"place\":{\"local\":21,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "aggregate_iterator_controls_agg7",
+        [
+          12,
+          13,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"k\",\"var\":\"k\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "alias_d_repeat",
+        [
+          13,
+          13,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"d8\",\"var\":\"d8\"}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "approx_loop_nested_853",
+        [
+          32,
+          11,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":32,\"projection\":[]},\"text\":\"row\",\"var\":\"row\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "approx_loop_one_pass_853",
+        [
+          21,
+          12,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":21,\"projection\":[]},\"text\":\"w\",\"var\":\"w\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "arrow_tracks_1300",
+        [
+          16,
+          24,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":16,\"projection\":[]},\"text\":\"d\",\"var\":\"d\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "assign_diverging_rhs_1142",
+        [
+          14,
+          29,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":14,\"projection\":[]},\"text\":\"_x\",\"var\":\"_x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "basic_for",
+        [
+          11,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":11,\"projection\":[]},\"text\":\"i\",\"var\":\"i\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "basic_for2",
+        [
+          18,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":18,\"projection\":[]},\"text\":\"animal\",\"var\":\"animal\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "basic_for3",
+        [
+          22,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"usize\",\"what\":{\"place\":{\"local\":22,\"projection\":[]},\"text\":\"index\",\"var\":\"index\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ]
+    ],
+    "lane When ? returns early": [
+      [
+        "aggregate_operand_loans_1657",
+        [
+          2,
+          92,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"gate\",\"var\":\"gate\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          45,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__c9_04_question_option",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__c9_07_question_result_string",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__x10_existing_question_mark",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__x15_question_in_main_style",
+        [
+          3,
+          4,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "borrow_through_aggregate_1340",
+        [
+          null,
+          67,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "box_zst_drop_1608",
+        [
+          1,
+          26,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "c1__box_stack",
+        [
+          null,
+          18,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "c1__matrix_struct",
+        [
+          2,
+          18,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"row\",\"var\":\"row\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ]
+    ],
+    "lane When ? succeeds": [
+      [
+        "aggregate_operand_loans_1657",
+        [
+          null,
+          92,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "book__c9_04_question_option",
+        [
+          2,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "book__c9_07_question_result_string",
+        [
+          2,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "book__x10_existing_question_mark",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "book__x15_question_in_main_style",
+        [
+          3,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "borrow_through_aggregate_1340",
+        [
+          null,
+          67,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "c1__box_stack",
+        [
+          2,
+          18,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"Box\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"node\",\"var\":\"node\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "c1__matrix_struct",
+        [
+          3,
+          18,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"col\",\"var\":\"col\"}",
+              "{\"Into\":\"get\"}",
+              "Copy"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "c1__search_best_student",
+        [
+          2,
+          7,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"best\",\"var\":\"best\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "c1__todo_hashmap",
+        [
+          3,
+          17,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ]
+    ],
+    "lane limits domain": [
+      [
+        "aggregate_operand_loans_1657",
+        [
+          2,
+          92,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"gate\",\"var\":\"gate\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          45,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__c9_04_question_option",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__c9_07_question_result_string",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__x10_existing_question_mark",
+        [
+          null,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "book__x15_question_in_main_style",
+        [
+          3,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "borrow_through_aggregate_1340",
+        [
+          null,
+          67,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "box_zst_drop_1608",
+        [
+          1,
+          26,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "breakless_loop_return_1041",
+        [
+          1,
+          20,
+          [
+            [
+              "release",
+              0
+            ],
+            "After the last pass"
+          ]
+        ]
+      ],
+      [
+        "c1__box_stack",
+        [
+          null,
+          18,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Option\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "adapter_loops_on_mut_1066",
+        [
+          1,
+          7,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"mutable reference\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"self\",\"var\":\"self\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "advanced_deref",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "advanced_deref2",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "advanced_deref3",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_alias_1657",
+        [
+          1,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_hold_end_1941",
+        [
+          1,
+          6,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_iterator_controls_agg7",
+        [
+          null,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"i32\"}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_operand_loans_1657",
+        [
+          1,
+          5,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"bool\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_raw_coercion_1657",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_reborrow_1657",
+        [
+          1,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "omitted deadline on possible loan": [
+      [
+        "known_bugs__1677_drop_holder_rhs",
+        [
+          "new@b16_p2@L59:dot:borrow",
+          [
+            "{\"Access\":{\"at\":23,\"index\":1}}",
+            null
+          ],
+          "h may borrow new immutably.",
+          59
+        ]
+      ],
+      [
+        "learner__iter_boxed_by_direction",
+        [
+          "steps@L7:dot:borrow",
+          [
+            "{\"Access\":{\"at\":45,\"index\":1}}",
+            null
+          ],
+          "iter may borrow steps immutably.",
+          7
+        ]
+      ],
+      [
+        "rv3_1916_drop_holder_one_line",
+        [
+          "a@L8:dot:borrow",
+          [
+            "{\"Access\":{\"at\":53,\"index\":1}}",
+            null
+          ],
+          "h may borrow a immutably.",
+          8
+        ]
+      ],
+      [
+        "rv3_1916_drop_holder_short_circuit_release",
+        [
+          "a@L7:dot:borrow",
+          [
+            "{\"Access\":{\"at\":23,\"index\":1}}",
+            null
+          ],
+          "h may borrow a immutably.",
+          7
+        ]
+      ]
+    ],
+    "omitted uncertain old value on possible write": [
+      [
+        "edition2024__join_write_review",
+        [
+          "s@b4_p1@L10:dot:acquire+drop",
+          [
+            "{\"Cleanup\":2}",
+            null
+          ],
+          "s may get a String.",
+          10
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_2711_10_fork_without_dot",
+        [
+          "s@L8:dot:acquire+drop",
+          [
+            "{\"Cleanup\":4}",
+            null
+          ],
+          "s may get a String.",
+          8
+        ]
+      ],
+      [
+        "known_bugs__1791_short_circuit_reassignment",
+        [
+          "s@L6:dot:acquire+drop",
+          [
+            "{\"Cleanup\":0}",
+            null
+          ],
+          "s may get a String.",
+          6
+        ]
+      ],
+      [
+        "loop_maybe_init_nested_assign_1514",
+        [
+          "s@L11:dot:acquire+drop",
+          [
+            "{\"Cleanup\":3}",
+            null
+          ],
+          "s may get a String.",
+          11
+        ]
+      ],
+      [
+        "rv3_1916_same_row_assignment",
+        [
+          "s@L8:dot:acquire+drop",
+          [
+            "{\"Cleanup\":3}",
+            null
+          ],
+          "s may get a String.",
+          8
+        ]
+      ],
+      [
+        "rv3_issues__1791_short_circuit_assign",
+        [
+          "s@L4:dot:acquire+drop",
+          [
+            "{\"Cleanup\":0}",
+            null
+          ],
+          "s may get a String.",
+          4
+        ]
+      ]
+    ],
+    "plain different place": [
+      [
+        "cons_walks_2026",
+        [
+          "v@b10_p0>cur@b10_p0@L11:arrow:mutable_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "The mutable borrow of the value inside Cons ends here.",
+          11
+        ]
+      ],
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        [
+          "o@L7:dot:return",
+          [
+            "{\"End\":5}",
+            null
+          ],
+          "The immutable borrow of o ends here. r2 isn’t used after this, so the immutable borrow of the value inside Some ends here.",
+          7
+        ]
+      ],
+      [
+        "edition2024__progen_1906_2711_45_oracle_usable",
+        [
+          "p@L21:dot:borrow+owner_go_out_of_scope+return",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "get_a borrows p immutably. The immutable borrow of p ends here. When ? returns early, p goes out of scope; its Pair is dropped here.",
+          21
+        ]
+      ],
+      [
+        "inline__guard_cases_nested_guard_loan",
+        [
+          "opt@L16:dot:borrow+move+return+use",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The temporary &amp;Guard borrows the value inside Some immutably. Until the guard is done, opt can’t be reassigned or borrowed mutably. This line borrows opt immutably. The value inside Some may move to g. The immutable borrow of opt ends here.",
+          16
+        ]
+      ],
+      [
+        "inline__two_borrows_top",
+        [
+          "r2@b10_p3>p@b10_p0@L48:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "r2 isn’t used on this branch, so the immutable borrow of p ends here.",
+          48
+        ]
+      ],
+      [
+        "learner__slices_double_ends",
+        [
+          "first>values@L3:arrow:mutable_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "first isn’t used after this, so the mutable borrow of an element of what values points to ends here.",
+          3
+        ]
+      ]
+    ],
+    "plain limit": [
+      [
+        "alias_d_other",
+        [
+          "a@L15:dot:borrow+return",
+          [
+            "{\"End\":4}",
+            null
+          ],
+          "This line borrows a immutably. The immutable borrow of a ends here. a is borrowed immutably by second. Until L16, you can only read a or borrow it immutably.",
+          15
+        ]
+      ],
+      [
+        "alias_d_redirect",
+        [
+          "a@L14:dot:borrow+return",
+          [
+            "{\"End\":5}",
+            null
+          ],
+          "This line borrows a immutably. The immutable borrow of a ends here. a is borrowed immutably by second. Until L15, you can only read a or borrow it immutably.",
+          14
+        ]
+      ],
+      [
+        "alias_d_slot_capture",
+        [
+          "a@L16:dot:borrow+return",
+          [
+            "{\"End\":6}",
+            null
+          ],
+          "This line borrows a immutably. The immutable borrow of a ends here. a is borrowed immutably by second. Until L17, you can only read a or borrow it immutably.",
+          16
+        ]
+      ],
+      [
+        "alias_d_slot_raw",
+        [
+          "a@L16:dot:borrow+return",
+          [
+            "{\"End\":4}",
+            null
+          ],
+          "This line borrows a immutably. The immutable borrow of a ends here. a is borrowed immutably by second. Until L17, you can only read a or borrow it immutably.",
+          16
+        ]
+      ],
+      [
+        "assign_branch_struct_fields_1483",
+        [
+          "b@b9_p0@L30:dot:return",
+          [
+            "{\"End\":7}",
+            null
+          ],
+          "The immutable borrow of b ends here. b may be borrowed immutably by h. You can only read b or borrow it immutably here.",
+          30
+        ]
+      ],
+      [
+        "basic_deref6",
+        [
+          "z>x@L5:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "z isn’t used after this, so the immutable borrow of x ends here. x is borrowed immutably by y. Until L7, you can only read x or borrow it immutably.",
+          5
+        ]
+      ],
+      [
+        "borrow_ends_from_facts_review",
+        [
+          "a>s@b3_p0@L12:arrow:static_die",
+          [
+            "{\"End\":6}",
+            null
+          ],
+          "a isn’t used after this, so the immutable borrow of s ends here. s is borrowed immutably by b. Until L13, you can only read s or borrow it immutably.",
+          12
+        ]
+      ],
+      [
+        "borrow_through_aggregate_1340",
+        [
+          "s8@L135:dot:borrow+return",
+          [
+            "{\"End\":38}",
+            null
+          ],
+          "trimmed borrows s8 immutably. sliced borrows s8 immutably. some_trim borrows s8 immutably. The immutable borrow of s8 ends here. s8 is borrowed immutably by d8. Until L137, you can only read s8 or borrow it immutably.",
+          135
+        ]
+      ],
+      [
+        "ctor_literals_768",
+        [
+          "c>s@L41:arrow:static_die",
+          [
+            "{\"End\":13}",
+            null
+          ],
+          "c isn’t used after this, so the immutable borrow of s ends here. s is borrowed immutably by d and p. Until L43, you can only read s or borrow it immutably.",
+          41
+        ]
+      ],
+      [
+        "d__text_02_word_count",
+        [
+          "counts@b5_p1@L19:dot:borrow+return",
+          [
+            "{\"End\":9}",
+            null
+          ],
+          "[] borrows counts immutably. The immutable borrow of counts ends here. counts is borrowed immutably by the loop. Until L20, you can only read counts or borrow it immutably.",
+          19
+        ]
+      ]
+    ],
+    "plain no common way": [
+      [
+        "crfix2_strlit_arm_ref",
+        [
+          "s@L4:dot:borrow+return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "as_str borrows s immutably. r borrows s immutably. The immutable borrow of s ends here.",
+          4
+        ]
+      ]
+    ],
+    "plain no lending": [
+      [
+        "adapter_loops_on_mut_1066",
+        [
+          "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "After the last pass, x isn’t used after this, so the mutable borrow of self.a ends here.",
+          10
+        ]
+      ],
+      [
+        "advanced_deref",
+        [
+          "z>y@L7:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "z isn’t used after this, so the mutable borrow of y ends here.",
+          7
+        ]
+      ],
+      [
+        "advanced_deref2",
+        [
+          "y>x@L3:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The mutable borrow of x ends here.",
+          3
+        ]
+      ],
+      [
+        "advanced_deref3",
+        [
+          "d>c@L11:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "d isn’t used after this, so the mutable borrow of c ends here.",
+          11
+        ]
+      ],
+      [
+        "aggregate_alias_1657",
+        [
+          "aliased>x@b5_p0@L6:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "aliased isn’t used after this, so the immutable borrow of x ends here.",
+          6
+        ]
+      ],
+      [
+        "aggregate_hold_end_1941",
+        [
+          "second@b4_p0>a@b4_p0@L11:arrow:static_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "second isn’t used after this, so the immutable borrow of a ends here.",
+          11
+        ]
+      ],
+      [
+        "aggregate_iterator_controls_agg7",
+        [
+          "first@L24:dot:return",
+          [
+            "{\"End\":13}",
+            null
+          ],
+          "After the last pass, the immutable borrow of first ends here.",
+          24
+        ]
+      ],
+      [
+        "aggregate_operand_loans_1657",
+        [
+          "h>x@b17_p0@L13:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "h isn’t used after this, so the mutable borrow of x ends here.",
+          13
+        ]
+      ],
+      [
+        "aggregate_raw_coercion_1657",
+        [
+          "source>x@L5:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "source isn’t used after this, so the mutable borrow of x ends here.",
+          5
+        ]
+      ],
+      [
+        "aggregate_reborrow_1657",
+        [
+          "h>a@b3_p0@L6:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "h isn’t used after this, so the immutable borrow of a ends here.",
+          6
+        ]
+      ]
+    ],
+    "plain same loan on other way": [
+      [
+        "known_bugs__1662_arm_loan_kinds",
+        [
+          "r@b4_p0>s@L10:arrow:mutable_die",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "r isn’t used on this branch, so the mutable borrow of s ends here.",
+          10
+        ]
+      ]
+    ],
+    "plain ways differ": [
+      [
+        "edition2024__progen_1906_2711_01_late_copy",
+        [
+          "v@L26:dot:borrow+return",
+          [
+            "{\"End\":7}",
+            null
+          ],
+          "first borrows v immutably. last may borrow v immutably. The immutable borrow of v ends here. v is borrowed immutably by r. You can only read v or borrow it immutably here. The immutable borrow of v may end here.",
+          26
+        ]
+      ],
+      [
+        "field_until_new_target",
+        [
+          "tracks@b7_p1@L23:dot:borrow+return",
+          [
+            "{\"End\":6}",
+            null
+          ],
+          "[] borrows tracks immutably. The immutable borrow of tracks ends here. The immutable borrow of tracks may end here.",
+          23
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_1127_30_arrow_along_leg",
+        [
+          "v@L7:dot:borrow+return",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "first borrows v immutably. len may borrow v immutably until it returns. last may borrow v immutably. The immutable borrow of v ends here. The immutable borrow of v may end here.",
+          7
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_1127_42_arrow_along_leg",
+        [
+          "v@L7:dot:borrow+return",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "first borrows v immutably. len may borrow v immutably until it returns. last may borrow v immutably. The immutable borrow of v ends here. The immutable borrow of v may end here.",
+          7
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+        [
+          "x>o@L4:arrow:static_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "x isn’t used after this, so the immutable borrow of o ends here.",
+          4
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_2711_35_arrow_along_leg",
+        [
+          "r>s@L12:arrow:static_die",
+          [
+            "{\"End\":16}",
+            null
+          ],
+          "r isn’t used after this, so the immutable borrow of s ends here.",
+          12
+        ]
+      ],
+      [
+        "known_bugs__1686_match_unused_ref",
+        [
+          "b@L7:dot:return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of the value inside b ends here. The immutable borrow of the value inside b may end here.",
+          7
+        ]
+      ],
+      [
+        "learner__mutex_guard_in_condition_continue",
+        [
+          "the_temporary_MutexGuard<'_,_Vec<i32>>>tickets@L12:arrow:static_die",
+          [
+            "{\"End\":16}",
+            null
+          ],
+          "The immutable borrow of tickets ends here.",
+          12
+        ]
+      ],
+      [
+        "learner__mutex_while_let_temporary",
+        [
+          "the_temporary_MutexGuard<'_,_Vec<i32>>>queue@L11:arrow:static_die",
+          [
+            "{\"End\":4}",
+            null
+          ],
+          "The immutable borrow of queue ends here.",
+          11
+        ]
+      ],
+      [
+        "learner__refcell_guard_continue",
+        [
+          "the_temporary_RefMut<'_,_Vec<i32>>>queue@L10:arrow:static_die",
+          [
+            "{\"End\":10}",
+            null
+          ],
+          "The immutable borrow of queue ends here.",
+          10
+        ]
+      ]
+    ],
+    "possible after join": [
+      [
+        "arm_binding_value_1327",
+        [
+          "o2>s2@L17:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably.",
+          17
+        ]
+      ],
+      [
+        "assign_arm_ref_binding_1327",
+        [
+          "o@L8:dot:borrow+return",
+          [
+            "{\"End\":7}",
+            null
+          ],
+          "x borrows o immutably. The immutable borrow of o may end here. o may be borrowed immutably by r. Until L9, you can only read o or borrow it immutably.",
+          8
+        ]
+      ],
+      [
+        "assign_branch_keeps_ref_1430",
+        [
+          "best>a@L13:arrow:static_die",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "The immutable borrow of a may end here. a may be borrowed immutably by best. You can only read a or borrow it immutably here.",
+          13
+        ]
+      ],
+      [
+        "assign_branch_reborrow_arm_1431",
+        [
+          "o>s@L19:arrow:mutable_die",
+          [
+            "{\"End\":21}",
+            null
+          ],
+          "The mutable borrow of s may end here. s may be borrowed mutably by n. Until L20, you can’t use s.",
+          19
+        ]
+      ],
+      [
+        "assign_branch_ref_1335",
+        [
+          "o>c@L13:arrow:static_die",
+          [
+            "{\"End\":18}",
+            null
+          ],
+          "The immutable borrow of c may end here. c may be borrowed immutably by r. Until L14, you can only read c or borrow it immutably.",
+          13
+        ]
+      ],
+      [
+        "assign_branch_ref_arms_1393",
+        [
+          "o>a@L19:arrow:static_die",
+          [
+            "{\"End\":22}",
+            null
+          ],
+          "The immutable borrow of a may end here. a may be borrowed immutably by r. Until L20, you can only read a or borrow it immutably.",
+          19
+        ]
+      ],
+      [
+        "coerced_reborrow_end_1369",
+        [
+          "gx6>c6@L51:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of c6 may end here. c6 may be borrowed immutably by s6. Until L52, you can only read c6 or borrow it immutably.",
+          51
+        ]
+      ],
+      [
+        "ctor_cond_holder_1457",
+        [
+          "r1>s@L27:arrow:static_die",
+          [
+            "{\"End\":24}",
+            null
+          ],
+          "The immutable borrow of s may end here. s may be borrowed immutably by kr. Until L28, you can only read s or borrow it immutably.",
+          27
+        ]
+      ],
+      [
+        "inline__iterator_holders_reassigned_reference_at_range_header_and_exit",
+        [
+          "r>a@L10:arrow:mutable_die",
+          [
+            "{\"End\":9}",
+            null
+          ],
+          "The mutable borrow of a may end here. a may be borrowed mutably by r. You can’t use a here.",
+          10
+        ]
+      ],
+      [
+        "inline__temporary_intervals_a_second_borrow_on_the_binding_must_keep_its_own_s",
+        [
+          "text@L4:dot:borrow+return",
+          [
+            "{\"End\":7}",
+            null
+          ],
+          "x borrows text immutably. The immutable borrow of text may end here. text may be borrowed immutably by r. Until L5, you can only read text or borrow it immutably.",
+          4
+        ]
+      ]
+    ],
+    "possible no limit behind join": [
+      [
+        "arm_join_boundaries_1966",
+        [
+          "_guard@b9_p0>value@b9_p0@L15:arrow:mutable_die",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "The mutable borrow of value may end here.",
+          15
+        ]
+      ],
+      [
+        "closure_in_one_line_arm_1420",
+        [
+          "_c@b3_p0>v@b3_p0@L8:arrow:static_die",
+          [
+            "{\"End\":4}",
+            null
+          ],
+          "The immutable borrow of v may end here.",
+          8
+        ]
+      ],
+      [
+        "crfix3_scope_end_refcell_arms",
+        [
+          "g₂>c@L13:arrow:static_die",
+          [
+            "{\"End\":17}",
+            null
+          ],
+          "The immutable borrow of c may end here.",
+          13
+        ]
+      ],
+      [
+        "edition2024__normal_fork_ends_1884",
+        [
+          "r@b6_p1>s@b6_p1@L21:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of what s points to may end here.",
+          21
+        ]
+      ],
+      [
+        "fx3_followups",
+        [
+          "r>s@L7:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of s may end here.",
+          7
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_1127_28_arrow_along_leg",
+        [
+          "m2>s2@L4:arrow:mutable_die",
+          [
+            "{\"End\":5}",
+            null
+          ],
+          "The mutable borrow of s2 may end here.",
+          4
+        ]
+      ],
+      [
+        "inline__geometry_routes_ports_inner_and_outer_merges_are_connected",
+        [
+          "_z>o@L12:arrow:static_die",
+          [
+            "{\"End\":10}",
+            null
+          ],
+          "The immutable borrow of o may end here.",
+          12
+        ]
+      ],
+      [
+        "inline__index_result_argument_proof_stops_at_a_binding_expression_reborrow_or_",
+        [
+          "v@b3_p0@L7:dot:borrow+return",
+          [
+            "{\"End\":8}",
+            null
+          ],
+          "The temporary &amp;mut Vec&lt;usize&gt; borrows v mutably. [] borrows v immutably. The immutable borrow of v may end here. The mutable borrow of v ends here.",
+          7
+        ]
+      ],
+      [
+        "inline__index_result_index_mut_receipts_follow_their_arm_in_both_styles",
+        [
+          "v@L2:dot:borrow+return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "[] borrows v mutably. The mutable borrow of v may end here.",
+          2
+        ]
+      ],
+      [
+        "inline__indexed_places_one_dot_needs_one_order_for_the_writes_and_their_releas_2",
+        [
+          "slots@L2:dot:borrow+return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "[] reborrows what slots points to mutably. The mutable borrow of what slots points to may end here.",
+          2
+        ]
+      ]
+    ],
+    "possible no same-row join": [
+      [
+        "aggregate_hold_end_1941",
+        [
+          "copy@b20_p8>a@b20_p10@L154:arrow:static_die",
+          [
+            "{\"End\":3}",
+            null
+          ],
+          "The immutable borrow of a may end here.",
+          157
+        ]
+      ],
+      [
+        "alias_d_tie",
+        [
+          "s2@L17:dot:return",
+          [
+            "{\"End\":2}",
+            null
+          ],
+          "The immutable borrow of s2 may end here.",
+          17
+        ]
+      ],
+      [
+        "arm_join_boundaries_1966",
+        [
+          "_guard@b12_p1>trace@b12_p0@L43:arrow:mutable_die",
+          [
+            "{\"End\":5}",
+            null
+          ],
+          "The mutable borrow of trace may end here.",
+          43
+        ]
+      ],
+      [
+        "arm_local_lender_outer_holder_1498",
+        [
+          "vr@b7_p4>s2@L53:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of s2 may end here.",
+          53
+        ]
+      ],
+      [
+        "arm_local_ref_caller_end_1502",
+        [
+          "o@L7:dot:borrow+return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "This line borrows o immutably. The immutable borrow of o may end here.",
+          7
+        ]
+      ],
+      [
+        "arm_ref_binding_value_1327",
+        [
+          "o1@L10:dot:return",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of o1 may end here.",
+          10
+        ]
+      ],
+      [
+        "arm_ref_handoff_1333",
+        [
+          "o2>s2@L15:arrow:mutable_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "The mutable borrow of s2 may end here.",
+          15
+        ]
+      ],
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          "r2>s2@L25:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The immutable borrow of s2 may end here.",
+          25
+        ]
+      ],
+      [
+        "array_moved_mut_params_one_end_1337",
+        [
+          "k@b5_p2>b@b5_p2@L16:arrow:mutable_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "The mutable borrow of what b points to may end here.",
+          16
+        ]
+      ],
+      [
+        "arrow_tracks_1300",
+        [
+          "d>v@b8_p0@L26:arrow:static_die",
+          [
+            "{\"End\":4}",
+            null
+          ],
+          "The immutable borrow of v may end here.",
+          26
+        ]
+      ]
+    ],
+    "qualifies a possible scope end DroppedIfThere": [
+      [
+        "edition2024__progen_1906_2711_remaining_05",
+        [
+          "s@L13:dot:owner_go_out_of_scope",
+          "s may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "edition2024__rv3_1969_00272",
+        [
+          "s2@L46:dot:owner_go_out_of_scope",
+          "s2 may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "edition2024__rv3_1969_00277",
+        [
+          "p@L19:dot:owner_go_out_of_scope",
+          "p may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "iflet_tuple_pattern",
+        [
+          "the_temporary_(Option<String>,_Option<String>)@b3_p1.0@L6:dot:owner_go_out_of_scope",
+          "The value inside Some may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "inline__partial_rails_mutually_exclusive_moves_deny_a_fixed_read_on_the_join",
+        [
+          "s.0@L4:dot:owner_go_out_of_scope",
+          "s.0 may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "inline__scope_conditions_a_line_number_must_disambiguate_the_call",
+        [
+          "a@L3:dot:move+no_drop+owner_go_out_of_scope+test",
+          "When ? succeeds, this line reads a; the value inside Some may move to s. When ? returns early, a goes out of scope; the value inside Some may go out of scope here; if it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "inline__skipped_moves_a_break_s_move_and_drop_keep_two_ends",
+        [
+          "a@L5:dot:move+owner_go_out_of_scope",
+          "a may move to the caller. a may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "known_bugs__1643_join_before_return",
+        [
+          "s@b3_p0@L7:dot:owner_go_out_of_scope",
+          "s may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "known_bugs__1738_drop_after_later_conditional",
+        [
+          "z@L11:dot:owner_go_out_of_scope",
+          "z may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ],
+      [
+        "learner__results_match_two_errors",
+        [
+          "the_temporary_(Result<i32,_MoveError>,_Result<i32,_MoveError>).0@L29:dot:owner_go_out_of_scope",
+          "The value inside Err may go out of scope here. If it still has its value, that is dropped here."
+        ]
+      ]
+    ],
+    "qualifies a possible scope end ItMovedOut": [
+      [
+        "block_break_local_1288",
+        [
+          "k@L15:dot:move+no_drop+owner_go_out_of_scope",
+          "k may move to r. k may go out of scope here. Its value moved on L15, so nothing is dropped here."
+        ]
+      ],
+      [
+        "break_field_out_1280",
+        [
+          "k@L22:dot:move+no_drop+owner_go_out_of_scope",
+          "k may move to r. k may go out of scope here. Its value moved on L22, so nothing is dropped here."
+        ]
+      ],
+      [
+        "code_panel_colours_1189_1190",
+        [
+          "v@L34:dot:no_drop+owner_go_out_of_scope",
+          "v may go out of scope here. Its value moved on L32, so nothing is dropped here."
+        ]
+      ],
+      [
+        "crfix2_guard_payload_len",
+        [
+          "s@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          "len borrows s immutably until it returns. s may get a String. s may move to r. s may go out of scope here. Its value moved on L8, so nothing is dropped here."
+        ]
+      ],
+      [
+        "crfix3_guard_arm_label",
+        [
+          "s@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          "len borrows s immutably until it returns. s may get a String. s may move to r. s may go out of scope here. Its value moved on L6, so nothing is dropped here."
+        ]
+      ],
+      [
+        "ctor_let_950",
+        [
+          "h@L37:dot:move+no_drop+owner_go_out_of_scope",
+          "h moves to t. h may go out of scope here. Its value moved on L37, so nothing is dropped here."
+        ]
+      ],
+      [
+        "ctor_scrutinee_807",
+        [
+          "k@L42:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          "len borrows k immutably until it returns. k may get a String. k may move into drop. k may go out of scope here. Its value moved on L42, so nothing is dropped here."
+        ]
+      ],
+      [
+        "edition2024__d462_runtime_store_control",
+        [
+          "s@L13:dot:no_drop+owner_go_out_of_scope",
+          "s may go out of scope here. Its value moved on L12, so nothing is dropped here."
+        ]
+      ],
+      [
+        "edition2024__dead_else_review_1873",
+        [
+          "a@b25_p1@L135:dot:no_drop+owner_go_out_of_scope",
+          "a may go out of scope here. Its value moved on L134, so nothing is dropped here."
+        ]
+      ],
+      [
+        "edition2024__rv3_1955_04",
+        [
+          "s@L10:dot:no_drop+owner_go_out_of_scope",
+          "s may go out of scope here. Its value moved on L9, so nothing is dropped here."
+        ]
+      ]
+    ],
+    "rejected reversed receipt": [
+      [
+        "edition2024__box_write_in_condition_1391",
+        [
+          "b@L17:dot:acquire+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_assign_then_move_603",
+        [
+          "z@L8:dot:acquire+drop+move",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_field_write_returns_1349",
+        [
+          "r@b5_p0@L9:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_write_then_move_603",
+        [
+          "b@L4:dot:acquire+drop+move",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_no_else",
+        [
+          "z@L9:dot:acquire+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_owner",
+        [
+          "z@L10:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_box_write",
+        [
+          "b@L7:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_deref_write",
+        [
+          "r@L11:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_field_write",
+        [
+          "r.name@L10:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "inline__historical_claims_the_first_try_enables_the_second_move",
+        [
+          "a@L5:dot:acquire+drop+owner_go_out_of_scope",
+          null
+        ]
+      ]
+    ],
+    "rejected wrong drop coverage": [
+      [
+        "edition2024__box_write_in_condition_1391",
+        [
+          "b@L17:dot:acquire+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_assign_then_move_603",
+        [
+          "z@L8:dot:acquire+drop+move",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_field_write_returns_1349",
+        [
+          "r@b5_p0@L9:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__chain_write_then_move_603",
+        [
+          "b@L4:dot:acquire+drop+move",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_no_else",
+        [
+          "z@L9:dot:acquire+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_assign_owner",
+        [
+          "z@L10:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_box_write",
+        [
+          "b@L7:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_deref_write",
+        [
+          "r@L11:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__if_let_chain_field_write",
+        [
+          "r.name@L10:dot:acquire+borrow+drop",
+          null
+        ]
+      ],
+      [
+        "edition2024__join_write_review",
+        [
+          "s@b4_p1@L10:dot:acquire+drop",
+          null
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "adapter_loops_on_mut_1066",
+        [
+          1,
+          51,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"t\",\"var\":\"t\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_hold_end_1941",
+        [
+          1,
+          14,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_iterator_controls_agg7",
+        [
+          1,
+          14,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"xs\",\"var\":\"xs\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_operand_loans_1657",
+        [
+          4,
+          12,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"Choice\",\"what\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"h\",\"var\":\"h\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "aggregate_reborrow_1657",
+        [
+          5,
+          49,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"Option\",\"what\":{\"place\":{\"local\":5,\"projection\":[]},\"text\":\"bag\",\"var\":\"bag\"}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_capture",
+        [
+          1,
+          17,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s2\",\"var\":\"s2\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_copy",
+        [
+          1,
+          13,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_later",
+        [
+          1,
+          13,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_nested",
+        [
+          1,
+          18,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s2\",\"var\":\"s2\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "alias_d_raw",
+        [
+          1,
+          17,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s2\",\"var\":\"s2\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions True": [
+      [
+        "arm_binding_value_1327",
+        [
+          1,
+          34,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          9,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "assert_macro_args_817",
+        [
+          1,
+          10,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "assign_branch_keeps_ref_1430",
+        [
+          1,
+          17,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "block_break_local_1288",
+        [
+          3,
+          15,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"k\",\"var\":\"k\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "book__c13_06_iter_map_collect",
+        [
+          15,
+          4,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"the temporary Vec<i32>\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "borrow_ends_at_condition_exit_1525",
+        [
+          2,
+          10,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "borrow_made_in_arm_match",
+        [
+          3,
+          7,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "borrow_wording_review_1909",
+        [
+          1,
+          80,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}",
+              "{\"Place\":{\"text\":\"the caller\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "break_field_out_1280",
+        [
+          4,
+          22,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"k\",\"var\":\"k\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several writes behind the receipt": [
+      [
+        "rv3_1916_same_row_assignment",
+        [
+          "s@L8:dot:acquire+drop",
+          [
+            "GetsNew",
+            "{\"noun\":\"String\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}}"
+          ]
+        ]
+      ]
+    ],
+    "variant bypass": [
+      [
+        "edition2024__rv3_1969_00108",
+        [
+          151,
+          {
+            "at": 151,
+            "blocks": [
+              59
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 106
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 105,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 2,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 2,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "geometry_1907__rv3_1907_2711_15_arrow_along_leg",
+        [
+          152,
+          {
+            "at": 152,
+            "blocks": [
+              44
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 98
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 91,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 2,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 2,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__drop_glyphs_a_different_question_leaves_the_whole_option_initialized",
+        [
+          42,
+          {
+            "at": 42,
+            "blocks": [
+              23
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 26
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 24,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        [
+          36,
+          {
+            "at": 36,
+            "blocks": [
+              27
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 33
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ],
+              [
+                {
+                  "Along": 119
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 14,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 14,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__geometry_routes_terminal_path_ref_empty",
+        [
+          36,
+          {
+            "at": 36,
+            "blocks": [
+              27
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 33
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ],
+              [
+                {
+                  "Along": 119
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 14,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 14,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__guard_retries_the_second_guard_names_its_own_take",
+        [
+          36,
+          {
+            "at": 36,
+            "blocks": [
+              25
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 33
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ],
+              [
+                {
+                  "Along": 117
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 14,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 14,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+        [
+          36,
+          {
+            "at": 36,
+            "blocks": [
+              25
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 33
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ],
+              [
+                {
+                  "Along": 117
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 14,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 14,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__scope_conditions_a_line_number_must_disambiguate_the_call",
+        [
+          46,
+          {
+            "at": 46,
+            "blocks": [
+              23
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 29
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 27,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__scope_conditions_an_explicit_early_return_precedes_the_move",
+        [
+          18,
+          {
+            "at": 18,
+            "blocks": [
+              22
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 8
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 7,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "inline__scope_conditions_earlier_residual_precedes_the_binding",
+        [
+          42,
+          {
+            "at": 42,
+            "blocks": [
+              22
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "inputs": [
+              [
+                {
+                  "Along": 26
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 24,
+            "ladder": "Sometimes",
+            "moves": [],
+            "original": "Sometimes",
+            "owner": null,
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ]
+    ]
+  },
+  "files": 4706
+}

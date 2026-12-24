@@ -77,6 +77,8 @@ pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
                 ScopeDrop::Moved {..}=>"never",
             }),
             Event::Destruction(d) => Dot(match d {
+                Destruction::Part {frequency:Frequency::Always,..} => "drop",
+                Destruction::Part {frequency:Frequency::Conditional,..} => "drop-if",
                 Destruction::Old {frequency:Frequency::Always,..} => "old",
                 Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
             }),
@@ -189,7 +191,10 @@ impl Ledger<Complete> {
         expected.extend(t.borrows.iter().map(|l| Issue(l.id)));
         expected.extend((0..t.relations.ends.len()).map(End));
         expected.extend(t.destruction.keys().copied().map(Drop));
-        expected.extend((0..t.cleanup.len()).map(Cleanup));
+        for (i,c) in t.cleanup.iter().enumerate() {
+            expected.push(Cleanup(i));
+            if c.member {expected.push(Member(i));}
+        }
         expected.extend((0..t.saved.len()).map(Saved));
         let mut actual = Vec::new();
         for entry in &self.entries {

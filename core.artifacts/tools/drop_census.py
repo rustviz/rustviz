@@ -202,13 +202,28 @@ def drawn(q):
             continue
         for b, group in m["reason"]["parts"]:
             for c in group["causes"]:
-                if "Cleanup" not in c["fact"]:
+                member = "Member" in c["fact"]
+                if not member and "Cleanup" not in c["fact"]:
                     continue
-                i = c["fact"]["Cleanup"]
+                i = c["fact"]["Member" if member else "Cleanup"]
                 event = c["data"]["Event"]["what"]
                 what = event["Leaves"]["then"] if "Leaves" in event else event["Destruction"]
+                if member:
+                    part = what["Part"]
+                    table = next(t for t in q["checks"]["witnesses"] if t["body"] == b)
+                    cleanup = table["cleanup"][i]
+                    assert cleanup["member"] and cleanup["place"] == part["of"]["place"]
+                    assert cleanup["frequency"] != "Never" and not cleanup["replaced"]
+                    conditional = cleanup["frequency"] == "Sometimes" or c["data"]["Event"]["may"]
+                    assert (part["frequency"] == "Conditional") == conditional
+                    what = "IfPresent" if conditional else {"Dropped": {"noun": part["noun"]}}
                 claims = q["claims"].get(mid, [])
                 text = html.unescape(tag.get("data-tooltip-text", ""))
+                if member and c["fact"] in group.get("omitted", []):
+                    assert c["data"]["Event"]["may"] and cleanup["in_parts"]
+                    assert cleanup["place"] not in m["on"]["Column"]["places"]
+                    facts[b, i].append((mid, c["at"], m["on"]["Column"]["places"], None))
+                    continue
                 proof = caption(what, claims, text)
                 if proof:
                     assert not caption(what, [], text)
@@ -238,6 +253,17 @@ def check(key):
             for k, why in (table or {}).get("gap_table", {}).get("omitted", [])
             if "Cleanup" in k
         }
+        for k, why in (table or {}).get("gap_table", {}).get("omitted", []):
+            if "Member" not in k:
+                continue
+            i = k["Member"]
+            effect = table["cleanup"][i]
+            assert effect["member"] and effect["place"]["projection"]
+            if why == "ConditionalPart":
+                assert effect["frequency"] == "Sometimes" and effect["in_parts"] and not effect["replaced"]
+                assert not any(e[3] for e in marks[n, i])
+                stats["conditional part without column"] += 1
+            omitted[i] = why
         graph = {z["bb"]: z for z in b["runtime_graph"] if not z["cleanup"]}
         boxes = defaultdict(list)
         for z in b["runtime_graph"]:
@@ -308,6 +334,11 @@ def check(key):
                                 for _, _, places, _ in marks[n, i]
                                 for p in places
                             )
+                        elif any(k is None for _,_,_,k in marks.get((n,i),())):
+                            result = "hidden conditional part"
+                            stats["conditional part on shared exit"] += 1
+                        elif omitted.get(i) == "ConditionalPart":
+                            result = "hidden conditional part"
                         elif marks.get((n, i)):
                             result = "mark without explanation"
                         else:
@@ -325,6 +356,8 @@ def check(key):
                     label = "no arriving value"
                 elif results <= {"said", "no arriving value"}:
                     label = "said"
+                elif results <= {"said", "hidden conditional part", "no arriving value"}:
+                    label = "hidden conditional part"
                 elif "said" in results:
                     label = "some entrances only"
                 elif "mark without explanation" in results:

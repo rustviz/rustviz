@@ -95,6 +95,27 @@ pub enum Frequency { Always, Conditional }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
     Old { of:Name, frequency:Frequency },
+    /// A member with its own timeline is destroyed at its owner's
+    /// scope boundary. It has no scope of its own.
+    Part { of:Name, noun:TypeName, frequency:Frequency },
+}
+
+/// The subject of a scope is always a whole binding or temporary.
+/// The original local is mandatory even if it has no written name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ScopedName(Name);
+
+impl ScopedName {
+    pub fn local(name:Name)->Option<Self> {
+        name.place.as_ref()?.projection.is_empty().then_some(Self(name))
+    }
+    pub fn name(&self)->&Name {&self.0}
+
+    #[cfg(test)]
+    pub(crate) fn sample(name:Name)->Self {
+        Self::local(Name {place:Some(super::Place {local:1,projection:vec![]}),..name}).unwrap()
+    }
 }
 
 /// A consequence belongs to the scope end that justifies it. Its
@@ -115,7 +136,7 @@ pub enum Event<A> {
     Change { what:Name, through:Option<Name> },
     /// No named holder to give this loan back.
     End { last:Option<Keeper>, loan:Loan, branch:bool },
-    Leaves { what:Name, then:ScopeDrop },
+    Leaves { what:ScopedName, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
     UntilDrop { loan:Loan, holder:Keeper, line:Row },

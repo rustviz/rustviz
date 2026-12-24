@@ -25,3 +25,7 @@ pub fn run(mut s: String, flag: bool) -> Result<String, i32> {
     Ok(s)
 }
 fn main() {}
+
+// A loan reaches a reference through a borrowed holder in a closure.
+// The end on L20 belongs to the same loan of q2 as "Until L20".
+// Look for the return to q2 even when the other endpoint is hr5.

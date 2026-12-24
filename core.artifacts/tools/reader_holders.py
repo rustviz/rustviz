@@ -1,7 +1,7 @@
 """Repeat every closure holder objection with the reader's exact operation.
 
-The other holders are swaps. They use the paired use-removal experiment
-in reader_followup. Preserve any errors outside the insertion as well.
+The other holders can be references to a whole value competing with a
+field borrow. Check a disjoint field separately in holders_and_captures. Preserve any errors outside the insertion as well.
 """
 
 import sys, os, gzip, json
@@ -75,7 +75,11 @@ def ask(q):
 
 if __name__ == "__main__":
     holders = [f for f in findings if f["rule"] == "borrow_holder_rustc_mismatch"]
-    closures = [q for q in holders if "the closure" in q["sentence"]]
+    closures = [
+        q
+        for q in holders
+        if "the closure" in q["sentence"] or "the async block" in q["sentence"]
+    ]
     swaps = [q for q in holders if q not in closures]
     with ThreadPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
         answers = list(pool.map(ask, closures))

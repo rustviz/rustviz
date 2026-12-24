@@ -168,10 +168,9 @@ fn same<T: PartialEq>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
 
 pub(super) type Pair = (Origin, Origin);
 
-/// Each constraint between two lifetimes, wherever it holds. (rustc writes one
-/// that holds everywhere down again for every point: read once here.)
-pub(super) fn anywhere(base: &[(Origin, Origin, Point)]) -> impl Iterator<Item = Pair> + '_ {
-  base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).map(|run| (run[0].0, run[0].1))
+/// `once` records a global constraint just once, with no local site.
+pub(super) fn constraints(input: &PoloniusInput) -> impl Iterator<Item = (Origin, Origin, Option<Point>)> + '_ {
+  input.subset_base.iter().map(|&(a, b, at)| (a, b, (at != EVERYWHERE).then_some(at)))
 }
 
 /// In place of a point: the constraint holds at every one.

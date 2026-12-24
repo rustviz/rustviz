@@ -150,3 +150,7 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## Loan origins and paths to cleanup
 
 [51h](core.artifacts/round4/origins-and-lanes/README.md) recovered all 25 borrow explanations and 615 of the 618 move explanations lost in 50e. The 49-rule total fell from 586 to 567. Contradictory drop hovers rose from 8 to 29 and the strict review rose from 5,328 to 5,708. The path evidence includes 133 compiled insertions. It shows why the page needs the borrow checker's certainty even when later compiler passes discard a path.
+
+## Whose scope ends
+
+[52e and 53e](core.artifacts/round4/local-scopes/README.md) drew 4,706 main pages and 51 more fixtures. All 44,478 scope statements checked in the main set name whole locals. The compiler checks agree on 1,395 drop marks, 18 holder and capture tests and 148 paired uses. The 49-rule total went from 567 to 571 to 597. Drop hover contradictions fell from 29 to zero. Type objections rose from 8 to 95. Each of the 95 compares a remaining part with its owner. The eighth prediction disagreement disappears when both compiles use the page's edition. Strict review fell from 5,708 to 5,633. The remaining costs include 31 lost move explanations and 198 conditional member drops left out of the text.

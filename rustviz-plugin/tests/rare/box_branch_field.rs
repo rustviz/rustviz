@@ -9,3 +9,6 @@ pub fn run(mut s: String, flag: bool) -> Option<String> {
     Some(String::from("end"))
 }
 fn main() {}
+
+// The empty arm still contributes its own state at the join.
+// Inside it t.a owns a String. After it "t.a may have moved on L6".

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap,BTreeSet};
 enum Meaning<'a> {
     Receipt(&'a Receipt),
     Give(&'a Name,&'a To,Method),
-    Lend(&'a Name,How,&'a By,&'a Duration),
+    Lend(&'a Name,&'a [Name],How,&'a By,&'a Duration),
     Read(&'a Name),
     Exit(&'a Name),
     End(usize),
@@ -26,9 +26,9 @@ fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
         Event::Store(x)=>Meaning::Receipt(x),
         Event::Transfer(Passage::Give {from,to,method})=>Meaning::Give(&from.value,&to.value,*method),
         Event::Transfer(Passage::Lend {from,to,duration})=>
-            Meaning::Lend(from.value.what(),from.value.how(),&to.value,duration),
+            Meaning::Lend(from.value.what(),from.value.others(),from.value.how(),&to.value,duration),
         Event::Inspect {what,..}=>Meaning::Read(what),
-        Event::Leaves {what,..}=>Meaning::Exit(what),
+        Event::Leaves {what,..}=>Meaning::Exit(what.name()),
         // This restriction belongs to the loan at the same access.
         Event::UntilDrop {..}=>return None,
         _=>if let Key::End(i)=r.fact {Meaning::End(t.relations.ends[i].loan)} else {Meaning::Other(what)},
@@ -248,10 +248,9 @@ impl Occurrences {
                     let dot=self.outlets[&(r.fact,step.jump)];
                     exits.entry((id,dot)).or_default().include(then,seen.contains(&Encounter::Event(id)));
                 }
-                // An open drop can select a different variant after
-                // this instruction. Only unconditional occurrences
-                // contribute to the intersection over ways.
-                if !matches!(r.fact,Key::Cleanup(i) if t.cleanup[i].guarded) {here.record(id);}
+                // Testing a payload can bypass destruction of that
+                // payload. The variable still leaves on this path.
+                here.record(id);
                 occurrences.push((r,step.jump,id));
             }
             for &exit in &step.exits {
@@ -293,6 +292,9 @@ impl Occurrences {
                 *then=self.exits[&(r.site.fact,jump)].clone();
             }
             *may=self.possible.contains(&(r.site.fact,jump));
+            if let Event::Destruction(Destruction::Part{frequency,..})=what {
+                if *may {*frequency=rustviz_words::Frequency::Conditional;}
+            }
         }
         r
     }

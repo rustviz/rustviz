@@ -557,10 +557,23 @@ fn only_a_remaining_field_has_a_destructor_in_the_ladder() {
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let effects=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
             .flat_map(|c| c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
-                if let Fact::Event {what:Event::Leaves{then:End::Dropped{noun},..},..}=&r.data {
+                if let Fact::Event {what:Event::Destruction(rustviz_words::Destruction::Part {
+                    of, noun, frequency:rustviz_words::Frequency::Always
+                }),..}=&r.data {
+                    assert_eq!(of,&t.vars[c.slot].name);
                     Some((t.vars[c.slot].label.as_str(),serde_json::to_value(noun).unwrap()))
                 } else {None})).collect::<Vec<_>>();
         assert_eq!(effects,vec![("t.items",serde_json::json!("Vec"))]);
+        let scopes=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
+            .flat_map(|c|c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
+                if let Fact::Event {what:Event::Leaves{what,then},..}=&r.data {
+                    Some((c.slot,what.name(),then))
+                } else {None})).collect::<Vec<_>>();
+        // Both rungs of drop glue supply evidence for one scope.
+        assert_eq!(scopes,vec![(root,&t.vars[root].name,&End::None);2]);
+        let col=picture.columns.iter().find(|c|c.slot==root).unwrap();
+        assert_eq!(col.dots.iter().map(|m|m.text().words()).filter(|s|s.contains("out of scope")).collect::<Vec<_>>(),
+            ["t goes out of scope."]);
     });
 }
 
@@ -1960,5 +1973,177 @@ fn two_scope_ends_on_one_row_do_not_share_a_drop_flag() {
         }
         seen.sort();
         assert_eq!(seen,[Frequency::Never,Frequency::Always]);
+    });
+}
+
+#[test]
+fn a_reassignment_ends_the_old_connection_but_not_a_live_reborrow() {
+    with("rv3_issues/1625_repoint_with_live_reborrow",|t| {
+        let (x,y,r,a)=(var(t,"x"),var(t,"y"),var(t,"r"),var(t,"a"));
+        let at=At::Before(t.source.insertions[&7]);
+        assert_eq!(t.state(r,at).target,Referent::Known(y));
+        let owners=t.state(x,at).limits.into_iter().flat_map(|l|l.by).collect::<BTreeSet<_>>();
+        assert_eq!(owners,BTreeSet::from([a]));
+        let later=t.state(y,at).limits.into_iter().flat_map(|l|l.by).collect::<BTreeSet<_>>();
+        assert_eq!(later,BTreeSet::from([r,a]));
+        assert_eq!(t.state(a,at).target,Referent::Known(x));
+        assert_eq!(t.state(a,At::Before(t.source.insertions[&8])).target,Referent::Known(x));
+    });
+}
+
+#[test]
+fn changing_loan_id_does_not_make_the_same_borrow_optional() {
+    in_body("inline/skipped_moves_a_store_in_the_condition_is_skipped_above_its_dot","run",|t| {
+        let s=var(t,"s");
+        let intervals=t.intervals(s);
+        let a=t.interval(s,At::Before(t.source.insertions[&8]),&intervals);
+        let r=var(t,"r");
+        assert_eq!(a.group(t).count(),2);
+        assert!(a.group(t).all(|l|l.by==[r]));
+        assert!(!a.may);
+    });
+}
+
+#[test]
+fn a_waiting_arm_can_be_the_only_line_left_for_a_joined_move() {
+    in_body("learner/iter_find_mut_or_push","add",|t| {
+        let s=var(t,"found");
+        let n=t.source.insertions[&12];
+        let state=t.state(s,At::Before(n));
+        assert!(!state.readable && state.value.partial);
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        let lines=c.lines.iter().flatten().filter(|l|l.point()==At::Before(n) &&
+            matches!(l.stretch,rustviz_words::Stretch::Here(rustviz_words::State::Moved{..}))).count();
+        assert_eq!(lines,1);
+    });
+}
+
+#[test]
+fn static_storage_is_the_item_and_outlives_its_addresses() {
+    for fixture in ["ref_static_lender_mut","static_column","static_basic","static_mut_write"] {
+        with(fixture,|t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let mut items=std::collections::HashSet::new();
+            for col in &pic.columns {
+                let v=&t.vars[col.slot];
+                assert!(!v.static_address());
+                if !v.static_item() {continue;}
+                assert!(items.insert(v.static_def.unwrap()),"{}",v.label);
+                for n in 0..t.steps.len() {
+                    assert!(t.state(col.slot,At::Before(n)).value.whole());
+                    assert!(t.scope_end(col.slot,At::Before(n)).is_none());
+                }
+                for dot in &col.dots {
+                    let text=dot.text().words();
+                    assert!(!text.contains("goes out of scope"),"{text}");
+                    assert!(!text.contains("raw pointer"),"{text}");
+                }
+                if v.label=="COUNTER" {
+                    assert!(v.writable);
+                    assert!(col.dots.iter().any(|d|d.text().words().contains("COUNTER holds an i32")));
+                }
+            }
+            assert!(!items.is_empty(),"{fixture}");
+            if fixture=="static_column" {assert_eq!(items.len(),5);}
+        });
+    }
+}
+
+#[test]
+fn the_capture_records_each_place_that_makes_it_exclusive() {
+    for (fixture,places) in [
+        ("rv3_issues/1716_closure_unique_capture_of_struct",vec!["what h.r points to"]),
+        ("rv3_issues/1627_closure_unique_capture_of_mut_ref",vec!["what r points to"]),
+        ("rare/exclusive_capture_fields",vec!["what h.left points to","what h.right points to"]),
+    ] {
+        with(fixture,move |t| {
+            let cap=t.borrows.iter().find(|l|l.unique).unwrap();
+            assert_eq!(cap.through.iter().map(|&s| t.vars[s].name.text.as_str()).collect::<Vec<_>>(),places);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==cap.place).unwrap();
+            for (&s,place) in cap.through.iter().zip(&places) {
+                assert!(col.dots.iter().any(|m|m.text().words().contains(&format!("reborrows {place} mutably"))));
+                let slot=if places.len()>1 {t.vars[s].parent.unwrap()}else{cap.place};
+                let line=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+                assert!(line.lines.iter().flatten().any(|l|l.mark().text().words().to_lowercase()
+                    .contains(&format!("{place} is borrowed mutably"))),"{place} on {}",t.vars[slot].name.text);
+                for l in line.lines.iter().flatten() {assert!(l.mark().text().len()<=1);}
+            }
+        });
+    }
+}
+
+#[test]
+fn a_later_call_does_not_put_a_loan_into_an_empty_vector() {
+    with("rv3_issues/1689_extend_ref_field",|t| {
+        let (x,s,v)=(var(t,"x"),var(t,"s"),var(t,"v"));
+        let keepers=|row|t.state(x,At::Before(t.source.insertions[&row])).limits.into_iter()
+            .flat_map(|l|l.by).collect::<BTreeSet<_>>();
+        assert_eq!(keepers(5),BTreeSet::from([s]));
+        assert!(keepers(6).contains(&v));
+    });
+}
+
+#[test]
+fn a_field_can_drop_but_only_its_owner_goes_out_of_scope() {
+    with("rare/member_drop",|t| {
+        let p=var(t,"p");
+        let right=var(t,"p.right");
+        assert!(t.scope_name(p).is_some());
+        assert!(t.scope_name(right).is_none());
+        assert!(rustviz_words::ScopedName::local(t.vars[right].name.clone()).is_none());
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let dots=|s|pic.columns.iter().find(|c|c.slot==s).unwrap().dots.iter()
+            .map(|d|d.text().words()).collect::<Vec<_>>();
+        assert_eq!(dots(p).iter().filter(|s|s.contains("p goes out of scope")).map(|x|x.as_str()).collect::<Vec<_>>(),
+            ["p goes out of scope."]);
+        assert!(!dots(right).iter().any(|s|s.contains("out of scope")));
+        assert!(dots(right).iter().any(|s|s=="Its String is dropped here."),"{:?}",dots(right));
+    });
+}
+
+#[test]
+fn an_unused_reference_argument_has_no_last_use_to_end_its_line() {
+    for name in ["first","after_another_statement"] {
+        in_body("rare/unused_reference_argument",name,|t| {
+            let y=var(t,"_y");
+            assert!(t.intervals(y).iter().all(|i|i.tenure==Tenure::Within));
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==y).unwrap();
+            assert!(!col.strand.is_empty(),"{name} missing bracket");
+            assert!(col.lines.iter().flatten().any(|l|l.mark().text().words().contains("_y")),"{name}");
+        });
+    }
+}
+
+#[test]
+fn an_unmentioned_part_drops_on_its_parent() {
+    with("rare/anonymous_part_drop",|t| {
+        let owner=var(t,"t");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let cols=pic.columns.iter().filter(|c|t.vars[c.slot].root()==owner).collect::<Vec<_>>();
+        assert!(cols.iter().all(|c|t.vars[c.slot].label!="t.1"));
+        let col=cols.iter().find(|c|c.slot==owner).unwrap();
+        let words=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>();
+        assert!(words.iter().any(|w|w=="t goes out of scope. Its Vec<i32> is dropped here."),"{words:?}");
+    });
+}
+
+#[test]
+fn a_conditional_part_gets_the_only_hollow_triangle() {
+    use crate::drawing::graph_lines::lines::Falls;
+    in_body("rare/conditional_part_drop","run",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for (label,rate,words) in [
+            ("t",Falls::Never,"t goes out of scope."),
+            ("t.0",Falls::Always,"Its String is dropped here."),
+            ("t.1",Falls::Sometimes,"If it still has its value, that is dropped here."),
+        ] {
+            let col=pic.columns.iter().find(|c|t.vars[c.slot].label==label).unwrap();
+            let dots=col.drawn.dots.iter().zip(&col.dots)
+                .filter(|(d,_)|d.row==7).map(|(d,m)|(d.falls,m.text().words())).collect::<Vec<_>>();
+            assert_eq!(dots,[(rate,words.into())],"{label}");
+        }
     });
 }

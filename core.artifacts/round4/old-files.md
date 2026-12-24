@@ -120,3 +120,7 @@ The drawing inspector takes source slices and anchors as data. It and the compil
 ### 51h
 
 Origin propagation and the inspector now share a checker table of live reads and destructor uses. The old loan_flow entry disappeared. The boundary went from 134 to 130 compiler references, 66 in lib, 57 in plugin and 7 in the bins, with 214 strings unchanged. [Changed files since ed75840b](origins-and-lanes/lineage.tsv) have 501 matching lines at different paths, 120 removed or rewritten and 538 added or rewritten, net +418.
+
+### 52e and 53e
+
+[Since d2acd3af](local-scopes/lineage.tsv), 2 matching lines have changed paths, 117 were removed or rewritten and 673 were added or rewritten. The increase is 556 nonblank lines including tests. The [85 files in the boundary check](local-scopes/boundaries.tsv) have the same 130 references, 66 in lib, 57 in plugin and 7 in the bins. There are still 214 string literals.

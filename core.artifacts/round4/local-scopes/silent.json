@@ -1,0 +1,1081 @@
+{
+ "counts": {
+  "E0381": [
+   2795,
+   170
+  ],
+  "E0382": [
+   53985,
+   2306
+  ],
+  "E0499": [
+   4423,
+   854
+  ],
+  "E0501": [
+   94,
+   21
+  ],
+  "E0502": [
+   12598,
+   1887
+  ],
+  "E0503": [
+   904,
+   208
+  ],
+  "E0505": [
+   10709,
+   1724
+  ],
+  "E0506": [
+   11626,
+   1806
+  ],
+  "accepted": [
+   337433,
+   4456
+  ],
+  "borrow bound": [
+   39281,
+   1887
+  ],
+  "borrow different reason": [
+   105,
+   18
+  ],
+  "borrow different reason E0499": [
+   15,
+   9
+  ],
+  "borrow different reason E0502": [
+   30,
+   18
+  ],
+  "borrow different reason E0505": [
+   30,
+   18
+  ],
+  "borrow different reason E0506": [
+   30,
+   18
+  ],
+  "borrow different reason assign": [
+   30,
+   18
+  ],
+  "borrow different reason move": [
+   30,
+   18
+  ],
+  "borrow different reason mut": [
+   30,
+   18
+  ],
+  "borrow different reason read": [
+   15,
+   9
+  ],
+  "borrow no named line": [
+   286,
+   28
+  ],
+  "borrow other body": [
+   71,
+   4
+  ],
+  "borrow other lane": [
+   716,
+   132
+  ],
+  "borrow piece different reason MovedOut": [
+   93,
+   15
+  ],
+  "borrow piece different reason NoValue": [
+   12,
+   3
+  ],
+  "borrow piece told Borrowed": [
+   39179,
+   1882
+  ],
+  "borrow piece told Reserved": [
+   15,
+   4
+  ],
+  "borrow told": [
+   39176,
+   1883
+  ],
+  "bound E0381": [
+   2436,
+   169
+  ],
+  "bound E0382": [
+   50503,
+   2243
+  ],
+  "bound E0499": [
+   4281,
+   853
+  ],
+  "bound E0501": [
+   92,
+   21
+  ],
+  "bound E0502": [
+   12271,
+   1882
+  ],
+  "bound E0503": [
+   858,
+   207
+  ],
+  "bound E0505": [
+   10432,
+   1719
+  ],
+  "bound E0506": [
+   11347,
+   1802
+  ],
+  "earlier conflict": [
+   712,
+   163
+  ],
+  "earlier conflict E0499": [
+   363,
+   32
+  ],
+  "earlier conflict E0502": [
+   422,
+   125
+  ],
+  "earlier conflict E0503": [
+   38,
+   5
+  ],
+  "earlier conflict E0505": [
+   30,
+   15
+  ],
+  "earlier conflict E0506": [
+   13,
+   7
+  ],
+  "earlier conflict E0597": [
+   9,
+   2
+  ],
+  "earlier conflict readable": [
+   346,
+   68
+  ],
+  "earlier conflict unreadable": [
+   366,
+   102
+  ],
+  "elsewhere": [
+   47560,
+   4132
+  ],
+  "file not asked": [
+   1,
+   1
+  ],
+  "files": [
+   4486,
+   4486
+  ],
+  "move bound": [
+   50503,
+   2243
+  ],
+  "move different reason": [
+   719,
+   198
+  ],
+  "move different reason E0382": [
+   719,
+   198
+  ],
+  "move different reason move": [
+   719,
+   198
+  ],
+  "move different reason previous iteration": [
+   17,
+   7
+  ],
+  "move no named line": [
+   2760,
+   167
+  ],
+  "move other body": [
+   139,
+   18
+  ],
+  "move other declaration": [
+   8,
+   2
+  ],
+  "move other lane": [
+   470,
+   99
+  ],
+  "move piece different reason Borrowed": [
+   720,
+   198
+  ],
+  "move piece silent Holds": [
+   775,
+   228
+  ],
+  "move piece silent IsBorrowing": [
+   20,
+   13
+  ],
+  "move piece silent IsReference": [
+   3,
+   1
+  ],
+  "move piece told MovedOut": [
+   49348,
+   2041
+  ],
+  "move silent": [
+   796,
+   239
+  ],
+  "move silent E0382": [
+   796,
+   239
+  ],
+  "move silent flag permits": [
+   796,
+   239
+  ],
+  "move silent move": [
+   796,
+   239
+  ],
+  "move silent previous iteration": [
+   796,
+   239
+  ],
+  "move told": [
+   48988,
+   2041
+  ],
+  "move unreachable warning": [
+   105,
+   3
+  ],
+  "other diagnostic here": [
+   231246,
+   4362
+  ],
+  "questions": [
+   712576,
+   4457
+  ],
+  "refusal borrow": [
+   40354,
+   1892
+  ],
+  "refusal move": [
+   53985,
+   2306
+  ],
+  "refusal uninitialized": [
+   2795,
+   170
+  ],
+  "rejected missing borrow": [
+   39194,
+   1883
+  ],
+  "rejected missing move": [
+   49348,
+   2041
+  ],
+  "rejected missing uninitialized": [
+   2436,
+   169
+  ],
+  "target diagnostic here": [
+   96337,
+   3437
+  ],
+  "uninitialized bound": [
+   2436,
+   169
+  ],
+  "uninitialized different reason": [
+   12,
+   1
+  ],
+  "uninitialized different reason E0381": [
+   12,
+   1
+  ],
+  "uninitialized different reason assign": [
+   3,
+   1
+  ],
+  "uninitialized different reason move": [
+   3,
+   1
+  ],
+  "uninitialized different reason mut": [
+   3,
+   1
+  ],
+  "uninitialized different reason read": [
+   3,
+   1
+  ],
+  "uninitialized no named line": [
+   92,
+   9
+  ],
+  "uninitialized other body": [
+   56,
+   7
+  ],
+  "uninitialized other lane": [
+   208,
+   43
+  ],
+  "uninitialized piece different reason MovedOut": [
+   12,
+   1
+  ],
+  "uninitialized piece told NoValue": [
+   2436,
+   169
+  ],
+  "uninitialized told": [
+   2424,
+   169
+  ],
+  "uninitialized unreachable warning": [
+   3,
+   1
+  ],
+  "where bound": [
+   91429,
+   3424
+  ],
+  "where no named line": [
+   3138,
+   193
+  ],
+  "where other body": [
+   266,
+   23
+  ],
+  "where other declaration": [
+   8,
+   2
+  ],
+  "where other lane": [
+   1388,
+   257
+  ],
+  "where unreachable warning": [
+   108,
+   3
+  ]
+ },
+ "sites": {
+  "borrow different reason": 30,
+  "borrow told": 12265,
+  "move different reason": 719,
+  "move silent": 796,
+  "move told": 16275,
+  "refusal borrow": 12626,
+  "refusal move": 18926,
+  "refusal uninitialized": 930,
+  "uninitialized different reason": 6,
+  "uninitialized told": 807
+ },
+ "examples": {
+  "earlier unreadable": [
+   "rustviz-plugin/tests/aggregate_hold_end_1941.rs",
+   40,
+   "record",
+   "read",
+   "earlier",
+   "unreadable",
+   [
+    [
+     "structure",
+     [
+      "structure",
+      2
+     ],
+     39,
+     40,
+     3,
+     42,
+     null,
+     [
+      false,
+      false,
+      false,
+      false
+     ],
+     {
+      "MovedOut": {
+       "lines": [
+        36
+       ],
+       "may": false,
+       "until_new": false,
+       "what": [
+        {
+         "place": {
+          "local": 3,
+          "projection": []
+         },
+         "text": "record",
+         "var": "record"
+        }
+       ],
+       "whole": null
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0502",
+     39,
+     "cannot borrow `a` as mutable because it is also borrowed as immutable",
+     [
+      35,
+      39,
+      40
+     ]
+    ],
+    [
+     "E0382",
+     "here",
+     "borrow of moved value: `record`",
+     [
+      35,
+      36,
+      40
+     ]
+    ]
+   ]
+  ],
+  "borrow other lane": [
+   "rustviz-plugin/tests/aggregate_hold_end_1941.rs",
+   154,
+   "a",
+   "mut",
+   "borrow",
+   "other lane",
+   null,
+   [
+    [
+     "E0502",
+     "here",
+     "cannot borrow `a` as mutable because it is also borrowed as immutable",
+     [
+      153,
+      154
+     ]
+    ]
+   ]
+  ],
+  "move no named line": [
+   "rustviz-plugin/tests/aggregate_hold_end_1941.rs",
+   197,
+   "x",
+   "read",
+   "move",
+   "no named line",
+   null,
+   [
+    [
+     "E0382",
+     "here",
+     "borrow of moved value: `x`",
+     [
+      195,
+      196,
+      197
+     ]
+    ]
+   ]
+  ],
+  "borrow no named line": [
+   "rustviz-plugin/tests/p4_reference_segments.rs",
+   14,
+   "r.left",
+   "read",
+   "borrow",
+   "no named line",
+   null,
+   [
+    [
+     "E0502",
+     "here",
+     "cannot borrow `r.left` as immutable because it is also borrowed as mutable",
+     [
+      13,
+      14
+     ]
+    ]
+   ]
+  ],
+  "uninitialized no named line": [
+   "rustviz-plugin/tests/p4_reference_segments.rs",
+   52,
+   "dst.left",
+   "read",
+   "uninitialized",
+   "no named line",
+   null,
+   [
+    [
+     "E0381",
+     "here",
+     "used binding `dst` is possibly-uninitialized",
+     [
+      51,
+      52
+     ]
+    ]
+   ]
+  ],
+  "earlier readable": [
+   "rustviz-plugin/tests/p4_reference_segments.rs",
+   55,
+   "dst.left",
+   "read",
+   "earlier",
+   "readable",
+   [
+    [
+     "joined",
+     [
+      "joined",
+      3
+     ],
+     54,
+     55,
+     18,
+     31,
+     null,
+     [
+      true,
+      true,
+      true,
+      true
+     ],
+     {
+      "Holds": {
+       "noun": "i32",
+       "owns": false,
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "dst.left",
+        "var": "dst"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0503",
+     54,
+     "cannot use `r.right` because it was mutably borrowed",
+     [
+      52,
+      54,
+      55
+     ]
+    ]
+   ]
+  ],
+  "borrow other body": [
+   "rustviz-plugin/tests/p4_reference_segments.rs",
+   122,
+   "next",
+   "read",
+   "borrow",
+   "other body",
+   null,
+   [
+    [
+     "E0502",
+     "here",
+     "cannot borrow `next` as immutable because it is also borrowed as mutable",
+     [
+      116,
+      118,
+      122
+     ]
+    ]
+   ]
+  ],
+  "uninitialized other lane": [
+   "rustviz-plugin/tests/one_line_diamond_1306_1308_1309.rs",
+   84,
+   "s",
+   "read",
+   "uninitialized",
+   "other lane",
+   null,
+   [
+    [
+     "E0381",
+     "here",
+     "used binding `s` is possibly-uninitialized",
+     [
+      80,
+      82,
+      84
+     ]
+    ]
+   ]
+  ],
+  "move other lane": [
+   "rustviz-plugin/tests/rv3_1957_shared_payload_swap.rs",
+   86,
+   "a",
+   "move",
+   "move",
+   "other lane",
+   null,
+   [
+    [
+     "E0505",
+     "here",
+     "cannot move out of `a` because it is borrowed",
+     [
+      80,
+      82,
+      86
+     ]
+    ],
+    [
+     "E0382",
+     "here",
+     "use of moved value: `a`",
+     [
+      80,
+      86
+     ]
+    ]
+   ]
+  ],
+  "move other body": [
+   "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+   262,
+   "de",
+   "read",
+   "move",
+   "other body",
+   null,
+   [
+    [
+     "E0382",
+     "here",
+     "borrow of partially moved value: `de`",
+     [
+      261,
+      262
+     ]
+    ]
+   ]
+  ],
+  "move different reason": [
+   "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+   54,
+   "self",
+   "move",
+   "move",
+   "different reason",
+   [
+    [
+     "Store::discount",
+     [
+      "Store::discount",
+      0
+     ],
+     53,
+     54,
+     1,
+     33,
+     null,
+     [
+      false,
+      false,
+      false,
+      false
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 18,
+          "projection": []
+         },
+         "text": "item",
+         "var": "item"
+        },
+        {
+         "place": {
+          "local": 10,
+          "projection": []
+         },
+         "text": "the loop"
+        }
+       ],
+       "how": "Mutable",
+       "line": null,
+       "loan": 0,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "self.items",
+        "var": "self"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0505",
+     "here",
+     "cannot move out of `self` because it is borrowed",
+     [
+      52,
+      53,
+      54
+     ]
+    ],
+    [
+     "E0382",
+     "here",
+     "use of moved value: `self`",
+     [
+      52,
+      53,
+      54
+     ]
+    ]
+   ]
+  ],
+  "move silent": [
+   "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+   152,
+   "counts",
+   "move",
+   "move",
+   "silent",
+   [
+    [
+     "main",
+     [
+      "main",
+      13
+     ],
+     151,
+     152,
+     68,
+     403,
+     null,
+     [
+      true,
+      false,
+      true,
+      false
+     ],
+     {
+      "Holds": {
+       "noun": "HashMap",
+       "owns": true,
+       "what": {
+        "place": {
+         "local": 68,
+         "projection": []
+        },
+        "text": "counts",
+        "var": "counts"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0382",
+     "here",
+     "use of moved value: `counts`",
+     [
+      142,
+      151,
+      152
+     ]
+    ]
+   ]
+  ],
+  "uninitialized other body": [
+   "rustviz-plugin/tests/edition2024/dead_else_review_1873.rs",
+   92,
+   "saved",
+   "read",
+   "uninitialized",
+   "other body",
+   null,
+   [
+    [
+     "E0381",
+     "here",
+     "used binding `saved` is possibly-uninitialized",
+     [
+      88,
+      90,
+      92
+     ]
+    ]
+   ]
+  ],
+  "move unreachable warning": [
+   "rustviz-plugin/tests/edition2024/assignment_replacements_p4.rs",
+   31,
+   "incoming",
+   "read",
+   "move",
+   "unreachable warning",
+   null,
+   [
+    [
+     "E0382",
+     "here",
+     "borrow of moved value: `incoming`",
+     [
+      29,
+      30,
+      31
+     ]
+    ]
+   ]
+  ],
+  "borrow different reason": [
+   "rustviz-plugin/tests/else_if_join_1294.rs",
+   43,
+   "s",
+   "mut",
+   "borrow",
+   "different reason",
+   [
+    [
+     "four",
+     [
+      "four",
+      1
+     ],
+     42,
+     43,
+     2,
+     73,
+     null,
+     [
+      false,
+      false,
+      false,
+      false
+     ],
+     {
+      "MovedOut": {
+       "lines": [
+        41
+       ],
+       "may": true,
+       "until_new": false,
+       "what": [
+        {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       ],
+       "whole": null
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0502",
+     "here",
+     "cannot borrow `s` as mutable because it is also borrowed as immutable",
+     [
+      37,
+      43
+     ]
+    ],
+    [
+     "E0382",
+     "here",
+     "borrow of moved value: `s`",
+     [
+      31,
+      41,
+      43
+     ]
+    ],
+    [
+     "E0596",
+     "here",
+     "cannot borrow `s` as mutable, as it is not declared as mutable",
+     [
+      43
+     ]
+    ]
+   ]
+  ],
+  "uninitialized unreachable warning": [
+   "rustviz-plugin/tests/known_bugs/1682_vec_macro_element_move.rs",
+   14,
+   "v",
+   "read",
+   "uninitialized",
+   "unreachable warning",
+   null,
+   [
+    [
+     "E0381",
+     "here",
+     "used binding `v` is possibly-uninitialized",
+     [
+      13,
+      14
+     ]
+    ]
+   ]
+  ],
+  "uninitialized different reason": [
+   "rustviz-plugin/tests/mixed_init_review_1902.rs",
+   51,
+   "p",
+   "read",
+   "uninitialized",
+   "different reason",
+   [
+    [
+     "sibling_move",
+     [
+      "sibling_move",
+      3
+     ],
+     50,
+     51,
+     4,
+     14,
+     null,
+     [
+      false,
+      false,
+      false,
+      false
+     ],
+     {
+      "MovedOut": {
+       "lines": [
+        48
+       ],
+       "may": true,
+       "until_new": false,
+       "what": [
+        {
+         "place": {
+          "local": 4,
+          "projection": [
+           {
+            "field": 0
+           }
+          ]
+         },
+         "text": "p.taken",
+         "var": "p"
+        }
+       ],
+       "whole": {
+        "place": {
+         "local": 4,
+         "projection": []
+        },
+        "text": "p",
+        "var": "p"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    [
+     "E0381",
+     "here",
+     "used binding `p` is possibly-uninitialized",
+     [
+      44,
+      46,
+      51
+     ]
+    ]
+   ]
+  ],
+  "move other declaration": [
+   "rustviz-plugin/tests/inline/move_builder.rs",
+   29,
+   "pizza.toppings",
+   "read",
+   "move",
+   "other declaration",
+   null,
+   [
+    [
+     "E0382",
+     "here",
+     "borrow of moved value: `pizza`",
+     [
+      27,
+      28,
+      29
+     ]
+    ]
+   ]
+  ]
+ }
+}

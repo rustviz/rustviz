@@ -59,6 +59,7 @@ pub enum Key {
     End(usize),
     Drop(Point),
     Cleanup(usize),
+    Member(usize),
     Saved(usize),
     Scope(Point, Slot),
 }
@@ -104,6 +105,9 @@ impl std::ops::Deref for Reason {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Omission {
+    /// No column of its own and no conditional sentence for a
+    /// part on its parent's dot.
+    ConditionalPart,
     Desugared,
     Check,
     Temporary,
@@ -174,6 +178,7 @@ impl Mark {
             let (conditional,leaves)=match what {
                 Event::Leaves {then:ScopeDrop::Dropped{..},..}=>(false,true),
                 Event::Leaves {then:ScopeDrop::IfPresent,..}=>(true,true),
+                Event::Destruction(Destruction::Part{frequency,..})=>(*frequency==Frequency::Conditional,true),
                 Event::Destruction(Destruction::Old{frequency,..})=>(*frequency==Frequency::Conditional,false),
                 _=>continue,
             };

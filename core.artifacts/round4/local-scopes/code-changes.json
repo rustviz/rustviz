@@ -1,0 +1,9 @@
+{
+  "compared": 4706,
+  "before": 138194,
+  "after": 138193,
+  "changes": {
+    "lost Column": 47,
+    "gained unlinked": 46
+  }
+}

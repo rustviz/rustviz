@@ -83,6 +83,10 @@ pub(crate) struct Borrow {
     /// even when the corresponding reference type would print identically.
     pub guard: Option<Guard>,
     pub unique: bool,
+    /// A closure's environment field can contain a larger place
+    /// than the accesses that make it exclusive. The restriction is
+    /// still on `place`, with a single BorrowIndex.
+    pub through: Vec<Slot>,
     pub id: usize,
     pub source: Source,
     pub place: Slot,
@@ -134,17 +138,41 @@ impl Table {
     /// The evidence retains the full borrowed MIR place. For an
     /// address passed through an unnamed reference, the name describes
     /// the equivalent projection of the written variable.
-    fn loan_from(&self,b:&Borrow,source:Option<&Variable>)->Option<rustviz_words::Loan> {
+    fn loan_from(&self,b:&Borrow,source:Option<&Variable>,column:Option<Slot>)->Option<rustviz_words::Loan> {
         let mut what=self.vars[b.place].name.clone();
+        if let Some((&s,more))=b.through.split_first() {
+            let subject=|s:Slot| {
+                let mut name=self.vars[s].name.clone();
+                // The BorrowSet loan remains on the captured prefix.
+                // Keep that place as evidence even for a narrower use.
+                name.place.clone_from(&what.place);
+                name
+            };
+            if let Some(slot)=column {
+                // A line reports one reason for this column's state.
+                // Prefer the actual projection under that member. The
+                // one issuance still explains every captured access.
+                let here=&self.vars[slot].key;
+                let use_of=b.through.iter().find(|&&part|here.contains(&self.vars[part].key));
+                return Some(rustviz_words::Loan::record(subject(use_of.copied().unwrap_or(s)),
+                    b.how?,b.tracked.then_some(b.id)));
+            }
+            return Some(rustviz_words::Loan::record(subject(s),b.how?,b.tracked.then_some(b.id))
+                .with_others(more.iter().map(|&s|subject(s))));
+        }
         if let Some(v)=source {
-            what.text=v.dereferenced();
+            what.text=v.dereferenced(&self.vars);
             what.var.clone_from(&v.name.var);
         }
         Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(b.id)))
     }
 
     pub fn loan(&self,id:usize)->Option<rustviz_words::Loan> {
-        self.loan_from(&self.borrows[id],None)
+        self.loan_from(&self.borrows[id],None,None)
+    }
+
+    pub fn restriction_on(&self,id:usize,slot:Slot)->Option<rustviz_words::Loan> {
+        self.loan_from(&self.borrows[id],None,Some(slot))
     }
 
     /// An incoming address may last only until the reborrow.
@@ -159,7 +187,7 @@ impl Table {
         let handoff=self.routes.reborrowed.get(&id);
         let actual=handoff.map_or(initial,|&i|&self.borrows[i]);
         let name=handoff.map(|_|&self.vars[initial.place]);
-        (actual,self.loan_from(actual,name).expect("MIR Ref operand"))
+        (actual,self.loan_from(actual,name,None).expect("MIR Ref operand"))
     }
 }
 
@@ -197,6 +225,49 @@ impl<'tcx> Visitor<'tcx> for Accesses<'tcx> {
     }
 }
 
+/// Read the exclusive uses of each closure field from the child body.
+/// The first dereference of a captured reference reaches the parent's
+/// captured place. Subsequent projections are written inside the body.
+/// A shared use of the whole parent can force rustc to capture more
+/// than any of the mutable reborrows alone would have required.
+fn reborrows<'tcx>(tcx:TyCtxt<'tcx>,def:DefId,body:&Body<'tcx>,p:&mut Places<'tcx>,fields:&BTreeMap<usize,usize>,
+                    loans:&mut [Borrow]) {
+    use mir::ProjectionElem::{Deref,Field};
+    let Some(def)=def.as_local() else {return};
+    if !session::captured(def) {return}
+    let child=&session::facts(tcx,def).body;
+    let mut visitor=Accesses::default();
+    visitor.visit_body(child);
+    for (use_of,context) in visitor.0 {
+        if use_of.local.index()!=1 || !matches!(context,Context::MutatingUse(
+            Write::Store|Write::Call|Write::Borrow|Write::SetDiscriminant|Write::AsmOutput|Write::Yield)) {continue}
+        let path=use_of.projection.as_slice();
+        let path=path.strip_prefix(&[Deref]).unwrap_or(path);
+        let [Field(field,_),Deref,rest @ ..]=path else {continue};
+        let Some(&id)=fields.get(&field.index()) else {continue};
+        let loan=&mut loans[id];
+        let mut place=p.raw[loan.place];
+        let mut address=None;
+        // Stop at opaque or indexed storage. An index local belongs
+        // to the closure, not to the enclosing body's MIR.
+        for &part in rest {
+            match part {
+                Deref if matches!(place.ty(body,tcx).ty.kind(),
+                    ty::Ref(_,_,mir::Mutability::Mut)) => {
+                    place=place.project_deeper(&[part],tcx);
+                    address=Some(place);
+                }
+                Field(..)|Deref => place=place.project_deeper(&[part],tcx),
+                _=>break,
+            }
+        }
+        if let Some(address)=address {
+            let s=p.intern(address);
+            if !loan.through.contains(&s) {loan.through.push(s);}
+        }
+    }
+}
+
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
                           p: &mut Places<'tcx>,calls:&calls::Calls) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
     let b = &raw.body;
@@ -208,13 +279,15 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
             TwoPhaseActivation::NotActivated => (true, None),
             TwoPhaseActivation::ActivatedAt(a) => (true, Some(a)),
         };
-        loans.push(Borrow { id, source: Source::Reference, made, guard: guard(data.kind()), unique: unique(data.kind()), how: how(data.kind()), place: p.intern(data.borrowed_place()),
+        loans.push(Borrow { through:vec![], id, source: Source::Reference, made, guard: guard(data.kind()), unique: unique(data.kind()), how: how(data.kind()), place: p.intern(data.borrowed_place()),
             into: p.intern(data.assigned_place()), region: data.region().index(), tracked: true,
             two_phase, activation });
     }
+    let exclusive=loans.iter().filter(|l|l.unique)
+        .map(|l|(p.raw[l.into],l.id)).collect::<std::collections::HashMap<_,_>>();
     let label = |loans: &mut Vec<Borrow>, into: Slot, var: &Variable, source, made| {
         let id = loans.len();
-        loans.push(Borrow { id, source, made, into, guard: None, unique: false, place: into, how: Some(var.ty.reference?),
+        loans.push(Borrow { through:vec![], id, source, made, into, guard: None, unique: false, place: into, how: Some(var.ty.reference?),
             region: var.ty.outer?, tracked: false, two_phase: false, activation: None });
         Some(id)
     };
@@ -240,7 +313,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                         if step.loan.is_none() {
                             if let ty::ReVar(v) = region.kind() {
                                 let id = loans.len();
-                                loans.push(Borrow { id, source: Source::Reference, made: at, guard: guard(*kind), unique: unique(*kind), how: how(*kind), place: p.intern(*q),
+                                loans.push(Borrow { through:vec![], id, source: Source::Reference, made: at, guard: guard(*kind), unique: unique(*kind), how: how(*kind), place: p.intern(*q),
                                     into: p.intern(a.0), region: v.index(), tracked: false, two_phase: false, activation: None });
                                 step.loan = Some(id);
                             }
@@ -253,6 +326,12 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                     }
                     Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::CopyForDeref(_) | Rvalue::WrapUnsafeBinder(..) => step.form = Form::Assign,
                     Rvalue::Aggregate(kind, ops) => {
+                        if let mir::AggregateKind::Closure(def,_)|mir::AggregateKind::CoroutineClosure(def,_)|
+                            mir::AggregateKind::Coroutine(def,_)=**kind {
+                            let fields=ops.iter_enumerated().filter_map(|(i,o)|
+                                Some((i.index(),*exclusive.get(&o.place()?)?))).collect::<BTreeMap<_,_>>();
+                            if !fields.is_empty() {reborrows(tcx,def,b,p,&fields,&mut loans);}
+                        }
                         for (i, op) in ops.iter_enumerated() {
                             if op.place().is_none() { continue; }
                             step.components.push(match **kind {

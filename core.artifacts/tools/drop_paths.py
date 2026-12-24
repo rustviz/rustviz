@@ -32,9 +32,10 @@ def audit(key):
             for r in part['causes']:
                 effect=r['data'].get('Event',{}).get('what',{}).get('Destruction')
                 if not effect:continue
-                if 'Cleanup' not in r['fact']:
+                kind='Member' if 'Part' in effect else 'Cleanup'
+                if kind not in r['fact']:
                     report('error no witness',mid,r);continue
-                id=r['fact']['Cleanup']
+                id=r['fact'][kind]
                 w=table['cleanup'][id]
                 target=w['place']
                 mode=w['frequency']
@@ -55,6 +56,13 @@ def audit(key):
                 else:
                     if w['replaced']:
                         if effect['Old']['frequency']!=('Always' if mode=='Always' else 'Conditional'):note('error old')
+                    elif kind=='Member':
+                        p=effect['Part']
+                        if not w['member'] or not target['projection'] or p['of']['place']!=target:
+                            note('error wrong member')
+                        if (p['frequency']=='Conditional')!=(mode=='Sometimes' or r['data']['Event']['may']):
+                            note('error member certainty')
+                        note('destruction of field')
                     elif (mode=='Sometimes')!=(effect=='IfPresent'):note('error conditional')
                     if not w['blocks']:note('error no block')
                     drops=[z for z in raw[b]['runtime'] if not z['cleanup'] and z['runtime'][0] in w['blocks']]

@@ -1,0 +1,4 @@
+field_two_lenders_arms_1354 s1@b8_p1@L28:dot:return [5, 2] t isn’t used after this, so the mutable borrow of s1 ends here.
+field_two_lenders_arms_1354 t>s1@b8_p1@L28:arrow:mutable_die [5, 2] t isn’t used after this, so the mutable borrow of s1 ends here.
+stored_inputs_1888 nested>q@b7_p2@L19:arrow:static_die [3, 7] nested isn’t used after this, so the immutable borrow of q ends here.
+stored_inputs_1888 q@b7_p2@L19:dot:return [3, 7] nested isn’t used after this, so the immutable borrow of q ends here.

@@ -74,7 +74,7 @@ pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
     loop {
         let v=&t.vars[s];
         if let Some(bound)=v.written {s=bound;continue;}
-        if v.field || v.captured==Some(s) {return s;}
+        if v.field || v.static_item() || v.captured==Some(s) {return s;}
         let Some(parent)=v.parent else {return s;};
         s=parent;
     }
@@ -82,6 +82,14 @@ pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
 
 pub(crate) fn family(t:&Table,s:Slot) -> Slot {
     let v=&t.vars[s];
+    if v.static_def.is_some() {
+        let mut item=s;
+        while !t.vars[item].static_item() {
+            let Some(parent)=t.vars[item].parent else {return item};
+            item=parent;
+        }
+        return t.vars[item].written.unwrap_or(item);
+    }
     v.captured.unwrap_or_else(||v.root())
 }
 
@@ -117,6 +125,18 @@ pub(crate) fn project(t:&Table) -> Plan {
         if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") {
             slots.insert(family(t,s));
             slots.insert(s);
+            if let Key::Access(input)=p.why.fact {
+                if t.operand(input).op==Operation::Borrow {
+                    let b=&t.borrows[t.steps[input.at].loan.unwrap()];
+                    if b.through.len()>1 {
+                        for &place in &b.through {
+                            let member=owner(t,place);
+                            slots.insert(family(t,member));
+                            slots.insert(member);
+                        }
+                    }
+                }
+            }
         }
     }
     let mut slots: Vec<_> = slots.into_iter().collect();
@@ -172,7 +192,7 @@ pub(crate) fn project(t:&Table) -> Plan {
             };
             let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
             let exit=match p.why.fact {
-                Key::Cleanup(i)=>l::Occurs::Only(t.cleanup[i].jump),
+                Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
                 _=>l::Occurs::Every,
             };
             g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
@@ -273,7 +293,10 @@ impl Plan {
     /// point is active and its sibling waits.
     fn lines(&self,t:&Table,ways:&Occurrences,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
         let s=self.slots[c];
-        let mut through=BTreeSet::new();
+        // At a join prefer the piece that was already active. If
+        // only a waiting piece survives it is still responsible for
+        // the joined gap. Its sibling may have ended at a conflict.
+        let mut through=BTreeMap::new();
         let mut spans=Vec::new();
         for p in &d.pieces {
             let mut parts=Vec::new();
@@ -282,7 +305,7 @@ impl Plan {
                 let own=Self::on_piece(t,p,e);
                 let wait=l::waits(d,p.from,a,b);
                 if a>=b {
-                    parts.push((a,b,own,if wait {Opening::Away} else {Opening::Inside}));
+                    parts.push((a,b,own,wait,if wait {Opening::Away} else {Opening::Inside}));
                     continue;
                 }
                 let mut start=a;
@@ -292,28 +315,31 @@ impl Plan {
                         Opening::Here(at,_) if !t.flow.value(&t.graph,s,at).stored=>Opening::Away,
                         // This path may wait while the other arm runs
                         // and then be the only one entering an empty block.
-                        Opening::Here(at,true) if wait && t.graph.nodes[t.graph.point(at)].before.len()==1=>Opening::Here(at,true),
-                        _ if wait=>Opening::Away,
+                        Opening::Inside|Opening::Here(_,false) if wait=>Opening::Away,
                         other=>other,
                     };
                     if r>a+1 && cut!=here {
-                        parts.push((start,r-1,own,cut));
+                        parts.push((start,r-1,own,wait,cut));
                         start=r-1;
                     }
                     cut=here;
-                    if matches!(here,Opening::Here(_,true)) {through.insert(r);}
+                    if matches!(here,Opening::Here(_,true)) {
+                        let rank=(wait,spans.len());
+                        through.entry(r).and_modify(|old|*old=std::cmp::min(*old,rank)).or_insert(rank);
+                    }
                 }
-                parts.push((start,b,own,cut));
+                parts.push((start,b,own,wait,cut));
             }
             spans.push(parts);
         }
         let mut lines=Vec::new();
         for (p,parts) in d.pieces.iter_mut().zip(spans) {
-            let (text,ink)=parts.into_iter().map(|(a,b,own,cut)| {
+            let (text,ink)=parts.into_iter().map(|(a,b,own,wait,cut)| {
                 p.rows.extend([a,b]);
                 match cut {
                     Opening::Inside=>self.boundary(t,ways,c,own,a,false,Some((a,b))),
-                    Opening::Here(at,on) if on || through.range(a+1..=b).next().is_none()=>
+                    Opening::Here(at,on) if through.range(a+1..=b).all(|(_,rank)|
+                        on && (!wait || *rank==(true,lines.len())))=>
                         self.boundary(t,ways,c,at,a,false,None),
                     _=>self.boundary(t,ways,c,own,a,true,None),
                 }
@@ -336,6 +362,9 @@ impl Plan {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 let reason=ways.place(t,self.pins[c][m].clone(),dot.row,jump);
+                if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains(&(reason.fact,jump))).is_some() {
+                    mark.omitted.insert(reason.fact);
+                }
                 let duration=ways.duration(t,&self.column,dot.row,&reason);
                 self.add(t,ways,dot.row,&mut mark,reason);
                 if let Some(limit)=duration {self.add(t,ways,dot.row,&mut mark,limit);}

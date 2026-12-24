@@ -1,0 +1,8 @@
+{
+  "overrun_joins": 174,
+  "programs": 104,
+  "gaps": 17,
+  "invalidation_and_assignment": 17,
+  "refused_read": 10,
+  "accepted_read": 17
+}

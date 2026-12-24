@@ -1,0 +1,194 @@
+{
+ "all Drop": [
+  28118,
+  4076
+ ],
+ "unwind Drop": [
+  14352,
+  4016
+ ],
+ "normal Drop": [
+  13766,
+  3996
+ ],
+ "said": [
+  13227,
+  3952
+ ],
+ "rejected empty claim": [
+  13227,
+  3952
+ ],
+ "rejected empty hover": [
+  13227,
+  3952
+ ],
+ "rejected other place": [
+  13227,
+  3952
+ ],
+ "place local": [
+  9935,
+  3455
+ ],
+ "said / local": [
+  9473,
+  3406
+ ],
+ "place argument": [
+  1714,
+  846
+ ],
+ "said / argument": [
+  1700,
+  835
+ ],
+ "place temporary": [
+  1278,
+  554
+ ],
+ "said / temporary": [
+  1142,
+  506
+ ],
+ "place projection": [
+  1038,
+  530
+ ],
+ "said / projection": [
+  876,
+  426
+ ],
+ "all Box": [
+  523,
+  127
+ ],
+ "hidden Desugaring(ForLoop)": [
+  463,
+  303
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  444,
+  302
+ ],
+ "unwind Box": [
+  288,
+  124
+ ],
+ "normal Box": [
+  235,
+  119
+ ],
+ "hidden conditional part": [
+  198,
+  147
+ ],
+ "conditional part without column": [
+  168,
+  129
+ ],
+ "hidden conditional part / projection": [
+  158,
+  123
+ ],
+ "inside dropped owner": [
+  115,
+  64
+ ],
+ "inside dropped owner / Drop": [
+  94,
+  61
+ ],
+ "missing replacement through reference": [
+  51,
+  37
+ ],
+ "missing replacement through reference / temporary": [
+  51,
+  37
+ ],
+ "hidden conditional part / temporary": [
+  40,
+  25
+ ],
+ "place environment": [
+  36,
+  29
+ ],
+ "said / environment": [
+  36,
+  29
+ ],
+ "impossible variant": [
+  34,
+  25
+ ],
+ "conditional part on shared exit": [
+  30,
+  21
+ ],
+ "impossible variant / temporary": [
+  26,
+  17
+ ],
+ "inside dropped owner / Box": [
+  21,
+  15
+ ],
+ "hidden Desugaring(ForLoop) / temporary": [
+  19,
+  9
+ ],
+ "unspoken replacement Sometimes": [
+  11,
+  6
+ ],
+ "unspoken replacement Sometimes / local": [
+  11,
+  6
+ ],
+ "hidden owner": [
+  8,
+  8
+ ],
+ "hidden owner / argument": [
+  8,
+  8
+ ],
+ "impossible variant / argument": [
+  6,
+  6
+ ],
+ "some entrances only": [
+  4,
+  4
+ ],
+ "some entrances only / projection": [
+  4,
+  4
+ ],
+ "hidden Desugaring(Await)": [
+  4,
+  3
+ ],
+ "hidden Desugaring(Await) / local": [
+  4,
+  3
+ ],
+ "impossible variant / local": [
+  2,
+  2
+ ],
+ "in frame": [
+  2,
+  2
+ ],
+ "unspoken replacement Always": [
+  1,
+  1
+ ],
+ "unspoken replacement Always / local": [
+  1,
+  1
+ ]
+}

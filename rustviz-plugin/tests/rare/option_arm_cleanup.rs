@@ -9,3 +9,7 @@ pub fn run(mut s: String, flag: bool) -> Option<String> {
     Some(q1)
 }
 fn main() {}
+
+// A return through ? and a return after let-else share drop glue.
+// On L7 p is None. No String from Some is dropped on this way.
+// The earlier exit on L4 can still own the whole Option.

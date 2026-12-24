@@ -60,11 +60,13 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper("the caller".into())),
         Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
-            if t.vars[of].temporary() {By::ThisLine} else {By::environment(t.steps[at].closure.unwrap(),name(t,of))},
+            if t.vars[of].temporary() {By::ThisLine}
+            else if !b.through.is_empty() {By::Holder(Keeper(name(t,of)))}
+            else {By::environment(t.steps[at].closure.unwrap(),name(t,of))},
         Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
-    (by,Duration::Borrow {then,reborrow:t.vars[b.place].behind_ref.is_some()})
+    (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_ref.is_some()})
 }
 
 fn transfer(t:&Table,i:Input,e:&mut Entry) {
@@ -120,7 +122,7 @@ fn receipt(t:&Table,s:Slot) -> Receipt {
 fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     let v=&t.vars[s];
     let step=&t.steps[n];
-    if step.form==Form::Diverge || s==0 && v.ty.unit {return;}
+    if step.form==Form::Diverge || s==0 && v.ty.unit || v.static_address() {return;}
     if t.source.parameters.contains(&n) {
         return e.event(t,Event::Transfer(Passage::Parameter {
             from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
@@ -163,28 +165,32 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else {e.event(t,Event::Store(receipt(t,s)));}
 }
 
+fn rate(frequency:Frequency)->Option<Rate> {
+    match frequency {
+        Frequency::Never=>None,
+        Frequency::Always=>Some(Rate::Always),
+        Frequency::Sometimes=>Some(Rate::Conditional),
+    }
+}
+
 fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
     let (s,frequency)=c.subject();
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
     let event=if d.replaced {
-        let frequency=match frequency {
-            Frequency::Never=>return e,
-            Frequency::Always=>Rate::Always,
-            Frequency::Sometimes=>Rate::Conditional,
-        };
+        let Some(frequency)=rate(frequency) else {return e};
         Event::Destruction(Disposal::Old {of:name(t,s),frequency})
     } else {
-        let then=match frequency {
+        let then=if c.in_parts {ScopeDrop::None} else {match frequency {
             Frequency::Always=>ScopeDrop::Dropped {noun:noun(v)},
             Frequency::Sometimes=>ScopeDrop::IfPresent,
             Frequency::Never=>{
                 let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
                 ScopeDrop::Moved {lines}
             }
-        };
-        Event::Leaves {what:name(t,s),then}
+        }};
+        Event::Leaves {what:t.scope_name(s).unwrap(),then}
     };
     e.event(t,event);
     e
@@ -207,12 +213,15 @@ fn access(t:&Table,i:Input) -> Entry {
         // A reference's visible lifetime ends with its last use.
         // StorageDead still has its inventory entry, but neither
         // consumes a reference nor ends any of its active loans.
-        Operation::Close if t.scope_end(s,At::Before(n)) =>
-            e.event(t,Event::Leaves {what:name(t,s),then:ScopeDrop::None}),
+        Operation::Close => {
+            if let Some(what)=t.scope_end(s,At::Before(n)) {
+                e.event(t,Event::Leaves {what,then:ScopeDrop::None});
+            }
+        }
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => e.includes.push(Key::Drop(n)),
         Operation::Move if step.form==Form::Return && v.storage==Storage::Return => {}
-        Operation::Close|Operation::Mention|Operation::Check => {}
+        Operation::Mention|Operation::Check => {}
         Operation::Borrow|Operation::Address|Operation::Copy|Operation::Move|Operation::Read|Operation::Inspect =>
             transfer(t,i,&mut e),
     }
@@ -250,7 +259,8 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
     let mut entries=vec![];
     let mut arguments=BTreeSet::new();
     for (s,v) in t.vars.iter().enumerate() {
-        if v.parent.is_none() && matches!(v.storage,Storage::Argument|Storage::Static) || v.captured==Some(s) {
+        if v.parent.is_none() && v.storage==Storage::Argument || v.captured==Some(s) ||
+            v.static_item() && v.written.is_none() {
             let mut e=Entry::new(Key::Entry(s),0,s);
             let mut site=e.site(t);
             site.row=t.source.first;
@@ -267,15 +277,31 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
         if step.form==Form::Return {
             for &s in &arguments {
-                if t.routes.uses[s].closes.is_empty() && t.scope_end(s,At::Before(n)) {
+                if t.routes.uses[s].closes.is_empty() {
+                    let Some(what)=t.scope_end(s,At::Before(n)) else {continue};
                     let mut e=Entry::new(Key::Scope(n,s),n,s);
-                    e.event(t,Event::Leaves {what:name(t,s),then:ScopeDrop::None});
+                    e.event(t,Event::Leaves {what,then:ScopeDrop::None});
                     entries.push(e);
                 }
             }
         }
     }
-    for (id,c) in t.cleanup.iter().enumerate() {entries.push(destruction(t,id,c));}
+    // A part takes its own column only if the program already
+    // uses it. A destruction by itself does not introduce a column.
+    let members=entries.iter().filter(|e|!e.facts.is_empty())
+        .map(|e|super::plan::owner(t,e.slot)).collect::<std::collections::BTreeSet<_>>();
+    for (id,c) in t.cleanup.iter().enumerate() {
+        entries.push(destruction(t,id,c));
+        if c.member {
+            let s=c.place;
+            let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
+            let mut e=Entry::new(Key::Member(id),c.at,column);
+            let frequency=rate(c.frequency).unwrap();
+            let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};
+            e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency}));
+            entries.push(e);
+        }
+    }
     for (i,d) in t.detached.iter().enumerate() {
         for (k,u) in d.step.uses.iter().enumerate() {entries.push(Entry::new(Key::OffGraph(i,k),0,u.slot));}
     }

@@ -1,0 +1,134 @@
+[
+  {
+    "path": "rustviz-plugin/tests/rv3_issues/1763_box_in_field_move.rs",
+    "row": 4,
+    "before": "let x = h.inner.a;",
+    "added": "let _: &Box<P> = &h.inner;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_issues/1763_box_in_field_move.rs",
+    "row": 4,
+    "before": "let x = h.inner.a;",
+    "added": "let _: &String = &h.inner;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0308",
+        "message": "mismatched types",
+        "labels": [
+          [
+            4,
+            true,
+            "expected `&String`, found `&Box<P>`"
+          ],
+          [
+            4,
+            false,
+            "expected due to this"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_table_titles_1848.rs",
+    "row": 34,
+    "before": "drop(b.inner.x);",
+    "added": "let _: &Box<Pair> = &b.inner;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_table_titles_1848.rs",
+    "row": 34,
+    "before": "drop(b.inner.x);",
+    "added": "let _: &String = &b.inner;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0308",
+        "message": "mismatched types",
+        "labels": [
+          [
+            34,
+            true,
+            "expected `&String`, found `&Box<Pair>`"
+          ],
+          [
+            34,
+            false,
+            "expected due to this"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "drop(h);",
+    "edition": 2021,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of moved value: `h`",
+        "labels": [
+          [
+            51,
+            false,
+            "`h` moved due to this call"
+          ],
+          [
+            53,
+            true,
+            "value used here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "let _ = &h;",
+    "edition": 2021,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `h`",
+        "labels": [
+          [
+            51,
+            false,
+            "`h` moved due to this call"
+          ],
+          [
+            53,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "drop(h);",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "let _ = &h;",
+    "edition": 2024,
+    "errors": []
+  }
+]

@@ -143,18 +143,38 @@ def pair_change(task):
 
 if __name__ == "__main__":
     tasks = []
-    for program, row in sorted(
-        set(
-            (r["program"], r["line"])
-            for r in findings
-            if r["rule"] == "ref_target_rustc_mismatch"
-        )
-    ):
+    # Keep both sets of examples even after the reader stops flagging
+    # them. A diagnostic picks just one later use. Removing each use
+    # in turn distinguishes an address from the loans that use keeps.
+    samples = {
+        ("borrow_end_nll", 71): ("m1.", "m2.", "u", "w"),
+        ("destructure_cycle_1343", 22): ("m1.", "m2.", "u", "w"),
+        ("ref_swap_keeps_borrow", 25): ("m1.", "m2.", "u", "w"),
+        ("known_bugs__1625_repoint_live_reborrow", 9): ("*r =", "*a =", "x", "y"),
+        ("known_bugs__1625_repoint_live_reborrow", 22): (
+            "*cursor =",
+            "*first =",
+            "old",
+            "new",
+        ),
+        ("rv3_issues__1625_repoint_with_live_reborrow", 7): ("*r =", "*a =", "x", "y"),
+    }
+    unfamiliar = {
+        (r["program"], r["line"])
+        for r in findings
+        if r["rule"] == "ref_target_rustc_mismatch"
+    } - samples.keys()
+    assert not unfamiliar, unfamiliar
+    for (program, row), (left, right, old, new) in samples.items():
         a, b = lines(program)[row - 1 : row + 1]
-        assert a.strip().startswith("m1.") and b.strip().startswith("m2.")
+        assert a.strip().startswith(left) and b.strip().startswith(right), (
+            program,
+            a,
+            b,
+        )
         tasks.extend(
             (program, at, row, row + 1, x, mask)
-            for x in ("u", "w")
+            for x in (old, new)
             for mask in range(4)
             for at in range(row, row + 3)
         )
@@ -168,6 +188,22 @@ if __name__ == "__main__":
             )
         )
         pairs = list(pool.map(pair_change, tasks))
+    # Two by two matrix, before each use and after both. In a swap
+    # each use keeps both origins. After a reassignment only the
+    # surviving reborrow needs the old loan, and it also keeps the new.
+    for t, result in zip(tasks, pairs, strict=True):
+        program, at, first, second, x, mask = t
+        if program == "inline__two_borrows_top":
+            expect = ["E0596"] if mask == 3 else ["E0502", "E0596"]
+        else:
+            a, b, old, new = samples[program, first]
+            both = a.startswith("m1.") or x == new
+            live = (at <= first and not mask & 1 and both) or (
+                at <= second and not mask & 2
+            )
+            expect = ["E0499"] if live else ["ok"]
+        assert sorted(result["result"]) == expect, (t, result)
+    print("paired uses", len(pairs), "verified")
     counts = Counter((r["category"], r["op"]) for r in results)
     print(len(results), dict(counts))
     for row in pairs:

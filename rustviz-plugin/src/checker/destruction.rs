@@ -301,8 +301,12 @@ pub(crate) struct Cleanup {
     pub inputs: Vec<At>,
     pub frequency: Frequency,
     pub lost: Vec<Taken>,
-    /// Different arms of an enum ladder can implement the same
-    /// destruction. Keep each block as evidence of that one outcome.
+    /// A field may also have its own dot. Every member still supplies
+    /// evidence for the single outcome of its owner's scope.
+    pub member: bool,
+    /// The owner leaves, but the remaining values have their own
+    /// destruction. They do not constitute a drop of the whole owner.
+    pub in_parts: bool,
     pub owner: Option<(Slot,Frequency)>,
     pub variants: Option<BTreeSet<usize>>,
     /// The drop is certain if this payload exists. It is the existence
@@ -312,7 +316,7 @@ pub(crate) struct Cleanup {
 
 impl Cleanup {
     pub fn subject(&self)->(Slot,Frequency) {
-        self.owner.unwrap_or((self.place,if self.guarded {Frequency::Always} else {self.frequency}))
+        self.owner.unwrap_or((self.place,self.frequency))
     }
 }
 
@@ -341,16 +345,11 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
         let alternatives=alternatives(drop,vars);
         for (&jump,entries) in ways {
             let variants=tags.get(&(n,jump));
-            let whole=|s|entries.iter().all(|&at|flow.value(g,s,at).whole());
-            let owner=alternatives.then(||(drop.place,if whole(drop.place) {Frequency::Always} else {drop.frequency}));
+            let incoming=|s|entries.iter().map(move |&at|flow.value(g,s,at));
+            let start=effects.len();
             let mut record=|s:Slot,mut frequency:Frequency| {
-                let mut present=false;
-                let mut missing=false;
-                for &at in entries {
-                    let v=flow.value(g,s,at);
-                    present|=v.present;
-                    missing|=v.absent || (v.partial && !drop.destructors.contains_key(&s));
-                }
+                let present=incoming(s).any(|v|v.present);
+                let missing=incoming(s).any(|v|v.absent || (v.partial && !drop.destructors.contains_key(&s)));
                 let path=&vars[s].key.projection;
                 let selected=match (path.first(),variants) {
                     (Some(Part::Downcast(i)),Some(tags)) if !tags.contains(i)=>Frequency::Never,
@@ -376,7 +375,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                     }
                 }
                 effects.push(Cleanup {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
-                    variants:variants.cloned(),guarded,owner:owner.filter(|_|frequency!=Frequency::Never)});
+                    variants:variants.cloned(),guarded,owner:None,member:false,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
             // A surviving owner has a drop of its own even when its
@@ -384,6 +383,32 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
             for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
                 if drop.destructors.keys().any(|&p| p!=s && vars[p].key.contains(&vars[s].key)) {continue;}
                 record(s,part.frequency);
+            }
+            // An open ladder can contain several fields, an element
+            // and a subslice, or a choice of payloads. Attribute all of
+            // them to the one local whose storage ends. A replacing
+            // drop has no such effect on the local's scope.
+            if drop.replaced {continue;}
+            let parts=&mut effects[start..];
+            let root=vars[drop.place].root();
+            let split=parts.iter().any(|c|c.place!=root);
+            if !split {continue;}
+            let remaining=parts.iter().any(|c|c.frequency!=Frequency::Never);
+            // When the whole is unconditionally there, a discriminant
+            // can choose its drop glue without any choice of whether to
+            // drop the variable. If only particular fields survive, each
+            // surviving field has its own outcome instead.
+            let whole=incoming(root).all(Value::whole);
+            let whole_missing=incoming(root).any(|v|v.absent);
+            let environment=vars[root].storage==Storage::Capture;
+            let in_parts=environment || remaining && !whole && !whole_missing && !alternatives;
+            let total=if !remaining {Frequency::Never}
+                else if whole {Frequency::Always}
+                else {Frequency::Sometimes};
+            for part in parts {
+                part.in_parts=in_parts;
+                part.member=in_parts && part.place!=root && part.frequency!=Frequency::Never;
+                part.owner=Some((root,total));
             }
         }
     }

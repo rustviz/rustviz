@@ -34,7 +34,7 @@ def identity(r,w):
         if k=='Give':return ('give',key(m['from']['value']),key(m['to']['value']),m['method'])
         if k=='Lend':
             loan=m['from']['value']
-            return ('lend',key(loan['what']),loan['how'],key(m['to']['value']),key(m['duration']))
+            return ('lend',key([loan['what'],*loan.get('also',[])]),loan['how'],key(m['to']['value']),key(m['duration']))
     return ('own',key(ev))
 
 def introduction(w,r,row,j):
@@ -110,10 +110,21 @@ def proofs(w,gaps,note):
                         tags=set(c['variants'])
                         if not (len(path)==2 and 'field' in path[1] and path[0].get('downcast') in tags
                                 and len(tags)>1 and c['original']==c['frequency']=='Sometimes'
-                                and not c['replaced'] and c['inputs'] and c['blocks'] and not c['owner']
+                                and not c['replaced'] and c['inputs'] and c['blocks']
                                 and all(v['present'] and not v['absent'] and not v['partial'] for _,v in c['inputs'])):
                             note('error invalid guarded payload',[p,c])
-                        else:note('variant bypass',[p,c])
+                        elif c['owner'] is None:
+                            # A fact about the payload itself can take
+                            # the discriminant's other edge.
+                            note('variant bypass',[p,c])
+                        else:
+                            # The owner's scope is unconditional on
+                            # this edge, regardless of the payload.
+                            owner=c['owner'][0]
+                            if owner!=c['whole'] or owner['projection'] or tag[0][0]!='scope':
+                                note('error wrong subject of variant drop',[p,c])
+                            required[tag].add(i)
+                            note('variable outlives variant test',[p,c])
                     else:required[tag].add(i)
                     facts[tag].add((key(r['fact']),j))
             gate=defaultdict(set)
@@ -210,7 +221,27 @@ def check(f):
         for body,part in item['reason']['parts']:
             if body not in tables:continue
             w,results,gaps=tables[body]
-            suppressed=replacements(raw[body],w,part,claims,lambda label,v=None:note(label,[mid,v]))
+            # Independently verify the second possible reason for an
+            # omission, a part which has no column and drops on some
+            # visits only. Keep every replacement check unchanged.
+            omissions=part.get('omitted',[])
+            hidden={i['Member'] for i in omissions if 'Member' in i}
+            rest=dict(part,omitted=[i for i in omissions if 'Member' not in i])
+            suppressed=replacements(raw[body],w,rest,claims,lambda label,v=None:note(label,[mid,v]))
+            expected=set()
+            for cause in part['causes']:
+                if 'Member' not in cause['fact']:continue
+                i=cause['fact']['Member']
+                c=w['cleanup'][i]
+                on=item['on']['Column']['places']
+                if c['place'] in on:continue
+                if c['owner'] is None or c['owner'][0] not in on or not c['in_parts']:
+                    note('error member is not on its parent',[mid,c,on])
+                if results[(key(cause['fact']),cause.get('jump'))][0]:
+                    expected.add(i)
+            if expected!=hidden:note('error unwarranted member omission',[mid,sorted(expected),sorted(hidden)])
+            for i in expected:
+                note('error accepted extra member' if expected==hidden.symmetric_difference({i}) else 'rejected wrong member coverage')
             for r in part['causes']:
                 ev=r['data'].get('Event')
                 if not ev:continue
@@ -222,13 +253,41 @@ def check(f):
                 ref=[mid,link,words,row]
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
+                if 'Leaves' in ev['what']:
+                    slot=ev['what']['Leaves']['what'].get('place')
+                    if not slot or slot['projection']:
+                        note('error part has a scope',ref)
+                    else:
+                        note('unprojected scope',ref)
+                if 'Member' in r['fact']:
+                    c=w['cleanup'][r['fact']['Member']]
+                    member=ev['what']['Destruction']['Part']
+                    if not c['member'] or not c['place']['projection'] or c['replaced'] or c['frequency']=='Never':
+                        note('error member without cleanup',[ref,c])
+                    if member['of']['place']!=c['place'] or (member['frequency']=='Conditional')!=(may or c['frequency']=='Sometimes'):
+                        note('error member with wrong place or condition',[ref,c])
+                    note('member destruction',ref)
                 tag,fields=event(ev['what'],may)
-                if key(r['fact']) in suppressed:
+                if r['fact'].get('Member') in hidden:
+                    if not (may and tag=='DroppedIfThere'):note('error unproved member omission',ref)
+                    note('omitted conditional part on parent',ref)
+                elif key(r['fact']) in suppressed:
                     if not (may and tag=='OldDropped'):note('error hidden event',ref)
                     note('omitted uncertain old value on possible write',ref)
                 elif tag=='UntilDrop' and may:
                     note('omitted deadline on possible loan',ref)
                 else:
+                    # A capture may have several exclusive projections
+                    # with the same origin. Require every projection on
+                    # its issue and release, with the original loan ID.
+                    if 'also' in fields:
+                        assert tag in ('BorrowMade','BorrowEnds','UntilDrop')
+                        fields=dict(fields)
+                        other=fields.pop('also')
+                        assert other and all(a['place']==fields['what']['place'] for a in other)
+                        for a in other:
+                            wanted.append((tag,key(dict(fields,what=a)),when,may))
+                            note('additional exclusive projection',[mid,a])
                     wanted.append((tag,key(fields),when,may))
                     # The only scope consequence has exactly the parent's
                     # certainty and case. Demand both claims separately.

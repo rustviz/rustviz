@@ -230,6 +230,8 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
+            "member":c.member,"in_parts":c.in_parts,
+            "owner_inputs":c.inputs.iter().map(|&at|t.flow.value(&t.graph,t.vars[d.place].root(),at)).collect::<Vec<_>>(),
             "owner":c.owner.map(|(s,f)|(t.vars[s].key.source(),f)),"variants":c.variants,"guarded":c.guarded,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),

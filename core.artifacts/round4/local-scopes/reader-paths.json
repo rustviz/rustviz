@@ -1,0 +1,23 @@
+{
+  "total": 97,
+  "evidence": {
+    "additional checked input for Moved": 33,
+    "loan ended on way into gap": 25,
+    "analysis edge only for Empty": 8,
+    "unresolved": 1,
+    "sibling arm with two inputs for Lent": 4,
+    "analysis edge only for Moved": 8,
+    "additional checked input for Lent": 5,
+    "no tracked loan": 9,
+    "intervening instruction for Lent": 1,
+    "move between gap and cleanup": 3
+  },
+  "diagnostics": {
+    "E0382": 74,
+    "E0381": 8,
+    "E0502": 18,
+    "E0596": 18,
+    "E0499": 2
+  },
+  "trials": 103
+}

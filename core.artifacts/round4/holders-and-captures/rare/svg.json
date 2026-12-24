@@ -1,0 +1,36 @@
+{
+  "counts": {
+    "bad.states": 1,
+    "elements.arrow": 317,
+    "elements.bracket": 39,
+    "elements.call": 91,
+    "elements.dot": 603,
+    "elements.fn": 128,
+    "elements.line": 895,
+    "inside-expression": 136,
+    "inside-strand": 3,
+    "raw.bracket-count": 3,
+    "raw.no-text-bracket": 3,
+    "raw.no-text-line": 136,
+    "raw.silent-bracket": 3,
+    "raw.silent-line": 136,
+    "raw.states": 137,
+    "verified.guard-start": 10,
+    "wanted.arrow": 327,
+    "wanted.bracket": 39,
+    "wanted.call": 99,
+    "wanted.dot": 927,
+    "wanted.fn": 128,
+    "wanted.line": 895
+  },
+  "examples": {
+    "states": [
+      "exclusive_capture_fields",
+      "h@b7_p0@L15-16:line:revoked_privilege"
+    ]
+  },
+  "files": 46,
+  "programs": {
+    "states": 1
+  }
+}

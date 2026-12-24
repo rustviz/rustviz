@@ -132,7 +132,19 @@ def audit(page):
                 evidence=body,tuple(locations[body][at]),identify(what.get('place'))
                 if evidence not in protected:return False
                 counts['verified.guard-start']+=1
-                return any(s['claim']=={'Guard':here['Guard']} for s in claims)
+                for s in claims:
+                    if s['claim']==here:return True
+                    # Two distinct constant indices of a guarded slice
+                    # have the same written description. Require the
+                    # exact second projection *and* the matching printed
+                    # guard on the same mark. Neither alone suffices.
+                    if here in s.get('also',[]):
+                        first=s['claim'].get('Guard') if isinstance(s['claim'],dict) else None
+                        if not first or first['what']['text']!=what['text']:continue
+                        if first['what']['place']==what['place']:continue
+                        counts['verified.guard-companion']+=1
+                        return True
+                return False
             if any(not part['causes'] or not all(real(b,r) for r in part['causes']) for b,part in parts):
                 miss('non-event-dot',mid)
         junction=None

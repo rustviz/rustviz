@@ -10,3 +10,6 @@ fn captured(the: S) {
 }
 
 fn main() {}
+
+// The name is a raw identifier in the expression and in the capture.
+// Expect "the.r#type", including the r# when a closure uses the field.

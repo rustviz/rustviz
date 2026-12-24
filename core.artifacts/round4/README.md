@@ -412,3 +412,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ### 51h
 
 [Origin ties and separate exits](origins-and-lanes/README.md) recover all 25 lost borrow explanations and 615 of the lost 618 move explanations. The raw 49-rule count fell to 567. The strict review rose from 5,328 to 5,708. Of 49 remaining drop contradictions, 41 compare the borrow checker with a later compiler graph.
+
+### 52e and 53e
+
+[Holder and capture probes](holders-and-captures/README.md) and [one scope per local](local-scopes/README.md). The 49-rule count rose from 567 to 571 to 597. All 29 contradictions about the scope of a member disappeared. All 95 remaining type objections compare a surviving member to its owner. The strict review fell from 5,708 to 5,685 to 5,633. There are 198 hidden conditional member drops and 31 lost move explanations. The independent structural checks pass again on all 4,537 repository and additional pages.
