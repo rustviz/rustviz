@@ -94,11 +94,26 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
     names
 }
 
+pub(super) fn held(t:&Table,s:Slot) -> Status {
+    let v=&t.vars[s];
+    Status::Held { what:name(t,s),owns:v.ty.needs_drop,noun:noun(v) }
+}
+
+fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
+    let how=t.vars[s].ty.reference?;
+    let dst=st.target.filter(|&p|!t.vars[p].temporary())?;
+    Some(Status::Reference {what:name(t,s),how,to:name(t,dst)})
+}
+
+pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
+    let st=t.state(s,at);
+    if !st.value.whole() {return unavailable(t,s,&st,at,false);}
+    target(t,s,&st).unwrap_or_else(||held(t,s))
+}
+
 fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     let v = &t.vars[s];
-    if let (Some(how),Some(dst)) = (v.ty.reference,state.target.filter(|&s| !t.vars[s].temporary())) {
-        return Status::Reference { what:name(t,s),how,to:name(t,dst) };
-    }
+    if let Some(status)=target(t,s,state) {return status;}
     let mut borrows: Vec<Loan> = vec![];
     for &id in &state.carries {
         let b = &t.borrows[id];
@@ -110,31 +125,33 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     if !borrows.is_empty() && (v.ty.reference.is_none() || borrows.len()==1) {
         return Status::Carrier { what:Keeper(name(t,s)), noun:noun(v),borrows:NonEmpty::collect(borrows).unwrap() };
     }
-    Status::Held { what:name(t,s),owns:v.ty.needs_drop,noun:noun(v) }
+    held(t,s)
 }
 
 pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
     lost.iter().map(|m| t.source.sites[m.at].row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
+    let value=state.value;
+    if state.lost.is_empty() {
+        return Status::Empty { what:name(t,s),may:value.present };
+    }
+    let v=&t.vars[s];
+    let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
+    let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
+    let may=if partial {
+        parts.iter().any(|&p| t.flow.value(&t.graph,p,place).present)
+    } else { value.present };
+    let what=if partial { NonEmpty::collect(parts.iter().map(|&p|name(t,p))).unwrap() } else { NonEmpty::one(name(t,s)) };
+    return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
+        until_new:until_new && !partial };
+}
+
 pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
     let at=match place {At::Before(n)=>n,At::Along(e)=>t.graph.edges[e].to};
     let state=&interval.state;
-    let value=state.value;
-    if !value.whole() {
-        if state.lost.is_empty() {
-            return Status::Empty { what:name(t,s),may:value.present };
-        }
-        let v=&t.vars[s];
-        let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
-        let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
-        let may=if partial {
-            parts.iter().any(|&p| t.flow.value(&t.graph,p,place).present)
-        } else { value.present };
-        let what=if partial { NonEmpty::collect(parts.iter().map(|&p|name(t,p))).unwrap() } else { NonEmpty::one(name(t,s)) };
-        return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
-            until_new:interval.until_new && !partial };
-    }
+    if !state.value.whole() {return unavailable(t,s,state,place,interval.until_new);}
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];

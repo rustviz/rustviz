@@ -4,6 +4,7 @@ mod ledger;
 mod hide;
 pub(crate) mod explain;
 mod events;
+mod strands;
 mod plan;
 pub(crate) use plan::*;
 mod inspect;

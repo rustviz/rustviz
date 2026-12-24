@@ -640,3 +640,51 @@ fn a_captured_string_remains_the_same_place_in_the_coroutine_frame() {
         assert!(t.destruction.values().all(|d|d.unmapped.is_empty()));
     });
 }
+
+#[test]
+fn a_strand_changes_at_the_reassignment_and_ends_at_the_last_use() {
+    use rustviz_words::{State,Stretch};
+    in_body("advanced_deref2","main",|t| {
+        let y=var(t,"y");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==y).unwrap();
+        let targets=c.strand.iter().map(|p| {
+            let Stretch::Here(State::Reference{to,..})=&p.line.stretch else {panic!("{p:?}")};
+            (p.above,p.below,to.text.as_str())
+        }).collect::<Vec<_>>();
+        assert_eq!(targets,[(3,5,"x"),(5,8,"c")]);
+        assert!(c.strand.iter().all(|p|p.points.len()>1));
+    });
+}
+
+#[test]
+fn an_unknown_reference_parameter_is_an_alternative_on_the_strand() {
+    use rustviz_words::{State,Stretch};
+    in_body("p4_direct_holders","caller_reaches_join",|t| {
+        let r=var(t,"r");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==r).unwrap();
+        let at=|n|&c.strand.iter().find(|p|p.above<n && n<=p.below).unwrap().line.stretch;
+        assert!(matches!(at(122),Stretch::Here(State::Held{..})),"{:?}",c.strand);
+        assert!(matches!(at(124),Stretch::Here(State::Reference{to,..}) if to.text=="pair.0"),"{:?}",c.strand);
+    });
+}
+
+#[test]
+fn an_exit_leaves_only_scopes_inside_its_target() {
+    use rustviz_words::{Fact,Event};
+    in_body("book/m_10_for_range_break","main",|t| {
+        let s=var(t,"s");
+        let jump=t.source.sites.iter().position(|q|q.jump==Some(Jump::Break)).unwrap();
+        let drops=t.cleanup.iter().filter(|d|d.place==s).collect::<Vec<_>>();
+        assert_eq!(drops.len(),1,"{drops:?}");
+        assert_eq!(drops[0].jump,None);
+        assert!(!t.source.tails.contains(&(drops[0].at,jump)));
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let c=p.columns.iter().find(|c|c.slot==s).unwrap();
+        let end=c.drawn.dots.iter().zip(&c.dots).filter(|(_,m)|m.causes.iter().any(|r|
+            matches!(r.data,Fact::Event{what:Event::Destruction(_)|Event::Leaves{..},..})))
+            .map(|(dot,_)|dot.row).collect::<Vec<_>>();
+        assert_eq!(end,[9]);
+    });
+}

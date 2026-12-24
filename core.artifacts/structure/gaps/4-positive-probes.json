@@ -1,0 +1,66 @@
+{
+  "cases": {
+    "same body": [
+      12181,
+      1930
+    ],
+    "refused": [
+      286,
+      117
+    ],
+    "probe failure": [
+      2,
+      1
+    ]
+  },
+  "rows": 9084,
+  "examples": {
+    "same body": [
+      "same body",
+      "adapter_loops_on_mut_1066",
+      "Two::add",
+      "self@b8_p0@L8-9:line:revoked_privilege",
+      8,
+      9,
+      [
+        [
+          9,
+          "accepted",
+          [
+            "<impl at <anon>:6:1: 6:9>::add"
+          ]
+        ]
+      ]
+    ],
+    "refused": [
+      "refused",
+      "aggregate_hold_end_1941",
+      "repeated_guard",
+      "value@L156-157:line:partial_privilege",
+      156,
+      157,
+      [
+        [
+          157,
+          "refused",
+          "expected `;`, found keyword `let`"
+        ]
+      ]
+    ],
+    "probe failure": [
+      "probe failure",
+      "no_crash__type_ever_larger",
+      "main",
+      "name@L6-7:line:partial_privilege",
+      6,
+      7,
+      [
+        [
+          7,
+          "compiler error",
+          "Command '['/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/bin/rustc', '-', '--edition', '2024', '--crate-type'"
+        ]
+      ]
+    ]
+  }
+}

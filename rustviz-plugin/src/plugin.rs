@@ -429,7 +429,7 @@ pub(crate) fn render_crate(
       .map_err(|e|eprintln!("{e}")).ok()?;
   rv.notes=reader_notes;
   if checking {
-    rv.checks=Some(serde_json::json!({"witnesses":witnesses,"picture":single::inventory(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
+    rv.checks=Some(serde_json::json!({"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(page_texts::claims(&ctx.marks)); }
   // Conditions quote source too. XML character conversion must include

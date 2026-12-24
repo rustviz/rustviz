@@ -2,7 +2,6 @@
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
-use crate::drawing::graph_lines::lines::{seen, NOTHING};
 use crate::drawing::Shown;
 
 use crate::drawing::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
@@ -29,6 +28,33 @@ fn beside(p: &[Xy], by: f64) -> Vec<Xy> {
         let at = (p[i].0 - half.0 * far, p[i].1 - half.1 * far);
         ((at.0 * 100.0).round() / 100.0, (at.1 * 100.0).round() / 100.0)
     }).collect()
+}
+
+/// Cut the hit path at the actual row height, including when the
+/// change is in one of the long sloping ends of a reference strand.
+fn rail_section(points:[Xy;4],top:f64,bottom:f64) -> String {
+    let at=|y:f64| {
+        let [(x0,y0),(x1,y1),(x2,y2),(x3,y3)]=points;
+        if y<=y0 {x0}
+        else if y>=y3 {x3}
+        else if y<y1 {x0+(x1-x0)*(y-y0)/(y1-y0)}
+        else if y>y2 {x2+(x3-x2)*(y-y2)/(y3-y2)}
+        else {x1}
+    };
+    let mut path=format!("M {} {}",at(top),top);
+    for &(x,y) in &points[1..3] {
+        if top<y && y<bottom {path.push_str(&format!(" L {x} {y}"));}
+    }
+    path.push_str(&format!(" L {} {}",at(bottom),bottom));
+    path
+}
+
+#[test]
+fn a_target_can_change_on_the_slant() {
+    let p=[(20.,10.),(40.,50.),(40.,80.),(20.,120.)];
+    assert_eq!(rail_section(p,10.,30.),"M 20 10 L 30 30");
+    assert_eq!(rail_section(p,30.,100.),"M 30 30 L 40 50 L 40 80 L 30 100");
+    assert_eq!(rail_section(p,100.,120.),"M 30 100 L 20 120");
 }
 
 /// The words of `data-rv-state` for a stroke.
@@ -118,15 +144,23 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     }
     let mut rails = String::new();
     for b in brackets(d, &x, &y) {
-        let [p, q, r, s] = b.points;
-        let first = d.pieces.iter().position(|p| d.rows[&p.from] == b.rows.0 && seen(&p.state) != NOTHING).unwrap_or(0);
-        let Some(mark) = c.lines.get(first).and_then(|l| l.first()) else { continue };
-        let mark=mark.mark();
-        let rv = rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&State::PartialPrivilege { s: LineState::Full }).var_for(hash, name, &rs.rctx.column_ids).rows(place(b.rows.0), place(b.rows.1)).standing_for(Some(mark)));
-        let (class, dash) = if b.dashed { ("staticref", " stroke-dasharray=\"3\"") } else { ("mutref", "") };
-        let d = format!("M {} {} L {} {} V {} L {} {}", p.0, p.1, q.0, q.1, r.1, s.0, s.1);
-        // (Inside it is the line it belongs to, with a text of its own.)
-        rails.push_str(&format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}><path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px;\"{dash} d=\"{d}\"/><path d=\"{d}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n"));
+        let [p,q,r,s]=b.points;
+        let (class,dash)=if b.dashed {("staticref"," stroke-dasharray=\"3\"")} else {("mutref","")};
+        // One visible path preserves both the outline and the phase of
+        // the dashes. Its wider hit target is divided at changes of fact.
+        let path=format!("M {} {} L {} {} V {} L {} {}",p.0,p.1,q.0,q.1,r.1,s.0,s.1);
+        rails.push_str(&format!("        <path data-hash=\"{hash}\" class=\"{class}\" style=\"fill: none; stroke-width: 2px; pointer-events: none;\"{dash} d=\"{path}\"/>\n"));
+        for section in c.strand.iter().filter(|part|b.rows.0<=part.above && part.below<=b.rows.1) {
+            let a=section.above;
+            let z=section.below;
+            let state=if section.line.stretch==rustviz_words::Stretch::Elsewhere {
+                State::FullPrivilege {s:LineState::Gray}
+            } else {State::PartialPrivilege {s:LineState::Full}};
+            let rv=rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&state)
+                .var_for(hash,name,&rs.rctx.column_ids).rows(place(a),place(z)).standing_for(Some(section.line.mark())));
+            let hit=rail_section(b.points,y(a),y(z));
+            rails.push_str(&format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}><path data-hash=\"{hash}\" d=\"{hit}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n"));
+        }
     }
     rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {
         hash, owner_key, is_member, at: (x(dot.lane), y(dot.row)), drops: dot.tick_falls }));

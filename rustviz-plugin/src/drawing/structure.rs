@@ -46,7 +46,7 @@ impl Audit {
                 };
                 if !m.causes.iter().any(|r|match r.fact {
                     Key::Junction{slot,node,change}=>slot==s && node==dot.node && junction(change),
-                    Key::Line(..)|Key::Header(_)=>false,
+                    Key::Line(..)|Key::Header(_)|Key::Strand{..}=>false,
                     _=>!dot.marks.is_empty(),
                 }) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
@@ -87,6 +87,21 @@ impl Audit {
                     }
                     if !t.flow.value(&t.graph,s,At::Along(e)).stored {
                         self.flag(t,"4.after-scope",(&v.label,a,b,e));
+                    }
+                }
+            }
+            for part in &col.strand {
+                use rustviz_words::{State,Stretch};
+                *self.totals.entry("strand sections".into()).or_default()+=1;
+                if part.points.is_empty() || part.line.mark().text().len()!=1 || part.above>=part.below {
+                    self.flag(t,"5.strand",(&v.label,part.above,part.below));
+                }
+                if let Stretch::Here(State::Reference{to,..})=&part.line.stretch {
+                    for &at in &part.points {
+                        let st=t.state(s,at);
+                        if !st.value.whole() || st.target.is_none_or(|p| t.vars[p].name!=*to) {
+                            self.flag(t,"7.strand-target",(&v.label,part.above,part.below,at));
+                        }
                     }
                 }
             }

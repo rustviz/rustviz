@@ -1,0 +1,170 @@
+{
+  "cases": {
+    "sections": [
+      9280,
+      2556
+    ],
+    "outlines": [
+      7304,
+      2556
+    ],
+    "damaged": [
+      7304,
+      2556
+    ],
+    "exact target": [
+      2881,
+      997
+    ],
+    "overlap with target": [
+      5058,
+      996
+    ],
+    "divided": [
+      1217,
+      779
+    ],
+    "error row": [
+      339,
+      140
+    ]
+  },
+  "examples": {
+    "sections": [
+      "adapter_loops_on_mut_1066",
+      "self@b8_p0@L7-11:bracket:partial_privilege"
+    ],
+    "outlines": [
+      "adapter_loops_on_mut_1066",
+      [
+        "4",
+        [
+          [
+            90.0,
+            245.0
+          ],
+          [
+            105.0,
+            269.0
+          ],
+          [
+            105.0,
+            341.0
+          ],
+          [
+            90.0,
+            365.0
+          ]
+        ]
+      ]
+    ],
+    "damaged": [
+      "adapter_loops_on_mut_1066",
+      "4"
+    ],
+    "exact target": [
+      "advanced_deref",
+      "y@L4-6:bracket:partial_privilege"
+    ],
+    "overlap with target": [
+      "advanced_deref",
+      "y@L4-6:bracket:partial_privilege"
+    ],
+    "divided": [
+      "advanced_deref",
+      [
+        [
+          [
+            230.0,
+            155.0
+          ],
+          [
+            245.0,
+            185.0
+          ],
+          [
+            245.0,
+            275.0
+          ],
+          [
+            230.0,
+            305.0
+          ]
+        ],
+        [
+          [
+            "y@L4-6:bracket:partial_privilege",
+            [
+              [
+                230.0,
+                155.0
+              ],
+              [
+                245.0,
+                185.0
+              ],
+              [
+                245.0,
+                215.0
+              ]
+            ]
+          ],
+          [
+            "y@L6-8:bracket:partial_privilege",
+            [
+              [
+                245.0,
+                215.0
+              ],
+              [
+                245.0,
+                275.0
+              ]
+            ]
+          ],
+          [
+            "y@L8-9:bracket:partial_privilege",
+            [
+              [
+                245.0,
+                275.0
+              ],
+              [
+                245.0,
+                275.0
+              ],
+              [
+                230.0,
+                305.0
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "error row": [
+      "aggregate_hold_end_1941",
+      [
+        "rb@b14_p0@L76-80:bracket:full_privilege_gray",
+        [
+          76,
+          80
+        ],
+        [
+          2315.0,
+          2435.0
+        ],
+        [
+          [
+            525.0,
+            2315.0
+          ],
+          [
+            525.0,
+            2423.0
+          ]
+        ]
+      ]
+    ]
+  }
+}

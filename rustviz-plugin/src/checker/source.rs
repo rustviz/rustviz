@@ -34,6 +34,9 @@ pub(crate) struct Site {
     pub generated: Written,
     pub loop_end: usize,
     pub jump: Option<Jump>,
+    /// A local exit leaves only the scopes nested in this target.
+    /// Function exits have no enclosing limit within this body.
+    #[serde(skip)] pub target:Option<Span>,
     /// From the enclosing arms to the innermost one.
     pub arms: Vec<usize>,
 }
@@ -107,7 +110,7 @@ struct Surface<'tcx> {
     bindings: Vec<Binding>,
     gaps: Vec<boundaries::Gap>,
     arms: Vec<Arm>,
-    jumps: Vec<(Span,Jump)>,
+    jumps: Vec<(Span,Jump,Option<Span>)>,
     loops: Vec<Span>,
     /// Which arm is established by each outcome of a *leaf* test.
     /// Negation may be lowered by exchanging destinations, and a
@@ -242,9 +245,13 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
             }
             E::Loop(..) => self.loops.push(e.span.source_callsite()),
             E::Ret(..) => self.jumps.push((e.span.source_callsite(),
-                if Written::at(e.span) == Written::Try { Jump::Residual } else { Jump::Return })),
-            E::Break(..) if !e.span.from_expansion() => self.jumps.push((e.span.source_callsite(),Jump::Break)),
-            E::Continue(..) if !e.span.from_expansion() => self.jumps.push((e.span.source_callsite(),Jump::Continue)),
+                if Written::at(e.span) == Written::Try { Jump::Residual } else { Jump::Return },None)),
+            E::Break(dest,_) | E::Continue(dest) if !e.span.from_expansion() => {
+                let jump=if matches!(e.kind,E::Break(..)) {Jump::Break} else {Jump::Continue};
+                if let Ok(id)=dest.target_id {
+                    self.jumps.push((e.span,jump,Some(self.tcx.hir_span(id).source_callsite())));
+                }
+            }
             _ => {}
         }
         intravisit::walk_expr(self,e)
@@ -269,13 +276,15 @@ impl Surface<'_> {
         arms.sort_by_key(|&i| std::cmp::Reverse(size(self.arms[i].span)));
         let loop_end = self.loops.iter().filter(|&&s| contains(s,at)).min_by_key(|&&s| size(s))
             .map_or(0,|&s| self.end(s));
-        let jump = self.jumps.iter().filter(|&&(s,kind)| kind != Jump::Residual && contains(s,at) &&
+        let exit = self.jumps.iter().filter(|&&(s,kind,_)| kind != Jump::Residual && contains(s,at) &&
             q.after.iter().any(|&e| {
                 let dest = g.edges[e].to;
                 !contains(s,g.nodes[dest].span.source_callsite()) || g.edges[e].again
-            })).min_by_key(|&&(s,_)| size(s)).map(|&(_,kind)| kind);
+            })).min_by_key(|&&(s,_,_)| size(s));
+        let jump=exit.map(|a|a.1);
+        let target=exit.and_then(|a|a.2);
         Site { row: q.row, position: if jump.is_some() { Position::Code } else { position },
-               generated: Written::at(q.span), loop_end, jump, arms }
+               generated: Written::at(q.span), loop_end, jump, target, arms }
     }
 
     /// The arms made by rustc for a try, a loop or an await can have
@@ -415,6 +424,14 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         g.visit(g.nodes[n].after.iter().filter(|&&e| !g.edges[e].again).map(|&e| g.edges[e].to),
             Direction::Forward,false,|to| {
                 if sites[to].position == Position::Code { return false; }
+                // The next real instruction can be the end of an
+                // enclosing scope. No written statement is required
+                // between the target and that end. Its cleanup must
+                // still run *after* reaching the target.
+                if let Some(scope)=site.target {
+                    if sites[to].position==Position::ScopeEnd &&
+                        !contains(scope,g.nodes[to].span.source_callsite()) {return false;}
+                }
                 tails.push((to,n));
                 true
             });

@@ -1,0 +1,47 @@
+{
+  "cases": {
+    "same body": [
+      12175,
+      1929
+    ],
+    "probe failure": [
+      8,
+      2
+    ]
+  },
+  "rows": 8844,
+  "examples": {
+    "same body": [
+      "same body",
+      "adapter_loops_on_mut_1066",
+      "Two::add",
+      "self@b8_p0@L8-9:line:revoked_privilege",
+      8,
+      9,
+      [
+        [
+          9,
+          "accepted",
+          [
+            "<impl at <anon>:6:1: 6:9>::add"
+          ]
+        ]
+      ]
+    ],
+    "probe failure": [
+      "probe failure",
+      "constructor_provenance_st2",
+      "built",
+      "k@L21-22:line:partial_privilege",
+      21,
+      22,
+      [
+        [
+          22,
+          "compiler error",
+          "'NoneType' object has no attribute 'group'"
+        ]
+      ]
+    ]
+  }
+}

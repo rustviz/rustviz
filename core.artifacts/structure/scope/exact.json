@@ -1,0 +1,174 @@
+{
+  "dashed": [
+    9621,
+    2300
+  ],
+  "error elsewhere": [
+    41996,
+    4116
+  ],
+  "exact state": [
+    884,
+    271
+  ],
+  "exact unexplained-read": [
+    7,
+    7
+  ],
+  "exact word": [
+    18,
+    13
+  ],
+  "other error": [
+    188810,
+    4347
+  ],
+  "point bound": [
+    146160,
+    4447
+  ],
+  "point different body": [
+    1092,
+    148
+  ],
+  "point different declaration": [
+    629,
+    118
+  ],
+  "q matched": [
+    145895,
+    4447
+  ],
+  "q no solid line": [
+    27080,
+    2654
+  ],
+  "q other binding": [
+    652,
+    128
+  ],
+  "q unreachable": [
+    4517,
+    849
+  ],
+  "raw state": [
+    2167,
+    427
+  ],
+  "raw unexplained-read": [
+    72,
+    36
+  ],
+  "raw word": [
+    402,
+    130
+  ],
+  "solid": [
+    168285,
+    4460
+  ],
+  "state agree bound": [
+    356284,
+    4447
+  ],
+  "state agree different body": [
+    1500,
+    121
+  ],
+  "state agree different declaration": [
+    767,
+    86
+  ],
+  "state different body": [
+    777,
+    94
+  ],
+  "state different declaration": [
+    506,
+    83
+  ],
+  "state one input of join": [
+    7,
+    3
+  ],
+  "state other row Code": [
+    10,
+    5
+  ],
+  "state other row ScopeEnd": [
+    11,
+    5
+  ],
+  "state point also disagrees": [
+    38,
+    17
+  ],
+  "state probe met itself in loop": [
+    793,
+    239
+  ],
+  "state same row ScopeEnd": [
+    25,
+    11
+  ],
+  "unexplained-read different body": [
+    46,
+    18
+  ],
+  "unexplained-read different declaration": [
+    19,
+    11
+  ],
+  "unexplained-read one input of join": [
+    3,
+    3
+  ],
+  "unexplained-read other row Code": [
+    1,
+    1
+  ],
+  "unexplained-read same row ScopeEnd": [
+    3,
+    3
+  ],
+  "without words": [
+    1036,
+    410
+  ],
+  "word agree bound": [
+    46286,
+    3284
+  ],
+  "word agree different body": [
+    96,
+    27
+  ],
+  "word agree different declaration": [
+    83,
+    31
+  ],
+  "word different body": [
+    157,
+    55
+  ],
+  "word different declaration": [
+    227,
+    64
+  ],
+  "word other row Code": [
+    4,
+    3
+  ],
+  "word other row ScopeEnd": [
+    4,
+    4
+  ],
+  "word same row ScopeEnd": [
+    3,
+    3
+  ],
+  "word word disagrees with chosen instruction": [
+    7,
+    3
+  ]
+}

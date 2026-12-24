@@ -75,11 +75,15 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
     out
 }
 
+pub(crate) fn bracketed(p:&Piece) -> bool {
+    !matches!(seen(&p.state), NOTHING | "soon" | "moved" | "barred" | "counted")
+}
+
 /// A reference's bracket: along each stretch on which it is in use, over all
 /// its lanes. Dashed for `&`, unbroken for `&mut`.
 pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
     if d.reference == "own" { return Vec::new(); }
-    let live = |p: &&Piece| !matches!(seen(&p.state), NOTHING | "soon" | "moved" | "barred" | "counted");
+    let live = |p: &&Piece| bracketed(p);
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();
     spans.sort_unstable();
     let mut whole: Vec<(usize, usize, usize)> = Vec::new();

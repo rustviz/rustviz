@@ -1,0 +1,689 @@
+{
+  "cases": {
+    "occurrences": [
+      17553,
+      4106
+    ],
+    "confirmed by second compiler dump": [
+      13287,
+      3934
+    ],
+    "exit Always": [
+      1394,
+      633
+    ],
+    "field": [
+      672,
+      264
+    ],
+    "exit Never": [
+      537,
+      263
+    ],
+    "on parent": [
+      289,
+      189
+    ],
+    "confirmed destructor call": [
+      219,
+      119
+    ],
+    "exit Sometimes": [
+      130,
+      69
+    ],
+    "Sometimes to Always": [
+      66,
+      49
+    ],
+    "Sometimes to Never": [
+      66,
+      55
+    ],
+    "confirmed through lowered pointer": [
+      40,
+      28
+    ],
+    "confirmed through coroutine field": [
+      5,
+      2
+    ],
+    "confirmed through captured field": [
+      2,
+      2
+    ]
+  },
+  "examples": {
+    "occurrences": [
+      "adapter_loops_on_mut_1066",
+      "t@L51:dot:owner_go_out_of_scope",
+      14,
+      8,
+      {
+        "at": 114,
+        "blocks": [
+          16
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 114
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Two"
+        }
+      }
+    ],
+    "confirmed by second compiler dump": [
+      "adapter_loops_on_mut_1066",
+      "t@L51:dot:owner_go_out_of_scope",
+      14,
+      8,
+      {
+        "at": 114,
+        "blocks": [
+          16
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 114
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Two"
+        }
+      }
+    ],
+    "exit Always": [
+      "approx_loop_one_pass_853",
+      "t@L22:dot:borrow+owner_go_out_of_scope",
+      3,
+      5,
+      {
+        "at": 136,
+        "blocks": [
+          25
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Along": 137
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 135,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 41,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 41,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "String"
+        }
+      }
+    ],
+    "on parent": [
+      "arm_join_boundaries_1966",
+      "input@b12_p0@L49:dot:owner_go_out_of_scope",
+      12,
+      8,
+      {
+        "at": 56,
+        "blocks": [
+          14
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "inputs": [
+          [
+            {
+              "Before": 56
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Sometimes",
+        "moves": [],
+        "original": "Sometimes",
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      "IfPresent"
+    ],
+    "field": [
+      "bkfix3_review",
+      "t.items@L71:dot:owner_go_out_of_scope",
+      22,
+      6,
+      {
+        "at": 133,
+        "blocks": [
+          15
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 133
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 18,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "whole": {
+          "local": 18,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Vec"
+        }
+      }
+    ],
+    "exit Never": [
+      "block_break_local_1288",
+      "k@L15:dot:move+no_drop+owner_go_out_of_scope",
+      6,
+      0,
+      {
+        "at": 11,
+        "blocks": [],
+        "destructor": false,
+        "frequency": "Never",
+        "inputs": [
+          [
+            {
+              "Along": 9
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": false,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 8,
+        "ladder": "Never",
+        "moves": [
+          [
+            8,
+            15
+          ]
+        ],
+        "original": "Never",
+        "place": {
+          "local": 3,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 3,
+          "projection": []
+        }
+      },
+      {
+        "Moved": {
+          "lines": [
+            15
+          ]
+        }
+      }
+    ],
+    "confirmed destructor call": [
+      "box_contents_maybe_moved_join_921",
+      "e@L48:dot:owner_go_out_of_scope",
+      6,
+      10,
+      {
+        "at": 219,
+        "blocks": [
+          49
+        ],
+        "destructor": true,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 219
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": true,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Box"
+        }
+      }
+    ],
+    "confirmed through lowered pointer": [
+      "box_contents_maybe_moved_join_921",
+      "f@L29:dot:acquire+drop",
+      6,
+      2,
+      {
+        "at": 76,
+        "blocks": [
+          42
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "inputs": [
+          [
+            {
+              "Before": 76
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Sometimes",
+        "moves": [],
+        "original": "Sometimes",
+        "place": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "whole": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Conditional",
+          "of": {
+            "place": {
+              "local": 13,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "the value inside f",
+            "var": "f"
+          }
+        }
+      }
+    ],
+    "exit Sometimes": [
+      "branch_extended_temp_1397",
+      "the_temporary_String@b25_p16@L194:dot:owner_go_out_of_scope+return",
+      25,
+      0,
+      {
+        "at": 25,
+        "blocks": [
+          18
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "inputs": [
+          [
+            {
+              "Along": 24
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 22,
+        "ladder": "Sometimes",
+        "moves": [],
+        "original": "Sometimes",
+        "place": {
+          "local": 6,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 6,
+          "projection": []
+        }
+      },
+      "IfPresent"
+    ],
+    "Sometimes to Always": [
+      "c3__shop_checkout",
+      "lamp@L19:dot:owner_go_out_of_scope",
+      7,
+      6,
+      {
+        "at": 93,
+        "blocks": [
+          31
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Along": 44
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 43,
+        "ladder": "Sometimes",
+        "moves": [],
+        "original": "Sometimes",
+        "place": {
+          "local": 4,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Order"
+        }
+      }
+    ],
+    "Sometimes to Never": [
+      "c3__shop_checkout",
+      "lamp@L21:dot:move+no_drop+owner_go_out_of_scope",
+      7,
+      7,
+      {
+        "at": 93,
+        "blocks": [
+          31
+        ],
+        "destructor": false,
+        "frequency": "Never",
+        "inputs": [
+          [
+            {
+              "Along": 138
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": false,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 137,
+        "ladder": "Sometimes",
+        "moves": [
+          [
+            111,
+            21
+          ]
+        ],
+        "original": "Sometimes",
+        "place": {
+          "local": 4,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Moved": {
+          "lines": [
+            21
+          ]
+        }
+      }
+    ],
+    "confirmed through coroutine field": [
+      "learner__async_borrow_across_await",
+      "names@b8_p0@L15:dot:owner_go_out_of_scope",
+      8,
+      0,
+      {
+        "at": 48,
+        "blocks": [
+          7
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 48
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 3,
+          "projection": []
+        },
+        "replaced": false,
+        "whole": {
+          "local": 3,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "Vec"
+        }
+      }
+    ],
+    "confirmed through captured field": [
+      "learner__async_move_block_and_borrow",
+      "path@b6_p1@L7:dot:owner_go_out_of_scope",
+      6,
+      0,
+      {
+        "at": 42,
+        "blocks": [
+          5
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "inputs": [
+          [
+            {
+              "Before": 42
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "moves": [],
+        "original": "Always",
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Dropped": {
+          "noun": "String"
+        }
+      }
+    ]
+  }
+}

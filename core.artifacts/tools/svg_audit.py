@@ -50,6 +50,9 @@ def events(picture):
 def audit(page):
     data=page['checks']
     expected=events(data['picture'])
+    for body,col,ident,points in data.get('strands',[]):
+        expected['bracket',body,identify({'Column':col}),identify(ident)]+=1
+        assert points
     counts=Counter()
     actual=Counter()
     examples={}
@@ -67,7 +70,8 @@ def audit(page):
     for mid,nodes in groups.items():
         k=nodes[0].get('data-rv-kind')
         if k=='branch_line': k='line'
-        if k not in ('arrow','dot','fn','call','line'):continue
+        if k=='bracket' and 'strands' not in data:continue
+        if k not in ('arrow','dot','fn','call','line','bracket'):continue
         counts['elements.'+k]+=len(nodes)
         if mid not in ids:
             miss('unbound-'+k,mid)
@@ -101,7 +105,13 @@ def audit(page):
             if missing:miss('no-text-'+k,mid)
             if not claims:miss('silent-'+k,mid)
             if k=='line' and len(claims)!=1:miss('states',mid)
-        if k=='line':
+        if k=='bracket':
+            if len(claims)!=1:miss('bracket-count',mid)
+            if len(parts)!=1 or len(parts[0][1]['causes'])!=1:miss('bracket-proof',mid)
+            else:
+                reason=parts[0][1]['causes'][0]
+                if 'Strand' not in reason['fact'] or 'State' not in reason['data']:miss('bracket-identity',mid)
+        if k in ('line','bracket'):
             if any('when' in c for c in claims):miss('condition',mid)
             if any((c['claim']=='OtherPathBeside')!=mark['state']['waits'] for c in claims):
                 miss('wrong-lane',mid)

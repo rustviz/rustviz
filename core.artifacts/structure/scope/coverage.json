@@ -1,0 +1,102 @@
+{
+  "state agrees": [
+    12,
+    5,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      "read"
+    ]
+  ],
+  "state newly found": [
+    13,
+    6,
+    [
+      "rustviz-plugin/tests/edition2024/loop_always_breaks_1467.rs",
+      "bare_loop_break_before",
+      96,
+      "g",
+      [
+        "bare_loop_break_before",
+        1
+      ],
+      "read"
+    ]
+  ],
+  "state persists": [
+    871,
+    266,
+    [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      "main",
+      152,
+      "store.items",
+      "move"
+    ]
+  ],
+  "unexplained-read newly found": [
+    3,
+    3,
+    [
+      "rustviz-plugin/tests/edition2024/loop_always_breaks_1467.rs",
+      "bare_loop_break_before",
+      96,
+      "g",
+      [
+        "bare_loop_break_before",
+        1
+      ],
+      "read"
+    ]
+  ],
+  "unexplained-read no conflict": [
+    5,
+    5,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      "read"
+    ]
+  ],
+  "unexplained-read persists": [
+    4,
+    4,
+    [
+      "rustviz-plugin/tests/loop_break_call_arg.rs",
+      "one_break",
+      42,
+      "g",
+      "read"
+    ]
+  ],
+  "word newly found": [
+    3,
+    3,
+    [
+      "rustviz-plugin/tests/inline/tooltip_the_latch_is_not_the_break_exit.rs",
+      "drive",
+      21,
+      "phase",
+      [
+        "drive",
+        0
+      ],
+      "read"
+    ]
+  ],
+  "word persists": [
+    15,
+    10,
+    [
+      "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+      "main",
+      13,
+      "r",
+      "assign"
+    ]
+  ]
+}

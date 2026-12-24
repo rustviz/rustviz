@@ -1,0 +1,174 @@
+{
+  "cases": {
+    "drop matched twice": [
+      1055,
+      530
+    ],
+    "lifetime hidden": [
+      764,
+      534
+    ],
+    "named place": [
+      1137,
+      583
+    ],
+    "same type and row": [
+      33,
+      31
+    ],
+    "sole keeper at boundary": [
+      100,
+      60
+    ],
+    "visible place": [
+      1155,
+      589
+    ]
+  },
+  "examples": {
+    "lifetime hidden": [
+      "lifetime hidden",
+      "adapter_loops_on_mut_1066",
+      8,
+      "13",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      {
+        "Keeper": {
+          "at": 66,
+          "chain": 31,
+          "loan": 0
+        }
+      },
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::Iter<'_, i32>>"
+    ],
+    "visible place": [
+      "visible place",
+      "aggregate_operand_loans_1657",
+      31,
+      "9",
+      [
+        "Temporary",
+        123,
+        1,
+        0,
+        true
+      ],
+      "&mut std::vec::Vec<(&i32, &i32)>",
+      [
+        "hdr:the_temporary_&mut_Vec<(&i32,_&i32)>",
+        "saved>the_temporary_&mut_Vec<(&i32,_&i32)>@L123:arrow:mutable_borrow"
+      ],
+      [
+        61
+      ]
+    ],
+    "named place": [
+      "named place",
+      "aggregate_operand_loans_1657",
+      31,
+      "9",
+      [
+        "Temporary",
+        123,
+        1,
+        0,
+        true
+      ],
+      "&mut std::vec::Vec<(&i32, &i32)>",
+      [
+        "hdr:the_temporary_&mut_Vec<(&i32,_&i32)>",
+        "saved>the_temporary_&mut_Vec<(&i32,_&i32)>@L123:arrow:mutable_borrow"
+      ],
+      [
+        61
+      ]
+    ],
+    "sole keeper at boundary": [
+      "sole keeper at boundary",
+      "aggregate_operand_loans_1657",
+      31,
+      "9",
+      [
+        "Temporary",
+        123,
+        1,
+        0,
+        true
+      ],
+      "&mut std::vec::Vec<(&i32, &i32)>",
+      [
+        "hdr:the_temporary_&mut_Vec<(&i32,_&i32)>",
+        "saved>the_temporary_&mut_Vec<(&i32,_&i32)>@L123:arrow:mutable_borrow"
+      ],
+      [
+        61
+      ],
+      {
+        "Keeper": {
+          "at": 27,
+          "chain": 3,
+          "loan": 2
+        }
+      }
+    ],
+    "drop matched twice": [
+      "drop matched twice",
+      "approx_method_chain_687",
+      4,
+      "29",
+      [
+        "Temporary",
+        15,
+        1,
+        1,
+        false
+      ],
+      "std::cell::Ref<'_, std::vec::Vec<i32>>",
+      [
+        "borrow>the_temporary_Ref<'_,_Vec<i32>>@L15:arrow:move",
+        "borrow>the_temporary_Ref<'_,_Vec<i32>>@L15:fn:move"
+      ],
+      [
+        8
+      ],
+      [
+        true,
+        {
+          "blocks": [
+            18
+          ],
+          "destructors": {},
+          "frequency": "Always",
+          "parts": {
+            "29": {
+              "blocks": [
+                18
+              ],
+              "frequency": "Always"
+            }
+          },
+          "place": 29,
+          "replaced": false,
+          "unmapped": []
+        }
+      ]
+    ],
+    "same type and row": [
+      "same type and row",
+      "borrow_end_nll",
+      10,
+      70,
+      "&mut std::string::String",
+      [
+        "6",
+        "7"
+      ]
+    ]
+  }
+}

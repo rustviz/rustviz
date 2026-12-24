@@ -230,3 +230,13 @@ pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
     }).collect::<Vec<_>>();
     json!(list)
 }
+
+/// Sections of the outside reference strand and all the points
+/// supporting the target printed in each section.
+pub(crate) fn strands(bodies:&[SingleBody]) -> serde_json::Value {
+    let sections=bodies.iter().flat_map(|b|b.graph.columns.iter().flat_map(move |c|
+        c.strand.iter().map(move |part|(
+            b.function.body.index.as_u32(),c.drawn.hash,part.line.site.fact,&part.points
+        )))).collect::<Vec<_>>();
+    serde_json::to_value(sections).unwrap()
+}

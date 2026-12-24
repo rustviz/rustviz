@@ -8,10 +8,12 @@ from collections import Counter,defaultdict
 
 root,ask,cache=map(Path,sys.argv[1:4])
 workers=int(os.environ['STEVEDORE_THREADS'])
+original_argv=sys.argv
 sys.argv=[str(ask),'.',str(cache),str(workers)]
 spec=importlib.util.spec_from_file_location('probe',ask)
 probe=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
+sys.argv=original_argv
 sources=json.loads((root/'sources.json').read_bytes())
 
 def pieces(key):
@@ -39,7 +41,9 @@ def ask_one(args):
             ok,msgs=probe.rustc(work,probe.put(lines,row-1,'let () = __here();'),'-Zdump-mir=built',f'-Zdump-mir-dir={work}/mir')
             seen=[]
             if ok:
-                for f in Path(work,'mir').glob('*.mir'):
+                # -Zdump-mir=built also matches every pass on a function
+                # named 'built'. Read the header of the requested pass.
+                for f in Path(work,'mir').glob('*.built.after.mir'):
                     s=f.read_text()
                     if '= __here()'in s:
                         seen.append(re.match(r'// MIR for `(.+?)` after built',s).group(1))
@@ -60,7 +64,7 @@ if __name__=='__main__':
     answers={}
     if cache.exists():
         for k,r,why,msg in map(json.loads,cache.read_text().splitlines()):
-            answers[k,r]=why,msg
+            if why!='compiler error' or 'NoneType' not in str(msg):answers[k,r]=why,msg
     with ProcessPoolExecutor(workers) as pool:
         files=list(pool.map(pieces,sorted(sources),chunksize=6))
     trials=sorted({(k,r)for k,_,xs in files for _,a,b,_ in xs for r in range(a+1,b+1)})

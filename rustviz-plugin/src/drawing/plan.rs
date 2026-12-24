@@ -39,6 +39,7 @@ pub(crate) struct Shown {
     pub header:Mark,
     pub drawn:l::Drawn,
     pub lines:Vec<Vec<Line>>,
+    pub strand:Vec<super::strands::Section>,
     pub dots:Vec<Mark>,
 }
 
@@ -349,7 +350,8 @@ impl Plan {
         }
         d.dots=kept;
         let lines=self.lines(t,c,&mut d);
-        Shown {slot:s,header,drawn:d,dots,lines}
+        let strand=super::strands::sections(t,s,&d,&lines);
+        Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
 
     pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
