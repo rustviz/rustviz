@@ -1,0 +1,17 @@
+{
+ "pages": 4706,
+ "counts": {
+  "agree_column_subject": [
+   265,
+   10
+  ],
+  "source_missing_method_call": [
+   5,
+   0
+  ],
+  "source_phantom_column": [
+   44,
+   0
+  ]
+ }
+}

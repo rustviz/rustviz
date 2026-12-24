@@ -2,7 +2,7 @@
 
 ## Current answer
 
-The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [return run](core.artifacts/round4/receipts/README.md) drew all 4,486 test inputs, 220 reader inputs and 60 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
+The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [comparison by expression](core.artifacts/round4/evaluated/README.md) drew all 4,486 test inputs, 220 reader inputs and 62 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
 
 **The accuracy goal is still open.** Returning a short-circuit expression now gives the same answer on one or two rows. Reformatting a match can still change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
@@ -212,3 +212,5 @@ The [neutral change run](core.artifacts/round4/neutral/README.md) on 57d flags 2
 ## Before laying out the marks
 
 [The first comparison by expression](core.artifacts/round4/evaluated/README.md) drew all 4,706 inputs and changed 1,755 pages. The drawing decides whether an event can be bypassed before it assigns rows. A separate walk through 127,128 groups checked the proof at the mark. Of the changed event occurrences 10,890 became certain and 493 became conditional. Both layouts of the earlier guard example now agree on all events. The narrower program adds two blocks, which add four places to show states. With the blocks held fixed the [two comparisons](core.artifacts/round4/evaluated/continue-arms.json) pass. The original pair remains one of two differences out of eight.
+
+The full run on 60i reproduced 1,770 changed pages including 15 on the extra controls. Both reader totals increased by 710. [Checking the later uses](core.artifacts/round4/evaluated/later-uses.json) finds 642 on separate paths and 14 that require looping. Among the 52 new reports of contradictory drops there are genuine mistakes. Two paths with different outcomes now reach the same brace and each can state its own outcome as if that applied to both. The [return check](core.artifacts/round4/evaluated/return-reports.json) also fails twice at the same mark. The supplied judge's contradictions rose from 9,826 to 11,989. The ninth review rose from 2,986 to 5,054.

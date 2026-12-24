@@ -1,0 +1,31 @@
+{
+  "axes": {
+    "claims": 1770,
+    "timeline_panel": 1770
+  },
+  "baseline": "5e2c47b6",
+  "by_step": {
+    "visits in the selected operation": 1770
+  },
+  "changed": 1770,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare60i-full": {
+      "added": [
+        "guard_after_binding",
+        "selected_operands"
+      ],
+      "compared": 60
+    },
+    "written60i": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "visits in the selected operation"
+  ],
+  "pages": 4766
+}

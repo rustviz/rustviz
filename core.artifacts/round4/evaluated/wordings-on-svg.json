@@ -1,0 +1,946 @@
+{
+  "inputs": {
+    "written60i": 4706,
+    "rare60i-full": 62
+  },
+  "wordings": {
+    "1.1": {
+      "form": "Own",
+      "template": "{x} owns a {T}.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        2,
+        "b@L2-3:line:partial_privilege",
+        "b owns a Box."
+      ],
+      "occurrences": 61590,
+      "programs": 4104
+    },
+    "1.2": {
+      "form": "Hold",
+      "template": "{x} holds a {T}.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        5,
+        "x@L5-6:line:full_privilege",
+        "x holds an i32."
+      ],
+      "occurrences": 60669,
+      "programs": 3932
+    },
+    "1.3": {
+      "form": "Reference",
+      "template": "{r} is an immutable|mutable reference to {place}.",
+      "sample": "written60i",
+      "example": [
+        "aliasing2",
+        4,
+        "a@L4-5:line:full_privilege",
+        "a is a mutable reference to x."
+      ],
+      "occurrences": 7725,
+      "programs": 974
+    },
+    "1.4": {
+      "form": "Carry",
+      "template": "{x} holds a {T} that borrows {s}.",
+      "sample": "written60i",
+      "example": [
+        "identity_swap",
+        5,
+        "x@L5-6:line:full_privilege",
+        "x holds an H that borrows a."
+      ],
+      "occurrences": 4998,
+      "programs": 1315
+    },
+    "2.1": {
+      "form": "Empty",
+      "template": "{x} has no value yet.",
+      "sample": "written60i",
+      "example": [
+        "ctor_let_950",
+        42,
+        "u@L42:dot",
+        "u has no value yet."
+      ],
+      "occurrences": 890,
+      "programs": 173
+    },
+    "2.2": {
+      "form": "MaybeEmpty",
+      "template": "{x} may have no value yet.",
+      "sample": "written60i",
+      "example": [
+        "rv3_1935_45",
+        17,
+        "s5@L17-18:line:full_privilege_uninit",
+        "s5 may have no value yet."
+      ],
+      "occurrences": 334,
+      "programs": 62
+    },
+    "3.1": {
+      "form": "Moved",
+      "template": "{s} moved on L{n}, so you can't use {s}.",
+      "sample": "written60i",
+      "example": [
+        "mv_back",
+        4,
+        "s@L4-5:line:full_privilege_uninit",
+        "s moved on L4, so you can't use s."
+      ],
+      "occurrences": 10878,
+      "programs": 1701
+    },
+    "3.2": {
+      "form": "MaybeMoved",
+      "template": "{s} may have moved on L{n}, so you can't use {s}.",
+      "sample": "written60i",
+      "example": [
+        "basic_if3",
+        11,
+        "x@L11-13:line:full_privilege_uninit",
+        "x may have moved on L6, so you can't use x."
+      ],
+      "occurrences": 2474,
+      "programs": 566
+    },
+    "3.3": {
+      "form": "MovedUntil",
+      "template": "{s} moved on L{n}, so you can't use {s} until it gets a new value.",
+      "sample": "written60i",
+      "example": [
+        "moved_ref_state",
+        8,
+        "q@L8-9:line:full_privilege_uninit",
+        "q moved on L8, so you can't use q until it gets a new value."
+      ],
+      "occurrences": 281,
+      "programs": 134
+    },
+    "3.4": {
+      "form": "MaybeMovedUntil",
+      "template": "{s} may have moved on L{n}, so you can't use {s} until it gets a new value.",
+      "sample": "written60i",
+      "example": [
+        "drop_paths_1904",
+        17,
+        "s@L17-18:line:full_privilege_uninit",
+        "s may have moved on L16, so you can't use s until it gets a new value."
+      ],
+      "occurrences": 248,
+      "programs": 68
+    },
+    "4.1": {
+      "form": "Part",
+      "template": "{s.part} moved on L{n}, so you can't use {s} as a whole.",
+      "sample": "rare60i-full",
+      "example": [
+        "member_drop",
+        7,
+        "p@L7-8:line:full_privilege_uninit",
+        "p.left moved on L7, so you can't use p as a whole."
+      ],
+      "occurrences": 2557,
+      "programs": 693
+    },
+    "4.2": {
+      "form": "MaybePart",
+      "template": "{s.part} may have moved on L{n}, so you can't use {s} as a whole.",
+      "sample": "written60i",
+      "example": [
+        "rv3_1935_46",
+        20,
+        "p@L20-21:line:full_privilege_uninit",
+        "p.a may have moved on L15, so you can't use p as a whole."
+      ],
+      "occurrences": 1704,
+      "programs": 532
+    },
+    "5.1": {
+      "form": "ExclusiveUntil",
+      "template": "{s} is borrowed mutably by {r}. Until L{n}, you can't use {s}.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        3,
+        "x@L3-4:line:revoked_privilege",
+        "x is borrowed mutably by y. Until L5, you can't use x."
+      ],
+      "occurrences": 3301,
+      "programs": 785
+    },
+    "5.2": {
+      "form": "SharedUntil",
+      "template": "{s} is borrowed immutably by {r}. Until L{n}, you can only read {s} or borrow it immutably.",
+      "sample": "written60i",
+      "example": [
+        "basic_deref6",
+        5,
+        "x@L5:dot:return",
+        "x is borrowed immutably by y. Until L7, you can only read x or borrow it immutably."
+      ],
+      "occurrences": 5842,
+      "programs": 1260
+    },
+    "5.3": {
+      "form": "MaybeExclusiveUntil",
+      "template": "{s} may be borrowed mutably by {r}. Until L{n}, you can't use {s}.",
+      "sample": "written60i",
+      "example": [
+        "rv3_owner_lines_1852",
+        45,
+        "x@L45:dot:return",
+        "x may be borrowed mutably by s. Until L46, you can't use x."
+      ],
+      "occurrences": 367,
+      "programs": 103
+    },
+    "5.4": {
+      "form": "MaybeSharedUntil",
+      "template": "{s} may be borrowed immutably by {r}. Until L{n}, you can only read {s} or borrow it immutably.",
+      "sample": "written60i",
+      "example": [
+        "basic_if7",
+        9,
+        "y@L9-13:line:partial_privilege",
+        "y may be borrowed immutably by x. Until L13, you can only read y or borrow it immutably."
+      ],
+      "occurrences": 697,
+      "programs": 178
+    },
+    "5.5": {
+      "form": "Exclusive",
+      "template": "{s} is borrowed mutably by {r}. You can't use {s} here.",
+      "sample": "written60i",
+      "example": [
+        "learner__y06",
+        8,
+        "v@L8-9:line:revoked_privilege",
+        "v is borrowed mutably by x. You can't use v here."
+      ],
+      "occurrences": 871,
+      "programs": 287
+    },
+    "5.6": {
+      "form": "Shared",
+      "template": "{s} is borrowed immutably by {r}. You can only read {s} or borrow it immutably here.",
+      "sample": "written60i",
+      "example": [
+        "fmt_macro_args_824",
+        14,
+        "s@L14:dot:return",
+        "s is borrowed immutably by r1. You can only read s or borrow it immutably here."
+      ],
+      "occurrences": 2890,
+      "programs": 656
+    },
+    "5.7": {
+      "form": "MaybeExclusive",
+      "template": "{s} may be borrowed mutably by {r}. You can't use {s} here.",
+      "sample": "written60i",
+      "example": [
+        "learner__y21",
+        4,
+        "o@L4-5:line:revoked_privilege",
+        "o may be borrowed mutably by r. You can't use o here."
+      ],
+      "occurrences": 111,
+      "programs": 35
+    },
+    "5.8": {
+      "form": "MaybeShared",
+      "template": "{s} may be borrowed immutably by {r}. You can only read {s} or borrow it immutably here.",
+      "sample": "written60i",
+      "example": [
+        "p4_write_loan",
+        9,
+        "x@L9-10:line:partial_privilege",
+        "x may be borrowed immutably by z. You can only read x or borrow it immutably here."
+      ],
+      "occurrences": 159,
+      "programs": 45
+    },
+    "6.1": {
+      "form": "Other",
+      "template": "The code beside this belongs to another path.",
+      "sample": "written60i",
+      "example": [
+        "basic_if",
+        6,
+        "x@L6-10:line:full_privilege_gray",
+        "The code beside this belongs to another path."
+      ],
+      "occurrences": 13264,
+      "programs": 2519
+    },
+    "7.1": {
+      "form": "Gets",
+      "template": "{x} gets a {T}.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        2,
+        "b@L2:dot:acquire",
+        "b gets a Box."
+      ],
+      "occurrences": 50260,
+      "programs": 4612
+    },
+    "7.2": {
+      "form": "MayGets",
+      "template": "{x} may get a {T}.",
+      "sample": "written60i",
+      "example": [
+        "c4__input_command",
+        17,
+        "steps@L17:dot:acquire",
+        "steps may get an i32."
+      ],
+      "occurrences": 3,
+      "programs": 3
+    },
+    "7.3": {
+      "form": "Caller",
+      "template": "The caller gets a {T}.",
+      "sample": "written60i",
+      "example": [
+        "testBorrow",
+        2,
+        "*>caller@L2:fn:copy",
+        "The caller gets an i32."
+      ],
+      "occurrences": 6935,
+      "programs": 1763
+    },
+    "7.4": {
+      "form": "MayCaller",
+      "template": "The caller may get a {T}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "7.5": {
+      "form": "Temporary",
+      "template": "The result of {f} is a temporary {T}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "7.6": {
+      "form": "Passed",
+      "template": "The caller passes a {T} as {x}.",
+      "sample": "written60i",
+      "example": [
+        "testMove",
+        1,
+        "a@L1:dot:parameter",
+        "The caller passes a String as a."
+      ],
+      "occurrences": 17830,
+      "programs": 3118
+    },
+    "8.1": {
+      "form": "Move",
+      "template": "{x} moves to {y}.",
+      "sample": "written60i",
+      "example": [
+        "mv_back",
+        4,
+        "s@L4:dot:move",
+        "s moves to y."
+      ],
+      "occurrences": 7049,
+      "programs": 1552
+    },
+    "8.2": {
+      "form": "MayMove",
+      "template": "{x} may move to {y}.",
+      "sample": "written60i",
+      "example": [
+        "inline__review_guards_dropping_a_reference_in_a_guard_leaves_the_payload_in_pl_2",
+        3,
+        "s@L3:dot:move",
+        "s may move to x."
+      ],
+      "occurrences": 2,
+      "programs": 1
+    },
+    "8.3": {
+      "form": "MoveInto",
+      "template": "{x} moves into {f}.",
+      "sample": "written60i",
+      "example": [
+        "generic_fn",
+        10,
+        "s@L10:dot:move",
+        "s moves into id."
+      ],
+      "occurrences": 10729,
+      "programs": 1755
+    },
+    "8.4": {
+      "form": "MayMoveInto",
+      "template": "{x} may move into {f}.",
+      "sample": "rare60i-full",
+      "example": [
+        "argument_of_failing_operation",
+        17,
+        "s@b6_p3@L17:dot:move",
+        "s may move into drop."
+      ],
+      "occurrences": 9,
+      "programs": 3
+    },
+    "9.1": {
+      "form": "Copy",
+      "template": "{x} is copied to {y}.",
+      "sample": "written60i",
+      "example": [
+        "basic_if4",
+        6,
+        "x>y@L6:arrow:copy",
+        "x is copied to y."
+      ],
+      "occurrences": 3536,
+      "programs": 957
+    },
+    "9.2": {
+      "form": "MayCopy",
+      "template": "{x} may be copied to {y}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "9.3": {
+      "form": "CopyInto",
+      "template": "{x} is copied into {f}.",
+      "sample": "written60i",
+      "example": [
+        "testBorrow",
+        2,
+        "x>*@L2:fn:copy",
+        "x is copied into *."
+      ],
+      "occurrences": 5280,
+      "programs": 1092
+    },
+    "9.4": {
+      "form": "MayCopyInto",
+      "template": "{x} may be copied into {f}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "10.1": {
+      "form": "Read",
+      "template": "This line reads {x}.",
+      "sample": "written60i",
+      "example": [
+        "basic_if",
+        3,
+        "x@L3:dot:test",
+        "This line reads x."
+      ],
+      "occurrences": 6995,
+      "programs": 2833
+    },
+    "10.2": {
+      "form": "MayRead",
+      "template": "This line may read {x}.",
+      "sample": "written60i",
+      "example": [
+        "shapes__cxrt1_f3_debug_assert",
+        6,
+        "flag@L6:dot:test",
+        "This line may read flag."
+      ],
+      "occurrences": 16,
+      "programs": 16
+    },
+    "11.1": {
+      "form": "Change",
+      "template": "This line assigns to {x}.",
+      "sample": "written60i",
+      "example": [
+        "basic_if8",
+        6,
+        "x@L6:dot:acquire",
+        "This line assigns to x."
+      ],
+      "occurrences": 1534,
+      "programs": 910
+    },
+    "11.2": {
+      "form": "MayChange",
+      "template": "This line may assign to {x}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "11.3": {
+      "form": "Through",
+      "template": "This line assigns to {x} through {r}.",
+      "sample": "written60i",
+      "example": [
+        "deref_basic",
+        4,
+        "x@L4:dot:acquire",
+        "This line assigns to y through x."
+      ],
+      "occurrences": 156,
+      "programs": 98
+    },
+    "11.4": {
+      "form": "MayThrough",
+      "template": "This line may assign to {x} through {r}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "12.1": {
+      "form": "Lend",
+      "template": "{r} borrows {s} immutably|mutably.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        3,
+        "x@L3:dot:borrow",
+        "y borrows x mutably."
+      ],
+      "occurrences": 13269,
+      "programs": 2369
+    },
+    "12.2": {
+      "form": "MayLend",
+      "template": "{r} may borrow {s} immutably|mutably.",
+      "sample": "written60i",
+      "example": [
+        "assert_macro_args_817",
+        10,
+        "r1@L10:dot:borrow+return",
+        "debug_assert_eq! may borrow r1 immutably."
+      ],
+      "occurrences": 6,
+      "programs": 2
+    },
+    "12.3": {
+      "form": "LendUntil",
+      "template": "{f} borrows {s} immutably|mutably until it returns.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        3,
+        "b@L3:dot:borrow",
+        "println! borrows b immutably until it returns."
+      ],
+      "occurrences": 27548,
+      "programs": 3763
+    },
+    "12.4": {
+      "form": "MayLendUntil",
+      "template": "{f} may borrow {s} immutably|mutably until it returns.",
+      "sample": "written60i",
+      "example": [
+        "shapes__cr_p28_assert_leg",
+        8,
+        "s@L8:dot:borrow",
+        "assert! may borrow s immutably until it returns."
+      ],
+      "occurrences": 12,
+      "programs": 6
+    },
+    "12.5": {
+      "form": "Relend",
+      "template": "{r} reborrows {place} immutably|mutably.",
+      "sample": "written60i",
+      "example": [
+        "reborrow",
+        9,
+        "r@L9:dot:borrow",
+        "r2 reborrows what r points to mutably."
+      ],
+      "occurrences": 4654,
+      "programs": 1132
+    },
+    "12.6": {
+      "form": "MayRelend",
+      "template": "{r} may reborrow {place} immutably|mutably.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "12.7": {
+      "form": "RelendUntil",
+      "template": "{f} reborrows {place} immutably|mutably until it returns.",
+      "sample": "written60i",
+      "example": [
+        "learner__y37",
+        7,
+        "self.v@L7:dot:borrow",
+        "push reborrows self.v mutably until it returns."
+      ],
+      "occurrences": 7478,
+      "programs": 1691
+    },
+    "12.8": {
+      "form": "MayRelendUntil",
+      "template": "{f} may reborrow {place} immutably|mutably until it returns.",
+      "sample": "written60i",
+      "example": [
+        "assert_macro_args_817",
+        11,
+        "r2@L11:dot:borrow+return",
+        "len may reborrow what r2 points to immutably until it returns."
+      ],
+      "occurrences": 6,
+      "programs": 1
+    },
+    "13.1": {
+      "form": "Last",
+      "template": "{r} isn't used after this, so the immutable|mutable borrow of {s} ends here.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        5,
+        "x@L5:dot:return",
+        "y isn't used after this, so the mutable borrow of x ends here."
+      ],
+      "occurrences": 15117,
+      "programs": 1949
+    },
+    "13.2": {
+      "form": "Unused",
+      "template": "{r} isn't used on this branch, so the immutable|mutable borrow of {s} ends here.",
+      "sample": "written60i",
+      "example": [
+        "fx3_followups",
+        7,
+        "s@L7:dot:return",
+        "r isn't used on this branch, so the immutable borrow of s ends here."
+      ],
+      "occurrences": 1274,
+      "programs": 264
+    },
+    "13.3": {
+      "form": "End",
+      "template": "The immutable|mutable borrow of {s} ends here.",
+      "sample": "written60i",
+      "example": [
+        "basic_if7",
+        7,
+        "c@L7:dot:return",
+        "The immutable borrow of c ends here."
+      ],
+      "occurrences": 3470,
+      "programs": 1133
+    },
+    "13.4": {
+      "form": "MayEnd",
+      "template": "The immutable|mutable borrow of {s} may end here.",
+      "sample": "written60i",
+      "example": [
+        "learner__y06",
+        9,
+        "v@L9:dot:return",
+        "The mutable borrow of v may end here."
+      ],
+      "occurrences": 2050,
+      "programs": 666
+    },
+    "14.1": {
+      "form": "Scope",
+      "template": "{x} goes out of scope.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        4,
+        "b@L4:dot:owner_go_out_of_scope",
+        "b goes out of scope."
+      ],
+      "occurrences": 28108,
+      "programs": 4672
+    },
+    "14.2": {
+      "form": "MayScope",
+      "template": "{x} may go out of scope here.",
+      "sample": "written60i",
+      "example": [
+        "inline__scope_conditions_early_return_before_the_operator",
+        3,
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "s may go out of scope here;"
+      ],
+      "occurrences": 2,
+      "programs": 2
+    },
+    "15.1": {
+      "form": "Drop",
+      "template": "Its {T} is dropped here.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        4,
+        "b@L4:dot:owner_go_out_of_scope",
+        "Its Box is dropped here."
+      ],
+      "occurrences": 11159,
+      "programs": 3882
+    },
+    "15.2": {
+      "form": "MayDrop",
+      "template": "If it does, its {T} is dropped.",
+      "sample": "written60i",
+      "example": [
+        "inline__scope_conditions_early_return_before_the_operator",
+        3,
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "if it does, its String is dropped."
+      ],
+      "occurrences": 2,
+      "programs": 2
+    },
+    "15.3": {
+      "form": "IfPresent",
+      "template": "If it still has its value, that is dropped here.",
+      "sample": "written60i",
+      "example": [
+        "basic_if3",
+        14,
+        "x@L14:dot:owner_go_out_of_scope",
+        "If it still has its value, that is dropped here."
+      ],
+      "occurrences": 1455,
+      "programs": 717
+    },
+    "15.4": {
+      "form": "NoDrop",
+      "template": "Its value moved on L{n}, so nothing is dropped here.",
+      "sample": "written60i",
+      "example": [
+        "mv_back",
+        6,
+        "s@L6:dot:no_drop+owner_go_out_of_scope",
+        "Its value moved on L4, so nothing is dropped here."
+      ],
+      "occurrences": 4272,
+      "programs": 1787
+    },
+    "15.5": {
+      "form": "Old",
+      "template": "The old value of {x} is dropped here.",
+      "sample": "written60i",
+      "example": [
+        "rc_handles",
+        11,
+        "t@L11:dot:acquire+drop",
+        "The old value of t is dropped here."
+      ],
+      "occurrences": 507,
+      "programs": 314
+    },
+    "15.6": {
+      "form": "MayOld",
+      "template": "If it does, the old value of {x} is dropped.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "15.7": {
+      "form": "IfOld",
+      "template": "If {x} still has its old value, that is dropped here.",
+      "sample": "written60i",
+      "example": [
+        "drop_paths_1904",
+        18,
+        "s@L18:dot:acquire+drop",
+        "If s still has its old value, that is dropped here."
+      ],
+      "occurrences": 266,
+      "programs": 100
+    },
+    "16.1": {
+      "form": "NotMut",
+      "template": "{x} isn't mut, so you can't reassign it or borrow it mutably.",
+      "sample": "written60i",
+      "example": [
+        "box",
+        null,
+        "hdr:b",
+        "b isn't mut, so you can't reassign it or borrow it mutably."
+      ],
+      "occurrences": 26689,
+      "programs": 4677
+    },
+    "16.2": {
+      "form": "AlreadyAssigned",
+      "template": "{x} isn't mut and may already have its value, so you can't assign to it.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "16.3": {
+      "form": "ImmutableReference",
+      "template": "{r} is an immutable reference, so you can only read {place}.",
+      "sample": "written60i",
+      "example": [
+        "aliasing1",
+        null,
+        "hdr:a",
+        "a is an immutable reference, so you can only read what a points to."
+      ],
+      "occurrences": 5974,
+      "programs": 2198
+    },
+    "16.4": {
+      "form": "BehindReference",
+      "template": "{place} can't be moved out through {r}.",
+      "sample": "written60i",
+      "example": [
+        "reborrow",
+        null,
+        "hdr:r",
+        "What r points to can't be moved out through r."
+      ],
+      "occurrences": 2682,
+      "programs": 1369
+    },
+    "16.5": {
+      "form": "Index",
+      "template": "{v}[{i}] can't be moved out of {v}.",
+      "sample": "written60i",
+      "example": [
+        "p4_array_branch",
+        null,
+        "hdr:a",
+        "a[i] can't be moved out of a."
+      ],
+      "occurrences": 181,
+      "programs": 106
+    },
+    "16.6": {
+      "form": "HasDrop",
+      "template": "{T} has its own Drop, so its parts can't be moved out.",
+      "sample": "written60i",
+      "example": [
+        "rc_inside",
+        null,
+        "hdr:n",
+        "Noisy has its own Drop, so its parts can't be moved out."
+      ],
+      "occurrences": 214,
+      "programs": 92
+    },
+    "17.1": {
+      "form": "Reserve",
+      "template": "{f} borrows {v} mutably. Until its arguments are done, {v} can still be read.",
+      "sample": "rare60i-full",
+      "example": [
+        "inside_strokes",
+        25,
+        "v@L25:dot:borrow",
+        "push borrows v mutably. Until its arguments are done, v can still be read."
+      ],
+      "occurrences": 68,
+      "programs": 28
+    },
+    "18.1": {
+      "form": "Guard",
+      "template": "Until the guard is done, {x} can't be reassigned or borrowed mutably.",
+      "sample": "rare60i-full",
+      "example": [
+        "body_selection",
+        40,
+        "x@L40:dot:move+use",
+        "Until the guard is done, x can't be reassigned or borrowed mutably."
+      ],
+      "occurrences": 298,
+      "programs": 196
+    },
+    "19.1": {
+      "form": "Raw",
+      "template": "{p} gets a raw pointer to {n}. {n} isn't borrowed by it.",
+      "sample": "written60i",
+      "example": [
+        "identity_raw",
+        5,
+        "x@L5:dot:use",
+        "p gets a raw pointer to x. x isn't borrowed by it."
+      ],
+      "occurrences": 96,
+      "programs": 45
+    },
+    "20.1": {
+      "form": "Signature",
+      "template": "The signature of {f} ties {r} to {a} and {b}, so both stay borrowed while {r} is used.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "21.1": {
+      "form": "UntilDrop",
+      "template": "{s} stays borrowed until {g} is dropped on L{n}.",
+      "sample": "written60i",
+      "example": [
+        "interior_mut_lend",
+        20,
+        "m@L20:dot:borrow",
+        "m stays borrowed until g is dropped on L24."
+      ],
+      "occurrences": 183,
+      "programs": 88
+    },
+    "22.1": {
+      "form": "Lifetime",
+      "template": "The type of {x} asks for a borrow that lasts for all of {'a}.",
+      "occurrences": 0,
+      "programs": 0
+    },
+    "23.1": {
+      "form": "MoveType",
+      "template": "{T} isn't Copy, so assigning or passing {x} moves it.",
+      "sample": "written60i",
+      "example": [
+        "rc_fields",
+        null,
+        "hdr:p",
+        "P isn't Copy, so assigning or passing p moves it."
+      ],
+      "occurrences": 17592,
+      "programs": 4293
+    },
+    "23.2": {
+      "form": "CopyType",
+      "template": "{T} is Copy, so assigning or passing {x} copies it.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        null,
+        "hdr:x",
+        "i32 is Copy, so assigning or passing x copies it."
+      ],
+      "occurrences": 15218,
+      "programs": 3920
+    },
+    "23.3": {
+      "form": "PassMut",
+      "template": "{x} is a mutable reference, so passing it on moves or reborrows it.",
+      "sample": "written60i",
+      "example": [
+        "mutRef",
+        null,
+        "hdr:y",
+        "y is a mutable reference, so passing it on moves or reborrows it."
+      ],
+      "occurrences": 2937,
+      "programs": 1342
+    }
+  },
+  "missing": [
+    "11.2",
+    "11.4",
+    "12.6",
+    "15.6",
+    "16.2",
+    "20.1",
+    "22.1",
+    "7.4",
+    "7.5",
+    "9.2",
+    "9.4"
+  ],
+  "unparsed": {}
+}

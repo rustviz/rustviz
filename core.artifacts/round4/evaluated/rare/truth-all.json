@@ -1,0 +1,689 @@
+{
+  "causes": {
+    "act": [
+      7,
+      5
+    ],
+    "arrow": [
+      10,
+      7
+    ],
+    "dest": [
+      52,
+      13
+    ],
+    "drop": [
+      2,
+      2
+    ],
+    "holder": [
+      4,
+      2
+    ],
+    "how": [
+      2,
+      2
+    ],
+    "kept": [
+      6,
+      3
+    ],
+    "mode": [
+      1,
+      1
+    ],
+    "one end": [
+      16,
+      10
+    ],
+    "part": [
+      2,
+      2
+    ],
+    "paths": [
+      25,
+      8
+    ],
+    "place": [
+      9,
+      3
+    ],
+    "state": [
+      5,
+      3
+    ],
+    "stretch": [
+      8,
+      3
+    ],
+    "type": [
+      10,
+      2
+    ]
+  },
+  "forms": {
+    "arrow/arrow": {
+      "contradicted": [
+        10,
+        7
+      ]
+    },
+    "arrow/oneend": {
+      "contradicted": [
+        16,
+        10
+      ]
+    },
+    "drop/dropped": {
+      "confirmed": [
+        66,
+        38
+      ],
+      "contradicted": [
+        5,
+        4
+      ],
+      "undecided": [
+        3,
+        1
+      ]
+    },
+    "drop/notdropped": {
+      "confirmed": [
+        48,
+        26
+      ],
+      "contradicted": [
+        5,
+        3
+      ]
+    },
+    "drop/old": {
+      "confirmed": [
+        4,
+        4
+      ]
+    },
+    "drop/scope": {
+      "confirmed": [
+        236,
+        62
+      ],
+      "contradicted": [
+        6,
+        3
+      ],
+      "undecided": [
+        5,
+        1
+      ]
+    },
+    "drop/stillmaybe": {
+      "confirmed": [
+        11,
+        9
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "holder/borrowed": {
+      "confirmed": [
+        111,
+        29
+      ],
+      "contradicted": [
+        6,
+        4
+      ],
+      "undecided": [
+        15,
+        3
+      ]
+    },
+    "holder/borrows": {
+      "confirmed": [
+        31,
+        17
+      ]
+    },
+    "holder/going": {
+      "confirmed": [
+        18,
+        6
+      ]
+    },
+    "holder/lend": {
+      "confirmed": [
+        334,
+        45
+      ],
+      "contradicted": [
+        10,
+        4
+      ],
+      "undecided": [
+        2,
+        1
+      ]
+    },
+    "holder/points": {
+      "confirmed": [
+        85,
+        16
+      ],
+      "undecided": [
+        2,
+        1
+      ]
+    },
+    "move/building": {
+      "confirmed": [
+        17,
+        8
+      ]
+    },
+    "move/callergets": {
+      "confirmed": [
+        68,
+        19
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "move/moves": {
+      "confirmed": [
+        231,
+        39
+      ],
+      "contradicted": [
+        57,
+        16
+      ],
+      "undecided": [
+        2,
+        1
+      ]
+    },
+    "move/newvalue": {
+      "confirmed": [
+        379,
+        60
+      ],
+      "contradicted": [
+        8,
+        3
+      ]
+    },
+    "move/param": {
+      "confirmed": [
+        192,
+        30
+      ]
+    },
+    "reason/changes": {
+      "confirmed": [
+        10,
+        8
+      ]
+    },
+    "reason/reads": {
+      "confirmed": [
+        64,
+        23
+      ],
+      "contradicted": [
+        8,
+        6
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "state/limit": {
+      "confirmed": [
+        62,
+        15
+      ]
+    },
+    "state/mayhave": {
+      "confirmed": [
+        12,
+        6
+      ]
+    },
+    "state/moved": {
+      "confirmed": [
+        85,
+        24
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        2,
+        2
+      ]
+    },
+    "state/none": {
+      "confirmed": [
+        4,
+        2
+      ]
+    },
+    "state/partly": {
+      "confirmed": [
+        21,
+        10
+      ]
+    },
+    "state/readonly": {
+      "confirmed": [
+        67,
+        18
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "state/reserved": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "state/some": {
+      "confirmed": [
+        3,
+        2
+      ]
+    },
+    "state/value": {
+      "confirmed": [
+        783,
+        61
+      ],
+      "contradicted": [
+        9,
+        3
+      ],
+      "undecided": [
+        23,
+        7
+      ]
+    },
+    "unread/": {
+      "undecided": [
+        23,
+        5
+      ]
+    },
+    "until/ends": {
+      "confirmed": [
+        172,
+        31
+      ],
+      "contradicted": [
+        14,
+        5
+      ]
+    },
+    "until/stretches": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "when/callergets": {
+      "confirmed": [
+        14,
+        6
+      ]
+    },
+    "when/dropped": {
+      "confirmed": [
+        11,
+        4
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "when/ends": {
+      "confirmed": [
+        1,
+        1
+      ]
+    },
+    "when/moves": {
+      "contradicted": [
+        3,
+        1
+      ]
+    },
+    "when/newvalue": {
+      "confirmed": [
+        13,
+        8
+      ]
+    },
+    "when/notdropped": {
+      "confirmed": [
+        4,
+        3
+      ]
+    },
+    "when/scope": {
+      "confirmed": [
+        26,
+        7
+      ],
+      "undecided": [
+        2,
+        2
+      ]
+    },
+    "when/stillmaybe": {
+      "confirmed": [
+        2,
+        2
+      ]
+    }
+  },
+  "groups": {
+    "arrow": {
+      "contradicted": [
+        26,
+        15
+      ]
+    },
+    "drop": {
+      "confirmed": [
+        365,
+        62
+      ],
+      "contradicted": [
+        16,
+        8
+      ],
+      "undecided": [
+        9,
+        2
+      ]
+    },
+    "holder": {
+      "confirmed": [
+        579,
+        45
+      ],
+      "contradicted": [
+        16,
+        7
+      ],
+      "undecided": [
+        19,
+        4
+      ]
+    },
+    "move": {
+      "confirmed": [
+        887,
+        62
+      ],
+      "contradicted": [
+        65,
+        18
+      ],
+      "undecided": [
+        3,
+        2
+      ]
+    },
+    "reason": {
+      "confirmed": [
+        74,
+        27
+      ],
+      "contradicted": [
+        8,
+        6
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "state": {
+      "confirmed": [
+        1039,
+        62
+      ],
+      "contradicted": [
+        11,
+        4
+      ],
+      "undecided": [
+        25,
+        8
+      ]
+    },
+    "unread": {
+      "undecided": [
+        23,
+        5
+      ]
+    },
+    "until": {
+      "confirmed": [
+        174,
+        31
+      ],
+      "contradicted": [
+        14,
+        5
+      ]
+    },
+    "when": {
+      "confirmed": [
+        71,
+        8
+      ],
+      "contradicted": [
+        3,
+        1
+      ],
+      "undecided": [
+        3,
+        2
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      3189,
+      62
+    ],
+    "contradicted": [
+      159,
+      41
+    ],
+    "undecided": [
+      83,
+      18
+    ]
+  },
+  "witnesses": {
+    "act": {
+      "cause": "act",
+      "form": "reads",
+      "kind": "reason",
+      "mark": "r@L8:dot:acquire+return+test",
+      "program": "assignment_or_borrow",
+      "reason": "what r points to is written on L8",
+      "sentence": "This line reads what r points to.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "arrow": {
+      "cause": "arrow",
+      "form": "arrow",
+      "kind": "arrow",
+      "mark": "to_string>the_temporary_String@L4:arrow:move",
+      "program": "borrowed_bounds",
+      "reason": "it doesn't name the_temporary_String: nothing in it goes from to_string to the_temporary_String",
+      "sentence": "The temporary String gets a String.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "dest": {
+      "cause": "dest",
+      "form": "moves",
+      "kind": "move",
+      "mark": "fut>.await@L4:arrow:move",
+      "program": "await_sign",
+      "reason": "fut goes into into_future, nowhere: it is only borrowed, not to .await",
+      "sentence": "fut moves into .await.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "drop": {
+      "cause": "drop",
+      "form": "dropped",
+      "kind": "drop",
+      "mark": "arg@b5_p0@L5:dot:owner_go_out_of_scope",
+      "program": "await_sign",
+      "reason": "arg moved out before: nothing is dropped",
+      "sentence": "Its String is dropped here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "holder": {
+      "cause": "holder",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "v@L15-16:line:revoked_privilege",
+      "program": "fixed_bindings",
+      "reason": "L15-16: replaceable holds no borrow of v on any path here; rustc: borrow later used by `shared`",
+      "sentence": "v is borrowed mutably by shared and replaceable.",
+      "verdict": "contradicted",
+      "way": "both"
+    },
+    "how": {
+      "cause": "how",
+      "form": "ends",
+      "kind": "until",
+      "mark": "left@L7:dot:borrow+return",
+      "program": "holder_join_and_restart",
+      "reason": "rustc's loan of left is mutable, not immutable",
+      "sentence": "The immutable borrow of left ends here.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "kept": {
+      "cause": "kept",
+      "form": "ends",
+      "kind": "until",
+      "mark": "r>s@L7:arrow:static_die",
+      "program": "reassign_alternative_loans",
+      "reason": "behind L7 the borrow of s is still in force: r keeps it; rustc: borrow later used by `r`",
+      "sentence": "The immutable borrow of s ends here.",
+      "verdict": "contradicted",
+      "way": "both"
+    },
+    "mode": {
+      "cause": "mode",
+      "form": "reads",
+      "kind": "reason",
+      "mark": "p@L5:dot:move+test",
+      "program": "option_arm_cleanup",
+      "reason": "p moves on L5",
+      "sentence": "This line reads p.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "one end": {
+      "cause": "one end",
+      "form": "oneend",
+      "kind": "arrow",
+      "mark": "limit@b3_p0>caller@L5:arrow:copy",
+      "program": "borrowed_opaque_callable",
+      "reason": "it doesn't name caller: nothing in it goes from limit to caller",
+      "sentence": "limit is copied into the closure.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "part": {
+      "cause": "part",
+      "form": "dropped",
+      "kind": "drop",
+      "mark": "t@L6:dot:owner_go_out_of_scope",
+      "program": "anonymous_part_drop",
+      "reason": "a part of t moved out before: only the rest is dropped",
+      "sentence": "Its Vec<i32> is dropped here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "paths": {
+      "cause": "paths",
+      "form": "moves",
+      "kind": "move",
+      "mark": "s@b3_p0>drop@L2:arrow:move",
+      "program": "argument_of_failing_operation",
+      "reason": "s moves on only some of the ways over L2",
+      "sentence": "s moves into drop.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "place": {
+      "cause": "place",
+      "form": "ends",
+      "kind": "until",
+      "mark": "c@b4_p0>x@b4_p0@L7:arrow:static_die",
+      "program": "branch_entrances",
+      "reason": "rustc has no loan of x on L7",
+      "sentence": "The immutable borrow of x ends here.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "state": {
+      "cause": "state",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "flag@b8_p1@L6:dot:parameter",
+      "program": "match_arm_release",
+      "reason": "no borrow of flag is in force here",
+      "sentence": "flag is borrowed immutably by the closure.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "stretch": {
+      "cause": "stretch",
+      "form": "lend",
+      "kind": "holder",
+      "mark": "b.0@b4_p1@L7:dot:borrow",
+      "program": "box_and_member_capture",
+      "reason": "the borrow of b.0 goes on behind L7",
+      "sentence": "push reborrows b.0 mutably until it returns.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "type": {
+      "cause": "type",
+      "form": "value",
+      "kind": "state",
+      "mark": "bv3@L12-13:line:full_privilege",
+      "program": "match_arm_release",
+      "reason": "L12-13: bv3 is a `()`, not a unit value",
+      "sentence": "bv3 holds a unit value.",
+      "verdict": "contradicted",
+      "way": "read"
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "axes": {
+    "claims": 15,
+    "timeline_panel": 15
+  },
+  "changed": 15,
+  "events": {
+    "effect Leaves Dot": [
+      8,
+      1
+    ],
+    "introduction None -> When ? succeeds": [
+      2,
+      1
+    ],
+    "introduction On each pass -> None": [
+      5,
+      1
+    ],
+    "new evidence Back Arrow": [
+      4,
+      3
+    ],
+    "new evidence Back Dot": [
+      7,
+      3
+    ],
+    "new evidence Give Arrow": [
+      33,
+      10
+    ],
+    "new evidence Give Dot": [
+      33,
+      10
+    ],
+    "new evidence Give Function": [
+      4,
+      4
+    ],
+    "new evidence Inspect Dot": [
+      4,
+      3
+    ],
+    "new evidence Leaves Dot": [
+      21,
+      5
+    ],
+    "new evidence Lend Arrow": [
+      2,
+      2
+    ],
+    "new evidence Lend Call": [
+      1,
+      1
+    ],
+    "new evidence Lend Dot": [
+      3,
+      3
+    ],
+    "new evidence Result Arrow": [
+      5,
+      4
+    ],
+    "new evidence Result Dot": [
+      2,
+      2
+    ],
+    "new evidence Result Function": [
+      3,
+      3
+    ],
+    "new evidence Store Dot": [
+      17,
+      7
+    ],
+    "now certain Back Arrow": [
+      3,
+      2
+    ],
+    "now certain Back Dot": [
+      6,
+      2
+    ],
+    "now certain Give Arrow": [
+      33,
+      10
+    ],
+    "now certain Give Dot": [
+      33,
+      10
+    ],
+    "now certain Give Function": [
+      4,
+      4
+    ],
+    "now certain Inspect Dot": [
+      4,
+      3
+    ],
+    "now certain Leaves Dot": [
+      13,
+      5
+    ],
+    "now certain Lend Arrow": [
+      2,
+      2
+    ],
+    "now certain Lend Call": [
+      1,
+      1
+    ],
+    "now certain Lend Dot": [
+      3,
+      3
+    ],
+    "now certain Result Arrow": [
+      5,
+      4
+    ],
+    "now certain Result Dot": [
+      2,
+      2
+    ],
+    "now certain Result Function": [
+      3,
+      3
+    ],
+    "now certain Store Dot": [
+      17,
+      7
+    ],
+    "now possible Back Arrow": [
+      1,
+      1
+    ],
+    "now possible Back Dot": [
+      1,
+      1
+    ]
+  },
+  "pages": 60,
+  "unresolved": {}
+}

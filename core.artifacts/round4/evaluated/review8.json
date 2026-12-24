@@ -1,0 +1,2735 @@
+{
+  "additional": {
+    "changed": 1,
+    "names": {},
+    "negative_tests": 8
+  },
+  "cases": {
+    "confirmed by Box destructor": [
+      138,
+      94
+    ],
+    "confirmed by calls and closures": [
+      324,
+      155
+    ],
+    "confirmed by function pointer": [
+      139,
+      23
+    ],
+    "confirmed by loan on one arm": [
+      67,
+      40
+    ],
+    "confirmed by release at a choice": [
+      1,
+      1
+    ],
+    "confirmed by temporary with a real drop": [
+      947,
+      276
+    ],
+    "confirmed by written call destination": [
+      2718,
+      491
+    ],
+    "original proofs": [
+      2532,
+      1282
+    ],
+    "resolved destination of an operand": [
+      3045,
+      561
+    ],
+    "resolved destruction and remaining value": [
+      138,
+      94
+    ],
+    "resolved operand classified as read": [
+      24,
+      24
+    ],
+    "resolved origin and destination of a borrow": [
+      116,
+      31
+    ],
+    "resolved passage endpoints": [
+      662,
+      342
+    ],
+    "resolved release of a loan": [
+      68,
+      41
+    ],
+    "resolved state at insertion on line": [
+      89,
+      21
+    ],
+    "resolved state when a parameter arrives": [
+      192,
+      119
+    ],
+    "review": [
+      5123,
+      1365
+    ],
+    "review destination of an operand": [
+      1560,
+      327
+    ],
+    "review destruction and remaining value": [
+      657,
+      316
+    ],
+    "review duration of a loan": [
+      27,
+      12
+    ],
+    "review holder going": [
+      2,
+      1
+    ],
+    "review move building": [
+      22,
+      17
+    ],
+    "review operand classified as read": [
+      99,
+      76
+    ],
+    "review origin and destination of a borrow": [
+      44,
+      17
+    ],
+    "review passage endpoints": [
+      468,
+      304
+    ],
+    "review placement of scope exit": [
+      524,
+      194
+    ],
+    "review reason changes": [
+      8,
+      4
+    ],
+    "review release of a loan": [
+      1004,
+      321
+    ],
+    "review state at insertion on line": [
+      130,
+      53
+    ],
+    "review state limit": [
+      5,
+      3
+    ],
+    "review state readonly": [
+      16,
+      8
+    ],
+    "review state when a parameter arrives": [
+      119,
+      97
+    ],
+    "review target and holders of a loan": [
+      438,
+      242
+    ]
+  },
+  "examples": {
+    "Box destructor / moved payload stated instead": [
+      "box_contents_maybe_moved_join_921",
+      561,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "String"
+      }
+    ],
+    "Box destructor / no destructor": [
+      "box_contents_maybe_moved_join_921",
+      561,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / normal path around drop": [
+      "box_contents_maybe_moved_join_921",
+      561,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / pointee as receiver": [
+      "box_contents_maybe_moved_join_921",
+      561,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / wrong row": [
+      "box_contents_maybe_moved_join_921",
+      561,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L0:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "calls and closures / different binding": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / different call": [
+      "book__c13_11_sort_by_key_fnmut",
+      403,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "not_the_callee"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / different duration": [
+      "book__c13_11_sort_by_key_fnmut",
+      403,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "GoesOn",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / different name": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "a name nobody wrote",
+          "var": "missing"
+        }
+      }
+    ],
+    "calls and closures / different type": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "absent type",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / missing capture initializer": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / only cleanup ends": [
+      "book__c13_11_sort_by_key_fnmut",
+      403,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / reverse arrow": [
+      "assign_block_reborrow_1486",
+      202,
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      },
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      }
+    ],
+    "calls and closures / wrong endpoint": [
+      "assign_block_reborrow_1486",
+      202,
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      },
+      "wrong>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      }
+    ],
+    "calls and closures / wrong mode": [
+      "book__c13_11_sort_by_key_fnmut",
+      403,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Shared",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / wrong operation": [
+      "book__c13_03_fnmut_counter",
+      394,
+      "count@b4_p1@L3:dot:acquire+parameter+test",
+      {
+        "discriminant": false,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              },
+              "deref"
+            ]
+          },
+          "text": "count",
+          "var": "count"
+        }
+      },
+      "count@b4_p1@L3:dot:acquire+parameter+test",
+      {
+        "discriminant": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              },
+              "deref"
+            ]
+          },
+          "text": "count",
+          "var": "count"
+        }
+      }
+    ],
+    "calls and closures / wrong ownership": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / wrong row": [
+      "approx_closure_body_133",
+      83,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L0:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "function pointer / closure": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / different variable": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / function item": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / move claimed": [
+      "edition2024__opaque_fork_end_1884",
+      1999,
+      "caller>route@L7:arrow:init_ref_param",
+      {
+        "caller": "OfFunction",
+        "moves": false,
+        "noun": "function pointer",
+        "to": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "caller>route@L7:arrow:init_ref_param",
+      {
+        "caller": "OfFunction",
+        "moves": true,
+        "noun": "function pointer",
+        "to": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / owns claimed": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / raw pointer claimed": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "raw pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / reference claimed": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "immutable reference",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / reference to pointer": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / wrapper around pointer": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "function pointer / wrong row": [
+      "edition2024__opaque_fork_end_1884",
+      1986,
+      "route@L7-8:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      },
+      "route@L0:line:partial_privilege",
+      {
+        "noun": "function pointer",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "route",
+          "var": "route"
+        }
+      }
+    ],
+    "loan on one arm / absent test": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / another iteration": [
+      "fubatch4_cond_assign_ref_loop_slant",
+      2737,
+      "r>s@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "r",
+          "var": "r"
+        },
+        "loans": [
+          3
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "r>s@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "r",
+          "var": "r"
+        },
+        "loans": [
+          3
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / different loan mode": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Mutable",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / end only on sibling": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / imaginary end": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / overlapping loan survives": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / reverse arrow": [
+      "edition2024__progen_1906_1127_46_invalid_state",
+      2032,
+      "m>s3@L21:arrow:mutable_die",
+      {
+        "branch": false,
+        "how": "Mutable",
+        "last": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "m",
+          "var": "m"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s3",
+            "var": "s3"
+          }
+        ]
+      },
+      "m>s3@L21:arrow:mutable_die",
+      {
+        "branch": false,
+        "how": "Mutable",
+        "last": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "m",
+          "var": "m"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s3",
+            "var": "s3"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / wrong branch status": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": false,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / wrong holder": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "wrong variable"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / wrong lender": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 0,
+              "projection": []
+            },
+            "text": "wrong variable"
+          }
+        ]
+      }
+    ],
+    "loan on one arm / wrong row": [
+      "copied_ref_end_in_arm_then_fn_1532",
+      1207,
+      "s@L6:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      },
+      "s@L0:dot:return",
+      {
+        "branch": true,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "r2",
+          "var": "r2"
+        },
+        "loans": [
+          0
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        ]
+      }
+    ],
+    "release at a choice / different holder": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / identifies a single arm": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": true,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / names a last use": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": {
+            "text": "someone"
+          },
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / no compiler end": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / no surviving exit": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / nonexistent lender": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 1000000000,
+                "projection": []
+              },
+              "text": "no_lender"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / wrong choice row": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L0:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "release at a choice / wrong loan mode": [
+      "edition2024__chain_multiline_split_1291",
+      1793,
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Mutable",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      },
+      "r@b8_p3@L56:dot:return",
+      {
+        "BorrowEnds": {
+          "branch": false,
+          "how": "Shared",
+          "last": null,
+          "loans": [
+            0
+          ],
+          "of": [
+            {
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "text": "c",
+              "var": "c"
+            }
+          ]
+        }
+      }
+    ],
+    "temporary with a real drop / different source on arrow": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "wrong_source>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / false result noun": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "a different type",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / no drop in runtime MIR": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / other temporary of the same type": [
+      "block_break_local_1288",
+      380,
+      "whole>the_temporary_String@b13_p0@L73:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "whole>the_temporary_String@b13_p0@L73:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / replace by return place": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "the temporary u32"
+        }
+      }
+    ],
+    "temporary with a real drop / reverse mode": [
+      "borrow_nodrop_referent",
+      515,
+      "y>the_temporary_String@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 11,
+            "projection": []
+          },
+          "text": "y",
+          "var": "y"
+        },
+        "loans": [
+          2
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 12,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        ]
+      },
+      "y>the_temporary_String@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Mutable",
+        "last": {
+          "place": {
+            "local": 11,
+            "projection": []
+          },
+          "text": "y",
+          "var": "y"
+        },
+        "loans": [
+          2
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 12,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        ]
+      }
+    ],
+    "temporary with a real drop / reversed arrow": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / wrong line": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L0:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / wrong operand": [
+      "call_arg_before_try_1195",
+      910,
+      "s>the_temporary_String@b10_p1@L14:arrow:move",
+      {
+        "to": {
+          "Place": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        },
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "s",
+          "var": "s"
+        }
+      },
+      "s>the_temporary_String@b10_p1@L14:arrow:move",
+      {
+        "to": {
+          "Place": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        },
+        "what": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "the temporary u32"
+        }
+      }
+    ],
+    "temporary with a real drop / wrong type": [
+      "arrow_heads_1316",
+      189,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary __NotTheType"
+        }
+      }
+    ],
+    "written call destination / different operand": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 14,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      }
+    ],
+    "written call destination / different source name": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "other operand",
+          "var": "gate"
+        }
+      }
+    ],
+    "written call destination / no corresponding compiler input": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      }
+    ],
+    "written call destination / other call and matching ID": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>absent_operation@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "absent_operation"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      }
+    ],
+    "written call destination / swapped endpoints": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      }
+    ],
+    "written call destination / wrong row": [
+      "aggregate_operand_loans_1657",
+      38,
+      "gate>?@L92:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      },
+      "gate>?@L0:arrow:copy",
+      {
+        "into": true,
+        "to": {
+          "text": "?"
+        },
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "gate",
+          "var": "gate"
+        }
+      }
+    ]
+  },
+  "frozen": [
+    9457,
+    1956
+  ],
+  "matched": [
+    10056,
+    2113
+  ],
+  "planted": {
+    "Box destructor / moved payload stated instead": [
+      138,
+      94
+    ],
+    "Box destructor / no destructor": [
+      138,
+      94
+    ],
+    "Box destructor / normal path around drop": [
+      138,
+      94
+    ],
+    "Box destructor / pointee as receiver": [
+      138,
+      94
+    ],
+    "Box destructor / wrong row": [
+      138,
+      94
+    ],
+    "calls and closures / different binding": [
+      324,
+      155
+    ],
+    "calls and closures / different call": [
+      116,
+      31
+    ],
+    "calls and closures / different duration": [
+      116,
+      31
+    ],
+    "calls and closures / different name": [
+      324,
+      155
+    ],
+    "calls and closures / different type": [
+      166,
+      102
+    ],
+    "calls and closures / missing capture initializer": [
+      144,
+      98
+    ],
+    "calls and closures / only cleanup ends": [
+      116,
+      31
+    ],
+    "calls and closures / reverse arrow": [
+      40,
+      16
+    ],
+    "calls and closures / wrong endpoint": [
+      40,
+      16
+    ],
+    "calls and closures / wrong mode": [
+      116,
+      31
+    ],
+    "calls and closures / wrong operation": [
+      24,
+      24
+    ],
+    "calls and closures / wrong ownership": [
+      144,
+      98
+    ],
+    "calls and closures / wrong row": [
+      324,
+      155
+    ],
+    "function pointer / closure": [
+      139,
+      23
+    ],
+    "function pointer / different variable": [
+      139,
+      23
+    ],
+    "function pointer / function item": [
+      139,
+      23
+    ],
+    "function pointer / move claimed": [
+      48,
+      21
+    ],
+    "function pointer / owns claimed": [
+      89,
+      21
+    ],
+    "function pointer / raw pointer claimed": [
+      139,
+      23
+    ],
+    "function pointer / reference claimed": [
+      139,
+      23
+    ],
+    "function pointer / reference to pointer": [
+      139,
+      23
+    ],
+    "function pointer / wrapper around pointer": [
+      139,
+      23
+    ],
+    "function pointer / wrong row": [
+      139,
+      23
+    ],
+    "loan on one arm / absent test": [
+      55,
+      36
+    ],
+    "loan on one arm / another iteration": [
+      12,
+      4
+    ],
+    "loan on one arm / different loan mode": [
+      67,
+      40
+    ],
+    "loan on one arm / end only on sibling": [
+      50,
+      33
+    ],
+    "loan on one arm / imaginary end": [
+      67,
+      40
+    ],
+    "loan on one arm / overlapping loan survives": [
+      67,
+      40
+    ],
+    "loan on one arm / reverse arrow": [
+      12,
+      9
+    ],
+    "loan on one arm / wrong branch status": [
+      67,
+      40
+    ],
+    "loan on one arm / wrong holder": [
+      67,
+      40
+    ],
+    "loan on one arm / wrong lender": [
+      67,
+      40
+    ],
+    "loan on one arm / wrong row": [
+      67,
+      40
+    ],
+    "release at a choice / different holder": [
+      1,
+      1
+    ],
+    "release at a choice / identifies a single arm": [
+      1,
+      1
+    ],
+    "release at a choice / names a last use": [
+      1,
+      1
+    ],
+    "release at a choice / no compiler end": [
+      1,
+      1
+    ],
+    "release at a choice / no surviving exit": [
+      1,
+      1
+    ],
+    "release at a choice / nonexistent lender": [
+      1,
+      1
+    ],
+    "release at a choice / wrong choice row": [
+      1,
+      1
+    ],
+    "release at a choice / wrong loan mode": [
+      1,
+      1
+    ],
+    "temporary with a real drop / different source on arrow": [
+      691,
+      276
+    ],
+    "temporary with a real drop / false result noun": [
+      368,
+      206
+    ],
+    "temporary with a real drop / no drop in runtime MIR": [
+      947,
+      276
+    ],
+    "temporary with a real drop / other temporary of the same type": [
+      285,
+      65
+    ],
+    "temporary with a real drop / replace by return place": [
+      947,
+      276
+    ],
+    "temporary with a real drop / reverse mode": [
+      40,
+      19
+    ],
+    "temporary with a real drop / reversed arrow": [
+      691,
+      276
+    ],
+    "temporary with a real drop / wrong line": [
+      947,
+      276
+    ],
+    "temporary with a real drop / wrong operand": [
+      539,
+      81
+    ],
+    "temporary with a real drop / wrong type": [
+      947,
+      276
+    ],
+    "written call destination / different operand": [
+      2718,
+      491
+    ],
+    "written call destination / different source name": [
+      2718,
+      491
+    ],
+    "written call destination / no corresponding compiler input": [
+      2718,
+      491
+    ],
+    "written call destination / other call and matching ID": [
+      2718,
+      491
+    ],
+    "written call destination / swapped endpoints": [
+      1899,
+      491
+    ],
+    "written call destination / wrong row": [
+      2718,
+      491
+    ]
+  },
+  "raw": [
+    11989,
+    2607
+  ]
+}

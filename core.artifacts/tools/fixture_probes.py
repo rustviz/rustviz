@@ -20,6 +20,21 @@ def samples():
     def source(name):
         return (root / (name + ".rs")).read_text()
 
+    r = source("inline/skipped_moves_return_leaves_above_both_moves")
+    for var in ("x", "y"):
+        r = r.replace("{ " + var + " }", "{ let sent = " + var + "; sent }")
+    yield "two breaks above two moves", r, [
+        ("first reached", "let sent = x;", "let _ = &x;", False, None),
+        ("first transferred", "let sent = x;", "let _ = &x;", True, "E0382"),
+        ("other still here", "let sent = x;", "let _ = &y;", True, None),
+        ("second reached", "let sent = y;", "let _ = &y;", False, None),
+        ("second transferred", "let sent = y;", "let _ = &y;", True, "E0382"),
+        ("first still here", "let sent = y;", "let _ = &x;", True, None),
+        ("return before both", "return;", "let _ = (&x,&y);", False, None),
+        ("joined first", "drop(v);", "let _ = &x;", False, "E0382"),
+        ("joined second", "drop(v);", "let _ = &y;", False, "E0382"),
+        ("joined v", "drop(v);", "let _ = &v;", False, None),
+    ]
     r = source("rv3_1916_same_row_assignment")
     yield "after either of two writes", r, [
         ("before first", "s = String::new();", "let _ = &s;", False, "E0382"),

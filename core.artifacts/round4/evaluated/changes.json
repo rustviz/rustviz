@@ -1,0 +1,12 @@
+[
+  [
+    "capture shared to mutable",
+    "change",
+    5
+  ],
+  [
+    "elsewhere E0525",
+    "change",
+    2
+  ]
+]

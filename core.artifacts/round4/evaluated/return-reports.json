@@ -1,0 +1,56 @@
+{
+  "added": {
+    "causes": {
+      "check qualification": 7,
+      "compiler end": 871,
+      "first row of mark different from cause": 92,
+      "first row of mark same as cause": 779,
+      "step Assign": 19,
+      "step Branch": 812,
+      "step Call": 11,
+      "step Check": 7,
+      "step Other": 19,
+      "step Replace": 3,
+      "surviving elsewhere": 812
+    },
+    "errors": {
+      "missing words for loan": 2
+    },
+    "point": {
+      "how": 1,
+      "kept": 242,
+      "paths": 366,
+      "place": 130,
+      "until": 35
+    },
+    "programs": 230,
+    "total": 774
+  },
+  "current": 1005,
+  "previous": 435,
+  "removed": 204,
+  "retained": {
+    "causes": {
+      "compiler end": 254,
+      "first row of mark different from cause": 165,
+      "first row of mark same as cause": 89,
+      "step Assign": 5,
+      "step Branch": 217,
+      "step Call": 3,
+      "step Check": 1,
+      "step Other": 25,
+      "step Replace": 3,
+      "surviving elsewhere": 217
+    },
+    "errors": {},
+    "point": {
+      "how": 4,
+      "kept": 86,
+      "paths": 78,
+      "place": 15,
+      "until": 48
+    },
+    "programs": 124,
+    "total": 231
+  }
+}

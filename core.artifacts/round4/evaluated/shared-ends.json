@@ -1,0 +1,10 @@
+{
+  "reports": 52,
+  "programs": 48,
+  "counts": {
+    "one scope end / contradiction": 35,
+    "different jumps / separate pieces": 15,
+    "different jumps / common piece": 1,
+    "distinct replacements / separate pieces": 1
+  }
+}

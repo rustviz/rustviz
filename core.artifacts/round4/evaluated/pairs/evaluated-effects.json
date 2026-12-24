@@ -1,0 +1,75 @@
+{
+  "axes": {
+    "claims": 7,
+    "timeline_panel": 7
+  },
+  "changed": 7,
+  "events": {
+    "effect Leaves Dot": [
+      4,
+      2
+    ],
+    "introduction On each pass -> None": [
+      8,
+      2
+    ],
+    "new evidence Give Arrow": [
+      3,
+      3
+    ],
+    "new evidence Give Dot": [
+      3,
+      3
+    ],
+    "new evidence Inspect Dot": [
+      4,
+      2
+    ],
+    "new evidence Leaves Dot": [
+      13,
+      4
+    ],
+    "new evidence Lend Call": [
+      2,
+      2
+    ],
+    "new evidence Lend Dot": [
+      2,
+      2
+    ],
+    "new evidence Store Dot": [
+      1,
+      1
+    ],
+    "now certain Give Arrow": [
+      3,
+      3
+    ],
+    "now certain Give Dot": [
+      3,
+      3
+    ],
+    "now certain Inspect Dot": [
+      4,
+      2
+    ],
+    "now certain Leaves Dot": [
+      13,
+      4
+    ],
+    "now certain Lend Call": [
+      2,
+      2
+    ],
+    "now certain Lend Dot": [
+      2,
+      2
+    ],
+    "now certain Store Dot": [
+      1,
+      1
+    ]
+  },
+  "pages": 24,
+  "unresolved": {}
+}

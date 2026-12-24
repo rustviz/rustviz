@@ -1,0 +1,1456 @@
+{
+ "files": 4706,
+ "counts": {
+  "one loan reaches every way": [
+   2477,
+   540
+  ],
+  "possible loan remains at join": [
+   296,
+   82
+  ],
+  "loan remains after possible end": [
+   296,
+   82
+  ],
+  "rejected definite loan at join": [
+   296,
+   82
+  ],
+  "possible loan without local index": [
+   1,
+   1
+  ],
+  "receipt on every surviving path": [
+   3,
+   3
+  ],
+  "move without arriving alternative": [
+   2,
+   1
+  ],
+  "review limit missing may": [
+   8,
+   3
+  ]
+ },
+ "examples": {
+  "one loan reaches every way": [
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L76-77:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 20
+     },
+     [
+      [
+       0,
+       true,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "ra",
+         "var": "ra"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L77-78:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 30
+     },
+     [
+      [
+       0,
+       true,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "ra",
+         "var": "ra"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L78-79:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 34
+     },
+     [
+      [
+       0,
+       true,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "selected",
+         "var": "selected"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L73-74:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 12
+     },
+     [
+      [
+       0,
+       true,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 5,
+          "projection": []
+         },
+         "text": "ra",
+         "var": "ra"
+        }
+       ],
+       "how": "Shared",
+       "line": null,
+       "loan": 0,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ]
+  ],
+  "possible loan remains at join": [
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L82-83:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 46
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "selected",
+         "var": "selected"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L83-84:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 55
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 16,
+          "projection": []
+         },
+         "text": "pair",
+         "var": "pair"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L84-85:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 58
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 19,
+          "projection": []
+         },
+         "text": "copy",
+         "var": "copy"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L85-86:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 64
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 19,
+          "projection": []
+         },
+         "text": "copy",
+         "var": "copy"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ]
+  ],
+  "loan remains after possible end": [
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L82-83:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 46
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "selected",
+         "var": "selected"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L83-84:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 55
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 16,
+          "projection": []
+         },
+         "text": "pair",
+         "var": "pair"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L84-85:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 58
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 19,
+          "projection": []
+         },
+         "text": "copy",
+         "var": "copy"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "aggregate_hold_end_1941",
+    14,
+    "a@b14_p5@L85-86:line:partial_privilege",
+    [
+     {
+      "local": 2,
+      "projection": []
+     },
+     {
+      "Before": 64
+     },
+     [
+      [
+       0,
+       false,
+       [
+        [
+         "issued",
+         [
+          3,
+          2
+         ],
+         [
+          3,
+          3
+         ]
+        ],
+        [
+         "released",
+         [
+          3,
+          11
+         ],
+         [
+          6,
+          0
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 19,
+          "projection": []
+         },
+         "text": "copy",
+         "var": "copy"
+        }
+       ],
+       "how": "Shared",
+       "line": 86,
+       "loan": 0,
+       "may": true,
+       "what": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "a",
+        "var": "a"
+       }
+      }
+     }
+    ]
+   ]
+  ],
+  "receipt on every surviving path": [
+   [
+    "c4__input_command",
+    3,
+    "steps@L17-18:line:partial_privilege",
+    [
+     {
+      "local": 28,
+      "projection": []
+     },
+     {
+      "Before": 153
+     },
+     [
+      [
+       "present",
+       [
+        39,
+        2
+       ],
+       [
+        39,
+        3
+       ]
+      ]
+     ],
+     {
+      "Holds": {
+       "noun": "i32",
+       "owns": false,
+       "what": {
+        "place": {
+         "local": 28,
+         "projection": []
+        },
+        "text": "steps",
+        "var": "steps"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "learner__question_inside_argument",
+    5,
+    "title₂@L18-19:line:partial_privilege",
+    [
+     {
+      "local": 12,
+      "projection": []
+     },
+     {
+      "Before": 100
+     },
+     [
+      [
+       "present",
+       [
+        22,
+        2
+       ],
+       [
+        22,
+        3
+       ]
+      ]
+     ],
+     {
+      "Holds": {
+       "noun": "String",
+       "owns": true,
+       "what": {
+        "place": {
+         "local": 12,
+         "projection": []
+        },
+        "text": "title₂",
+        "var": "title"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "try_beside_closure",
+    6,
+    "value₂@L9-10:line:partial_privilege",
+    [
+     {
+      "local": 13,
+      "projection": []
+     },
+     {
+      "Before": 100
+     },
+     [
+      [
+       "present",
+       [
+        20,
+        2
+       ],
+       [
+        20,
+        3
+       ]
+      ]
+     ],
+     {
+      "Holds": {
+       "noun": "u32",
+       "owns": false,
+       "what": {
+        "place": {
+         "local": 13,
+         "projection": []
+        },
+        "text": "value₂",
+        "var": "value"
+       }
+      }
+     }
+    ]
+   ]
+  ],
+  "move without arriving alternative": [
+   [
+    "inline__review_guards_dropping_a_reference_in_a_guard_leaves_the_payload_in_pl_2",
+    3,
+    "s@L3-4:branch_line:full_privilege_uninit",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 11
+     },
+     [
+      [
+       "moved",
+       [
+        1,
+        5
+       ],
+       [
+        1,
+        6
+       ]
+      ]
+     ],
+     {
+      "MovedOut": {
+       "lines": [
+        3
+       ],
+       "may": false,
+       "until_new": false,
+       "what": [
+        {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       ],
+       "whole": null
+      }
+     }
+    ]
+   ],
+   [
+    "inline__review_guards_dropping_a_reference_in_a_guard_leaves_the_payload_in_pl_2",
+    3,
+    "s@L4-5:branch_line:full_privilege_uninit",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 24
+     },
+     [
+      [
+       "moved",
+       [
+        1,
+        5
+       ],
+       [
+        1,
+        6
+       ]
+      ]
+     ],
+     {
+      "MovedOut": {
+       "lines": [
+        3
+       ],
+       "may": false,
+       "until_new": false,
+       "what": [
+        {
+         "place": {
+          "local": 1,
+          "projection": []
+         },
+         "text": "s",
+         "var": "s"
+        }
+       ],
+       "whole": null
+      }
+     }
+    ]
+   ]
+  ],
+  "review limit missing may": [
+   [
+    "learner__strings_heading_then_insert",
+    3,
+    "page@L6-7:line:partial_privilege",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 45
+     },
+     [
+      [
+       1,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          3
+         ]
+        ]
+       ]
+      ],
+      [
+       9,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          7,
+          4
+         ],
+         [
+          7,
+          5
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "title",
+         "var": "title"
+        }
+       ],
+       "how": "Shared",
+       "line": null,
+       "loan": 1,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "page",
+        "var": "page"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "learner__strings_heading_then_insert",
+    3,
+    "page@L7-8:line:partial_privilege",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 51
+     },
+     [
+      [
+       1,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          3
+         ]
+        ]
+       ]
+      ],
+      [
+       9,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          7,
+          4
+         ],
+         [
+          7,
+          5
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "title",
+         "var": "title"
+        }
+       ],
+       "how": "Shared",
+       "line": null,
+       "loan": 1,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "page",
+        "var": "page"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "learner__strings_heading_then_insert",
+    3,
+    "page@L8-9:branch_line:partial_privilege",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 61
+     },
+     [
+      [
+       1,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          6,
+          2
+         ],
+         [
+          6,
+          3
+         ]
+        ]
+       ]
+      ],
+      [
+       9,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          7,
+          4
+         ],
+         [
+          7,
+          5
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 2,
+          "projection": []
+         },
+         "text": "title",
+         "var": "title"
+        }
+       ],
+       "how": "Shared",
+       "line": 9,
+       "loan": 1,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "page",
+        "var": "page"
+       }
+      }
+     }
+    ]
+   ],
+   [
+    "learner__y06",
+    3,
+    "v@L8-9:line:revoked_privilege",
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     {
+      "Before": 48
+     },
+     [
+      [
+       1,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          5,
+          3
+         ],
+         [
+          5,
+          4
+         ]
+        ]
+       ]
+      ],
+      [
+       5,
+       false,
+       [
+        [
+         "entry",
+         [
+          0,
+          0
+         ],
+         [
+          0,
+          1
+         ]
+        ],
+        [
+         "issued",
+         [
+          8,
+          3
+         ],
+         [
+          8,
+          4
+         ]
+        ]
+       ]
+      ]
+     ],
+     {
+      "Borrowed": {
+       "by": [
+        {
+         "place": {
+          "local": 7,
+          "projection": []
+         },
+         "text": "x",
+         "var": "x"
+        }
+       ],
+       "how": "Mutable",
+       "line": null,
+       "loan": 1,
+       "may": false,
+       "what": {
+        "place": {
+         "local": 1,
+         "projection": []
+        },
+        "text": "v",
+        "var": "v"
+       }
+      }
+     }
+    ]
+   ]
+  ]
+ }
+}

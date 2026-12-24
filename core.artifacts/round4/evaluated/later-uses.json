@@ -1,0 +1,13 @@
+{
+  "programs": 205,
+  "reports": 656,
+  "results": {
+    "story_after_scope_end": {
+      "disconnected": 554,
+      "requires loop": 14
+    },
+    "story_after_move_still_alive": {
+      "disconnected": 88
+    }
+  }
+}

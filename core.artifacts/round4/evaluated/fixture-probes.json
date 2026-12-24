@@ -1,5 +1,147 @@
 [
   {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "base",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first reached",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b {  /* probe */ let _ = &x; let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first transferred",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; /* probe */ let _ = &x;  sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        130,
+        132,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "other still here",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; /* probe */ let _ = &y;  sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "second reached",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else {  /* probe */ let _ = &y; let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "second transferred",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; /* probe */ let _ = &y;  sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        158,
+        160,
+        "&y"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first still here",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; /* probe */ let _ = &x;  sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "return before both",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n         /* probe */ let _ = (&x,&y); return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = (&x,&y);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined first",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &x; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        196,
+        198,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined second",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &y; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        196,
+        198,
+        "&y"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined v",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &v; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &v;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
     "case": "after either of two writes",
     "tall": false,
     "point": "base",

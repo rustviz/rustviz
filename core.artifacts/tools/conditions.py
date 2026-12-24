@@ -28,7 +28,7 @@ if not items:
            f"{totals['possible event'][0]:,} possible and {totals['plain event'][0]:,} plain.",'']
 for k,m,why in [
     ('inline__skipped_moves_return_leaves_above_both_moves','x>v@L3:arrow:move',
-     'If a is false, control leaves before the move even with b true.'),
+     'When a is false, both inputs remain. Reaching the operand x selects the first transfer. After the break either x or y may be gone.'),
     ('vfix14a2_nc5_break_if_value','n@L11:dot:acquire',
      'The break gives n a value only on a pass with c true. The inner choice is between a and b.'),
     ('edition2024__progen_1906_review_payload_entry','s>drop@L2:arrow:move',
@@ -41,7 +41,32 @@ for k,m,why in [
         marks=data['checks']['marks']
         parts=marks['list'][dict(marks['elements'])[m]]['reason']['parts']
         cs=[(b,r['fact'],[],p) for b,p in parts for r in p['causes']]
-        assert all(s.get('may',False)==(k=='inline__skipped_moves_return_leaves_above_both_moves') for s in data['claims'][m]),(k,m,data['claims'][m])
+        outer=k=='inline__skipped_moves_return_leaves_above_both_moves'
+        w=next(w for w in data['checks']['witnesses'] if w['body']==cs[0][0])
+        if outer and 'evaluations' in w:
+            # The expression test carries both choices. Once the operand is
+            # selected there is exactly one unconditional move on this way.
+            program=Path(src[k]).read_bytes()
+            raw=next(v for v in data['checks']['rustc'] if v['body']==w['body'])
+            for arm in ('x','y'):
+                name=arm+'>v@L3:arrow:move'
+                one,=data['claims'][name]
+                assert not one.get('may') and one['claim']['Moves']['what']['text']==arm
+                (_,part),=marks['list'][dict(marks['elements'])[name]]['reason']['parts']
+                cause,=part['causes']
+                pt=cause['fact']['Access']['at']
+                at=w['locations'][pt]
+                match,=[ev for ev in raw['events'] if ev['k']=='Move' and ev['at']==at]
+                assert match['move_out'] and not match['copy_type']
+                assert match['place']==one['claim']['Moves']['what']['place']
+                pos=w['places'][pt][0]
+                assert program[slice(*pos)].decode()==arm
+                assert [program[slice(*w['tests'][a][0])] for a in cause['arms']]==[b'a',b'b']
+                assert all(w['tests'][a][1][0]<=pos[0] and pos[1]<=w['tests'][a][1][1] for a in cause['arms'])
+                visits=[steps for col in w['evaluations'] for _,steps in col if any(u[0]==pt and u[4] for u in steps)]
+                assert visits and all(len(v)==1 and v[0][3] for v in visits)
+        else:
+            assert all(s.get('may',False)==outer for s in data['claims'][m]),(k,m,data['claims'][m])
     if k=='vfix14a2_nc5_break_if_value':
         # Same two operands of the break on L10. The declaration
         # ends on L11, where the receiving column now opens.
