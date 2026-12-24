@@ -1,0 +1,103 @@
+== foundation-needs.py ==
+new parts 0 lines; picture layout 6457 ; old foundation 0 lines in 0 files; rest 11272
+BodyFacts has 0 fields; the new parts read 0 []
+picture layout reads 0
+public things of the old foundation: 0 ; named in the new parts: 0 {}
+== one-answer.py ==
+who holds a borrow: 2 functions in 2 files: checker/loans.rs 1, drawing/explain.rs 1
+where does a borrow end: 0 functions in 0 files: 
+is it dropped / what is left: 10 functions in 7 files: rustc_events.rs 2, expr_visitor_utils.rs 2, svg_generator/svg_frontend/rv_attrs.rs 2, portable.rs 1, svg_generator/data.rs 1, drawing/graph_lines/lines.rs 1, drawing/graph_lines/rows.rs 1
+where does a reference point: 7 functions in 7 files: expr_visitor_utils.rs 1, loan_flow.rs 1, annotated_source_gen.rs 1, svg_generator/data.rs 1, checker/history.rs 1, svg_generator/svg_frontend/arrow_layout.rs 1, svg_generator/svg_frontend/single/graph_page.rs 1
+own walks through the graph: 41 places in 8 files: drawing/graph_lines/lines.rs 12, rustc_events.rs 9, drawing/graph_lines/rows.rs 6, loan_flow.rs 5, checker/graph.rs 5, checker/destruction.rs 2, rustc_events/c9.rs 1, checker/loans.rs 1
+lines without tests 17729 {'svg_generator': 6457, 'top level': 5709, 'checker': 2731, 'drawing': 2341, 'annotated_source_gen': 299, 'rustc_events': 94, 'rustviz_library': 75, 'bin': 23}
+== own-reasoning.py ==
+0 lines, 0 functions, 0 without any own reasoning (0 %)
+by file: {}
+== what-else-stays.py ==
+rest of the plugin: 11272 lines
+   1535 rustc_events.rs | 7/22 | used by {'plugin.rs': 1} | Completeness control. This starts from compiler body owners before layout, captions, or any product extraction. The wire format records
+    937 drawing/graph_lines/lines.rs | 7/35 | used by {'drawing': 4, 'svg_generator': 4} | The rules: from a body's graph to the lines of each column. Nothing here knows rustc, and no rule asks which Rust construct is written somewhere.
+    768 annotated_source_gen.rs | 0/12 | used by {'svg_generator': 2, 'plugin.rs': 1, 'utils.rs': 1, 'body_columns.rs': 1} | In this file we create the 'annotated source' see examples from RustViz1 in the examples library This file is necessary for generating the code panel 
+    642 expr_visitor_utils.rs | 6/31 | used by {'svg_generator': 7, 'lib.rs': 1, 'utils.rs': 1, 'body_columns.rs': 1, 'annotated_source_gen.rs': 1} | 
+    487 lib.rs | 1/24 | used by {} | 
+    482 loan_flow.rs | 1/34 | used by {'portable.rs': 1, 'rustc_events.rs': 1, 'checker': 1} | Which loans each lifetime contains, and which variables are live, at every point: the four relations of Polonius's naive analysis that RustViz
+    440 plugin.rs | 0/5 | used by {'lib.rs': 1} | 
+    396 portable.rs | 3/20 | used by {'checker': 4, 'plugin.rs': 1, 'rustc_events.rs': 1, 'lib.rs': 1, 'expr_visitor_utils.rs': 1} | Platform-independent analysis. 
+    364 utils.rs | 0/14 | used by {'plugin.rs': 1, 'rustc_events.rs': 1, 'annotated_source_gen.rs': 1, 'rustviz_library': 1, 'annotated_source_gen': 1} | 
+    362 checker/source.rs | 2/16 | used by {'checker': 1} | Source coordinates for a checked body. Match by span and control edge. A line number alone identifies neither a binding nor a branch.
+    314 drawing/plan.rs | 1/10 | used by {'drawing': 1} | The projection to rows takes mark identifiers along with each contraction. It does not match events by row, name or kind.
+    299 checker/events.rs | 3/11 | used by {'checker': 1, 'drawing': 1} | Collect operands with rustc's own place visitor. There is one step per instruction, including compiler temporaries, fake reads and implicit calls.
+    299 checker/places.rs | 5/12 | used by {'checker': 1, 'svg_generator': 1} | One key per MIR place, irrespective of how the student spells it.
+    269 drawing/events.rs | 1/8 | used by {'checker': 1, 'drawing': 1} | Turn a checked operand or an edge transition into the marks that explain it. Source and destination come from the same operand route.
+    238 checker/history.rs | 0/17 | used by {'checker': 1} | Reaching reasons. Borrowck answers whether a use would conflict or require a moved value. To name the move, or distinguish the two fields
+    216 body_columns.rs | 0/8 | used by {'svg_generator': 2, 'plugin.rs': 1, 'lib.rs': 1, 'utils.rs': 1, 'annotated_source_gen.rs': 1} | Register the columns already chosen by the drawing. These indices let the code panel link a token to its binding without consulting MIR.
+    212 annotated_source_gen/occurrences.rs | 0/6 | used by {'annotated_source_gen.rs': 1} | Complete the annotations of written identifiers after all of this drawing's bodies have registered their columns. A path and a binding
+    208 checker/graph.rs | 2/10 | used by {'checker': 1} | One graph for all questions about order. A node is one MIR location. An edge is a normal way through it. The borrow checker also has imaginary
+    208 drawing/graph_lines/rows.rs | 0/7 | used by {'drawing': 2} | The rows of a body's points, carried down along its graph: the second half of the map from points to rows (`checker::source` has the first). Every
+    202 checker/loans.rs | 2/4 | used by {'checker': 1} | Which live origin keeps a loan. NLL is authoritative for restrictions. The borrow in force is never inferred from the holder's reference type.
+    200 checker/dataflow.rs | 1/8 | used by {'checker': 1} | Rustc's fixed points. The join belongs to the point before an instruction, not the preceding edge. Keep both sides of a join. In particular a call
+    192 checker/limits.rs | 0/4 | used by {'checker': 1} | An ending is a change of state **on an edge**. Index the endings reachable while a loan remains in force. A joined line can name a
+    172 row_space.rs | 0/18 | used by {'svg_generator': 7, 'plugin.rs': 1, 'expr_visitor_utils.rs': 1, 'utils.rs': 1, 'annotated_source_gen.rs': 1} | Row spaces (CR59, CR60). A figure numbers its rows in three ways, and mixing them up puts a mark or a line number on the wrong row, so each
+    170 checker/destruction.rs | 1/1 | used by {'checker': 1} | Match destruction in post-elaboration MIR to its original point. Spans alone are not unique: several exits can use the same brace, and one
+    166 checker/routes.rs | 0/8 | used by {'checker': 1} | Endpoints of MIR operands. A route retains each input, including a Move of scratch storage after a Copy or a Ref. The operation at the
+    150 checker/inventory.rs | 1/7 | used by {'portable.rs': 1, 'plugin.rs': 1, 'drawing': 1} | A compiler-only entry for the outside corpus and point probes. No graph is contracted, no entry is hidden, no SVG is built.
+    146 drawing/explain.rs | 0/10 | used by {'drawing': 3, 'body_columns.rs': 1} | Select typed reasons for a particular edge of a column. No access to the page, to other marks, or to the text made from these reasons.
+    137 checker/intervals.rs | 0/5 | used by {'checker': 2} | For a line, distinguish a specific loan from the restriction it contributes to. A later loan can keep up the same restriction.
+    133 drawing/ledger.rs | 0/8 | used by {'drawing': 4} | The list before layout. Every operand, including a second occurrence of the same place, has its own key. A link carries both endpoints and
+    107 used_mut.rs | 2/7 | used by {'portable.rs': 1, 'lib.rs': 1} | Which `mut` nothing needs, from the borrow checker itself. 
+    101 drawing/graph_lines/strokes.rs | 0/5 | used by {'drawing': 3, 'svg_generator': 1} | What `lines` found, as strokes: for the page and for the trial's own picture alike, each with its own places for lanes and rows. Standard
+    100 work.rs | 0/4 | used by {'checker': 4, 'lib.rs': 1, 'loan_flow.rs': 1} | How much work a function takes, counted while it is done. 
+     94 rustc_events/c9.rs | 3/4 | used by {'rustc_events.rs': 1} | Independent eligibility test for the C9 inventory exception. Re-read the complete instruction, including projection indices.
+     91 drawing/inspect.rs | 0/1 | used by {'drawing': 1} | Inspect the marks before the SVG renderer assigns any coordinates.
+     87 annotated_source_gen/words.rs | 0/5 | used by {'svg_generator': 2, 'plugin.rs': 1, 'utils.rs': 1, 'annotated_source_gen.rs': 1} | The source as the code panel shows it: its lines, and the words in them that stand for a column or a function. The panel's markup is printed
+     82 checker/mod.rs | 0/1 | used by {'drawing': 7, 'svg_generator': 4, 'work.rs': 1, 'portable.rs': 1, 'plugin.rs': 1} | Rustc's answers, indexed by MIR point and incoming or outgoing edge. Nothing here depends on the layout, generated SVG or words of a tooltip.
+     75 rustviz_library/rv.rs | 0/1 | used by {'plugin.rs': 1, 'utils.rs': 1} | 
+     71 drawing/graph_lines/svg.rs | 0/3 | used by {'drawing': 1} | The trial's own picture of `lines::Drawn`: lines and dots alone, without the compiler. Standard library only.
+
+beside the plugin's source:
+    51519 lines  1637 files  rustviz-plugin/tests .rs
+    32078 lines    52 files  rustviz-lib/tests .rs
+    15328 lines   276 files  rustviz-plugin/tests/rv3_issues .toml
+    13816 lines   819 files  rustviz-plugin/tests/learner .rs
+    11381 lines  1095 files  rustviz-plugin/tests/inline .rs
+     6277 lines    13 files  scripts/truth .py
+     5045 lines   192 files  rustviz-plugin/tests/edition2024 .rs
+     3997 lines   103 files  rustviz-plugin/tests/known_bugs .rs
+     3261 lines     8 files  playground/events .rs
+     2974 lines    13 files  playground/frontend .ts
+     2829 lines     3 files  tools/progen .py
+     2557 lines   276 files  rustviz-plugin/tests/rv3_issues .rs
+     2358 lines   138 files  rustviz-plugin/tests/shapes .rs
+     1961 lines     8 files  mdbook-rustviz/test-book .css
+     1927 lines     8 files  mdbook-rustviz/test-book .js
+     1727 lines     2 files  rustviz-lib/src .rs
+     1465 lines     2 files  playground/frontend .js
+     1465 lines     2 files  rustviz-lib/src .js
+     1396 lines     3 files  playground/frontend .tsx
+     1173 lines   127 files  rustviz-plugin/tests/book .rs
+     1165 lines    68 files  rustviz-plugin/tests/geometry_1907 .rs
+     1035 lines     9 files  mdbook-rustviz/test-book .md
+      993 lines     4 files  scripts .py
+      871 lines     4 files  mdbook-rustviz/src .rs
+      855 lines     4 files  .github/workflows .yml
+      818 lines     3 files  playground/frontend .css
+== what-stays.py ==
+
+words (claim.rs): 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+other texts (account/): 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+lines and marks: 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+layout (svg_generator/): 6457 lines, 229 functions, 25 decide or look up facts themselves (10 %)
+   functions that: {'searches events by row': 14, 'substitute': 11, 'asks types': 9, 'undoes or repairs own result': 4, "reads rustc's program": 4}
+   most of them in: {'timeline_panel.rs': 8, 'data.rs': 4, 'rv_attrs.rs': 4, 'closure_inline.rs': 4, 'names.rs': 2, 'render.rs': 2, 'listed.rs': 1} | biggest files: {'timeline_panel.rs': 2138, 'rv_attrs.rs': 551, 'arrow_layout.rs': 549, 'data.rs': 546, 'svg_generation.rs': 337, 'names.rs': 336, 'templates.rs': 275}
+account commits 202 first 2026-12-22 last 2026-12-23
+graph_lines commits 103 first 2026-12-22 last 2026-12-23
+svg_generator commits 1111 first 2026-05-06 last 2026-12-23

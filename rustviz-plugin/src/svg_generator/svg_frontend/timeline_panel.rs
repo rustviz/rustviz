@@ -775,7 +775,7 @@ fn compute_column_layout<'a>(
             };
             // Sized by what's shown (`SCOPE_MARK`s aren't).
             let shown = crate::expr_visitor_utils::display_text(&name);
-            let x_space = cmp::max(70, (&(shown.len() as i64) - 1) * 13);
+            let mut x_space = cmp::max(70, (&(shown.len() as i64) - 1) * 13);
             let (extent_left, extent_right) = *extent_map.get(hash).unwrap();
             let left_px = extent_left * BRANCH_WEIGHT;
             let right_px = extent_right * BRANCH_WEIGHT;
@@ -784,10 +784,21 @@ fn compute_column_layout<'a>(
                 true => "mutable",
                 false => "immutable",
             };
+            let mut ref_bool = false;
+
             let borrowed_via=via(hash);
-            // The bracket and the stroke carry the reference's two
-            // roles. There is just one binding at the top.
-            let label_len=shown.chars().count() as i64;
+            // render reference label
+            let label_len = if timeline.resource_access_point.is_ref() {
+                let temp_name = shown.clone() + "|*" + &shown;
+                x = x - x_space;
+                x_space = cmp::max(90, (&(temp_name.len() as i64) - 1) * 7);
+                x = x + x_space;
+                ref_bool = true;
+                temp_name.chars().count() as i64
+            } else {
+                shown.chars().count() as i64
+            };
+
             // Labels are centred on their column, so the previous
             // label's right half and this label's left half share the
             // gap between the two columns. The spacing above only
@@ -843,7 +854,7 @@ fn compute_column_layout<'a>(
                     name: name.clone(),
                     x_val: x,
                     title: names::header(&name, title, visualization_data.shadow_notes.get(hash)),
-                    is_ref: timeline.resource_access_point.is_ref(),
+                    is_ref: ref_bool,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
                     is_member: timeline.resource_access_point.is_member(),
                     owner: timeline.resource_access_point.get_owner(),
@@ -902,7 +913,7 @@ fn render_labels_string(
             Some(&line) => get_y_axis_pos(line) - LINE_SPACE * header_rows_up(raised_headers, *hash),
             None => DEFAULT_LABEL_Y,
         };
-        let data = ResourceAccessPointLabelData {
+        let mut data = ResourceAccessPointLabelData {
             x_val: column_data.x_val,
             y_val,
             hash: hash.to_string(),
@@ -911,6 +922,11 @@ fn render_labels_string(
             title: names::attribute(&column_data.title),
             rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)),
         };
+
+        if column_data.is_ref {
+            let new_name = data.name.clone() + "<tspan stroke=\"none\">|</tspan>*" + &data.name;
+            data.name = new_name;
+        }
 
         // push to individual timelines
         if column_data.is_struct_group {

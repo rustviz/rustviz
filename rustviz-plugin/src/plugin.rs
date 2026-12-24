@@ -310,7 +310,7 @@ pub(crate) fn render_crate(
         let func=tcx.def_path_str(def_id.to_def_id());
         let last=tcx.end_row_of(hir_body.value.span.source_callsite()).0;
         reader_notes.push(match reason {
-          portable::WhyLeftOut::TooLarge=>format!("Lines {fn_start_line} to {last} aren’t drawn because `{func}` is too large."),
+          portable::WhyLeftOut::TooLarge=>format!("Lines {fn_start_line} to {last} aren’t drawn because `{func}` is too large for RustViz."),
           portable::WhyLeftOut::Refused(reason)=>format!("Lines {fn_start_line} to {last} aren’t drawn. {reason}"),
           portable::WhyLeftOut::Failed=>format!("RustViz couldn't draw this function: `{func}`. Please report it at {}.",crate::ISSUES_URL),
         });

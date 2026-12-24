@@ -24,6 +24,9 @@ pub(crate) struct Stored {
     pub definition: bool,
     /// A use here would extend the lifetime past this invalidation.
     pub invalidated: Option<Point>,
+    /// After this point, accesses to the lender's old MIR path cannot
+    /// conflict with the reference anymore (loan_killed_at).
+    pub detached: bool,
 }
 
 /// Group reaching definitions by local in copy-on-write pages. Each
@@ -164,7 +167,7 @@ impl Transfers<'_> {
             if l.how.is_some() {
                 let points_to = (l.source == Source::Reference)
                     .then(|| self.slots.get(&self.address(h, l.place)).copied()).flatten();
-                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None });
+                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None, detached: false });
             }
         } else if matches!(step.form, Form::Assign | Form::Aggregate) {
             for (i, u) in step.inputs().enumerate() {
@@ -180,7 +183,7 @@ impl Transfers<'_> {
         if step.call.is_some() || step.loan.is_some() || result.is_empty() {
             for &id in &self.rel.assigned[n] {
                 if !result.iter().any(|s| s.loan == id) {
-                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None, invalidated: None });
+                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None, invalidated: None, detached: false });
                 }
             }
         }
@@ -189,7 +192,8 @@ impl Transfers<'_> {
 
     fn apply(&self, n: Point, h: &mut Rc<History>) {
         let a = &self.steps[n];
-        if a.uses.is_empty() && self.rel.invalidates[n].is_empty() { return; }
+        let killed = &self.rel.kills[n];
+        if a.uses.is_empty() && self.rel.invalidates[n].is_empty() && killed.is_empty() { return; }
         let dst = a.dest().map(|s| self.address(h,s));
         let writes = dst.as_ref().map(|d| self.received(h, n, d));
         let through: BTreeSet<_> = a.inputs().filter(|u| a.call.is_some() &&
@@ -203,7 +207,7 @@ impl Transfers<'_> {
         }
         let ids = &self.rel.invalidates[n];
         if !ids.is_empty() {
-            History::change(h,|r| r.invalidated.is_none() && ids.contains(&r.loan),|r| r.invalidated=Some(n));
+            History::change(h,|r| !r.detached && r.invalidated.is_none() && ids.contains(&r.loan),|r| r.invalidated=Some(n));
         }
         for u in &a.uses {
             if matches!(u.op, Operation::Begin | Operation::Close | Operation::Move) {
@@ -217,6 +221,15 @@ impl Transfers<'_> {
             h.clear(self.vars, &dst);
             if !writes.is_empty() { h.references.write(dst.local).extend(writes); }
         }
+        // Conflicts are at Start, kills at Mid. The latter also apply
+        // to a reborrow stored in the same instruction. Preserve the
+        // resolved address only if it doesn't depend on the old slot.
+        if !killed.is_empty() {
+            History::change(h,|r| !r.detached && killed.contains(&r.loan),|r| {
+                r.detached = true;
+                if r.points_to == Some(self.loans[r.loan].place) { r.points_to = None; }
+            });
+        }
     }
 }
 
@@ -226,7 +239,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
     let mut start = History::default();
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
         start.references.write(vars[l.into].key.local).insert(Stored {
-            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None,
+            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None, detached: false,
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {

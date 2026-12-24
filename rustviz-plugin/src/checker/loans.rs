@@ -41,6 +41,10 @@ pub(crate) struct Relations {
     pub kept: Vec<Vec<Kept>>,
     pub chains: Vec<Chain>,
     pub invalidates: Vec<Vec<usize>>,
+    /// The borrowed place ceases to denote the storage of this loan.
+    /// This can happen without a conflicting use, e.g. replacing r
+    /// after making a reference to *r.
+    pub kills: Vec<Vec<usize>>,
     pub ends: Vec<Release>,
     pub returned: BTreeSet<usize>,
     /// What a fresh store receives, also when no further use keeps it
@@ -95,7 +99,7 @@ impl Subsets {
 pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Places<'_>,
                       steps: &[Step], loans: &[Borrow], flow: &Flow) -> Relations {
     let size = g.nodes.len();
-    let mut rel = Relations { invalidates: vec![vec![]; size], kept: vec![vec![]; size],
+    let mut rel = Relations { kills: vec![vec![]; size], invalidates: vec![vec![]; size], kept: vec![vec![]; size],
         assigned: vec![vec![]; size], ..Default::default() };
     let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
     if loans.is_empty() { return rel; }
@@ -113,6 +117,9 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     } else { Rc::new(crate::loan_flow::with_labels(input, &labels)) };
     for &(point, id) in &input.loan_invalidated_at {
         if let Some(n) = g.id(table.to_location(point)) { rel.invalidates[n].push(id.index()); }
+    }
+    for &(id, point) in &input.loan_killed_at {
+        if let Some(n) = g.id(table.to_location(point)) { rel.kills[n].push(id.index()); }
     }
     let mut by_drop = BTreeMap::<Local, Vec<Origin>>::new();
     for &(l, r) in &input.drop_of_var_derefs_origin { by_drop.entry(l).or_default().push(r); }

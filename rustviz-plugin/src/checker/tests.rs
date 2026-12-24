@@ -542,3 +542,57 @@ fn alternatives_deliver_distinct_mutable_references_to_one_binding() {
         assert_eq!(made,2);
     });
 }
+
+fn in_body(fixture: &str, name: &str, test: impl FnOnce(&Table) + Send) {
+    let path = format!("{}/tests/{fixture}.rs",env!("CARGO_MANIFEST_DIR"));
+    crate::body_failure_tests::with_tcx_as(&path,"lib",move |tcx| {
+        let def = inventory::owners(tcx).into_iter().find(|&d| tcx.def_path_str(d) == name).expect(name);
+        let t = read(tcx, def);
+        if std::env::var_os("RV_DEBUG_TABLE").is_some() { dump(&t); }
+        test(&t)
+    })
+}
+
+#[test]
+fn a_caller_reference_is_a_reaching_definition_at_the_join() {
+    in_body("p4_direct_holders", "caller_reaches_join", |t| {
+        let r = var(t,"r");
+        let at = At::Before(stores(t,r).last().unwrap());
+        let h = t.reaching.get(&t.graph,at);
+        let origin: Vec<_> = h.contents(&t.vars[r].key).filter(|s| s.definition).collect();
+        assert_eq!(origin.len(), 2, "{origin:?}");
+        assert!(origin.iter().any(|s| t.borrows[s.loan].source == Source::Parameter));
+        assert_eq!(origin.iter().filter(|s| s.points_to.is_some()).count(),1);
+        let state = t.state(r,at);
+        assert!(state.value.whole());
+        assert_eq!(state.target,None);
+    });
+}
+
+#[test]
+fn writing_a_reference_does_not_invalidate_the_old_pointee() {
+    in_body("p4_reference_segments", "repoint", |t| {
+        let old = var(t,"old");
+        let r = var(t,"r");
+        let assigned = stores(t,r).next().unwrap();
+        let loan = t.borrows.iter().find(|b| b.into == old).unwrap();
+        assert!(t.relations.kills[assigned].contains(&loan.id));
+        assert!(!t.relations.invalidates[assigned].contains(&loan.id));
+        let n = t.steps.iter().enumerate().rfind(|(_,a)| a.inputs().any(|u| t.vars[u.slot].root()==old)).unwrap().0;
+        let state = t.state(old,At::Before(n));
+        assert!(state.readable, "{state:?}");
+        assert!(state.blocked.is_empty());
+        assert_eq!(state.target,None);
+    });
+}
+
+#[test]
+fn environment_access_and_capture_mutability_are_both_needed() {
+    for (owner,writable,movable) in [("tuple",false,true), ("shared_call",false,false), ("mutable_call",true,false)] {
+        in_body("rv3_closure_call_results",&format!("{owner}::{{closure#0}}"),|t| {
+            let v = &t.vars[var(t,"s")];
+            assert_eq!(v.storage,Storage::Capture);
+            assert_eq!((v.writable,v.can_move_out),(writable,movable),"{v:?}");
+        })
+    }
+}

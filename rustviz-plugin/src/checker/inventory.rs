@@ -85,7 +85,7 @@ impl Inventory {
                 "steps":t.steps,"off_graph":t.detached,"sites":t.source.sites,"arms":t.source.arms,"ways":t.source.edges,
                 "loans":t.borrows,"force":t.flow.borrows,"along":t.flow.along,"kept":t.relations.kept,
                 "chains":t.relations.chains,"signature":t.signature,"ends":t.relations.ends,"last":t.limits.ends,
-                "invalidates":t.relations.invalidates,"assigned":t.relations.assigned,
+                "invalidates":t.relations.invalidates,"kills":t.relations.kills,"assigned":t.relations.assigned,
                 "drops":t.destruction,"saved":t.saved,"values":values,
             }));
         }

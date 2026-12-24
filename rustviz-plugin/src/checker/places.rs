@@ -179,11 +179,19 @@ impl<'tcx> Places<'tcx> {
         }
         // Debug projections and analysis MIR can carry distinct
         // inference-region identities. Intern both through PlaceId.
+        // The environment may be passed by value, & or &mut. A mutable
+        // environment alone says nothing about the mutability of a binding
+        // in it. The checker tests both (MirBorrowckCtxt::is_mutable).
+        let upvars = tcx.closure_captures(body.source.def_id().expect_local());
         let captures = p.debug.clone();
         for (q,label) in captures {
             if p.vars[q.local.index()].storage != Storage::Capture { continue; }
             let id = p.intern(q);
             let v = &mut p.vars[id];
+            if let Some(upvar) = q.projection.iter().find_map(|part| match part {
+                Projection::Field(i, _) => upvars.get(i.index()),
+                _ => None,
+            }) { v.writable &= upvar.mutability.is_mut(); }
             v.captured=Some(id);
             v.name.text=label.clone();
             v.label=label.clone();
