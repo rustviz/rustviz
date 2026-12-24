@@ -368,8 +368,8 @@ fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
 }
 
 #[test]
-fn an_unwritten_arm_is_shown_on_its_test_with_the_actual_outcome() {
-    use rustviz_words::{Case,Fact};
+fn an_unwritten_arm_is_a_possible_end_on_the_test() {
+    use rustviz_words::Fact;
     use crate::drawing::{project,End,Key};
     in_body("arm_ref_handoff_1333","if_let_arm",|t| {
         let picture=project(t).draw(t).unwrap();
@@ -381,13 +381,13 @@ fn an_unwritten_arm_is_shown_on_its_test_with_the_actual_outcome() {
             assert!(picture.columns[c].dots[d].causes.contains(&a.mark.causes[0]));
         }
         assert!(matches!(&a.mark.causes[0].data,Fact::Event {
-            when:Some(Case::When {test,yes:false}),..} if test=="let Some(x2) = o2"));
+            may:true,when:None,..}));
     });
 }
 
 #[test]
 fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
-    use rustviz_words::{Case,Fact,Event};
+    use rustviz_words::{Fact,Event};
     use crate::drawing::project;
     in_body("arm_value_after_early_exit_1501","first",|t| {
         let picture=project(t).draw(t).unwrap();
@@ -395,12 +395,12 @@ fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
         let mut exits=BTreeMap::new();
         for (dot,m) in column.drawn.dots.iter().zip(&column.dots) {
             for r in &m.causes {
-                if let Fact::Event {when,what:Event::Leaves{..}}=&r.data {
-                    exits.insert(dot.row,when.clone());
+                if let Fact::Event {when,may,what:Event::Leaves{..}}=&r.data {
+                    exits.insert(dot.row,(*when,*may));
                 }
             }
         }
-        assert_eq!(exits,BTreeMap::from([(9,Some(Case::When {test:"r.is_empty()".into(),yes:true})),(15,None)]));
+        assert_eq!(exits,BTreeMap::from([(9,(None,true)),(15,(None,false))]));
     });
 }
 
@@ -484,7 +484,7 @@ fn a_generated_comparison_reads_at_the_deref_and_keeps_the_normal_return() {
         let mut inspections=BTreeMap::new();
         for c in &picture.columns {
             for reason in c.dots.iter().flat_map(|d|&d.causes) {
-                if let Fact::Event {when,what}=&reason.data {
+                if let Fact::Event {when,what,..}=&reason.data {
                     assert!(when.is_none());
                     if let Event::Inspect {what,..}=what {
                         let Key::Issue(loan)=reason.fact else {panic!()};
@@ -1024,6 +1024,17 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                     let r=&t.relations.ends[i];
                     if t.borrows[r.loan].place!=s {continue}
                     if reason.row==end {
+                        if lender=="v17" {
+                            // The two arms do not meet here. The active
+                            // lane keeps its own restriction on v17.
+                            assert!(matches!(reason.data,rustviz_words::Fact::Event{may:true,..}));
+                            assert!(m.following.get(&i).is_none());
+                            assert!(m.text().words().contains("The immutable borrow of v17 may end here."));
+                            let label=format!("{lender} is borrowed immutably by {keeper}. Until L{until}");
+                            assert!(col.lines.iter().flatten().any(|l|l.mark().text().words().contains(&label)));
+                            checked+=1;
+                            continue;
+                        }
                         let f=m.following.get(&i).unwrap_or_else(||panic!("{} {reason:?}",m.text().words()));
                         assert_eq!(f.limit.loan.what().text,lender);
                         assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
@@ -1051,18 +1062,18 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
 }
 
 #[test]
-fn a_shared_end_dot_pairs_each_continuing_limit_with_its_own_outcome() {
+fn a_shared_end_dot_uses_the_common_gap_after_both_alternatives() {
     in_body("arm_binding_value_1327","if_let_ref_default",|t| {
         let s=var(t,"s2");
         let p=crate::drawing::project(t).draw(t).unwrap();
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
         let mark=col.dots.iter().find(|m|m.following.len()==2).unwrap();
         let text=mark.text().words();
-        let f=text.find("When let Some(x2) = o2 is false").unwrap();
-        let t=text.find("When let Some(x2) = o2 is true").unwrap();
-        let d=text.find("s2 is borrowed immutably by d2. Until L18").unwrap();
-        let x=text.find("s2 is borrowed immutably by x2. Until L18").unwrap();
-        assert!(f<d && d<t && t<x,"{text}");
+        let expected="The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can read s2 but not change or move it.";
+        assert_eq!(text,expected);
+        let arrows=p.arrows.iter().filter(|a|a.mark.following.keys().any(|k|mark.following.contains_key(k))).collect::<Vec<_>>();
+        assert_eq!(arrows.len(),2);
+        assert!(arrows.iter().all(|a|a.mark.text().words()==expected));
     });
 }
 
@@ -1254,7 +1265,7 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         }
         let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
             if pic.columns[c].slot==xs[1].slot)).unwrap();
-        assert!(sent.mark.text().words().contains("moves to x₂."));
+        assert!(sent.mark.text().words().contains("may move to x₂."));
         let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
             if pic.columns[c].slot==xs[3].slot)).unwrap();
         assert!(dropped.mark.text().words().contains("x₄"));

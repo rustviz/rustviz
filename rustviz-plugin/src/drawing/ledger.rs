@@ -31,11 +31,13 @@ pub(crate) struct Evidence {
     pub way: Option<Way>,
     pub arms: Vec<usize>,
     pub row: usize,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub jump: Option<Point>,
 }
 impl Evidence {
     pub fn new(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Self {
         let (row,arms)=t.source.event(at,way);
-        Self {fact,at,way,arms,row}
+        Self {fact,at,way,arms,row,jump:None}
     }
     pub fn crossing(t:&Table,fact:Key,way:Way) -> Self {
         Self {row:t.source.entrance(&t.graph,way),
@@ -50,7 +52,7 @@ impl Evidence {
             }
         }
         let when=t.source.case(&self.arms,self.row);
-        Reason { site:self,data:Fact::Event {what,when} }
+        Reason { site:self,data:Fact::Event {what,when,may:false} }
     }
 }
 
@@ -77,6 +79,7 @@ impl Reason {
     /// Only the occurrence knows which jump led down a shared exit
     /// and which row the contraction left for this event.
     pub(super) fn placed(mut self,t:&Table,row:usize,jump:Option<Point>) -> Self {
+        self.site.jump=jump;
         if let Fact::Event {when,..}=&mut self.data {
             *when=t.source.occurrence(&mut self.site.arms,row,self.site.row,jump);
         }
@@ -189,7 +192,7 @@ pub(crate) struct Directed {
 impl Directed {
     pub fn reason(&self) -> Reason {
         let what=Event::Transfer(self.transfer.clone());
-        Reason {site:self.site.clone(),data:Fact::Event {what,when:self.when.clone()}}
+        Reason {site:self.site.clone(),data:Fact::Event {what,when:self.when,may:false}}
     }
 }
 impl Entry {

@@ -1,7 +1,7 @@
 //! The projection to rows takes mark identifiers along with each
 //! contraction. It does not match events by row, name or kind.
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
-use super::{explain,events,hide,ledger::*};
+use super::{explain,events,hide,ledger::*,ways::Occurrences};
 use crate::checker::*;
 use rustviz_words::{Lending,Caption,Event,Fact,How,Stretch};
 use serde::Serialize;
@@ -85,6 +85,7 @@ pub(crate) struct Picture {
     pub columns:Vec<Shown>,
     pub arrows:Vec<Arrow>,
     pub hidden:hide::Counts,
+    pub(super) caller:BTreeMap<usize,Vec<l::Visit>>,
 }
 
 #[derive(Clone)]
@@ -99,7 +100,7 @@ pub(crate) struct Plan {
     pub slots:Vec<Slot>,
     pub ledger:Ledger<Visible>,
     pub hidden:hide::Hidden,
-    pins:Vec<Vec<Reason>>,
+    pub(super) pins:Vec<Vec<Reason>>,
     pub(super) intervals:Vec<Vec<Interval>>,
     pub(super) column:Vec<Option<usize>>,
     pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At),GapAnswer>>,
@@ -305,11 +306,23 @@ impl Plan {
         Some(Following {slot:self.slots[c],gaps:gaps.clone(),limit})
     }
 
-    fn add(&self,t:&Table,mark:&mut Mark,reason:Reason) {
+    fn after_join(&self,t:&Table,i:usize,ways:&Occurrences)->Option<Following> {
+        let &at=ways.joined.get(&i)?;
+        let loan=t.relations.ends[i].loan;
+        let s=t.borrows[loan].place;
+        let c=self.column[s]?;
+        let gap=self.gap(t,c,at);
+        let rustviz_words::State::Lent(limit)=gap.status else {return None};
+        if limit.loan.what().place.as_ref()!=Some(t.vars[s].name.place.as_ref()?) {return None;}
+        Some(Following {slot:self.slots[c],gaps:BTreeSet::from([at]),limit})
+    }
+
+    fn add(&self,t:&Table,ways:&Occurrences,mark:&mut Mark,reason:Reason) {
         if let Key::End(i)=reason.fact {
-            if let Some(after)=self.next[i].get_or_init(||self.following(t,i)) {
-                mark.following.insert(i,after.clone());
-            }
+            let after=if matches!(reason.data,Fact::Event {may:true,..}) {
+                self.after_join(t,i,ways)
+            } else {self.next[i].get_or_init(||self.following(t,i)).clone()};
+            if let Some(after)=after {mark.following.insert(i,after);}
         }
         mark.add(reason);
     }
@@ -368,7 +381,7 @@ impl Plan {
         lines
     }
 
-    fn shown(&self,t:&Table,c:usize,mut d:l::Drawn) -> Shown {
+    fn shown(&self,t:&Table,ways:&Occurrences,c:usize,mut d:l::Drawn) -> Shown {
         let s=self.slots[c];
         let mut site=Evidence::new(t,Key::Header(s),0,None);
         site.row=t.source.heading(&t.vars[s]);
@@ -379,7 +392,7 @@ impl Plan {
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
-                self.add(t,&mut mark,self.pins[c][m].clone().placed(t,dot.row,jump));
+                self.add(t,ways,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
             }
             mark.causes.sort_by_key(|r| match &r.data {
                 Fact::Event {what:Event::Leaves {..},..} => 1,
@@ -393,8 +406,22 @@ impl Plan {
         Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
 
+    pub(super) fn returns(&self)->Vec<Reason> {
+        self.ledger.arrows.iter().filter(|a|matches!(&a.transfer,rustviz_words::Passage::Result {to,..}
+            if to.at==Tip::Caller)).map(Directed::reason).collect()
+    }
+
     pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
-        let columns:Vec<_>=l::draw(&self.graph).into_iter().enumerate().map(|(c,d)|self.shown(t,c,d)).collect();
+        let results=self.returns();
+        let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
+        let mut ways=Occurrences::default();
+        for (c,d) in drawn.iter().enumerate() {
+            for (&row,steps) in &d.visits {
+                ways.row(t,row,steps,&self.pins[c],Some(&self.graph.columns[c]));
+            }
+        }
+        for (&row,steps) in &caller {ways.row(t,row,steps,&results,None);}
+        let columns:Vec<_>=drawn.into_iter().enumerate().map(|(c,d)|self.shown(t,&ways,c,d)).collect();
         let mut points=BTreeMap::new();
         for (c,col) in columns.iter().enumerate() {
             for (d,dot) in col.drawn.dots.iter().enumerate() {
@@ -426,14 +453,16 @@ impl Plan {
                 let what=directed.what;
                 let (&a,&b)=directed.transfer.ends();
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
-                let fact=match from {
-                    End::Dot(c,i)=>fact.placed(t,columns[c].drawn.dots[i].row,None),
-                    _=>fact,
+                let row=match (from,to) {
+                    (_,End::Dot(c,i)) if matches!(what,What::Back {..})=>columns[c].drawn.dots[i].row,
+                    (End::Dot(c,i),_)|(_,End::Dot(c,i))=>columns[c].drawn.dots[i].row,
+                    _=>fact.row,
                 };
+                let fact=ways.place(t,fact,row,None);
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
-                        self.add(t,&mut previous.mark,fact);
+                        self.add(t,&ways,&mut previous.mark,fact);
                         continue;
                     }
                 }
@@ -443,9 +472,9 @@ impl Plan {
                 };
                 let mut mark=Mark::default();
                 let at=fact.at;
-                self.add(t,&mut mark,fact);
+                self.add(t,&ways,&mut mark,fact);
                 arrows.push(Arrow {from,to,what,at,via,mark});
         }
-        Ok(Picture {columns,arrows,hidden:self.hidden.counts.clone()})
+        Ok(Picture {columns,arrows,caller,hidden:self.hidden.counts.clone()})
     }
 }

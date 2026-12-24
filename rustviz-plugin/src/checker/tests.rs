@@ -345,11 +345,9 @@ fn the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins() {
     use rustviz_words::Case;
     debate("join",|t| {
         let c = t.steps.iter().position(|a| a.form == Form::Branch).unwrap();
-        let outs: Vec<_> = t.graph.nodes[c].after.iter().map(|&e|
-            t.source.case(&t.source.edges[e],2)).collect();
-        for yes in [false,true] {
-            assert!(outs.contains(&Some(Case::When { test: "c".into(),yes })),"{outs:?}");
-        }
+        let outs=t.graph.nodes[c].after.iter().map(|&e|&t.source.edges[e]).collect::<BTreeSet<_>>();
+        assert_eq!(outs.len(),2);
+        assert!(outs.iter().all(|arms|t.source.case(arms,2).is_none()));
         let drop = t.steps.iter().position(|a| a.call.as_ref().is_some_and(|c| c.name=="drop")).unwrap();
         let arm = &t.source.sites[drop].arms;
         assert!(!arm.is_empty());
@@ -371,7 +369,12 @@ fn the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins() {
         if t.name!="f" { return; }
         let call = t.steps.iter().position(|a| a.call.is_some()).unwrap();
         assert_eq!(t.source.sites[call].arms.len(),2);
-        assert_eq!(t.source.case(&t.source.sites[call].arms,3),Some(Case::When { test:"b".into(),yes:true }));
+        assert_eq!(t.source.case(&t.source.sites[call].arms,3),None);
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        for x in ["x","y"] {
+            let words=format!("{x} may be copied into sink.");
+            assert!(p.arrows.iter().any(|a|a.mark.text().words()==words),"{x} {:?}",p.arrows);
+        }
     });
 }
 
@@ -494,30 +497,17 @@ fn open_drop_still_deallocates_the_box_after_its_value_was_moved() {
 }
 
 #[test]
-fn each_boolean_leaf_has_the_arm_its_switch_establishes() {
-    use rustviz_words::Case;
-    let path = format!("{}/../core.artifacts/probes/programs/branches.rs",env!("CARGO_MANIFEST_DIR"));
-    crate::body_failure_tests::with_tcx_as(&path,"lib", move |tcx| {
-        let def = inventory::owners(tcx).into_iter().find(|&d| tcx.def_path_str(d)=="walk").unwrap();
-        let t=read(tcx,def);
-        let arm=|n:usize| t.source.sites[n].arms.last().map(|&i| &t.source.arms[i].condition);
-        let mut probes=t.steps.iter().enumerate().filter_map(|(n,s)| {
-            let call=s.call.as_ref()?;
-            Some((call.span.lo(),n,tcx.sess.source_map().span_to_snippet(call.span).unwrap()))
-        }).collect::<Vec<_>>();
-        probes.sort();
-        let expected=[("a",true),("a",false),("!a",true),("!a",false),
-            ("a",true),("a && tick(5)",true),("a && tick(5)",false),
-            ("a",false),("a || tick(8)",true),("a || tick(8)",false),
-            ("a",true),("let Some(_) = x",true),("let Some(_) = x",true),("let Some(_) = x",false),
-            ("b",false),("!a && (b || tick(15))",true)];
-        assert_eq!(probes.len(),expected.len());
-        for ((_,n,code),(test,yes)) in probes.into_iter().zip(expected) {
-            assert_eq!(arm(n),Some(&Case::When { test:test.into(),yes }),"{code}");
-            if matches!(t.source.sites[n].row,8|12) {
-                assert_eq!(t.source.case(&t.source.sites[n].arms,t.source.sites[n].row),None,"{code}");
+fn no_test_or_pattern_of_a_boolean_leaf_is_quoted() {
+    debate("../../probes/programs/branches", |t| {
+        if t.name!="walk" {return;}
+        let mut n=0;
+        for (p,step) in t.steps.iter().enumerate() {
+            if step.call.is_some() {
+                n+=1;
+                assert_eq!(t.source.case(&t.source.sites[p].arms,t.source.row(p)),None);
             }
         }
+        assert_eq!(n,16);
     });
 }
 
@@ -622,33 +612,20 @@ fn using_a_place_reads_its_index_without_transferring_it() {
 mod boundaries;
 
 #[test]
-fn a_pattern_entrance_keeps_the_outcome_at_the_prebinding_edge() {
-    use rustviz_words::Case;
-    for (file, body, row, test, yes) in [
-        ("edition2024/chain_assigns_ref_no_else_603", "skipped", 10, "let Some(_n) = y", true),
-        ("ref_end_on_other_path_1425", "mut_in_if_let_then_moved", 70, "let Some(_v) = o", true),
-        ("learner/lets_chain_borrow_and_copy", "main", 8, "let Some(age) = form.age", false),
+fn a_pattern_test_can_release_a_loan_on_one_way_only() {
+    use rustviz_words::Fact;
+    for (file,body,row) in [
+        ("edition2024/chain_assigns_ref_no_else_603","skipped",10),
+        ("ref_end_on_other_path_1425","mut_in_if_let_then_moved",70),
+        ("learner/lets_chain_borrow_and_copy","main",8),
     ] {
-        let path=format!("{}/tests/{file}.rs",env!("CARGO_MANIFEST_DIR"));
-        crate::body_failure_tests::with_tcx_as(&path, "lib", move |tcx| {
-            let owner=inventory::owners(tcx).into_iter().find(|&d|tcx.def_path_str(d)==body).unwrap();
-            let t=read(tcx,owner);
-            if body=="main" {
-                let n=stores(&t,var(&t,"age")).next().unwrap();
-                let case=|n:usize|t.source.case(&t.source.sites[n].arms,row);
-                assert_eq!(case(n),Some(Case::When {test:test.into(),yes:true}));
-                let decision=t.steps.iter().enumerate().find(|(i,q)|q.form==Form::Branch && t.source.row(*i)==row).unwrap().0;
-                assert_eq!(case(decision),None,"the test is evaluated before either outcome");
-            }
-            let outcomes=t.relations.ends.iter().filter(|r| t.source.release(r))
-                .filter_map(|r| {
-                    let (at,arms)=if let Some(w)=r.edge.filter(|_|!r.certain) {
-                        (t.source.entrance(&t.graph,w),&t.source.edges[w])
-                    } else {(t.source.row(r.at),&t.source.sites[r.at].arms)};
-                    (at==row).then(||t.source.case(arms,row)).flatten()
-                }).collect::<Vec<_>>();
-            assert!(outcomes.contains(&Case::When {test:test.into(),yes}),"{file}: {outcomes:?}");
-            assert!(!outcomes.contains(&Case::When {test:test.into(),yes:!yes}),"{file}: {outcomes:?}");
+        in_body(file,body,|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let marks=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
+                .filter(|(dot,_)|dot.row==row).map(|(_,m)|m).collect::<Vec<_>>();
+            assert!(marks.iter().flat_map(|m|&m.causes).any(|r|
+                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {may:true,when:None,..}))),
+                "{file} {marks:?}");
         });
     }
 }

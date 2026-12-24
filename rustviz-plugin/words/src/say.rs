@@ -66,7 +66,13 @@ fn event<A>(e:Event<A>) -> Claim {
 
 fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
     let claim=match fact {
-        Fact::Event {what,when} => return Some(Sentence {when:when.clone(),claim:event(what.clone())}),
+        Fact::Event {what,when,may} => {
+            let mut claim=event(what.clone());
+            if let Claim::BorrowEnds {last,branch,..}=&mut claim {
+                if *may { *last=None; *branch=false; }
+            }
+            return Some(Sentence {when:*when,may:*may,claim});
+        }
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
         Fact::State(Stretch::Inside{..}) => return None,
@@ -87,18 +93,18 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
 pub struct Caption(Vec<Sentence>);
 impl Caption {
     pub fn words(&self) -> String { crate::claim::print(&self.0) }
-    pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.claim.wording())}
+    pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.claim.wording(s.may))}
     pub fn is_empty(&self) -> bool {self.0.is_empty()}
     pub fn len(&self) -> usize {self.0.len()}
 }
 
-/// One condition stands once before the facts to which it applies.
+/// A fixed introduction stands once before the facts to which it applies.
 /// Simultaneous endings with one last holder form a single list.
 pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
     with_limits(facts.into_iter().map(|f|(f,None)))
 }
 
-/// One condition can cover more than one event. A limit belongs
+/// One introduction can cover more than one event. A limit belongs
 /// immediately after its end. Another event on the very same line
 /// can already end that second loan.
 #[derive(Default)]
@@ -111,7 +117,8 @@ impl Group {
         if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
             for (i,s) in self.facts.iter_mut().enumerate() {
                 let Claim::BorrowEnds {last:k,loans:to,branch:b}=&mut s.claim else {continue};
-                if k!=last || b!=branch || to.how()!=loans.how() {continue;}
+                if s.may!=sentence.may || k!=last || b!=branch || to.how()!=loans.how() {continue;}
+                if s.may && to.names()!=loans.names() {continue;}
                 for loan in loans.iter() {
                     if !to.iter().any(|l|l.what()==loan.what()) {to.push(loan.clone());}
                 }
@@ -160,7 +167,7 @@ mod tests {
     use super::*;
     fn check(p:Passage<usize>,expected:&str) {
         assert_eq!(p.ends(),(&7,&11));
-        let fact=Fact::Event {what:Event::Transfer(p),when:None};
+        let fact=Fact::Event {what:Event::Transfer(p),when:None,may:false};
         assert_eq!(caption([&fact]).words(),expected);
     }
     #[test]

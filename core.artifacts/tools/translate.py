@@ -55,6 +55,10 @@ def translate(page, before, after):
             before[tag] += 1
             n = len(claims)
             for item in parts(tag, v):
+                # May is the strict checker's wrapper for a possible
+                # event. It already receives it on uncertain holders.
+                if s.get('may'):
+                    item = {'May': item}
                 code = item if isinstance(item, str) else next(iter(item))
                 after[code] += 1
                 claims.append(dict(s, claim=item))

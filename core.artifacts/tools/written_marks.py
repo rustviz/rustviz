@@ -125,6 +125,12 @@ def inspect(pair):
                 if 'Event' in data:
                     event=data['Event']
                     options=[w['arms'][a] for a in r['arms']]
+                    if 'may' in event:
+                        lanes={None,'When ? succeeds','When ? returns early','On each pass','After the last pass'}
+                        if event['when'] not in lanes or any('condition' in a or a['lane'] not in lanes for a in options):
+                            note('error condition in event',[body,mid,r])
+                        note('possible event' if event['may'] else 'plain event',[mid,body,fact])
+                        continue
                     row=item['rows'][0]
                     here=[v for v in options if row in v['ambiguous']]
                     if not here:here=[v for v in options if r['row'] in v['ambiguous']]

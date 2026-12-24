@@ -32,11 +32,9 @@ pub enum Part {
     UnwrapUnsafeBinder(String),
 }
 
-/// The condition of one sentence. An arm is named only before the join.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Fixed introductions for the two exits of ? and the two paths of for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case {
-    When { test: String, yes: bool },
-    Arm(String),
     Success,
     Early,
     LastPass,
@@ -44,14 +42,12 @@ pub enum Case {
 }
 
 impl Case {
-    fn words(&self) -> String {
+    fn words(&self) -> &'static str {
         match self {
-            Self::When { test, yes } => format!("When {test} is {yes}, "),
-            Self::Arm(arm) => format!("In the {arm} arm, "),
-            Self::Success => "When ? succeeds, ".into(),
-            Self::Early => "When ? returns early, ".into(),
-            Self::LastPass => "After the last pass, ".into(),
-            Self::EachPass => "On each pass, ".into(),
+            Self::Success => "When ? succeeds, ",
+            Self::Early => "When ? returns early, ",
+            Self::LastPass => "After the last pass, ",
+            Self::EachPass => "On each pass, ",
         }
     }
 }

@@ -109,6 +109,21 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
 /// Audit the gap table independently of the reasons selected for an
 /// end. Include gaps inside a line where there is no room for a stroke.
 impl Plan {
+    /// Original event data, their occurrences and the row subgraphs.
+    /// No verdicts from the intersection pass are exported here.
+    pub fn inspected_paths(&self,p:&Picture)->Value {
+        let proof=|slot:Option<usize>,roles:Vec<&str>,pins:&[ledger::Reason],paths:&BTreeMap<usize,Vec<lines::Visit>>| {
+            let steps=paths.iter().map(|(row,v)| {
+                let nodes=v.iter().map(|s|(s.point,s.jump,&s.inputs,&s.exits,&s.pins)).collect::<Vec<_>>();
+                (row,nodes)
+            }).collect::<Vec<_>>();
+            json!([slot,pins,steps,roles])
+        };
+        let mut out=p.columns.iter().enumerate().map(|(c,d)|
+            proof(Some(d.slot),self.graph.columns[c].marks.iter().map(|m|m.what.as_str()).collect(),&self.pins[c],&d.drawn.visits)).collect::<Vec<_>>();
+        if !p.caller.is_empty() {out.push(proof(None,vec![],&self.returns(),&p.caller));}
+        Value::Array(out)
+    }
     pub fn inspected_gaps(&self,t:&checker::Table) -> Value {
         use rustviz_words::{Fact,State,Stretch};
         let slots=t.relations.ends.iter().map(|r| {

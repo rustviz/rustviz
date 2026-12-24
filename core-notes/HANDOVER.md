@@ -5,7 +5,7 @@ Read `$RUNDIR/dirs/task/00-task.md` in full, then `inbox/design.md`, `wordings.m
 ## Current work
 
 <!-- now -->
-Base e3ed77b1, written32b. All 4,706 pages rendered. Strict objections 6,088 / 2,046 programs, repaired review 1,639 / 619. 5,484 undecided. One combined compilation fails on type_names_itself. I rejected written32 because the branches disconnected when their dots disappeared. 32b tracks meeting lanes without dots. Source and rendering changes for 47 and 49 are being measured as written33. Review the event certainty audit, including unsupported forms, before drawing the new sample.
+In work, written33. All 4,706 pages render from the new core. Strict 6,575 / 2,196 programs, repaired 2,333 / 980, undecided 1,711. One combined compilation fails on type_names_itself. Notes 47 and 49 in tree. Eleven arrows lose the jump of their dot (plan.rs calls ways.place with None) and two proof errors mix cuts. Fix for written34. Check all flags on the wire with mutations and joined states before 45 and 46. 676 new return-arrow objections from deliberately omitting the old holder. Question in PROGRESS at 10:01 UTC on five events with no separate possible form.
 <!-- end now -->
 
 ## Where the answers come from
@@ -132,3 +132,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T09:35:27Z written31 done. #47 ordered before #45 remaining. Working on events-only dots written32, then may forms and independent row coverage. #48 confirmed operator spellings and new words. #46 next after #47, including echoes and hidden panel line numbers, still open.
 2026-12-24T09:52:02Z written32b complete, next may forms #47 #49, then remainder #45 #46. Use 32b as baseline for strict and op33. The mixed rebuild was discarded. Do not change product between lib and the build inside witness.
 2026-12-24T09:56:47Z Notes 50–51. The FOR A NEW SESSION section is in place. While written33 runs, no draft product files have been staged. Update between the now comments with python3 -IB "$RUNDIR/new-current" before subsequent steps.
+2026-12-24T10:02:56Z written33. 165 lib passed, three ignored. All seven structure tests zero. Strict and first reverse coverage in round4/may-trial. Next preserve the jump on 11 return arrows and fix the overlapping-cut proof.

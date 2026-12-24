@@ -34,6 +34,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Overlapping loans](concurrent/results.json) | 6089/2046 | 4033/1352 | 3381/1059 | 1640/620 | 5483/1115 |
 | [Detached lines, rejected](disconnected-trial/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
 | [Dots only at events](events-only/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
+| [Paths through one row, trial](may-trial/results.json) | 6575/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
 
 ## Which way did the pattern go?
 
@@ -258,3 +259,13 @@ The maintainer changed the rule in note 47. A dot must mark an event. A turn, fo
 The [independent comparison](../tools/no_junction.py) reads the actual XML and the full data for every mark, keeping multiplicities. The [rejected change](disconnected-trial/no-junction.json) altered bends on 6,369 strokes in 1,927 files. The [corrected one](events-only/no-junction.json) changed none. Among 185,318 line segments, 856 moved and 60 changed length in seven programs where the arrows take less vertical space. None of the marks other than the 16,672 silent dots changed its evidence, claim or words. The structure checks on 4,486 programs found no separated endpoints. I discarded a measurement which built the SVG driver again after work had begun on changing the wordings. All the page measurements above use the clean rebuild.
 
 The [one fewer objection](events-only/disputes.json.gz) was replaced by an undecided case about the exact same text, "Its Result<&mut String, String> is dropped here." at L19 in `learner/generics_stack_limit`. No credit for correcting it. The table retains the change in all four counts. All 12,011 judge controls still fired.
+
+## Which ways reach this variable?
+
+I removed the names of tests and patterns from the source table and from the words. In `checker/source.rs` 147 lines went and 37 came in, including the way to ask about a gap crossing. The complete step removed 302 lines and added 455 including tests, proofs and wording. The operation markers still match on all 61,080 boundaries with an anchor. Another 1,938 lack one on both sides. Three planted errors were detected.
+
+[The first version](may-trial/conditions.md) decides an event once, before contraction. On all prefixes with this column present it intersects the events already seen. It remembers prefixes without a variable separately until they reach a declaration. Two different moves can supply the same receipt. The identity of an end includes the loan. The only introductions that survive are for `?` and `for`. The words print one flag. All 16 approved forms occurred among the [11,653 possible events](may-trial/wordings.md) in the 4,486 projected drawings. Four of the older wordings did not occur. In the SVGs for all 4,706 programs 12,742 event occurrences are marked possible. No source test or pattern appeared in the printed introductions.
+
+Review increased from 1,639 to 2,333 in 980 programs. The [changed objections](may-trial/disputes.json.gz) include 680 new ones against arrow endpoints and five that left. Of the additions 676 are return arrows. The check demands a name for the old holder. The approved possible ending cannot give this reason on the other path. Other groups also rose, including 42 more objections about reads and 29 more about releases. Undecided fell by 3,773. All these counts stand.
+
+The [reverse walk](may-trial/event-coverage.json) found avoiding paths for 7,024 events in 1,747 programs. On 161 possible ends the gap after the join supplies the limit, on 200 it has none, and on 2,723 the ways do not meet there. This first walk left eleven arrows without a matching visit. In `learner/drops_guard_with_break` the end on the break borrows the introduction from the loop. Two multiple-gap reports conflate cuts with the same incoming edge. The two rejected-flag counts in this first file count comparisons only. Separate mutations, the unaccounted arrows, the five kinds without a distinct possible wording and confirmation of the subsequent state still need checking.

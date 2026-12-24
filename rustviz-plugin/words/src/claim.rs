@@ -1,4 +1,4 @@
-//! A claim and its condition are also the data exported for independent checks.
+//! A claim and its certainty are also the data exported for independent checks.
 use super::{as_borrows, Keeper, Loan, Loans, Case, Place};
 use serde::Serialize;
 use crate::Wording as W;
@@ -167,10 +167,11 @@ impl Filled {
 }
 
 impl Claim {
-    pub fn wording(&self) -> W { self.fill().form }
-    pub fn long(&self) -> String { self.fill().words() }
+    pub fn wording(&self,may:bool) -> W { self.fill(may).form }
+    #[cfg(test)]
+    pub fn long(&self) -> String { self.fill(false).words() }
 
-    fn fill(&self) -> Filled {
+    fn fill(&self,may:bool) -> Filled {
         use Claim::*;
         match self {
             Holds { what, owns, noun } => fill!(if *owns { W::Own } else { W::Hold }, "x"=what,"T"=noun),
@@ -202,37 +203,37 @@ impl Claim {
                 a
             }
             OtherPathBeside => fill!(W::Other),
-            GetsNew { what, noun } => fill!(W::Gets,"x"=what,"T"=noun),
-            CallerGetsThis { noun } => fill!(W::Caller,"T"=noun),
+            GetsNew { what, noun } => fill!(if may { W::MayGets } else { W::Gets },"x"=what,"T"=noun),
+            CallerGetsThis { noun } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun),
             Passed { noun, to } => fill!(W::Passed,"x"=to,"T"=noun),
             ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of,"T"=noun),
-            Moves { what, to: To::Place(to) } => fill!(W::Move,"x"=what,"y"=to),
-            Moves { what, to: To::Into(f) } => fill!(W::MoveInto,"x"=what,"f"=f),
-            Moves { what, to: To::New { noun } } => fill!(W::MoveInto,"x"=what,"f"=new(noun)),
-            CopiedTo { what, to, into:false } => fill!(W::Copy,"x"=what,"y"=to),
-            CopiedTo { what, to, into:true } => fill!(W::CopyInto,"x"=what,"f"=to),
-            CopiedIntoNew { what, noun } => fill!(W::CopyInto,"x"=what,"f"=new(noun)),
-            Reads { what,.. } => fill!(W::Read,"x"=what),
-            Changes { what } => fill!(W::Change,"x"=what),
-            ChangesThrough { what, through } => fill!(W::Through,"x"=what,"r"=through),
+            Moves { what, to: To::Place(to) } => fill!(if may { W::MayMove } else { W::Move },"x"=what,"y"=to),
+            Moves { what, to: To::Into(f) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=f),
+            Moves { what, to: To::New { noun } } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=new(noun)),
+            CopiedTo { what, to, into:false } => fill!(if may { W::MayCopy } else { W::Copy },"x"=what,"y"=to),
+            CopiedTo { what, to, into:true } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=to),
+            CopiedIntoNew { what, noun } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=new(noun)),
+            Reads { what,.. } => fill!(if may { W::MayRead } else { W::Read },"x"=what),
+            Changes { what } => fill!(if may { W::MayChange } else { W::Change },"x"=what),
+            ChangesThrough { what, through } => fill!(if may { W::MayThrough } else { W::Through },"x"=what,"r"=through),
             BorrowMade { by, loan, then, reborrow } => {
                 let s = loan.what();
                 match (reborrow,matches!(then,Then::OnlyHere)) {
-                    (false,false) => fill!(W::Lend,"r"=by,"s"=s),
-                    (false,true) => fill!(W::LendUntil,"f"=by,"s"=s),
-                    (true,false) => fill!(W::Relend,"r"=by,"place"=s),
-                    (true,true) => fill!(W::RelendUntil,"f"=by,"place"=s),
+                    (false,false) => fill!(if may { W::MayLend } else { W::Lend },"r"=by,"s"=s),
+                    (false,true) => fill!(if may { W::MayLendUntil } else { W::LendUntil },"f"=by,"s"=s),
+                    (true,false) => fill!(if may { W::MayRelend } else { W::Relend },"r"=by,"place"=s),
+                    (true,true) => fill!(if may { W::MayRelendUntil } else { W::RelendUntil },"f"=by,"place"=s),
                 }.with(loan.how())
             }
             BorrowEnds { last, loans, branch } => {
                 let s = list(&loans.names(),"and");
                 match last {
                     Some(r) => fill!(if *branch { W::Unused } else { W::Last },"r"=r,"s"=s),
-                    None => fill!(W::End,"s"=s),
+                    None => fill!(if may { W::MayEnd } else { W::End },"s"=s),
                 }.with(loans.how())
             }
-            OutOfScope { what } => fill!(W::Scope,"x"=what),
-            ItsDropped { noun } => fill!(W::Drop,"T"=noun),
+            OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what),
+            ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun),
             DroppedIfThere => fill!(W::IfPresent),
             ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
             OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else { W::Old },"x"=of),
@@ -262,31 +263,33 @@ fn up(s: String) -> String {
         format!("{}{}", s[..1].to_uppercase(), &s[1..])
     } else { s }
 }
-/// A claim with the ways it holds on. (`None`: on every way to its mark.)
+/// Certainty of an event is distinct from a fixed introduction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Sentence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when: Option<Case>,
+    #[serde(skip_serializing_if = "no")]
+    pub may: bool,
     pub claim: Claim,
 }
 impl Serialize for Case { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.words().trim_end_matches(", ")) } }
-impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when: None, claim } } }
+impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when: None, may:false, claim } } }
 
 /// What a mark says, in the order it is told.
 #[cfg(test)]
 pub type Text = Vec<Sentence>;
 
-/// Write the condition once, even when several facts hold under it.
+/// Write the introduction once, even when several facts hold under it.
 pub fn print(text: &[Sentence]) -> String {
     let mut result = String::new();
     let mut last = None;
     for s in text {
-        let words = s.claim.long();
+        let words = s.claim.fill(s.may).words();
         if let Some(c) = &s.when {
             if last == Some(c) { result.push_str("; "); }
             else {
                 if !result.is_empty() { result.push_str(". "); }
-                result.push_str(&c.words());
+                result.push_str(c.words());
             }
             result.push_str(&low(&words));
         } else {
@@ -311,22 +314,20 @@ mod tests {
     fn n(s: &str) -> Name { s.into() }
 
     #[test]
-    fn what_holds_on_the_same_ways_is_one_sentence() {
-        let when = Some(Case::When { test: "c".into(), yes: true });
-        let out = |when: &Option<Case>, claim| Sentence { when: when.clone(), claim };
+    fn possible_scope_and_end() {
+        let maybe = |claim| Sentence { when:None, may:true, claim };
         let text = vec![
-            out(&when, Claim::GetsNew { what: n("t"), noun: "Option".into() }),
-            out(&when, Claim::IsBorrowing { what: Keeper::of_a_test("t"), noun: "Option".into(), borrows: vec![Loan::of_a_test("s",How::Shared)] }),
-            out(&None, Claim::OutOfScope { what: n("s") }),
+            maybe(Claim::BorrowEnds {last:None,loans:Loan::of_a_test("form.name", How::Shared).into(),branch:false}),
+            maybe(Claim::OutOfScope { what: n("x") }),
+            maybe(Claim::ItsDropped { noun: "String".into() }),
         ];
-        assert_eq!(print(&text), "When c is true, t gets an Option; t holds an Option that borrows s. s goes out of scope.");
-        assert_eq!(print(&text[..1].to_vec()), "When c is true, t gets an Option.");
-        assert_eq!(print(&vec![]), "");
+        assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, its String is dropped.");
+        assert_eq!(print(&[]), "");
     }
 
     #[test]
     fn a_claim_goes_out_as_data() {
-        let s = Sentence { when: Some(Case::EachPass), claim: Claim::BorrowMade { reborrow: false, by: By::Call("f".into()), loan: Loan::of_a_test("v", How::Shared), then: Then::For(vec![Keeper::of_a_test("r")]) } };
+        let s = Sentence { may:false, when: Some(Case::EachPass), claim: Claim::BorrowMade { reborrow: false, by: By::Call("f".into()), loan: Loan::of_a_test("v", How::Shared), then: Then::For(vec![Keeper::of_a_test("r")]) } };
         assert_eq!(serde_json::to_string(&s).unwrap(),
             r#"{"when":"On each pass","claim":{"BorrowMade":{"by":{"Call":"f"},"what":{"text":"v"},"how":"Shared","loan":0,"then":{"For":[{"text":"r"}]}}}}"#);
     }
@@ -388,7 +389,12 @@ mod coverage {
             let s = c.long();
             assert!(!s.contains(['|','{','}']),"{s}");
             assert!(!s.contains("  "),"{s}");
-            actual.push(c.wording());
+            actual.push(c.wording(false));
+            if c.wording(true)!=c.wording(false) {
+                let s=c.fill(true).words();
+                assert!(!s.contains(['|','{','}']) && !s.contains("  "),"{s}");
+                actual.push(c.wording(true));
+            }
         }
         actual.sort();
         assert_eq!(actual,W::ALL);

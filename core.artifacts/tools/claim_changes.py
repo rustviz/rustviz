@@ -34,7 +34,11 @@ def different(k):
         return k, []
 
     def rows(cs):
-        return Counter((key(s["claim"]), m, s.get("when")) for m, ss in cs.items() for s in ss)
+        def context(s):
+            if s.get("may"):
+                return (s["when"] + ", " if s.get("when") else "") + "may"
+            return s.get("when")
+        return Counter((key(s["claim"]), m, context(s)) for m, ss in cs.items() for s in ss)
 
     left, right = rows(old), rows(new)
 

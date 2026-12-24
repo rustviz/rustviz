@@ -6,6 +6,7 @@ pub(crate) mod explain;
 mod events;
 mod strands;
 mod plan;
+mod ways;
 pub(crate) use plan::*;
 mod inspect;
 pub(crate) use inspect::inspect;

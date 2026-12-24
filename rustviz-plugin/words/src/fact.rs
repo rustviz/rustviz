@@ -132,11 +132,10 @@ pub enum Rule {
     Lifetime { what:Name, lifetime:String },
 }
 
-/// Conditions apply to events alone. A lane's position already selects
-/// the arm of a stretch, even where two arms occupy the same row.
+/// An event may be absent on some ways through its row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Fact<A> {
-    Event { what:Event<A>, when:Option<Case> },
+    Event { what:Event<A>, when:Option<Case>, may:bool },
     State(Stretch),
     Rule(Rule),
 }

@@ -110,11 +110,9 @@ pub(crate) struct Arm {
     pub group: usize,
     pub first: usize,
     pub last: usize,
-    pub condition: Case,
-    /// A candidate identifies an outcome within the test. Only the
-    /// destination arm supplies a new position in the source.
-    pub within_test:bool,
-    pub ambiguous: BTreeSet<usize>,
+    pub lane:Option<Case>,
+    /// The last row sharing an introduction with the decision.
+    end:usize,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -189,7 +187,7 @@ impl BodySource {
     pub fn limit_end(&self,n:Point)->usize {
         let site=&self.sites[n];
         site.arms.iter().rev().map(|&i|&self.arms[i])
-            .find(|a|a.condition==Case::LastPass && a.row==site.row)
+            .find(|a|a.lane==Some(Case::LastPass) && a.row==site.row)
             .map_or(site.row,|a|a.last)
     }
     pub fn order(&self,root:&Variable)->(usize,BytePos) {(root.row,root.span.lo())}
@@ -234,11 +232,11 @@ impl BodySource {
     }
     pub fn release(&self,r:&Release)->bool {r.edge.is_some_and(|e|self.visible(e))}
 
-    /// A whole condition is quoted only when the row doesn't identify
-    /// the way by its position. The arms themselves stay on every mark.
-    pub fn case(&self, arms: &[usize], row: usize) -> Option<Case> {
-        arms.iter().rev().map(|&i| &self.arms[i])
-            .find(|a| a.ambiguous.contains(&row)).map(|a| a.condition.clone())
+    /// The desugared exits of ? and for can share a row even where
+    /// a written arm would be identifiable by its position alone.
+    pub fn case(&self, arms:&[usize], row:usize)->Option<Case> {
+        arms.iter().rev().map(|&i|&self.arms[i])
+            .find_map(|a|a.lane.filter(|_|a.row==row || a.end==row))
     }
 
     /// A transition can have a place of its own even when the first
@@ -248,7 +246,7 @@ impl BodySource {
         let Edge {from,to,..}=g.edges[way];
         let test=&self.sites[from];
         let target=&self.sites[to];
-        let arm=self.edges[way].iter().rev().find(|&&id|!self.arms[id].within_test && !test.arms.contains(&id));
+        let arm=self.edges[way].iter().rev().find(|&&id|!test.arms.contains(&id));
         let Some(&id)=arm else {return test.row};
         let a=&self.arms[id];
         if a.span.is_empty() || !(a.first..=a.last).contains(&target.row) {
@@ -271,7 +269,6 @@ pub(super) struct Surface<'tcx> {
     /// short-circuit operand sometimes establishes no arm yet.
     tests: Vec<(Span,[Option<usize>;2])>,
     patterns:Vec<(Span,usize)>,
-    tests_with_bindings:Vec<(Span,Span)>,
     local: Option<&'tcx hir::LetStmt<'tcx>>,
 }
 
@@ -300,29 +297,12 @@ impl Surface<'_> {
             _ => self.tests.push((test.span.source_callsite(),out)),
         }
     }
-    fn alternatives(&mut self, decision: Span, options: Vec<(Span,Case)>) {
-        let row = self.start(decision);
-        let group = self.arms.len();
-        let ranges: Vec<_> = options.iter().map(|(s,_)| self.start(*s)..=self.end(*s)).collect();
-        let synthetic:Vec<_>=options.iter().map(|(s,_)|s.is_empty()).collect();
-        for (i,(span,condition)) in options.into_iter().enumerate() {
-            let mut ambiguous = BTreeSet::new();
-            ambiguous.insert(row);
-            for (j,r) in ranges.iter().enumerate() {
-                if i != j && !span.is_empty() && !synthetic[j] {
-                    let lo = *r.start().max(ranges[i].start());
-                    let hi = *r.end().min(ranges[i].end());
-                    ambiguous.extend(lo..=hi);
-                }
-            }
-            if matches!(condition,Case::LastPass | Case::EachPass) {
-                // The binding dies once per pass. The iterator instead
-                // leaves the loop. They can share its closing brace.
-                ambiguous.retain(|&r| r == row);
-                ambiguous.insert(self.end(decision));
-            }
-            self.arms.push(Arm { group, span: span.source_callsite(), decision: decision.source_callsite(), row,
-                condition, within_test:false, first: *ranges[i].start(), last: *ranges[i].end(), ambiguous });
+    fn alternatives(&mut self, decision:Span, options:impl IntoIterator<Item=(Span,Option<Case>)>) {
+        let row=self.start(decision);
+        let group=self.arms.len();
+        for (span,lane) in options {
+            self.arms.push(Arm {group,span:span.source_callsite(),decision:decision.source_callsite(),
+                row,first:self.start(span),last:self.end(span),end:self.end(decision),lane});
         }
     }
 }
@@ -340,10 +320,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         if let (Some(other), Some(init)) = (l.els.filter(|_|expansion(l.span).is_none()), l.init) {
             let decision = l.span.with_hi(init.span.hi());
             self.patterns.push((l.pat.span.source_callsite(),self.arms.len()));
-            self.alternatives(decision, vec![
-                (other.span, Case::Arm("else".into())),
-                (l.pat.span, Case::Arm(self.code(l.pat.span))),
-            ]);
+            self.alternatives(decision,[(other.span,None),(l.pat.span,None)]);
         }
         intravisit::walk_local(self,l);
         self.local = prev;
@@ -361,49 +338,34 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         match e.kind {
-            // The span of a test supplied by an expansion quotes the
-            // entire invocation. That is not a condition the user
-            // wrote. Still visit expressions passed to the expansion.
-            E::Let(binding) if expansion(e.span).is_none() => {
-                self.tests_with_bindings.push((binding.pat.span.source_callsite(),e.span.source_callsite()));
-            }
             E::If(test, yes, no) if expansion(e.span).is_none() => {
                 let test = test.peel_drop_temps();
-                let code = self.code(test.span);
-                let mut options = vec![(yes.span, Case::When { test: code.clone(),yes:true })];
                 // The implicit `else { break }` of a while has the
                 // *whole loop* as its span. It contains no user code.
                 let other = no.map(|n| n.span.source_callsite()).filter(|&s|
                     !contains(s,test.span.source_callsite()) && !contains(s,yes.span.source_callsite()))
                     .unwrap_or_else(|| yes.span.shrink_to_hi());
-                options.push((other, Case::When { test: code,yes:false }));
                 let id=self.arms.len();
-                self.alternatives(test.span,options);
+                self.alternatives(test.span,[(yes.span,None),(other,None)]);
                 self.boolean(test,[Some(id+1),Some(id)]);
             }
             E::Binary(op, a, b) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or)
                 && expansion(e.span).is_none() => {
-                let test = self.code(a.span);
                 let yes=op.node==hir::BinOpKind::And;
                 let id=self.arms.len();
-                self.alternatives(a.span,vec![(b.span,Case::When { test,yes })]);
+                self.alternatives(a.span,[(b.span,None)]);
                 let mut choices=[None,None];
                 choices[usize::from(yes)]=Some(id);
                 self.boolean(a,choices);
             }
             E::Match(test, arms, MatchSource::Normal | MatchSource::Postfix) if expansion(e.span).is_none() => {
-                let options = arms.iter().filter_map(|a| {
-                    let span = a.guard.map_or(a.pat.span, |g| a.pat.span.to(g.span));
-                    let name = self.code(span);
-                    (!name.is_empty()).then_some((a.span, Case::Arm(name)))
-                }).collect();
-                self.alternatives(test.span,options);
+                self.alternatives(test.span,arms.iter().map(|a|(a.span,None)));
             }
             E::Match(test, arms, MatchSource::TryDesugar(_)) if arms.len() == 2 => {
-                self.alternatives(test.span,vec![(arms[0].span,Case::Early),(arms[1].span,Case::Success)]);
+                self.alternatives(test.span,vec![(arms[0].span,Some(Case::Early)),(arms[1].span,Some(Case::Success))]);
             }
             E::Match(test, arms, MatchSource::ForLoopDesugar) if arms.len() == 2 => {
-                self.alternatives(test.span,vec![(arms[0].span,Case::LastPass),(arms[1].body.span,Case::EachPass)]);
+                self.alternatives(test.span,vec![(arms[0].span,Some(Case::LastPass)),(arms[1].body.span,Some(Case::EachPass))]);
             }
             E::Loop(..) => self.loops.push(e.span.source_callsite()),
             E::Ret(..) => self.jumps.push((e.span.source_callsite(),
@@ -433,7 +395,7 @@ impl Surface<'_> {
             if q.before.len() > 1 { Position::Meet } else { Position::Silent }
         } else { Position::Code };
         let mut arms: Vec<_> = self.arms.iter().enumerate().filter(|(_,a)|
-            position == Position::Code && size(a.span)>0 && size(at)>0 && contains(a.span,at) && !matches!(a.condition, Case::Success | Case::Early | Case::LastPass | Case::EachPass)
+            position == Position::Code && size(a.span)>0 && size(at)>0 && contains(a.span,at) && a.lane.is_none()
         ).map(|(id,_)| id).collect();
         arms.sort_by_key(|&i| std::cmp::Reverse(size(self.arms[i].span)));
         let loop_end = self.loops.iter().filter(|&&s| contains(s,at)).min_by_key(|&&s| size(s))
@@ -498,92 +460,13 @@ impl Surface<'_> {
         // enum inside it must not choose an outcome for its parent.
         let source=Written::at(g.nodes[edge.from].span);
         self.arms.iter().enumerate().filter(|(_,a)| {
-            let expected=match (name.as_str(),&a.condition) {
-                ("Break",Case::Early)|("Continue",Case::Success)=>Written::Try,
-                ("Some",Case::EachPass)|("None",Case::LastPass)=>Written::For,
+            let expected=match (name.as_str(),a.lane) {
+                ("Break",Some(Case::Early))|("Continue",Some(Case::Success))=>Written::Try,
+                ("Some",Some(Case::EachPass))|("None",Some(Case::LastPass))=>Written::For,
                 _=>return false,
             };
             contains(at,a.decision) || source==expected && contains(a.decision,at)
         }).min_by_key(|(_,a)| size(a.decision).abs_diff(size(at))).map(|(i,_)|i)
-    }
-
-    /// Rustc puts a FalseEdge at each successful candidate immediately
-    /// before its bindings. Its other successor is imaginary. A switch
-    /// that fails to reach any candidate leaves the pattern by the other
-    /// outcome. Intermediate tests can still have *both* outcomes.
-    ///
-    /// Record this at the boundary of the test itself. The body of an
-    /// arm has its own identity and, for a chain, a different condition.
-    fn binding_outcomes(&mut self,b:&Body<'_>,g:&Graph,sites:&mut [Site],edges:&mut [Vec<usize>]) {
-        const NO:u8=1;
-        const YES:u8=2;
-        if self.tests_with_bindings.is_empty() {return;}
-        // Separate patterns in the same condition have disjoint spans.
-        // Distribute the points once, in reverse topological order.
-        let mut members=std::mem::take(&mut self.tests_with_bindings).into_iter()
-            .map(|(pat,test)|(pat.lo(),(pat,test,Vec::new()))).collect::<BTreeMap<_,_>>();
-        for &n in g.order.iter().rev() {
-            let span=g.nodes[n].span.source_callsite();
-            if let Some((_,(pat,_,points)))=members.range_mut(..=span.lo()).next_back() {
-                if contains(*pat,span) {points.push(n);}
-            }
-        }
-        let mut possible=vec![NO;g.nodes.len()];
-        for (pat,test,points) in members.into_values() {
-            let mut accepted=BTreeSet::new();
-            let mut outcomes=Vec::new();
-            for &n in &points {
-                let point=&g.nodes[n];
-                let block=&b[point.at.block];
-                if point.at.statement_index==block.statements.len() &&
-                    matches!(block.terminator().kind,mir::TerminatorKind::FalseEdge{..}) {
-                    accepted.insert(n);
-                    possible[n]=YES;
-                    continue
-                }
-                let outcome=|e:Way| {
-                    let next=g.edges[e];
-                    if next.again {NO|YES} else {possible[next.to]}
-                };
-                let both=point.after.iter().fold(0,|set,&e|set|outcome(e));
-                if both==(NO|YES) {
-                    for &e in &point.after {
-                        match outcome(e) {
-                            YES=>outcomes.push((e,true)),
-                            NO=>outcomes.push((e,false)),
-                            _=>{}
-                        }
-                    }
-                }
-                possible[n]=both;
-            }
-            for &n in &points {possible[n]=NO;}
-            if accepted.is_empty() || outcomes.is_empty() {continue;}
-            let row=self.start(test);
-            let end=self.end(test);
-            let text=self.code(test);
-            let group=self.arms.len();
-            let ids=[false,true].map(|yes| {
-                let condition=Case::When{test:text.clone(),yes};
-                let id=self.arms.len();
-                self.arms.push(Arm {span:pat,decision:test,row,first:row,last:end,group,
-                    condition,within_test:true,ambiguous:(row..=end).collect()});
-                id
-            });
-            // The binding itself (and only that pattern's instructions)
-            // is behind this edge. At an or-pattern join, every incoming
-            // candidate must already have succeeded.
-            for &n in points.iter().rev() {
-                let before=&g.nodes[n].before;
-                if !accepted.contains(&n) {
-                    if before.is_empty() || before.iter().any(|&e|!accepted.contains(&g.edges[e].from)) {continue;}
-                    accepted.insert(n);
-                }
-                sites[n].arms.push(ids[1]);
-                for &e in &g.nodes[n].after {edges[e].push(ids[1]);}
-            }
-            for (e,yes) in outcomes {edges[e].push(ids[usize::from(yes)]);}
-        }
     }
 
     /// Give each binding one spelling before any projections,
@@ -653,7 +536,7 @@ impl Surface<'_> {
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
     let mut syntax=Surface {tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
-        jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],tests_with_bindings:vec![],bindings:vec![],local:None};
+        jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     syntax
 }
@@ -711,12 +594,12 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         let at=node.span.source_callsite();
         arms.retain(|&a| {
             let arm=&syntax.arms[a];
-            !matches!(arm.condition,Case::When { .. }) || !matches!(sites[n].position,Position::Code)
+            arm.lane.is_some() || !matches!(sites[n].position,Position::Code)
                 || syntax.arms.get(arm.group+1).is_some_and(|other| other.group==arm.group)
                 || contains(arm.span,at)
         });
         for &id in &sites[n].arms { append(&mut arms,id); }
-        if arms.iter().any(|&i| syntax.arms[i].condition == Case::Early) &&
+        if arms.iter().any(|&i| syntax.arms[i].lane == Some(Case::Early)) &&
             steps[n].dest() == Some(0) {
             sites[n].jump = Some(Jump::Residual);
         }
@@ -735,7 +618,6 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
             edges[e] = labels;
         }
     }
-    syntax.binding_outcomes(b,g,&mut sites,&mut edges);
     let tail=|sites:&[Site],n:Point,tails:&mut Vec<(Point,Point)>| {
         let site=&sites[n];
         g.visit(g.nodes[n].after.iter().filter(|&&e| !g.edges[e].again).map(|&e| g.edges[e].to),
@@ -941,6 +823,14 @@ impl Operations {
         let Some(&e)=entries.next() else {return At::Before(n)};
         if gap.analysis.is_empty() && entries.next().is_none() {return At::Along(e);}
         At::Entering(id,n)
+    }
+
+    /// Where the line after this row crosses a written gap. The
+    /// compiler may have more silent points on this row after it.
+    pub fn crossing(&self,g:&Graph,row:usize,way:Way)->Option<At> {
+        let &id=self.lines.get(&row)?;
+        let gap=&self.cuts[id.0];
+        gap.ways.contains(&way).then(||self.at(id,g,g.edges[way].to))
     }
 
     /// A row only indexes the gap. The edges of the particular piece

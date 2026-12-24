@@ -1,0 +1,199 @@
+"""Check event certainty without using the drawing's set intersections.
+
+A row has several entries and several exits. Seek an actual witness and
+an avoiding path separately, working *backwards* from each exit. Either
+path has to encounter this column. The evidence is the table of visits
+just before contraction, including the original edge IDs. The observed
+facts and words are the ones on the emitted SVG elements.
+"""
+import re,os,json,gzip,sys
+from collections import Counter,defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+import xml.etree.ElementTree as ET
+sys.path.insert(0,str(Path(__file__).parent))
+from next_limits import key, Gaps, verify
+
+LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
+FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
+       'ChangesThrough','BorrowMade','BorrowEnds','OutOfScope','ItsDropped'}
+MAY=re.compile(r'\bmay (?:get|move|be copied|read|change|borrow|reborrow|end|go out)\b|[Ii]f it does, its ')
+
+def identity(r,w):
+    f=r['fact']
+    if 'End' in f:return ('release',w['releases'][f['End']]['loan'])
+    ev=r['data']['Event']['what']
+    if 'Store' in ev:return ('receipt',key(ev['Store']))
+    if 'Inspect' in ev:return ('read',key(ev['Inspect']['what']))
+    if 'Transfer' in ev:
+        (k,m),=ev['Transfer'].items()
+        if k=='Result':return ('receipt',key(m['to']['value']))
+        if k=='Give':return ('give',key(m['from']['value']),key(m['to']['value']),m['method'])
+        if k=='Lend':
+            loan=m['from']['value']
+            return ('lend',key(loan['what']),loan['how'],key(m['to']['value']),key(m['duration']))
+    return ('own',key(ev))
+
+def introduction(w,r,row,j):
+    first,arms=(r['row'],r['arms']) if j is None else w['decisions'][j]
+    for where in (row,first):
+        for a in reversed(arms):
+            arm=w['arms'][a]
+            if arm['lane'] and where in (arm['row'],arm['end']):
+                return arm['lane']
+
+def paths(nodes,exits,sites,without=frozenset()):
+    # BFS states include two bits, the encounter with the line and the
+    # observation of this event. Thus never enumerate complete paths.
+    seen=set()
+    todo=[(i,False,False) for i in exits if any(e not in without for e in nodes[i][3])]
+    results=set()
+    while todo:
+        step=todo.pop()
+        if step in seen:continue
+        seen.add(step)
+        n,live,hit=step
+        _,_,ins,_,pins=nodes[n]
+        hit |= n in sites
+        live |= bool(pins)
+        if not ins and live:results.add(hit)
+        for src,e,on in ins:
+            if src is None:
+                if on or live:results.add(hit)
+            elif e not in without:todo.append((src,on or live,hit))
+    return results
+
+def proofs(w,gaps,note):
+    occ={}
+    for slot,pins,rows,roles in w['paths']:
+        for row,nodes in rows:
+            exits={i:es for i,(_,_,_,es,_) in enumerate(nodes) if es}
+            groups=defaultdict(set)
+            facts=defaultdict(set)
+            reached=set()
+            for i,(p,j,ins,es,ids) in enumerate(nodes):
+                for prev,e,on in ins:
+                    if e<len(w['edges']):
+                        a,b=w['edges'][e]
+                        if p<len(w['locations']) and b!=p:note('error input target',[p,e,b])
+                        if prev is not None:
+                            q=nodes[prev][0]
+                            if q<len(w['locations']) and q!=a:note('error input source',[q,e,a])
+                for m in ids:
+                    r=pins[m]
+                    if roles and roles[m]=='gives':continue
+                    if 'Event' not in r['data']:continue
+                    when=introduction(w,r,row,j)
+                    tag=identity(r,w),when
+                    groups[tag].add(i)
+                    facts[tag].add((key(r['fact']),j))
+            gate=defaultdict(set)
+            for lo,hi,_,ways,_ in w['cuts']:
+                if lo<=row+1<=hi:
+                    for e in ways:
+                        for at in gaps.cuts[e]:
+                            gate[at].add(e)
+            shared=[at for at,edges in gate.items() if not paths(nodes,exits,set(),edges)]
+            if len(shared)>1:note('error multiple joined gaps',[row,shared])
+            reached=shared[0] if shared else None
+            for tag,sites in groups.items():
+                _,lane=tag
+                got=paths(nodes,exits,sites)
+                if True not in got:note('error no witness',[slot,row,tag])
+                if lane:
+                    note('lane '+lane,[slot,row,tag])
+                    if False in got:note('lane limits domain',[slot,row,tag])
+                possible=not lane and False in got
+                if len(sites)>1:note('several instructions '+str(possible),[slot,row,tag])
+                if possible:note('avoiding path',[slot,row,tag])
+                elif not lane:note('no avoiding path',[slot,row,tag])
+                for link in facts[tag]:
+                    out=(possible,lane,row,reached)
+                    if link in occ and occ[link]!=out:note('several meanings',[link,occ[link][:3],out[:3]])
+                    occ[link]=out
+    return occ
+
+def joined(w,gaps,i,row,at):
+    if at is None:return 'no same-row join',[],None
+    slot,place=gaps.slots[i]
+    if (slot,at) not in gaps.states:return 'error absent join evidence',[at],None
+    label=gaps.states[slot,at]
+    if label is not None:
+        words,(said,)=label
+        if place and said['claim']['Borrowed']['what'].get('place')==place:
+            return 'after join',[at],(words,said)
+    return 'no limit behind join',[at],None
+
+def check(f):
+    q=json.load(gzip.open(f))
+    d=q['checks']
+    counts=Counter()
+    examples={}
+    def note(what,x=None):
+        counts[what]+=1
+        if x is not None:examples.setdefault(what,[f.name[:-8],x])
+    raw={r['body']:r for r in d['rustc']}
+    tables={}
+    for w in d['witnesses']:
+        gaps=Gaps(w,raw[w['body']])
+        tables[w['body']]=(w,proofs(w,gaps,note),gaps)
+    ids=dict(d['marks']['elements'])
+    for node in ET.fromstring(q['timeline_panel']).iter():
+        mid=node.get('data-rv-id')
+        if mid not in ids:continue
+        words=node.get('data-tooltip-text','')
+        if re.search(r'(?:^|\. )(?:When (?!\? (?:succeeds|returns early), )|In the .+ arm, )',words):
+            note('error printed condition',[mid,words])
+        item=d['marks']['list'][ids[mid]]
+        claims=q['claims'].get(mid,[])
+        said=0
+        for s in claims:
+            tag=next(iter(s['claim'])) if isinstance(s['claim'],dict) else s['claim']
+            if s.get('when') not in LANES:note('error unknown prefix',[mid,s])
+            if s.get('may'):
+                if tag not in FORMS:note('no separate wording '+tag,[mid,words])
+                else:said+=1
+                if tag=='BorrowEnds' and (s['claim'][tag]['last'] or s['claim'][tag]['branch']):
+                    note('error reason for possible end',[mid,s])
+        if said!=len(MAY.findall(words)):note('error words disagree',[mid,said,words])
+        for body,part in item['reason']['parts']:
+            if body not in tables:continue
+            w,results,gaps=tables[body]
+            for r in part['causes']:
+                ev=r['data'].get('Event')
+                if not ev:continue
+                link=key(r['fact']),r.get('jump')
+                if link not in results:
+                    note('error unaccounted event',[mid,link,words])
+                    continue
+                may,when,row,exits=results[link]
+                ref=[mid,link,words,row]
+                if ev['when']!=when:note('error different lane',ref)
+                if ev['may']!=may:note('error wrong certainty',ref)
+                else:note('rejected added may' if not may else 'rejected lost may',ref)
+                i=r['fact'].get('End')
+                if i is not None:
+                    reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i)
+                    after=part.get('following',{}).get(str(i))
+                    if not verify(stops,label,after) or label and label[0] not in words:
+                        note('error continuation '+reason,[*ref,stops,after,label])
+                    else:note(('possible ' if may else 'plain ')+reason,ref)
+    return counts,examples
+
+if __name__=='__main__':
+    root=Path(sys.argv[1])
+    stats=Counter()
+    programs=Counter()
+    examples=defaultdict(list)
+    files=sorted((root/'pages').glob('*.json.gz'))
+    with ProcessPoolExecutor(int(os.environ['STEVEDORE_THREADS'])) as pool:
+        for counts,example in pool.map(check,files,chunksize=6):
+            stats.update(counts)
+            programs.update(counts.keys())
+            for k,v in example.items():
+                if len(examples[k])<10:examples[k].append(v)
+    counts={k:[n,programs[k]] for k,n in stats.items()}
+    out={'files':len(files),'counts':counts,'examples':examples}
+    print(root.name,'event coverage',counts)
+    (root/'event-coverage.json').write_text(json.dumps(out,sort_keys=True,indent=2,ensure_ascii=False)+'\n')
+    assert files and not any(k.startswith('error') for k in stats)

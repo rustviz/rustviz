@@ -193,8 +193,8 @@ mod tests {
             let body=test_body(index,name);
             use rustviz_words::{Fact,Event,Passage,Method,Located,To};
             let site=drawing::Evidence { fact:drawing::Key::Access(crate::checker::Input {at:0,index:0}),
-                at:0,way:None,arms:vec![],row:1 };
-            let reason=drawing::Reason {site,data:Fact::Event {when:None,what:Event::Transfer(
+                at:0,way:None,arms:vec![],row:1,jump:None };
+            let reason=drawing::Reason {site,data:Fact::Event {when:None,may:false,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
                     to:Located::new(drawing::Tip::Call(0),To::Into("drop".into())),method:Method::Move})}};
             Identity::of(body.index.as_u32(),&drawing::Mark { causes:vec![reason],..Default::default() })

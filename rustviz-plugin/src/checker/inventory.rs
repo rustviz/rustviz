@@ -219,7 +219,8 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let ties=t.relations.tied.iter().enumerate().flat_map(|(n,row)|row.iter().map(move |k|
         (n,k.loan,k.by,k.for_drop,&t.relations.chains[k.chain].via))).collect::<Vec<_>>();
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
-    json!({"body":t.def.index.as_u32(),"locations":locations,"releases":releases,"ties":ties,"active":active,
+    let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
+    json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "temporaries":temporaries,"lifetimes":lifetimes})
