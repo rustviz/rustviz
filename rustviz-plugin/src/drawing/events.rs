@@ -47,11 +47,9 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Call(n) if t.source.loop_call(n) => By::ForLoop,
         Sink::Call(n) => {
             let by=By::Call(call_name(t,n));
-            if t.limits.read_during.contains(&b.id) && b.two_phase && b.activation.is_some() &&
-                t.vars[b.place].behind_ref.is_none() && t.vars[b.place].ty.regions.is_empty() {
-                return (by,Duration::Reserved);
-            }
-            if t.limits.contained.get(&b.id)==Some(&n) {then=Then::OnlyHere;}
+            let limit=t.limits.calls.get(&b.id);
+            if limit==Some(&CallLimit::Reservation) {return (by,Duration::Reserved);}
+            if limit==Some(&CallLimit::UntilReturn(n)) {then=Then::OnlyHere;}
             else if let Some(Sink::Place(s))=t.routes.result[n] {
                 if !t.vars[s].temporary() {then=Then::For(vec![Keeper(name(t,s))]);}
             }
@@ -243,7 +241,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let n=r.at;
     let mut e=Entry::new(Key::End(i),n,s);
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) {return e;}
-    if !b.tracked || t.limits.contained.contains_key(&b.id) {return e;}
+    if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
     let reason=&t.limits.ends[i];
     let last=match reason.last.as_slice() {
         [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),

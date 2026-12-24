@@ -1,0 +1,11 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+src/checker/calls.rs	190	189	0	1	0	1	190
+src/checker/intervals.rs	287	271	0	16	0	14	285
+src/checker/limits.rs	369	361	0	8	0	18	379
+src/checker/source.rs	1145	1126	1	18	0	12	1138
+src/checker/tests.rs	593	591	0	2	1	13	605
+src/checker/tests/boundaries.rs	2159	2157	0	2	1	53	2211
+src/drawing/events.rs	324	318	1	5	0	4	322
+src/drawing/structure.rs	365	364	0	1	0	1	365
+src/drawing/ways.rs	368	364	0	4	0	6	370
+changed files	5800	5741	2	57	2	122	5865

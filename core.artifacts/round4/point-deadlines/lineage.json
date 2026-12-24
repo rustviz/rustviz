@@ -1,0 +1,20 @@
+{
+  "start": "555c7fdf",
+  "totals": {
+    "before": 5800,
+    "same path": 5741,
+    "moved out": 2,
+    "removed or rewritten": 57,
+    "moved in": 2,
+    "added or rewritten": 122,
+    "after": 5865
+  },
+  "destinations": {
+    "src/checker/source.rs": {
+      "src/checker/tests.rs": 1
+    },
+    "src/drawing/events.rs": {
+      "src/checker/tests/boundaries.rs": 1
+    }
+  }
+}

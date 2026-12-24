@@ -158,3 +158,7 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## Which choice makes a statement uncertain
 
 [54h](core.artifacts/round4/written-forks/README.md) checked 17,786 qualified texts against source ranges and distinct compiler paths. Every one had evidence. A failed assertion no longer makes a normal continuation uncertain. The checker still sees a choice at `debug_assert!`. All 19 compiler controls agreed. The page explains 149 of 198 previously omitted part drops. With two new omissions, 51 remain. The 49-rule reader fell from 597 to 580, with six more warnings about move lines and two more about missing loan ends. All eight pairs with different formatting or branch order still disagree. The [release run](core.artifacts/round4/written-forks/release/summary.md) drew 13,930 of 13,934 accepted inputs. Four exceeded the work limit.
+
+## Where the borrow ends
+
+[55a](core.artifacts/round4/point-deadlines/README.md) now keeps the point and edge of each release through to layout. All 9,982 numeric deadlines lead to the corresponding mark. One of the eight formatting and branch comparisons agrees. The 49-rule reader rose from 580 to 581 and strict review from 5,615 to 5,625. Of 156 changed pages, three programs need corrections to the positions of ends, including a loop where `w.clear()` moved down two lines. All 28 compiler controls agreed.

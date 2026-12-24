@@ -420,3 +420,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ### 54h
 
 [Written choices](written-forks/README.md) give all 17,786 qualified texts a witness. All 19 compiler controls agreed. The owner now explains 149 of 198 hidden part drops, with two new omissions. The 49-rule count fell from 597 to 580. Warnings about the location of a move rose from 63 to 69 and those about a missing loan end from 2 to 4. Strict review fell from 5,633 to 5,615. The [fresh release run](written-forks/release/summary.md) drew 13,930 of 13,934 accepted inputs. All eight formatting and branch pairs still differ.
+
+### 55a
+
+[Release points](point-deadlines/README.md) recovered the second formatting pair. All 9,982 numeric deadlines lead to matching ends. Three newly linked numbers expose a misplaced dot and a generated scope end pushed one call down. The strict review rose from 5,615 to 5,625 and the 49-rule count from 580 to 581. The comparison lists all 156 changed pages.

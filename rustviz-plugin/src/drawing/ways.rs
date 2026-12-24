@@ -241,12 +241,14 @@ impl Occurrences {
     /// A number must lead to the corresponding end on every arm.
     /// A hidden end, or copies on different rows, cannot supply it.
     pub fn deadline(&self,t:&Table,first:ModelRow,interval:&Interval)->Option<rustviz_words::Deadline> {
-        let end=interval.finish()?;
-        for id in &end.releases {
+        let mut terminal=None;
+        for id in &interval.finish()?.releases {
             let rows=self.ends.get(id)?;
-            if rows.len()!=1 || !rows.contains(&ModelRow(end.row)) {return None;}
+            let row=*rows.first()?;
+            if rows.len()!=1 || terminal.is_some_and(|other|other!=row) {return None;}
+            terminal=Some(row);
         }
-        rustviz_words::Deadline::after(t.printed(first.0)?,t.printed(end.row)?)
+        rustviz_words::Deadline::after(t.printed(first.0)?,t.printed(terminal?.0)?)
     }
 
     pub fn row(&mut self,t:&Table,row:usize,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {

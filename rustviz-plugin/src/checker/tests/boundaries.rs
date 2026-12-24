@@ -1131,7 +1131,7 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
             let intervals=t.intervals(s);
             for &at in &after.gaps {
                 let gap=t.interval(s,at,&intervals);
-                assert_eq!(gap.last_row(),Some(row));
+                assert_eq!(last_row(t,&gap),Some(row));
                 assert_eq!(after.limit.line,None);
             }
             let end=text.rfind("ends here.").unwrap();
@@ -1479,7 +1479,7 @@ fn another_borrow_can_change_the_displayed_subject_without_ending_the_first_loan
             let before=t.interval(s,at,&all);
             assert_eq!(before.mode(),Some(Mode::Shared));
             assert_ne!(before.group(t).next().map(|l|t.borrows[l.loan].place),Some(s));
-            assert_eq!(before.last_row(),expected);
+            assert_eq!(last_row(t,&before),expected);
         });
     }
 }
@@ -2267,4 +2267,58 @@ fn a_pattern_argument_witnesses_the_condition_in_the_macro_definition() {
             assert_eq!(&text[f.source[0] as usize..f.source[1] as usize],"if let $p = $x { true } else { false }");
         }
     });
+}
+
+#[test]
+fn completion_of_a_call_has_its_own_endpoint() {
+    for (path,method,line,exclusive) in [
+        ("crfix2_iter_chain_holder","sum",10,false),
+        ("crfix2_twophase_multirow","insert",8,true),
+    ] {
+        with(path,|t| {
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let s=var(t,"v");
+            let col=page.columns.iter().find(|c|c.slot==s).unwrap();
+            let mut found=vec![];
+            for (dot,mark) in col.drawn.dots.iter().zip(&col.dots) {
+                for cause in &mark.causes {
+                    let crate::drawing::Key::End(i)=cause.fact else {continue;};
+                    let end=&t.relations.ends[i];
+                    let Some(call)=t.steps[end.at].call.as_ref() else {continue;};
+                    if call.name!=method {continue;}
+                    let text=mark.text().words();
+                    let kind=if exclusive {"mutable"} else {"immutable"};
+                    assert!(text.contains(&format!("The {kind} borrow of v ends here.")),"{text}");
+                    if exclusive {
+                        let issue=&t.borrows[end.loan];
+                        assert!(issue.two_phase);
+                        assert_eq!(issue.activation,Some(t.graph.at(end.at)));
+                    }
+                    found.push(dot.row);
+                }
+            }
+            assert_eq!(found,[line],"{path}");
+        });
+    }
+}
+
+#[test]
+fn deadline_and_dot_point_to_the_same_last_use_in_both_layouts() {
+    use rustviz_words::{Stretch,State};
+    for (function,row) in [("short",3),("tall",11)] {
+        in_body("rare/last_use_in_a_chain",function,move |t| {
+            let s=var(t,"value");
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let col=page.columns.iter().find(|c|c.slot==s).unwrap();
+            let ends=col.drawn.dots.iter().zip(&col.dots)
+                .filter(|(_,mark)|mark.text().words().contains("borrow of value ends here."))
+                .map(|(dot,_)|dot.row).collect::<Vec<_>>();
+            assert_eq!(ends,[row]);
+            let deadlines=col.lines.iter().flatten().filter_map(|l|{
+                let Stretch::Here(State::Lent(r))=&l.stretch else{return None;};
+                Some(r.line.map(|n|n.row().number().get()))
+            }).collect::<Vec<_>>();
+            assert_eq!(deadlines,[Some(row)]);
+        });
+    }
 }

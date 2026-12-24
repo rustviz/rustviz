@@ -89,19 +89,19 @@ impl Restriction {
     }
 }
 
-/// All first exits from a restriction, indexed in Relations.ends.
-/// Two arms can restore the same permission on one written row by
-/// different compiler edges. Preserve both pieces of evidence.
+/// The first restoration of a permission on each way out.
+/// Each ID names both the point and the exact outgoing edge in
+/// Relations.ends. Two arms can restore the same permission at
+/// different points, even on different lines of the program.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Finish {
-    pub row:usize,
     pub releases:BTreeSet<usize>,
 }
 
 impl Finish {
     fn meet(a:&mut Option<Box<Self>>,b:&Option<Box<Self>>) {
         match (a.as_mut(),b) {
-            (Some(x),Some(y)) if x.row==y.row=>x.releases.extend(&y.releases),
+            (Some(x),Some(y))=>x.releases.extend(&y.releases),
             _=>*a=None,
         }
     }
@@ -109,9 +109,6 @@ impl Finish {
 
 impl Interval {
     pub fn finish(&self) -> Option<&Finish> { self.finish.as_deref() }
-
-    #[cfg(test)]
-    pub fn last_row(&self) -> Option<usize> { self.finish().map(|f|f.row) }
 
     pub fn mode(&self) -> Option<Mode> {self.restriction.map(|r|r.mode).or(self.state.shared.as_ref().map(|_|Mode::Shared))}
     pub fn group<'a>(&'a self,t:&'a Table) -> impl Iterator<Item=&'a Limit> {
@@ -121,8 +118,9 @@ impl Interval {
 
 /// A second, more specific borrow can change the restriction
 /// selected for display without ending the one displayed earlier.
-/// Track the last row of *each* restriction still in force.
-/// A missing key means unseen. None means no common last row.
+/// Track the exits of each restriction still in force. A missing
+/// key means unseen. None means a restoration could not be proved
+/// on every continuation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Future {
     last:BTreeMap<Restriction,Option<Box<Finish>>>,
@@ -203,8 +201,8 @@ impl Table {
         std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
-    /// One answer per edge. Compute the next assignment and the common
-    /// last row of a restriction in one backward pass for the whole place.
+    /// One answer per edge. Find both the next assignment and the first
+    /// releases in one backward pass for the whole place.
     pub fn intervals(&self, slot: Slot) -> Vec<Interval> {
         let g = &self.graph;
         let mut intervals: Vec<_> = (0..g.edges.len()).map(|e| {
@@ -244,7 +242,7 @@ impl Table {
                 for limit in node.before.iter().flat_map(|&e|here(e)) {
                     if !matches!(limit.mode,Mode::Exclusive|Mode::Shared) || a.last.contains_key(&limit) {continue}
                     let same=node.after.iter().filter(|&&e|here(e).any(|r|r==limit)).count();
-                    let row=if node.after.is_empty() {
+                    let finish=if node.after.is_empty() {
                         // A terminal instruction has no successor at
                         // which this permission has been restored.
                         None
@@ -269,14 +267,14 @@ impl Table {
                             }
                         }
                         node.after.iter().all(|e|ways.contains(e)).then(||
-                            Box::new(Finish {row:self.source.limit_end(n),releases}))
+                            Box::new(Finish {releases}))
                     } else if same!=node.after.len() || limit.mode==Mode::Shared &&
                         node.after.iter().any(|&e| !intervals[e].state.readable) {
                         None
                     } else if let Some(end)=out.last.get(&limit) {
                         end.clone()
                     } else {continue};
-                    a.last.insert(limit,row);
+                    a.last.insert(limit,finish);
                 }
                 if a != **out { *out = Rc::new(a); }
             });
@@ -299,8 +297,7 @@ impl Table {
             } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
             else { Tenure::Within };
             a.until_new = !a.state.value.whole() && future.assigned;
-            a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref())
-                .filter(|end|self.source.ops.ahead(i,end.row)).cloned();
+            a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref()).cloned();
         }
         intervals
     }

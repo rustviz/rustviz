@@ -338,7 +338,7 @@ impl Audit {
         for (i,end) in t.relations.ends.iter().enumerate() {
             let loan=&t.borrows[end.loan];
             if !loan.tracked || loan.guard.is_some() || loan.made==t.graph.at(end.at) ||
-                hidden.contains(&Key::End(i)) || t.limits.contained.contains_key(&loan.id) {continue;}
+                hidden.contains(&Key::End(i)) || matches!(t.limits.calls.get(&loan.id),Some(CallLimit::UntilReturn(_))) {continue;}
             if let [from]=&t.limits.ends[i].last[..] {
                 // A release at Drop requires the origin at that
                 // instruction. The owner can be drop-live even if

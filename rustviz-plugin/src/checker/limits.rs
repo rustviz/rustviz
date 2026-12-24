@@ -73,14 +73,19 @@ pub(crate) struct EndReason {
     pub continuing: BTreeSet<usize>,
 }
 
+/// A notice about reads during a reservation does not explain
+/// when the active loan ends. Only a loan already described as
+/// lasting until a particular call returns can omit its end.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum CallLimit {
+    Reservation,
+    UntilReturn(Point),
+}
+
 pub(crate) struct Limits {
     pub(super) certain: Vec<Rc<intervals::Must>>,
     pub ends: Vec<EndReason>,
-    pub read_during: BTreeSet<usize>,
-    /// All normal exits of this loan coincide with the call which
-    /// consumes it. Macro expansion can spread a single written call
-    /// over several calls to the implementation.
-    pub contained: BTreeMap<usize,Point>,
+    pub calls:BTreeMap<usize,CallLimit>,
     pub future: Vec<BTreeMap<usize, BTreeSet<usize>>>,
     pub by: Vec<Rc<BTreeMap<usize,BTreeSet<Slot>>>>,
 }
@@ -184,16 +189,22 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
                 && flow.conflicts(u.slot,l.id)) { read_during.insert(l.id); }
         }
     }
-    let mut contained=BTreeMap::new();
+    let mut calls=BTreeMap::new();
     let mut endpoints=vec![Vec::new();borrows.len()];
     for e in &rel.ends { endpoints[e.loan].push(e); }
     for loan in borrows {
+        let v=&vars[loan.place];
+        if read_during.contains(&loan.id) && loan.two_phase && loan.activation.is_some() &&
+            v.behind_ref.is_none() && v.ty.regions.is_empty() {
+            calls.insert(loan.id,CallLimit::Reservation);
+            continue;
+        }
         let Some(at)=g.id(loan.made) else { continue };
         let Some(Sink::Call(n))=routes.result[at] else { continue };
         let same=|to:Point| n==to || source.together(n,to) && steps[to].call.is_some();
         let ends=&endpoints[loan.id];
         if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {
-            contained.insert(loan.id,n);
+            calls.insert(loan.id,CallLimit::UntilReturn(n));
         }
     }
     // A back arrow needs the last binding on the way *in*. A live
@@ -220,7 +231,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             }
             if here!=**outward { *outward=Rc::new(here); }
         });
-    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,read_during,contained }
+    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,calls }
 }
 
 impl Table {

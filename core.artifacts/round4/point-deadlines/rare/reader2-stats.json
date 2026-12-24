@@ -1,0 +1,185 @@
+{
+  "elapsed_sec": 41.1,
+  "static_sec": 0.4,
+  "pages": 55,
+  "type_pairs_checked": 522,
+  "copy_claims_checked": 173,
+  "ref_target_cases_checked": 31,
+  "borrow_holder_cases_checked": 52,
+  "pred_total_eligible": 1394,
+  "pred_eligible_by_place_kind": {
+    "straight": 1207,
+    "branch": 61,
+    "closure": 126
+  },
+  "pred_tested": 1394,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "branch": [
+      61,
+      0,
+      0
+    ],
+    "straight": [
+      1207,
+      0,
+      0
+    ],
+    "closure": [
+      126,
+      0,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      540,
+      0,
+      0
+    ],
+    "read": [
+      540,
+      0,
+      0
+    ],
+    "move": [
+      314,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      1033,
+      0,
+      0
+    ],
+    "moved": [
+      138,
+      0,
+      0
+    ],
+    "lent_mut": [
+      125,
+      0,
+      0
+    ],
+    "lent_imm": [
+      95,
+      0,
+      0
+    ],
+    "uninit": [
+      3,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "branch:change": [
+      23,
+      0,
+      0
+    ],
+    "straight:read": [
+      462,
+      0,
+      0
+    ],
+    "branch:move": [
+      15,
+      0,
+      0
+    ],
+    "branch:read": [
+      23,
+      0,
+      0
+    ],
+    "straight:change": [
+      462,
+      0,
+      0
+    ],
+    "straight:move": [
+      283,
+      0,
+      0
+    ],
+    "closure:change": [
+      55,
+      0,
+      0
+    ],
+    "closure:read": [
+      55,
+      0,
+      0
+    ],
+    "closure:move": [
+      16,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "branch:alive": [
+      55,
+      0,
+      0
+    ],
+    "straight:alive": [
+      877,
+      0,
+      0
+    ],
+    "straight:moved": [
+      129,
+      0,
+      0
+    ],
+    "branch:moved": [
+      6,
+      0,
+      0
+    ],
+    "closure:alive": [
+      101,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      125,
+      0,
+      0
+    ],
+    "closure:lent_imm": [
+      22,
+      0,
+      0
+    ],
+    "closure:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      73,
+      0,
+      0
+    ],
+    "straight:uninit": [
+      3,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "agree_column_subject": 13,
+    "source_phantom_column": 3,
+    "source_missing_method_call": 1,
+    "geom_timeline_gap": 1,
+    "story_until_no_end": 1,
+    "type_rustc_mismatch": 1
+  }
+}

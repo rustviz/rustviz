@@ -21,7 +21,7 @@ pub(crate) struct WrittenCall {
     #[serde(skip)]
     pub token: Option<Span>,
     #[serde(skip)]
-    span: Span,
+    pub(super) span: Span,
 }
 
 fn text(tcx: TyCtxt<'_>, span: Span) -> Option<String> {

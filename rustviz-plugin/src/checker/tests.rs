@@ -23,6 +23,20 @@ fn dump(t: &Table) {
     }
     eprintln!("ends {:?}",t.relations.ends);
 }
+
+// Source coordinates for assertions about the compiler points.
+// The printed deadline is checked separately on the actual marks.
+fn last_row(t:&Table,a:&Interval)->Option<usize> {
+    let mut rows=a.finish()?.releases.iter().map(|&id|{
+        let site=&t.source.sites[t.relations.ends[id].at];
+        site.arms.iter().rev().map(|&i|&t.source.arms[i])
+            .find(|a|a.lane==Some(rustviz_words::Case::LastPass) && a.row==site.row)
+            .map_or(site.row,|a|a.last)
+    });
+    let first=rows.next()?;
+    rows.all(|r|r==first).then_some(first)
+}
+
 fn var(t: &Table, label: &str) -> Slot { t.vars.iter().position(|v| v.label == label).expect("missing variable") }
 fn stores(t: &Table, s: Slot) -> impl Iterator<Item=Point> + '_ {
     t.steps.iter().enumerate().filter(move |(_,a)| a.dest() == Some(s)).map(|(i,_)| i)
@@ -456,7 +470,7 @@ fn a_borrow_can_be_uncertain_but_restrict_the_joined_line() {
             let x = var(t,name);
             let intervals = t.intervals(x);
             assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) &&
-                a.may && a.last_row()==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
+                a.may && last_row(t,a)==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
             assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) && !a.may));
         }
     });
@@ -478,7 +492,7 @@ fn restriction_continues_through_a_loop_and_a_change_of_holder() {
         let limits=t.intervals(words);
         let get=stores(t,var(t,"longest")).next().unwrap();
         let e=t.graph.nodes[get].after[0];
-        assert_eq!(limits[e].last_row(),Some(9));
+        assert_eq!(last_row(t,&limits[e]),Some(9));
         assert!(t.detached.iter().any(|d| !d.cleanup && d.step.form==Form::Diverge));
     });
 }

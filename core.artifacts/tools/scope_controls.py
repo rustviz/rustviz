@@ -11,9 +11,13 @@ def controls(out, scratch):
     scratch.mkdir(exist_ok=True, parents=True)
     results = []
 
-    def test(file, before, ins, expected, edition=2024):
+    def test(file, before, ins, expected, edition=2024, setup=()):
         path = Path("rustviz-plugin/tests") / (file + ".rs")
-        code = path.read_text().splitlines()
+        text = path.read_text()
+        for old, new in setup:
+            assert text.count(old) == 1
+            text = text.replace(old, new)
+        code = text.splitlines()
         if before == "return answer;":
             j = code.index("    match r {")
             code[j] = "    let answer = match r {"
@@ -74,6 +78,7 @@ def controls(out, scratch):
                 before=before,
                 added=ins,
                 edition=edition,
+                setup=setup,
                 errors=errors,
             )
         )
@@ -131,6 +136,46 @@ def controls(out, scratch):
         )
     for i in range(3):
         test("or_pattern_three_places", "end of main", f"let _ = &t.{i};", "E0382")
+    it = "let total: usize = it.sum();"
+    split = [
+        ("let v = vec!", "let mut v = vec!"),
+        ("let total: usize = v", "let it = v"),
+        (".sum();", ";\n    " + it),
+    ]
+    for at, err in [(it, "E0502"), ("let first = &v", None)]:
+        test("crfix2_iter_chain_holder", at, "v.push(String::new());", err, setup=split)
+    for at, ins, err in [
+        ("v.len(),", "v.push(4);", "E0499"),
+        ("v.len(),", "let _ = v.len();", None),
+        ('println!("{:?}", v);', "v.push(4);", None),
+    ]:
+        change = []
+        if at == "v.len(),":
+            change = [
+                ("        v.len(),", "        {\n            v.len()\n        },")
+            ]
+            at = "v.len()"
+        test("crfix2_twophase_multirow", at, ins, err, setup=change)
+    for path, before, var in [
+        ("reassign_same_loan_1497_1517", "let _ = h.n;", "s4"),
+        (
+            "inline/tooltip_restrictions_survive_invisible_successors_4",
+            "match 0 {",
+            "s",
+        ),
+    ]:
+        insert = var + ".push('!');"
+        test(path, before, insert, "E0499")
+        if var == "s4":
+            test(
+                path,
+                "// after use",
+                insert,
+                None,
+                setup=[(before, before + "\n    // after use")],
+            )
+        else:
+            test(path, "end of main", insert, None)
     (out / "scope-controls.json").write_text(json.dumps(results, indent=2) + "\n")
     print(len(results), "controls agree")
 

@@ -189,14 +189,6 @@ fn entrances(g:&Graph,source:&BodySource) -> BTreeMap<Point,Entrances> {
 
 impl BodySource {
     pub fn row(&self,n:Point) -> usize {self.sites[n].row}
-    /// The exit of a repeated test belongs to the closing brace.
-    /// Its compiler instruction belongs to the test at the top.
-    pub fn limit_end(&self,n:Point)->usize {
-        let site=&self.sites[n];
-        site.arms.iter().rev().map(|&i|&self.arms[i])
-            .find(|a|a.lane==Some(Case::LastPass) && a.row==site.row)
-            .map_or(site.row,|a|a.last)
-    }
     pub fn order(&self,root:&Variable)->(usize,BytePos) {(root.row,root.span.lo())}
     pub fn graph_rows(&self)->impl Iterator<Item=(Point,usize,Position,usize,bool)>+'_ {
         self.sites.iter().enumerate().map(|(n,s)|(n,s.row,s.position,s.loop_end,s.jump.is_some()))
@@ -694,6 +686,16 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     }
     let next=syntax.ops.first_gaps(g);
     for (n,site) in sites.iter_mut().enumerate() {
+        // A call consumes the completed arguments. In a method
+        // chain the start of the MIR span can be the receiver of the
+        // *first* call. This instruction is the end of its own call.
+        if let Some(call)=steps[n].call.as_ref().filter(|c|!c.generated && !c.operator) {
+            if let Some(syntax_call)=&call.written {
+                if site.position==Position::Code && site.jump.is_none() {
+                    site.row=syntax.end(syntax_call.span);
+                }
+            }
+        }
         // A replacement happens after evaluating this assignment's
         // right side. Its enclosing statement may contain other arms
         // and other assignments, each with its own place.
@@ -756,8 +758,9 @@ pub(crate) struct Operations {
     /// Only the gaps with room for a vertical piece have a row. Others
     /// still participate in lifetimes, routes, and visibility of exits.
     lines:BTreeMap<usize,GapId>,
-    /// First line which can be a deadline for the whole gap.
-    stops:BTreeMap<Way,usize>,
+    /// Incoming edges of written gaps, including gaps with no
+    /// space for a stroke in this formatting of the program.
+    stops:BTreeSet<Way>,
     origins:std::collections::HashMap<hir::HirId,StatementId>,
 }
 
@@ -817,10 +820,7 @@ impl Surface<'_> {
 }
 
 impl Operations {
-    pub fn separates(&self,e:Way)->bool {self.stops.contains_key(&e)}
-    pub fn ahead(&self,e:Way,row:usize)->bool {
-        row>=self.stops.get(&e).copied().unwrap_or(1)
-    }
+    pub fn separates(&self,e:Way)->bool {self.stops.contains(&e)}
 
     /// Stop at the *incoming ways* of a gap. A back edge into
     /// the same instruction can skip the gap before the loop.
@@ -1174,14 +1174,7 @@ impl Operations {
                     }
                 }
             }
-            // A vertical piece ends at or before g.last. An exit
-            // between statements on the same line has no such piece
-            // but can still carry a limit on its dot.
-            let lower=g.first.max(g.last);
-            for &e in &g.ways {
-                let limit=self.stops.entry(e).or_default();
-                *limit=lower.max(*limit);
-            }
+            self.stops.extend(&g.ways);
             for r in g.first..=g.last {self.lines.insert(r,GapId(i));}
             rows.extend(g.first..=g.last);
             boundaries.extend(g.points.iter().copied());
