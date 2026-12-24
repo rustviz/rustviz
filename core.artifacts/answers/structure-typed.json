@@ -1,0 +1,42 @@
+{
+  "causes": {
+    "1.operand": 2,
+    "3.orphan-dot": 6631,
+    "4.after-last-use": 130,
+    "6.no-sign": 24005
+  },
+  "examples": {
+    "1.operand": [
+      "rustviz-plugin/tests/inline/guard_line_guard_line_break_with_value.rs",
+      "main (Input { at: 50, index: 2 }, Use { op: Copy, slot: 12 }, Value(14))"
+    ],
+    "3.orphan-dot": [
+      "rustviz-plugin/tests/aggregate_hold_end_1941.rs",
+      "array (\"items\", 12)"
+    ],
+    "4.after-last-use": [
+      "rustviz-plugin/tests/basic_if12.rs",
+      "main (\"c\", 6, 19, 21)"
+    ],
+    "6.no-sign": [
+      "rustviz-plugin/tests/adapter_loops_on_mut_1066.rs",
+      "Two::add (11, \"iter_mut\", User)"
+    ]
+  },
+  "files": 4486,
+  "outside": {},
+  "programs": {
+    "1.operand": 2,
+    "3.orphan-dot": 1986,
+    "4.after-last-use": 72,
+    "6.no-sign": 3578
+  },
+  "six": [
+    2,
+    0,
+    6631,
+    130,
+    0,
+    24005
+  ]
+}

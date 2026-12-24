@@ -3,7 +3,7 @@
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*};
 use crate::checker::*;
-use rustviz_words::{Claim,How,Text};
+use rustviz_words::{Caption,Event,Fact,How,Stretch,State as Status};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -12,33 +12,24 @@ pub(crate) struct Mark {
     pub causes: Vec<Reason>,
 }
 impl Mark {
-    pub(crate) fn text(&self) -> Text {
-        let mut out = vec![];
-        let mut groups:Vec<Text>=vec![];
-        for reason in &self.causes {
-            for sentence in &reason.text {
-                if let Some(group) = groups.iter_mut().find(|g|g[0].when==sentence.when) {
-                    if let Claim::BorrowEnds { last,loans,branch }=&sentence.claim {
-                        if let Some(to)=group.iter_mut().find_map(|s|match &mut s.claim {
-                            Claim::BorrowEnds { last:k,loans:v,branch:b }
-                                if k==last && b==branch && v.how()==loans.how() => Some(v),
-                            _=>None,
-                        }) {
-                            for l in loans.iter() {
-                                if !to.iter().any(|p|p.what()==l.what()) { to.push(l.clone()); }
-                            }
-                            continue;
-                        }
-                    }
-                    if !group.contains(sentence) { group.push(sentence.clone()); }
-                } else { groups.push(vec![sentence.clone()]); }
-            }
-        }
-        for group in groups { out.extend(group); }
-        out
+    pub(crate) fn text(&self) -> Caption {
+        rustviz_words::caption(self.causes.iter().map(|r| &r.data))
     }
     fn add(&mut self, reason:Reason) {
         if !self.causes.contains(&reason) { self.causes.push(reason); }
+    }
+}
+
+/// A stretch has exactly one of the checker's states. In particular a
+/// waiting lane has no claim about the value and no arm condition.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Line {
+    pub site:Evidence,
+    pub stretch:Stretch,
+}
+impl Line {
+    pub fn mark(&self)->Mark {
+        Mark { causes:vec![Reason {site:self.site.clone(),data:Fact::State(self.stretch.clone())}] }
     }
 }
 
@@ -47,7 +38,7 @@ pub(crate) struct Shown {
     pub slot:Slot,
     pub header:Mark,
     pub drawn:l::Drawn,
-    pub lines:Vec<Vec<Mark>>,
+    pub lines:Vec<Vec<Line>>,
     pub dots:Vec<Mark>,
 }
 
@@ -70,7 +61,6 @@ pub(crate) struct Picture {
     pub columns:Vec<Shown>,
     pub arrows:Vec<Arrow>,
     pub hidden:hide::Counts,
-    pub unpaired:Vec<Fact>,
 }
 
 #[derive(Clone,Debug)]
@@ -79,9 +69,9 @@ pub(crate) struct Return { pub row:usize,pub early:bool,pub mark:Mark }
 pub(crate) struct Plan {
     pub graph:l::Graph,
     pub slots:Vec<Slot>,
-    pub ledger:Ledger,
-    pub hidden:hide::Counts,
-    pins:Vec<Vec<(usize,usize)>>,
+    pub ledger:Ledger<Visible>,
+    pub hidden:hide::Hidden,
+    pins:Vec<Vec<(Point,Reason)>>,
     intervals:Vec<Vec<Interval>>,
     column:Vec<Option<usize>>,
 }
@@ -141,12 +131,10 @@ fn graph(t:&Table) -> l::Graph {
 }
 
 pub(crate) fn project(t:&Table) -> Plan {
-    let mut ledger = events::collect(t);
-    ledger.check(t);
-    let hidden = hide::apply(t,&mut ledger);
+    let (ledger,hidden) = events::collect(t).check(t).split(t);
     let mut slots = BTreeSet::new();
-    for e in ledger.entries.iter().filter(|e| e.hidden.is_none()) {
-        for p in &e.pins {
+    for e in &ledger.entries {
+        for p in e.pins() {
             let s = owner(t,p.slot);
             let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
             if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") { slots.insert(s); }
@@ -164,6 +152,15 @@ pub(crate) fn project(t:&Table) -> Plan {
         let on = t.intervals(s);
         let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
         let mut states:Vec<_> = on.iter().map(|i|state(i,waiting)).collect();
+        let mut idle=BTreeSet::new();
+        if v.ty.reference.is_some() {
+            for (e,x) in t.graph.edges.iter().enumerate() {
+                if states[e]!=l::State::NOTHING && !t.flow.live(s,x.to) {
+                    states[e]=l::State::NOTHING;
+                    idle.insert(e);
+                }
+            }
+        }
         let given = matches!(v.storage,Storage::Argument|Storage::Static|Storage::Capture);
         let enters = if given { l::State::of("own") } else { l::State::NOTHING };
         states.push(enters);
@@ -171,144 +168,132 @@ pub(crate) fn project(t:&Table) -> Plan {
         let name = if v.temporary() { format!("temporary L{}",v.row) } else { v.label.clone() };
         g.columns.push(l::Column { name,hash:(c+1) as u64,places:format!("_{}",s),reference:reference.into(),
             needs_drop:v.ty.needs_drop,writable:v.writable,enters,given,states,
-            idle:BTreeSet::new(),marks:vec![] });
+            idle,marks:vec![] });
         intervals.push(on);
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
     let mut pins = vec![vec![];slots.len()];
-    for (id,e) in ledger.entries.iter().enumerate().filter(|(_,e)| e.hidden.is_none()) {
-        for (k,p) in e.pins.iter().enumerate() {
+    for e in &ledger.entries {
+        for p in e.pins() {
             if let Some(c) = column[p.slot] {
-                let node = if p.tag=="param" { g.start } else { p.why.at };
+                let node = if p.tag=="param" { g.start } else { p.at };
                 let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
                 g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit:None });
-                pins[c].push((id,k));
+                pins[c].push((p.at,p.why.clone()));
             }
         }
     }
     Plan { graph:g,slots,ledger,hidden,pins,intervals,column }
 }
 
+#[derive(Debug,Serialize)]
+pub(crate) struct MissingEndpoint { pub key:Key, pub tip:Tip }
+
 impl Plan {
-    fn boundary(&self,t:&Table,c:usize,e:Way) -> Reason {
+    fn boundary(&self,t:&Table,c:usize,e:Way) -> Line {
         let s = self.slots[c];
         let v = &t.vars[s];
-        let (n,way,claim)=if e<t.graph.edges.len() {
+        let (n,way,status)=if e<t.graph.edges.len() {
             let at=t.graph.edges[e].to;
             let i=t.entering(s,e,&self.intervals[c]);
             (at,Some(e),explain::edge(t,s,at,&i))
         } else {
-            (0,None,Claim::Holds { what:v.name.clone(),owns:!v.ty.copy && v.ty.reference.is_none(),noun:explain::noun(v) })
+            (0,None,Status::Held {what:v.name.clone(),owns:!v.ty.copy && v.ty.reference.is_none(),noun:explain::noun(v)})
         };
-        let mut r=Reason::new(t,Fact::Line(s,e),n,way);
-        if way.is_none() { r.row=t.source.first; r.arms.clear(); }
-        r.text.push(claim.into());
-        r
+        let mut site=Evidence::new(t,Key::Line(s,e),n,way);
+        if way.is_none() {site.row=t.source.first; site.arms.clear();}
+        Line {site,stretch:Stretch::Here(status)}
     }
 
-    fn piece(&self,t:&Table,c:usize,d:&l::Drawn,p:&l::Piece,a:usize,b:usize) -> Mark {
+    fn piece(&self,t:&Table,c:usize,d:&l::Drawn,p:&l::Piece,a:usize,b:usize) -> Line {
         let e=d.leaves.entering(p,a,b);
-        let r=if l::waits(d,p.from,a,b) {
-            let mut r=Reason::new(t,Fact::Line(self.slots[c],e),
+        if l::waits(d,p.from,a,b) {
+            let site=Evidence::new(t,Key::Line(self.slots[c],e),
                 t.graph.edges.get(e).map_or(0,|x|x.to),(e<t.graph.edges.len()).then_some(e));
-            r.text.push(Claim::OtherPathBeside.into());
-            r
-        } else { self.boundary(t,c,e) };
-        Mark { causes:vec![r] }
+            Line {site,stretch:Stretch::Elsewhere}
+        } else {self.boundary(t,c,e)}
     }
 
     fn shown(&self,t:&Table,c:usize,d:l::Drawn) -> Shown {
-        let s = self.slots[c];
-        let mut header = Reason::new(t,Fact::Header(s),0,None);
-        header.row=t.vars[s].row;
-        header.arms.clear();
-        for claim in explain::header(t,s) { header.say(t,claim); }
-        let mut dots = Vec::new();
+        let s=self.slots[c];
+        let mut site=Evidence::new(t,Key::Header(s),0,None);
+        site.row=t.vars[s].row;
+        site.arms.clear();
+        let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
+            Reason {site:site.clone(),data:Fact::Rule(rule)}).collect()};
+        let mut dots=Vec::new();
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &m in &dot.marks {
-                let (id,k) = self.pins[c][m];
-                mark.add(self.ledger.entries[id].pins[k].why.clone());
+                let mut reason=self.pins[c][m].1.clone();
+                if let Fact::Event {when,..}=&mut reason.data { *when=t.source.case(&reason.site.arms,dot.row); }
+                mark.add(reason);
             }
-            // A fork or meeting of paths with no action shows the
-            // states incident on it, using the edges of its own node.
+            // The join of paths can itself change the state. Use its
+            // actual incoming or outgoing edge, without borrowing any
+            // neighbouring event or its condition.
             if dot.marks.is_empty() {
-                let outgoing = dot.nodes.iter().filter_map(|&n| t.graph.nodes.get(n))
-                    .flat_map(|q| &q.after).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].to));
-                let incoming = dot.nodes.iter().filter_map(|&n| t.graph.nodes.get(n))
-                    .flat_map(|q| &q.before).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].from));
-                let outside=outgoing.collect::<Vec<_>>();
-                // A fork describes its common input. A join describes
-                // the first point after it on its single outgoing way.
-                let edge=if outside.len()==1 { outside.first().copied() }
-                    else { incoming.into_iter().next().or_else(|| outside.first().copied()) };
-                if let Some(e)=edge {
-                    let mut r=self.boundary(t,c,e);
-                    if matches!(r.text[0].claim,Claim::NoValue { may:true,.. }) && !t.vars[s].writable
-                        && t.flow.value(&t.graph,s,At::Before(r.at)).ever {
-                        r.text.push(Claim::Declared { what:t.vars[s].name.clone(),rule:rustviz_words::Declaration::AlreadyAssigned }.into());
-                    }
-                    mark.add(r);
-                }
+                let outside=dot.nodes.iter().filter_map(|&n| t.graph.nodes.get(n))
+                    .flat_map(|q| &q.after).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].to)).collect::<Vec<_>>();
+                let mut incoming=dot.nodes.iter().filter_map(|&n|t.graph.nodes.get(n))
+                    .flat_map(|q|&q.before).copied().filter(|&e|!dot.nodes.contains(&t.graph.edges[e].from));
+                let edge=if outside.len()==1 {outside.first().copied()} else {incoming.next().or_else(||outside.first().copied())};
+                if let Some(e)=edge {mark=self.boundary(t,c,e).mark();}
             }
-            if !dot.marks.is_empty() {
-                for r in &mut mark.causes {
-                    for s in &mut r.text { s.when=t.source.case(&r.arms,dot.row); }
-                }
-            }
-            mark.causes.sort_by_key(|r| match r.text.first().map(|s| &s.claim) {
-                Some(Claim::OutOfScope { .. }) => 1,
-                Some(Claim::ItsDropped { .. }|Claim::DroppedIfThere|Claim::ItMovedOut { .. }) => 2,
-                _ => 0,
+            mark.causes.sort_by_key(|r| match &r.data {
+                Fact::Event {what:Event::Leaves {..},..} => 1,
+                Fact::Event {what:Event::Destruction(_),..} => 2,
+                _=>0,
             });
             dots.push(mark);
         }
-        let lines = d.pieces.iter().map(|p|
-            stretches(&d,p).into_iter().map(|(a,b)| self.piece(t,c,&d,p,a,b)).collect()
+        let lines=d.pieces.iter().map(|p|
+            stretches(&d,p).into_iter().map(|(a,b)|self.piece(t,c,&d,p,a,b)).collect()
         ).collect();
-        Shown { slot:s,header:Mark { causes:vec![header] },drawn:d,dots,lines }
+        Shown {slot:s,header,drawn:d,dots,lines}
     }
 
-    pub fn draw(&self,t:&Table) -> Picture {
-        let columns:Vec<_> = l::draw(&self.graph).into_iter().enumerate().map(|(c,d)| self.shown(t,c,d)).collect();
-        let mut points = BTreeMap::new();
+    pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
+        let columns:Vec<_>=l::draw(&self.graph).into_iter().enumerate().map(|(c,d)|self.shown(t,c,d)).collect();
+        let mut points=BTreeMap::new();
         for (c,col) in columns.iter().enumerate() {
             for (d,dot) in col.drawn.dots.iter().enumerate() {
                 for &m in &dot.marks {
-                    let (id,k)=self.pins[c][m];
-                    let p = &self.ledger.entries[id].pins[k];
-                    points.insert((c,p.why.at),End::Dot(c,d));
+                    let (at,_)=&self.pins[c][m];
+                    points.insert((c,*at),End::Dot(c,d));
                 }
             }
         }
-        let resolve = |tip| match tip {
-            Tip::Column(s,n) => self.column[s].and_then(|c| points.get(&(c,n)).copied()),
-            Tip::Call(n) => Some(End::Call(n)),
-            Tip::Caller => Some(End::Caller),
+        let resolve=|key,tip| match tip {
+            Tip::Column(s,n) => self.column[s].and_then(|c|points.get(&(c,n)).copied()).ok_or(MissingEndpoint {key,tip}),
+            Tip::Call(n) => Ok(End::Call(n)),
+            Tip::Caller => Ok(End::Caller),
         };
-        let mut arrows = Vec::<Arrow>::new();
-        let mut backs = BTreeMap::<(End,End,bool),usize>::new();
-        let mut unpaired = Vec::new();
-        for e in self.ledger.entries.iter().filter(|e| e.hidden.is_none()) {
-            let Some(a)=&e.link else { continue };
-            if let (Some(from),Some(to)) = (resolve(a.from),resolve(a.to)) {
-                if from!=to {
-                    if let What::Back { mutable }=a.what {
-                        let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
-                        if let Some(previous)=arrows.get_mut(k) {
-                            previous.mark.add(a.why.clone());
-                            continue;
-                        }
+        let mut arrows=Vec::<Arrow>::new();
+        let mut backs=BTreeMap::<(End,End,bool),usize>::new();
+        for directed in &self.ledger.arrows {
+                let fact=directed.reason();
+                let what=directed.what;
+                let (&a,&b)=directed.transfer.ends();
+                let (from,to)=(resolve(fact.fact,a)?,resolve(fact.fact,b)?);
+                if let What::Back {mutable}=what {
+                    let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
+                    if let Some(previous)=arrows.get_mut(k) {
+                        previous.mark.add(fact.clone());
+                        continue;
                     }
-                    arrows.push(Arrow { from,to,what:a.what,at:a.why.at,via:a.via.clone(),mark:Mark { causes:vec![a.why.clone()] } });
                 }
-            } else { unpaired.push(e.fact); }
+                let via=match fact.fact {
+                    Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),
+                    _=>vec![],
+                };
+                arrows.push(Arrow {from,to,what,at:fact.at,via,mark:Mark {causes:vec![fact.clone()]}});
         }
-        let returns=self.ledger.entries.iter().filter(|e|e.hidden.is_none()).flat_map(|e|&e.pins)
-            .filter(|p|p.slot==0 && p.tag=="init").map(|p| Return {
+        let returns=self.ledger.entries.iter().flat_map(|e|e.pins())
+            .filter(|p|p.slot==0 && p.tag=="init").map(|p|Return {
                 row:p.why.row,early:t.source.sites[p.why.at].jump==Some(Jump::Residual),
-                mark:Mark { causes:vec![p.why.clone()] },
+                mark:Mark {causes:vec![p.why.clone()]},
             }).collect();
-        Picture { columns,arrows,returns,hidden:self.hidden.clone(),unpaired }
+        Ok(Picture {columns,arrows,returns,hidden:self.hidden.counts.clone()})
     }
 }

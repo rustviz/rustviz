@@ -1,5 +1,5 @@
 //! Compare the two ends of projection. Start with the compiler's operands
-//! and successful stores, independently of whether a Link was made.
+//! and successful stores, independently of the appearance table.
 //! At the other end, read the actual dots, stretches and arrow ends.
 //! All counts are occurrences, including repeated equal-looking operands.
 use super::{ledger::*, plan::*};
@@ -26,14 +26,14 @@ impl Audit {
             let v=&t.vars[s];
             let d=&col.drawn;
             for (dot,m) in d.dots.iter().zip(&col.dots) {
-                if !m.causes.iter().any(|r|!matches!(r.fact,Fact::Line(..)|Fact::Header(_))) {
+                if !m.causes.iter().any(|r|!matches!(r.fact,Key::Line(..)|Key::Header(_))) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
                 }
                 for r in &m.causes { events.insert((s,r.fact)); }
             }
             for (piece,words) in d.pieces.iter().zip(&col.lines) {
                 for m in words {
-                    if m.text().len()!=1 || m.text().iter().any(|s|s.when.is_some()) {
+                    if m.mark().text().len()!=1 {
                         self.flag(t,"5.states",(&v.label,d.rows[&piece.from]));
                     }
                 }
@@ -73,14 +73,13 @@ impl Audit {
             }
             if a.mark.causes.is_empty() { self.flag(t,"2.orphan",a.at); }
         }
-        for &fact in &picture.unpaired { self.flag(t,"2.missing-end",fact); }
-        let mut hidden=BTreeSet::new();
+        let hidden:BTreeSet<_>=p.hidden.entries.iter().map(|(_,e)|e.fact)
+            .chain(p.hidden.arrows.iter().map(|(_,a)|a.site.fact)).collect();
+        for (why,_) in &p.hidden.arrows {
+            *self.totals.entry(format!("omitted.arrow.{why:?}")).or_default()+=1;
+        }
         for e in &p.ledger.entries {
-            if e.hidden.is_some() {
-                hidden.insert(e.fact);
-                continue;
-            }
-            for pin in &e.pins {
+            for pin in e.pins() {
                 let v=&t.vars[pin.slot];
                 if v.storage==Storage::Return || v.storage==Storage::Capture && v.parent.is_none() && pin.tag=="param" { continue; }
                 if !events.contains(&(super::plan::owner(t,pin.slot),e.fact)) {
@@ -89,8 +88,8 @@ impl Audit {
             }
         }
         for (s,v) in t.vars.iter().enumerate() {
-            if v.parent.is_none() && v.storage==Storage::Argument && !hidden.contains(&Fact::Entry(s)) &&
-                transfers.remove(&Fact::Entry(s)).is_none() { self.flag(t,"1.parameter",&v.label); }
+            if v.parent.is_none() && v.storage==Storage::Argument && !hidden.contains(&Key::Entry(s)) &&
+                transfers.remove(&Key::Entry(s)).is_none() { self.flag(t,"1.parameter",&v.label); }
         }
         // A scratch store can be hidden, while the arrival of the call's
         // result in a named place still needs its arrow.
@@ -102,18 +101,18 @@ impl Audit {
             }
             for (index,u) in step.uses.iter().enumerate() {
                 let input=Input {at:n,index};
-                let key=Fact::Access(input);
+                let key=Key::Access(input);
+                if hidden.contains(&key) { continue; }
                 if u.op==Operation::Store && step.call.is_some() && step.form!=Form::Diverge &&
-                    !t.vars[u.slot].ty.unit && matches!(t.routes.result[n],Some(Sink::Place(_)|Sink::Caller|Sink::Component{..}|Sink::Call(_))) {
+                    !t.vars[u.slot].ty.unit {
                     if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }
                     continue;
                 }
-                if hidden.contains(&key) { continue; }
                 match u.op {
                     Operation::Move | Operation::Copy | Operation::Borrow => {
                         if u.slot==0 && step.form==Form::Return {continue;}
                         let route=&t.routes.paths[&input];
-                        if !matches!(route.to,Sink::Read|Sink::Value(_)) && transfers.remove(&key).is_none() {
+                        if (u.op==Operation::Borrow || route.to!=Sink::Read) && transfers.remove(&key).is_none() {
                             self.flag(t,"1.operand",(input,u,route.to));
                         }
                     }
@@ -125,9 +124,9 @@ impl Audit {
         for (i,end) in t.relations.ends.iter().enumerate() {
             let loan=&t.borrows[end.loan];
             if !loan.tracked || loan.guard.is_some() || loan.made==t.graph.at(end.at) ||
-                hidden.contains(&Fact::End(i)) || t.limits.contained.contains_key(&loan.id) {continue;}
+                hidden.contains(&Key::End(i)) || t.limits.contained.contains_key(&loan.id) {continue;}
             if let [from]=&t.limits.ends[i].last[..] {
-                if *from!=loan.place && !t.vars[*from].temporary() && transfers.remove(&Fact::End(i)).is_none() {
+                if *from!=loan.place && !t.vars[*from].temporary() && transfers.remove(&Key::End(i)).is_none() {
                     self.flag(t,"1.back",(i,*from,loan.place));
                 }
             }

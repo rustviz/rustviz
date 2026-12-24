@@ -100,7 +100,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     let name = &d.name;
     let mut ink = String::new();
     for s in strokes(d, &x, &y) {
-        let mark = c.lines[s.of.0][s.of.1].clone();
+        let mark = c.lines[s.of.0][s.of.1].mark();
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
         ink.push_str(&paint(&s, hash, &rv));
@@ -111,7 +111,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let [p, q, r, s] = b.points;
         let first = d.pieces.iter().position(|p| d.rows[&p.from] == b.rows.0 && seen(&p.state) != NOTHING).unwrap_or(0);
         let Some(mark) = c.lines.get(first).and_then(|l| l.first()) else { continue };
-        let mark=mark.clone();
+        let mark=mark.mark();
         let rv = rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&State::PartialPrivilege { s: LineState::Full }).var_for(hash, name, &rs.rctx.column_ids).rows(place(b.rows.0), place(b.rows.1)).standing_for(Some(mark)));
         let (class, dash) = if b.dashed { ("staticref", " stroke-dasharray=\"3\"") } else { ("mutref", "") };
         let d = format!("M {} {} L {} {} V {} L {} {}", p.0, p.1, q.0, q.1, r.1, s.0, s.1);

@@ -8,5 +8,6 @@ mod plan;
 pub(crate) use plan::*;
 mod inspect;
 pub(crate) use inspect::inspect;
-pub(crate) use ledger::{Fact,Reason,What};
+pub(crate) use ledger::What;
+#[cfg(test)] pub(crate) use ledger::{Key,Reason,Evidence,Tip};
 mod structure;

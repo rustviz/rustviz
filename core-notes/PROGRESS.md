@@ -69,3 +69,8 @@
 2026-12-24T00:16:20Z Received 21. Stopped comparison, no before/after Book pics. Building §11 structural check.
 2026-12-24T00:19:17Z structure1 structure on 4486 programs {} 1 to 6 48237,0,7985,31419,0,34692 cases/programs 1.operand 712/281, 1.parameter 8397/2919, 1.result 39128/4198, 3.orphan-dot 7985/2240, 4.after-last-use 31419/2392, 6.no-sign 34692/4059
 2026-12-24T00:19:27Z Count transfers, endpoints, dots, reference liveness, line coverage and signs independently
+2026-12-24T00:19:27Z 65636d42c112fc2f22e8491ce7963ed580bd56fb Count transfers, endpoints, dots, reference liveness, line coverage and signs independently
+2026-12-24T00:29:17Z structure2 structure on 4486 programs {'unknown': 305} 1 to 6 22767,441,6304,129,0,22477 cases/programs 1.result 22767/3521, 2.missing-end 441/305, 3.orphan-dot 6304/1915, 4.after-last-use 129/71, 6.no-sign 22477/3445
+2026-12-24T00:30:47Z structure3 structure on 4486 programs {} 1 to 6 2,0,6631,130,0,24005 cases/programs 1.operand 2/2, 3.orphan-dot 6631/1986, 4.after-last-use 130/72, 6.no-sign 24005/3578
+2026-12-24T00:30:48Z Structure2 had 305 rejected pages on an intermediate build. Explicit endpoint failure, including discarded anonymous values. Structure3 separates each arrow from the source dot before hiding and counts hidden arrows by their rule. Checks now enumerate all non-unit results and borrows even for unnamed values, compare after hide. The counts for unused call results included generated macro helpers before.
+2026-12-24T00:31:20Z Supply facts to the words crate, make passage ends and stretch states mandatory and check before hiding

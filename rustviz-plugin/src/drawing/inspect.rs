@@ -33,23 +33,29 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
                 }
             }
         }
-        let picture=p.draw(&t);
+        let picture=match p.draw(&t) {
+            Ok(picture)=>picture,
+            Err(cause)=>{
+                unknown.push((t.name.clone(),format!("{cause:?}")));
+                *counts.entry("structure.2.missing-end".into()).or_default()+=1;
+                audit.examples.entry("2.missing-end").or_insert_with(||format!("{} {cause:?}",t.name));
+                continue;
+            }
+        };
         audit.body(&t,&p,&picture);
-        for fact in &picture.unpaired { unknown.push((t.name.clone(),format!("missing endpoint {fact:?}"))); }
         for (r,&n) in &picture.hidden.by { *counts.entry(format!("hidden.{r:?}")).or_default()+=n; }
         let mut marks=vec![];
         let mut positions=vec![];
         let mut record = |label:String,kind:&str,first:usize,last:usize,mark:&Mark| {
             let text=mark.text();
             if text.is_empty() { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
-            for sentence in &text {
-                let w=sentence.claim.wording();
+            for w in text.wordings() {
                 *counts.entry(format!("kind.{}",w.number())).or_default()+=1;
                 *counts.entry(format!("word.{}",w.id())).or_default()+=1;
             }
             *counts.entry(format!("mark.{kind}")).or_default()+=1;
-            let words=rustviz_words::print(&text);
-            if full { marks.push(json!([first,last,label,kind,words,mark])); }
+            let words=text.words();
+            if full { marks.push(json!([first,last,label,kind,words,{"proof":mark,"sentences":text}])); }
         };
         for col in &picture.columns {
             let d=&col.drawn;
@@ -61,13 +67,13 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             }
             for (piece,ms) in d.pieces.iter().zip(&col.lines) {
                 for ((first,last),m) in stretches(d,piece).into_iter().zip(ms) {
-                    record(d.name.clone(),"line",first,last,m);
+                    record(d.name.clone(),"line",first,last,&m.mark());
                     if full {
-                        let r=&m.causes[0];
+                        let r=&m.site;
                         let slot=col.slot;
                         let st=t.state(slot,checker::At::Before(r.at));
                         positions.push(json!([first,last,slot,t.vars[slot].label,t.vars[slot].row,r.at,r.way,
-                            [st.readable,st.writable,st.movable,st.assignable],r.text[0],piece.edges]));
+                            [st.readable,st.writable,st.movable,st.assignable],serde_json::to_value(m.mark().text()).unwrap()[0],piece.edges]));
                     }
                 }
             }

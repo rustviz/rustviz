@@ -34,10 +34,13 @@ pub(crate) struct Uses {
     pub inputs: Vec<Input>,
     pub drops: Vec<Point>,
     pub closes: Vec<Point>,
+    /// Single-use fields of one aggregate. The whole does not have
+    /// another reader, nor does any component have two readers.
+    split: bool,
 }
 
 impl Uses {
-    pub fn single(&self) -> bool { self.inputs.len()+self.drops.len() <= 1 }
+    pub fn single(&self) -> bool { self.split || self.inputs.len()+self.drops.len() <= 1 }
 }
 
 #[derive(Debug, Serialize)]
@@ -64,34 +67,34 @@ struct Index<'a> {
 }
 
 impl Index<'_> {
-    fn consume(&self, via: &mut Vec<Input>, start: Input) -> Sink {
-        let mut input = start;
+    fn consume(&self, via:&mut Vec<Input>,start:Input) -> Sink {
+        let mut input=start;
+        // The part of the current value that holds the original
+        // operand. A whole-value copy carries the same component on.
+        let mut path=vec![];
         loop {
-            let n = input.at;
-            let step = &self.steps[n];
+            let n=input.at;
+            let step=&self.steps[n];
             via.push(input);
-            if step.call.is_some() { return Sink::Call(n); }
-            if step.form == Form::Return { return Sink::Caller; }
-            let Some(dst) = step.dest() else { return Sink::Read };
-            if step.form == Form::Aggregate {
-                // A compound scratch value can be unpacked again at
-                // once. Follow only the projection of this input field.
-                let ordinal = step.uses[..input.index].iter()
-                    .filter(|u| matches!(u.op,Operation::Move|Operation::Copy)).count();
-                if let Some(part) = step.components.get(ordinal) {
-                    if let Some(next) = self.field_use(dst,part) {
-                        if !via.contains(&next) { input=next; continue; }
+            if step.call.is_some() {return Sink::Call(n);}
+            if step.form==Form::Return {return Sink::Caller;}
+            let Some(dst)=step.dest() else {return Sink::Read};
+            if step.form==Form::Aggregate {
+                let ordinal=step.uses[..input.index].iter()
+                    .filter(|u|matches!(u.op,Operation::Move|Operation::Copy)).count();
+                if let Some(part)=step.components.get(ordinal) {
+                    path.splice(0..0,part.iter().cloned());
+                    if let Some(next)=self.channel(dst,&mut path) {
+                        if !via.contains(&next) {input=next;continue;}
                     }
                 }
-                return Sink::Component { at:n, of:dst };
+                return Sink::Component {at:n,of:dst};
             }
-            if !matches!(step.form, Form::Assign | Form::Raw) { return Sink::Read; }
-            if dst == 0 { return Sink::Caller; }
-            let Some(next) = self.through(dst) else {
-                return self.stored(dst);
-            };
-            if via.contains(&next) { return Sink::Place(dst); }
-            input = next;
+            if !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
+            if dst==0 {return Sink::Caller;}
+            let Some(next)=self.channel(dst,&mut path) else {return self.stored(dst)};
+            if via.contains(&next) {return Sink::Place(dst);}
+            input=next;
         }
     }
 
@@ -103,25 +106,32 @@ impl Index<'_> {
             Sink::Value(slot)
         } else { Sink::Place(slot) }
     }
-    fn through(&self, slot:Slot) -> Option<Input> { self.field_use(slot,&[]) }
+    fn through(&self,slot:Slot) -> Option<Input> {self.channel(slot,&mut vec![])}
 
-    fn field_use(&self, slot: Slot, part:&[Part]) -> Option<Input> {
-        let v = &self.vars[slot];
-        if !v.temporary() || v.parent.is_some() { return None; }
-        let uses = &self.uses[slot];
-        if !uses.single() { return None; }
-        let &input = uses.inputs.first()?;
-        let op = self.steps[input.at].uses[input.index];
-        let q = self.vars[op.slot].key.projection.strip_prefix(part)?;
-        // A reborrow of the pointee of an unnamed reference retains the
-        // first loan and both sites. A reference to the temporary itself
-        // would be a different place.
-        match (op.op,q) {
-            (Operation::Copy|Operation::Move,[]) | (Operation::Borrow,[Part::Deref]) => Some(input),
-            (Operation::Borrow,[]) if v.ty.reference.is_some() => Some(input),
-            _ => None,
+    fn channel(&self,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
+        let v=&self.vars[slot];
+        if !v.temporary() || v.parent.is_some() {return None;}
+        let uses=&self.uses[slot];
+        if !uses.single() {return None;}
+        for &input in &uses.inputs {
+            let op=self.steps[input.at].uses[input.index];
+            let read=&self.vars[op.slot].key.projection;
+            match op.op {
+                Operation::Copy|Operation::Move if path.starts_with(read) => {
+                    path.drain(..read.len());
+                    return Some(input);
+                }
+                Operation::Borrow if read.strip_prefix(&path[..])==Some(&[Part::Deref][..])
+                    || read==path && v.ty.reference.is_some() => {
+                    path.clear();
+                    return Some(input);
+                }
+                _=>{}
+            }
         }
+        None
     }
+
 }
 
 pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>) -> Routes {
@@ -143,6 +153,21 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
                 Operation::Begin | Operation::Mention | Operation::Check => {}
             }
         }
+    }
+    for (s,u) in uses.iter_mut().enumerate() {
+        if !vars[s].temporary() || u.inputs.len()<2 || !u.drops.is_empty() {continue;}
+        let [store]=u.stores[..] else {continue};
+        if steps[store].form!=Form::Aggregate {continue;}
+        let mut fields=BTreeSet::new();
+        u.split=u.inputs.iter().all(|i| {
+            let op=steps[i.at].uses[i.index];
+            let q=&vars[op.slot].key.projection;
+            match (op.op,&q[..]) {
+                (Operation::Move|Operation::Copy,[Part::Field(f)]) |
+                (Operation::Borrow,[Part::Field(f),Part::Deref]) => fields.insert(*f),
+                _=>false,
+            }
+        });
     }
     let idx = Index { vars, steps, uses };
     let mut paths = BTreeMap::new();

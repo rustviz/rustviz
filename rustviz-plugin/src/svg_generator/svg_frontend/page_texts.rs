@@ -3,7 +3,7 @@ use super::rv_attrs::escape;
 pub(crate) struct Texts { pub of:Vec<String> }
 impl Texts {
     pub fn from_marks(marks:&Marks)->Self {
-        Self { of:marks.list.iter().map(|m| rustviz_words::print(&m.reason.text())).collect() }
+        Self { of:marks.list.iter().map(|m| m.reason.text().words()).collect() }
     }
 }
 

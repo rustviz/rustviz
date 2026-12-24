@@ -193,9 +193,12 @@ mod tests {
         // as the identity of an effect before serialization.
         let effect=|index:u32,name:&str| {
             let body=test_body(index,name);
-            let reason=drawing::Reason { fact:drawing::Fact::Access(crate::checker::Input { at:0,index:0 }),
-                at:0,way:None,arms:vec![],row:1,text:vec![rustviz_words::Claim::Moves {
-                    what:"v".into(),to:rustviz_words::To::Into("drop".into()) }.into()] };
+            use rustviz_words::{Fact,Event,Passage,Method,Located,To};
+            let site=drawing::Evidence { fact:drawing::Key::Access(crate::checker::Input {at:0,index:0}),
+                at:0,way:None,arms:vec![],row:1 };
+            let reason=drawing::Reason {site,data:Fact::Event {when:None,what:Event::Transfer(
+                Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
+                    to:Located::new(drawing::Tip::Call(0),To::Into("drop".into())),method:Method::Move})}};
             Identity::of(body.index.as_u32(),&drawing::Mark { causes:vec![reason] })
         };
         let (a,b)=(effect(1,"first"),effect(2,"second"));

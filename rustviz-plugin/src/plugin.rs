@@ -328,8 +328,7 @@ pub(crate) fn render_crate(
       let start=body_columns::FunctionStart { body:t.def,line:fn_start_line };
       let mut plan=drawing::project(&t);
       let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns,&ctx.bindings);
-      let graph=plan.draw(&t);
-      assert!(graph.unpaired.is_empty(),"arrow has no endpoint in {func}: {:?}",graph.unpaired);
+      let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
       for (&reason,&n) in &graph.hidden.by { *hidden.entry(reason).or_insert(0usize)+=n; }
       for (n,step) in t.steps.iter().enumerate() {
         if step.unlisted==Some(checker::Outside::Assembly) {

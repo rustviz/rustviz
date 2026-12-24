@@ -5,7 +5,11 @@
 mod wording;
 pub use wording::Wording;
 mod claim;
-pub use claim::*;
+pub use claim::{Name,How,To,By,Then,Declaration};
+mod fact;
+pub use fact::*;
+mod say;
+pub use say::{caption,Caption};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// Source identities for independent checks. They have no part in wording.

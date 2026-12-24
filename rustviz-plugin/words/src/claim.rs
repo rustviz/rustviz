@@ -166,7 +166,6 @@ impl Filled {
 
 impl Claim {
     pub fn wording(&self) -> W { self.fill().form }
-    pub fn number(&self) -> u8 { self.wording().number() }
     pub fn long(&self) -> String { self.fill().words() }
 
     fn fill(&self) -> Filled {
@@ -269,6 +268,7 @@ impl Serialize for Case { fn serialize<S: serde::Serializer>(&self, s: S) -> Res
 impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when: None, claim } } }
 
 /// What a mark says, in the order it is told.
+#[cfg(test)]
 pub type Text = Vec<Sentence>;
 
 /// Write the condition once, even when several facts hold under it.

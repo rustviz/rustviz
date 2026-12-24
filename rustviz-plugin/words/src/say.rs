@@ -1,0 +1,137 @@
+//! Total projection from facts to the closed list of sentences.
+//! Captions and the wire claims they contain cannot be built by a caller.
+use crate::claim::{Claim, Sentence};
+use super::*;
+
+fn state(s:&State) -> Claim {
+    match s.clone() {
+        State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
+        State::Reference {what,how,to} => Claim::IsReference {what,how,to},
+        State::Carrier {what,noun,borrows} => Claim::IsBorrowing {what,noun,borrows:borrows.as_slice().to_vec()},
+        State::Empty {what,may} => Claim::NoValue {what,may},
+        State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
+            what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may,whole,until_new,
+        },
+        State::Lent {loan,by,may,line} => Claim::Borrowed {loan,by:by.as_slice().to_vec(),may,line},
+        State::Reserved {by,loan} => Claim::Reserved {by,loan},
+        State::Guard {what} => Claim::Guard {what},
+    }
+}
+
+fn receipt(r:Receipt) -> Claim {
+    match r {
+        Receipt::Into {what,noun} => Claim::GetsNew {what,noun},
+        Receipt::Caller {noun} => Claim::CallerGetsThis {noun},
+        Receipt::Temporary {of,noun} => Claim::ResultIsTemporary {of,noun},
+    }
+}
+fn event<A>(e:Event<A>) -> Claim {
+    match e {
+        Event::Transfer(transfer) => match transfer {
+            Passage::Give {from,to,method:Method::Move} => Claim::Moves {what:from.value,to:to.value},
+            Passage::Give {from,to,method:Method::Copy} => match to.value {
+                To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false},
+                To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true},
+                To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
+            },
+            Passage::Lend {from,to,duration} => match duration {
+                Duration::Borrow {then,reborrow} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
+                Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
+            },
+            Passage::Back {from,to,branch} => Claim::BorrowEnds {last:from.value,loans:to.value.into(),branch},
+            Passage::Parameter {to,noun,..} => Claim::Passed {to:to.value,noun},
+            Passage::Result {to,..} => receipt(to.value),
+        },
+        Event::Store(r) => receipt(r),
+        Event::Inspect {what,discriminant} => Claim::Reads {what,discriminant},
+        Event::Change {what,through:None} => Claim::Changes {what},
+        Event::Change {what,through:Some(through)} => Claim::ChangesThrough {what,through},
+        Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
+        Event::Leaves {what} => Claim::OutOfScope {what},
+        Event::Destruction(d) => match d {
+            Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:frequency==Frequency::Conditional},
+            Destruction::Dropped {noun} => Claim::ItsDropped {noun},
+            Destruction::IfPresent => Claim::DroppedIfThere,
+            Destruction::Moved {lines} => Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
+        },
+        Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
+        Event::Guard {what} => Claim::Guard {what},
+        Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
+    }
+}
+
+fn say<A:Clone>(fact:&Fact<A>) -> Sentence {
+    let claim=match fact {
+        Fact::Event {what,when} => return Sentence {when:when.clone(),claim:event(what.clone())},
+        Fact::State(Stretch::Here(s)) => state(s),
+        Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
+        Fact::Rule(r) => match r.clone() {
+            Rule::Immutable {what} => Claim::NotMut {what},
+            Rule::Declaration {what,rule} => Claim::Declared {what,rule},
+            Rule::Signature {of,result,inputs} => Claim::Signature {of,result,inputs},
+            Rule::Lifetime {what,lifetime} => Claim::Lifetime {what,lifetime},
+        },
+    };
+    claim.into()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(transparent)]
+pub struct Caption(Vec<Sentence>);
+impl Caption {
+    pub fn words(&self) -> String { crate::claim::print(&self.0) }
+    pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.claim.wording())}
+    pub fn is_empty(&self) -> bool {self.0.is_empty()}
+    pub fn len(&self) -> usize {self.0.len()}
+}
+
+/// One condition stands once before the facts to which it applies.
+/// Simultaneous endings with one last holder form a single list.
+pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
+    let mut groups:Vec<Vec<Sentence>>=vec![];
+    for fact in facts {
+        let sentence=say(fact);
+        let Some(group)=groups.iter_mut().find(|g|g[0].when==sentence.when) else {
+            groups.push(vec![sentence]);
+            continue;
+        };
+        if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
+            let existing=group.iter_mut().find_map(|s|match &mut s.claim {
+                Claim::BorrowEnds {last:k,loans:v,branch:b} if k==last && b==branch && v.how()==loans.how() => Some(v),
+                _=>None,
+            });
+            if let Some(to)=existing {
+                for loan in loans.iter() {
+                    if !to.iter().any(|l|l.what()==loan.what()) { to.push(loan.clone()); }
+                }
+                continue;
+            }
+        }
+        if !group.contains(&sentence) { group.push(sentence); }
+    }
+    Caption(groups.into_iter().flatten().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn check(p:Passage<usize>,expected:&str) {
+        assert_eq!(p.ends(),(&7,&11));
+        let fact=Fact::Event {what:Event::Transfer(p),when:None};
+        assert_eq!(caption([&fact]).words(),expected);
+    }
+    #[test]
+    fn movement_and_caption_have_the_same_two_ends() {
+        check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves to t.");
+        check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:"String".into()},"The caller passes a String as s.");
+        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:"String".into()}),method:Method::Move},"s gets a String.");
+    }
+    #[test]
+    fn one_line_one_state_without_a_condition() {
+        let here=Fact::<()>::State(Stretch::Here(State::Empty {what:"s".into(),may:false}));
+        let away=Fact::<()>::State(Stretch::Elsewhere);
+        assert_eq!(caption([&here]).words(),"s has no value yet.");
+        assert_eq!(caption([&away]).words(),"The code beside this belongs to another path.");
+        assert!(NonEmpty::<Name>::collect([]).is_none());
+    }
+}

@@ -162,7 +162,9 @@ pub(super) fn analyze<'tcx>(
     // Liveness runs backwards. Read backwards too to avoid replaying a
     // whole block once per statement.
     let mut live: Vec<_> = g.nodes.iter().rev().map(|node| {
-        liveness.seek_before_primary_effect(node.at);
+        // The analysis runs backwards. Its output at the statement
+        // is what is live immediately before it in execution order.
+        liveness.seek_after_primary_effect(node.at);
         liveness.get().clone()
     }).collect();
     live.reverse();

@@ -1,7 +1,7 @@
 //! Select typed reasons for a particular edge of a column. No access to
 //! the page, to other marks, or to the text made from these reasons.
 use crate::checker::*;
-use rustviz_words::{Claim,Declaration,How,Keeper,Loan,Name};
+use rustviz_words::{Rule,State as Status,NonEmpty,Declaration,How,Keeper,Loan,Name};
 use std::collections::BTreeSet;
 
 pub(super) fn noun(v: &Variable) -> String {
@@ -15,14 +15,14 @@ pub(super) fn point_to(v:&Variable) -> Name {
     what
 }
 
-pub(super) fn header(t:&Table,s:Slot) -> Vec<Claim> {
+pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     let v = &t.vars[s];
     let what = &v.name;
     let mut rules = Vec::new();
     if v.ty.reference.is_none() && !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {
-        rules.push(Claim::NotMut { what:what.clone() });
+        rules.push(Rule::Immutable { what:what.clone() });
     }
-    let mut add = |rule| rules.push(Claim::Declared { what:what.clone(),rule });
+    let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
     if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
         add(Declaration::ImmutableReference { target:point_to(v) });
     }
@@ -82,10 +82,10 @@ fn keepers(t:&Table,n:Point,limits:&[&Limit]) -> Vec<Keeper> {
     names
 }
 
-fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Claim {
+fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     let v = &t.vars[s];
     if let (Some(how),Some(dst)) = (v.ty.reference,state.target.filter(|&s| !t.vars[s].temporary())) {
-        return Claim::IsReference { what:name(t,s),how,to:name(t,dst) };
+        return Status::Reference { what:name(t,s),how,to:name(t,dst) };
     }
     let mut borrows: Vec<Loan> = vec![];
     for &id in &state.carries {
@@ -96,21 +96,21 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Claim {
         }
     }
     if !borrows.is_empty() && (v.ty.reference.is_none() || borrows.len()==1) {
-        return Claim::IsBorrowing { what:Keeper(name(t,s)), noun:noun(v),borrows };
+        return Status::Carrier { what:Keeper(name(t,s)), noun:noun(v),borrows:NonEmpty::collect(borrows).unwrap() };
     }
-    Claim::Holds { what:name(t,s),owns:!v.ty.copy && v.ty.reference.is_none(),noun:noun(v) }
+    Status::Held { what:name(t,s),owns:!v.ty.copy && v.ty.reference.is_none(),noun:noun(v) }
 }
 
 pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
     lost.iter().map(|m| t.source.sites[m.at].row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Claim {
+pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Status {
     let state=&interval.state;
     let value=state.value;
     if !value.whole() {
         if state.lost.is_empty() {
-            return Claim::NoValue { what:name(t,s),may:value.present };
+            return Status::Empty { what:name(t,s),may:value.present };
         }
         let v=&t.vars[s];
         let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
@@ -118,8 +118,8 @@ pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Claim {
         let may=if partial {
             parts.iter().any(|&p| t.flow.value(&t.graph,p,At::Before(at)).present)
         } else { value.present };
-        let what=if partial { parts.iter().map(|&p|name(t,p)).collect() } else { vec![name(t,s)] };
-        return Claim::MovedOut { what,lines:rows(t,&state.lost),may,whole:partial.then(||name(t,s)),
+        let what=if partial { NonEmpty::collect(parts.iter().map(|&p|name(t,p))).unwrap() } else { NonEmpty::one(name(t,s)) };
+        return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
             until_new:interval.until_new && !partial };
     }
     let group:Vec<_>=state.limits.iter().filter(|l| Some(l.mode)==interval.mode).collect();
@@ -127,17 +127,17 @@ pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Claim {
         let borrow=&t.borrows[first.loan];
         let lo=|| borrow.words(name(t,s)).unwrap();
         match first.mode {
-            Mode::Fixed => return Claim::Guard { what:name(t,s) },
+            Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {
                 if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
                     if t.steps[n].call.is_some() && t.limits.read_during.contains(&first.loan) {
-                        return Claim::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
+                        return Status::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
                     }
                 }
             }
             Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable && state.direct_read_known => {
-                let by=keepers(t,at,&group);
-                return Claim::Borrowed { loan:lo(), by, may:interval.may, line:interval.until };
+                let by=NonEmpty::collect(keepers(t,at,&group)).expect("a loan has an origin");
+                return Status::Lent { loan:lo(), by, may:interval.may, line:interval.until };
             }
             _=>{}
         }

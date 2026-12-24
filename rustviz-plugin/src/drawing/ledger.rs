@@ -1,48 +1,20 @@
-//! The list before layout. Every operand, including a second occurrence
-//! of the same place, has its own key. A link carries both endpoints and
-//! all the reasons for its caption before any entries can be hidden.
+//! A row of evidence has a key and typed facts. There is no slot for a
+//! caption or an optional arrow. The same fact supplies both the marks
+//! and their explanation.
 use crate::checker::*;
-use rustviz_words::{Claim, Text, Sentence};
+use rustviz_words::{Event, Fact, How, Method, Passage, Stretch};
 use serde::Serialize;
+use std::marker::PhantomData;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum Fact {
-    Entry(Slot),
-    Header(Slot),
-    Line(Slot,Way),
-    Access(Input),
-    OffGraph(usize,usize),
-    Issue(usize),
-    End(usize),
-    Drop(Point),
-    Saved(usize),
-    Scope(Point,Slot),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Reason {
-    pub fact: Fact,
-    pub at: Point,
-    pub way: Option<Way>,
-    pub arms: Vec<usize>,
-    pub row: usize,
-    pub text: Text,
-}
-impl Reason {
-    pub fn new(t:&Table, fact:Fact, at:Point, way:Option<Way>) -> Self {
-        let site = &t.source.sites[at];
-        let arms = way.map_or(&site.arms,|w| &t.source.edges[w]).clone();
-        Self { fact, at, way, arms, row:site.row, text:vec![] }
-    }
-    pub fn say(&mut self, t:&Table, claim:Claim) {
-        self.text.push(Sentence { when:t.source.case(&self.arms,self.row), claim });
-    }
-    pub fn with(mut self,t:&Table,claim:Claim) -> Self { self.say(t,claim); self }
+pub(crate) enum Key {
+    Entry(Slot), Header(Slot), Line(Slot,Way), Access(Input),
+    OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point),
+    Saved(usize), Scope(Point,Slot),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Tip {
-    /// A particular endpoint of the same transfer.
     Column(Slot,Point),
     Call(Point),
     Caller,
@@ -50,58 +22,177 @@ pub(crate) enum Tip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum What { Move, Copy, Lend { mutable:bool }, Back { mutable:bool } }
 
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Link {
-    pub from: Tip,
-    pub to: Tip,
-    pub what: What,
-    pub why: Reason,
-    pub via: Vec<Input>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Evidence {
+    pub fact: Key,
+    pub at: Point,
+    pub way: Option<Way>,
+    pub arms: Vec<usize>,
+    pub row: usize,
+}
+impl Evidence {
+    pub fn new(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Self {
+        let site = &t.source.sites[at];
+        let arms = way.map_or(&site.arms,|w| &t.source.edges[w]).clone();
+        Self { fact, at, way, arms, row:site.row }
+    }
+    pub fn event(self,t:&Table,what:Event<Tip>) -> Reason {
+        let when=t.source.case(&self.arms,self.row);
+        Reason { site:self,data:Fact::Event {what,when} }
+    }
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Pin {
-    pub slot: Slot,
-    pub tag: &'static str,
-    pub why: Reason,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Reason {
+    #[serde(flatten)] pub site:Evidence,
+    pub data:Fact<Tip>,
+}
+impl std::ops::Deref for Reason {
+    type Target=Evidence;
+    fn deref(&self)->&Evidence {&self.site}
+}
+
+/// The one table of appearances. A new fact or transfer kind requires a
+/// choice here. For a transfer, the arrow is the very same passage as
+/// the one whose two ends are used for the dots.
+pub(super) enum Appearance<'a> {
+    Dot(&'static str),
+    Transfer(&'static str, What, &'a Passage<Tip>),
+    Rule,
+    Line,
+}
+impl Reason {
+    pub fn appearance(&self) -> Appearance<'_> {
+        use rustviz_words::{Destruction,Frequency,State};
+        use Appearance::*;
+        match &self.data {
+            Fact::Rule(_) => Rule,
+            Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
+            Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
+            Fact::State(_) => Line,
+            Fact::Event {what,..} => match what {
+                Event::Transfer(p) => match p {
+                    Passage::Give {method:Method::Move,..} => Transfer("move",What::Move,p),
+                    Passage::Give {method:Method::Copy,..} => Transfer("copy",What::Copy,p),
+                    Passage::Lend {from,..} => Transfer("lend",What::Lend {mutable:from.value.how()==How::Mutable},p),
+                    Passage::Back {to,..} => Transfer("back",What::Back {mutable:to.value.how()==How::Mutable},p),
+                    Passage::Parameter {..} => Transfer("param",What::Move,p),
+                    Passage::Result {method:Method::Move,..} => Transfer("init",What::Move,p),
+                    Passage::Result {method:Method::Copy,..} => Transfer("init",What::Copy,p),
+                },
+                Event::Store(_) => Dot("init"),
+                Event::Inspect {..} => Dot("test"),
+                Event::Change {..} => Dot("change"),
+                Event::End {..} => Dot("back"),
+                Event::Leaves {..} => Dot("scope"),
+                Event::Destruction(d) => Dot(match d {
+                    Destruction::Old {frequency:Frequency::Always,..} => "old",
+                    Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
+                    Destruction::Dropped {..} => "drop",
+                    Destruction::IfPresent => "drop-if",
+                    Destruction::Moved {..} => "never",
+                }),
+                Event::Address {..} => Dot("raw"),
+                Event::Guard {..} => Dot("guard"),
+                Event::UntilDrop {..} => Dot("lend"),
+            },
+        }
+    }
+}
+
+#[derive(Clone,Debug)]
+pub(crate) struct Pin<'a> {
+    pub slot:Slot,
+    pub at:Point,
+    pub tag:&'static str,
+    pub why:&'a Reason,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Entry {
-    pub fact: Fact,
+    pub fact: Key,
     pub slot: Slot,
     pub at: Point,
-    pub pins: Vec<Pin>,
-    pub link: Option<Link>,
-    /// The same decision may also account for another row of the
-    /// inventory, e.g. a Drop operand and its post-elaboration result.
-    pub includes: Vec<Fact>,
-    pub hidden: Option<super::hide::Reason>,
+    pub facts: Vec<Reason>,
+    pub includes: Vec<Key>,
 }
 
 impl Entry {
-    pub fn new(fact:Fact, at:Point, slot:Slot) -> Self {
-        Self { fact, slot, at, pins:vec![], link:None, includes:vec![], hidden:None }
+    pub fn new(fact:Key, at:Point, slot:Slot) -> Self {
+        Self { fact, slot, at, facts:vec![], includes:vec![] }
     }
-    pub fn reason(&self,t:&Table) -> Reason { Reason::new(t,self.fact,self.at,None) }
-    pub fn pin(&mut self,slot:Slot,tag:&'static str,why:Reason) {
-        assert!(!why.text.is_empty(),"missing reason for {:?}",self.fact);
-        self.pins.push(Pin { slot,tag,why });
+    pub fn site(&self,t:&Table) -> Evidence { Evidence::new(t,self.fact,self.at,None) }
+    pub fn event(&mut self,t:&Table,what:Event<Tip>) {self.facts.push(self.site(t).event(t,what));}
+    pub fn state(&mut self,site:Evidence,s:rustviz_words::State) {
+        self.facts.push(Reason {site,data:Fact::State(Stretch::Here(s))});
     }
-    pub fn dot(&mut self,t:&Table,tag:&'static str,claim:Claim) {
-        self.pin(self.slot,tag,self.reason(t).with(t,claim));
+    pub fn pins(&self) -> impl Iterator<Item=Pin<'_>> {
+        self.facts.iter().flat_map(|why| {
+            let pin=|slot,at,tag|Some(Pin {slot,at,tag,why});
+            match why.appearance() {
+                Appearance::Dot(tag) => [pin(self.slot,why.at,tag),None],
+                Appearance::Transfer(tag,_,p) => match p {
+                    Passage::Back {..} => {
+                        let (a,b)=p.ends();
+                        let named=|tip:&Tip,kind| match tip {
+                            Tip::Column(s,n) => pin(*s,*n,kind),
+                            Tip::Caller|Tip::Call(_) => None,
+                        };
+                        [named(b,tag),named(a,"gives")]
+                    }
+                    Passage::Parameter {..}|Passage::Result {..} => match *p.ends().1 {
+                        Tip::Column(s,n) => [pin(s,n,tag),None],
+                        Tip::Call(_)|Tip::Caller => [None,None],
+                    },
+                    Passage::Give {..}|Passage::Lend {..} => [pin(self.slot,why.at,tag),None],
+                },
+                Appearance::Rule|Appearance::Line => [None,None],
+            }
+        }).flatten()
     }
 }
 
-#[derive(Debug,Default,Serialize)]
-pub(crate) struct Ledger {
-    pub entries:Vec<Entry>,
+pub(crate) enum Complete {}
+pub(crate) enum Checked {}
+pub(crate) enum Visible {}
+
+/// The request for an arrow is separate from the event on the column.
+/// A passage into a one-use temporary still happens to the lender.
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct Directed {
+    pub site: Evidence,
+    pub when: Option<rustviz_words::Case>,
+    pub transfer: Passage<Tip>,
+    pub what: What,
 }
-impl Ledger {
-    /// Independently enumerate the input rows. In particular, two copies
-    /// at one point must not stand in for a missing third operand.
-    pub fn check(&self,t:&Table) {
-        use Fact::*;
+impl Directed {
+    pub fn reason(&self) -> Reason {
+        let what=Event::Transfer(self.transfer.clone());
+        Reason {site:self.site.clone(),data:Fact::Event {what,when:self.when.clone()}}
+    }
+}
+impl Entry {
+    fn arrows(&self) -> impl Iterator<Item=Directed> + '_ {
+        self.facts.iter().filter_map(|r| {
+            if let (Appearance::Transfer(_,what,p),Fact::Event {when,..})=(r.appearance(),&r.data) {
+                Some(Directed {site:r.site.clone(),when:when.clone(),transfer:p.clone(),what})
+            } else {None}
+        })
+    }
+}
+
+#[derive(Debug,Serialize)]
+pub(crate) struct Ledger<Phase> {
+    pub entries:Vec<Entry>,
+    pub arrows:Vec<Directed>,
+    #[serde(skip)] phase:PhantomData<Phase>,
+}
+impl Ledger<Complete> {
+    pub fn new(entries:Vec<Entry>) -> Self {Self {entries,arrows:vec![],phase:PhantomData}}
+    /// Independently enumerate the input rows. Two copies at one point
+    /// must not stand in for a missing third operand.
+    pub fn check(self,t:&Table) -> Ledger<Checked> {
+        use Key::*;
         let mut expected = Vec::new();
         for (n,step) in t.steps.iter().enumerate() {
             for index in 0..step.uses.len() { expected.push(Access(Input { at:n,index })); }
@@ -117,17 +208,34 @@ impl Ledger {
         for entry in &self.entries {
             if !matches!(entry.fact,Entry(_)|Scope(..)) { actual.push(entry.fact); }
             actual.extend_from_slice(&entry.includes);
-            if let Some(link) = &entry.link {
-                assert_eq!(link.why.fact,entry.fact);
-                assert!(!link.why.text.is_empty());
-                if let Access(i) = entry.fact {
-                    assert_eq!(link.via,t.routes.paths[&i].via);
-                    assert_eq!(t.operand(i).slot,entry.slot);
-                }
+            for r in &entry.facts {
+                assert_eq!(r.fact,entry.fact);
+                if let Access(input)=r.fact {assert_eq!(entry.slot,t.operand(input).slot);}
             }
         }
         expected.sort_unstable();
         actual.sort_unstable();
         assert_eq!(expected,actual,"incomplete ledger for {}",t.name);
+        let arrows=self.entries.iter().flat_map(|e|e.arrows()).collect();
+        Ledger {entries:self.entries,arrows,phase:PhantomData}
+    }
+}
+impl Ledger<Checked> {
+    pub(super) fn split(self,t:&Table) -> (Ledger<Visible>,super::hide::Hidden) {
+        let mut hidden=super::hide::Hidden::default();
+        let mut entries=vec![];
+        for entry in self.entries {
+            if let Some(reason)=super::hide::hidden(t,&entry) {hidden.put(reason,entry);}
+            else {entries.push(entry);}
+        }
+        let omitted=hidden.entries.iter().map(|(reason,e)|(e.fact,*reason)).collect::<std::collections::BTreeMap<_,_>>();
+        let mut arrows=vec![];
+        for arrow in self.arrows {
+            let cause=omitted.get(&arrow.site.fact).copied()
+                .or_else(||super::hide::arrow(t,&arrow.transfer));
+            if let Some(reason)=cause {hidden.arrows.push((reason,arrow));}
+            else {arrows.push(arrow);}
+        }
+        (Ledger {entries,arrows,phase:PhantomData},hidden)
     }
 }

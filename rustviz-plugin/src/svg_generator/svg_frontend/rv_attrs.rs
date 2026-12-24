@@ -109,8 +109,8 @@ impl Identity {
         out
     }
     pub fn body(&self)->Option<u32> { self.parts.first().map(|p|p.0) }
-    pub fn text(&self)->rustviz_words::Text {
-        self.parts.iter().flat_map(|(_,m)|m.text()).collect()
+    pub fn text(&self)->rustviz_words::Caption {
+        rustviz_words::caption(self.parts.iter().flat_map(|(_,m)|m.causes.iter().map(|r| &r.data)))
     }
     fn attrs(&self) -> String {
         let Some(body)=self.body() else { return String::new() };
