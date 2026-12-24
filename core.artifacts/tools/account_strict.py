@@ -35,12 +35,34 @@ def back_no_reason(r):
     if loans and said and all('BorrowEnds' in s['claim'] and s['claim']['BorrowEnds']['last'] is None for s in said):
         return loans
 
+def back_facts(r,compiler,tables,mark):
+    """Verify the exceptional wording by the visible ends, the
+    independent BorrowSet entry and the live-to-dead transition."""
+    if not mark or not all(isinstance(x,dict) and 'Column' in x for x in (mark['on'],mark['to'])):return False
+    origins=[]
+    for b,c in cases(r):
+        i=c['fact']['End']
+        end=tables[b]['releases'][i]
+        loan=end['loan']
+        info=compiler[b]['loans'][loan]
+        kind='Shared' if info['kind']=='Shared' else 'Mutable'
+        if not end['before'] or end['after']:return False
+        origins.append((loan,kind,info['place']))
+    for s in r['page']:
+        claim=s['claim']['BorrowEnds']
+        if not claim['of'] or not claim.get('loans'):return False
+        for l in claim['loans']:
+            if not any((l,claim['how'],name.get('place')) in origins for name in claim['of']):return False
+        for name in claim['of']:
+            if not any((l,claim['how'],name.get('place')) in origins for l in claim['loans']):return False
+    return True
+
 def declared(table,local,label):
     vs=table['vars']
     if local>=len(vs):return False
     return any(n.get('name')==label for n in vs[local].get('names',[]))
 
-def wrong_declaration(r,b):
+def wrong_declaration(r,b,locations):
     how=r.get('judged',[])
     if r.get('body') not in how:return
     ix=how.index(r['body'])
@@ -50,6 +72,21 @@ def wrong_declaration(r,b):
         if not name or not declared(b,p[0],name[1]):continue
         locals={q[0] for q in chosen[ix]}
         if p[0] not in locals and all(declared(b,l,name[1]) for l in locals):
+            # The judge chose a different variable. Also require that
+            # the page's variable did take part in the stated action.
+            # This settles only the identity of the source. Placement
+            # at the receiving row is audited separately.
+            if instructions:
+                claim=r['translated'][r['translated_index']]['claim']
+                if not any(q['claim']==claim for q in r['page']):continue
+                tag=variant(claim)
+                method={'Moves':'Move','CopiedTo':'Copy'}.get(tag)
+                if not method:continue
+                source=claim[tag]['what'].get('place')
+                if not source or source['local']!=p[0]:continue
+                if not any(body==b['body'] and e['k']==method and
+                           e['at']==locations[body][c['at']] and e['place']==source
+                           for body,c in cases(r) for e in b['events']):continue
             return [x,p,chosen[ix]]
 
 def same_read_write(r,compiler,locations):
@@ -232,12 +269,13 @@ def decide(r,compiler,locations,eligible,tables):
     names={compiler[b]['name'] for b,c in parts if b in compiler}
     judged=r.get('judged',[])
     proof=back_no_reason(r)
-    if proof and r['id'] in eligible:return 'measurement','kind 13 names no unused holder',proof
+    if proof and r['id'] in eligible and (not instructions or back_facts(r,compiler,tables,eligible[r['id']])):
+        return 'measurement','kind 13 names no unused holder',proof
     if names and judged and not names.intersection(judged) and names.issubset(r.get('available',[])):
         return 'measurement','different body',[sorted(names),judged]
     if len(names)==1 and len(parts)>0 and parts[0][0] in compiler:
         b=compiler[parts[0][0]]
-        proof=wrong_declaration(r,b)
+        proof=wrong_declaration(r,b,locations)
         if proof:return 'measurement','different declaration',proof
         proof=type_correct(r,b)
         if proof:return 'measurement','compiler raw pointer type',proof
@@ -271,22 +309,26 @@ def decide(r,compiler,locations,eligible,tables):
     else:group=kind+' '+form
     return 'review',group,[subject,facts]
 
-def analyze(job):
-    key,items=job
-    d=json.loads(gzip.decompress((evidence/'pages'/(key+'.json.gz')).read_bytes()))
+def context(d):
     checks=d['checks']
     compiler={b['body']:b for b in checks['rustc']}
     tables={b["body"]:b for b in checks["witnesses"]}
     locs={b['body']:b['locations'] for b in checks.get('witnesses',[])}
     marks=checks['marks']
-    eligible=set()
+    eligible={}
     for mid,j in marks['elements']:
         if ':arrow:' not in mid:continue
         mark=marks['list'][j]
-        if mark.get('on') and mark.get('reason',{}).get('parts'):eligible.add(mid.replace('\ue000',''))
+        if mark.get('on') and mark.get('reason',{}).get('parts'):eligible[mid.replace('\ue000','')]=mark
+    return compiler,locs,eligible,tables
+
+def analyze(job):
+    key,items=job
+    d=json.loads(gzip.decompress((evidence/'pages'/(key+'.json.gz')).read_bytes()))
+    args=context(d)
     out=[]
     for r in items:
-        kind,why,proof=decide(r,compiler,locs,eligible,tables)
+        kind,why,proof=decide(r,*args)
         out.append([kind,why,key,r['id'],r['kind'],r['form'],r['cause'],r['why'],proof])
     return out
 

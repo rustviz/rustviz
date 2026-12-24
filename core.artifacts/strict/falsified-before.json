@@ -1,0 +1,370 @@
+{
+  "cases": {
+    "all": {
+      "review": [
+        3793,
+        1315
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        749,
+        476
+      ]
+    },
+    "compiler raw pointer type": {
+      "review": [
+        223,
+        16
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        2,
+        1
+      ]
+    },
+    "different declaration": {
+      "review": [
+        4,
+        3
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "direct guard store to the named holder": {
+      "review": [
+        670,
+        95
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "discriminant and move on one mark": {
+      "review": [
+        757,
+        594
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "judge names predecessor": {
+      "review": [
+        55,
+        17
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "kind 13 names no unused holder": {
+      "review": [
+        696,
+        377
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "no longer live at entry of arm": {
+      "review": [
+        413,
+        143
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "read and write on one mark": {
+      "review": [
+        86,
+        71
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        747,
+        475
+      ]
+    },
+    "reference made for a guard": {
+      "review": [
+        338,
+        127
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    },
+    "untracked reference instruction": {
+      "review": [
+        551,
+        205
+      ],
+      "measurement": [
+        0,
+        0
+      ],
+      "no separate example": [
+        0,
+        0
+      ]
+    }
+  },
+  "examples": {
+    "read and write on one mark no separate example": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0@L9:dot:acquire+test"
+    ],
+    "kind 13 names no unused holder review": [
+      "advanced_deref2",
+      "y>x@L3:arrow:mutable_die",
+      [
+        "reverse the borrow mode"
+      ],
+      "passage endpoints",
+      [
+        "",
+        [
+          "End"
+        ]
+      ]
+    ],
+    "compiler raw pointer type review": [
+      "aggregate_reborrow_1657",
+      "address@L42-43:line:partial_privilege",
+      [
+        "call a non-pointer a raw pointer",
+        {
+          "local": 6,
+          "projection": []
+        },
+        {
+          "local": 1,
+          "projection": []
+        },
+        "i32"
+      ],
+      "state at insertion on line",
+      [
+        "Holds",
+        [
+          "Line"
+        ]
+      ]
+    ],
+    "read and write on one mark review": [
+      "aggregate_reborrow_1657",
+      "parent@L66:dot:acquire",
+      [
+        "add a read beside a pure write",
+        13,
+        [
+          2,
+          6
+        ],
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref"
+            ]
+          },
+          "text": "what parent points to",
+          "var": "parent"
+        }
+      ],
+      "operand classified as read",
+      [
+        "Reads",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "discriminant and move on one mark review": [
+      "approx_loop_nested_853",
+      "(temporary)@L18:dot:acquire+move+owner_go_out_of_scope+test",
+      [
+        "read discriminant of payload",
+        {
+          "local": 54,
+          "projection": []
+        },
+        {
+          "local": 54,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        }
+      ],
+      "operand classified as read",
+      [
+        "Reads",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "reference made for a guard review": [
+      "arm_join_boundaries_1966",
+      "input@b12_p0>binding₂@L40:arrow:static_borrow",
+      [
+        "reverse the borrow mode"
+      ],
+      "origin and destination of a borrow",
+      [
+        "BorrowMade",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "untracked reference instruction review": [
+      "arm_local_lender_outer_holder_1498",
+      "(temporary)>rest@L54:arrow:static_borrow",
+      [
+        "reverse the borrow mode"
+      ],
+      "origin and destination of a borrow",
+      [
+        "BorrowMade",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "no longer live at entry of arm review": [
+      "arm_one_line_borrow_return_710",
+      "v@L5:dot:return",
+      [
+        "reverse the borrow mode"
+      ],
+      "release of a loan",
+      [
+        "BorrowEnds",
+        [
+          "End"
+        ]
+      ]
+    ],
+    "different declaration review": [
+      "assign_branch_vec_holder_1477",
+      "r@b4_p1>y@L54:arrow:move",
+      [
+        "use the inactive declaration",
+        [
+          19,
+          []
+        ],
+        [
+          21,
+          []
+        ]
+      ],
+      "destination of an operand",
+      [
+        "Moves",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "judge names predecessor review": [
+      "branch_extended_temp_1397",
+      "r@b25_p11>(temporary)@b25_p16@L194:arrow:static_die",
+      [
+        "reverse the borrow mode"
+      ],
+      "release of a loan",
+      [
+        "BorrowEnds",
+        [
+          "End"
+        ]
+      ]
+    ],
+    "direct guard store to the named holder review": [
+      "crfix2_guard_payload_len",
+      "o>s₂@L8:arrow:static_borrow",
+      [
+        "put the guard borrow in the wrong place",
+        {
+          "local": 7,
+          "projection": []
+        },
+        {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        }
+      ],
+      "origin and destination of a borrow",
+      [
+        "BorrowMade",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "compiler raw pointer type no separate example": [
+      "rv3_review_value_results",
+      "p@L3-4:line:partial_privilege"
+    ]
+  }
+}

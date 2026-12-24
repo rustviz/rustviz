@@ -1,0 +1,196 @@
+{
+  "cases": {
+    "state at geometric junction": {
+      "now": [
+        628,
+        357
+      ],
+      "new junction where end previously stood": [
+        70,
+        52
+      ],
+      "same verdict": [
+        535,
+        290
+      ],
+      "same loan, corrected subject": [
+        23,
+        20
+      ],
+      "previous verdict gone or changed": [
+        6,
+        6
+      ]
+    },
+    "target and holders of a loan": {
+      "now": [
+        748,
+        344
+      ],
+      "same verdict": [
+        579,
+        283
+      ],
+      "same loan, corrected subject": [
+        78,
+        41
+      ],
+      "new junction where end previously stood": [
+        80,
+        56
+      ],
+      "unchanged state on same line": [
+        4,
+        4
+      ],
+      "changed active loan": [
+        3,
+        2
+      ],
+      "same loan, changed holders": [
+        4,
+        2
+      ],
+      "previous verdict gone or changed": [
+        119,
+        77
+      ]
+    },
+    "branch condition": {
+      "now": [
+        89,
+        54
+      ],
+      "same destruction, condition newly visible": [
+        76,
+        47
+      ],
+      "same verdict": [
+        13,
+        10
+      ]
+    }
+  },
+  "examples": {
+    "target and holders of a loan / now": [
+      "advanced_deref2",
+      "y@L3-8:bracket:partial_privilege",
+      null
+    ],
+    "target and holders of a loan / same verdict": [
+      "advanced_deref2",
+      "y@L3-8:bracket:partial_privilege",
+      null
+    ],
+    "target and holders of a loan / same loan, corrected subject": [
+      "aggregate_hold_end_1941",
+      "data@b26_p1@L195-196:line:revoked_privilege",
+      [
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "borrowed",
+        "left out",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    "target and holders of a loan / new junction where end previously stood": [
+      "aggregate_hold_end_1941",
+      "b@b14_p5@L76:dot",
+      [
+        "b@b14_p5@L76:dot:return",
+        "borrowed",
+        "state",
+        "no borrow of b is in force here; rustc accepts `let _ = &mut b;` behind L76"
+      ]
+    ],
+    "state at geometric junction / now": [
+      "aggregate_hold_end_1941",
+      "b@b14_p5@L76:dot",
+      null
+    ],
+    "state at geometric junction / new junction where end previously stood": [
+      "aggregate_hold_end_1941",
+      "b@b14_p5@L76:dot",
+      [
+        "b@b14_p5@L76:dot:return",
+        "readonly",
+        "state",
+        "rustc accepts `let _ = &mut b;` behind L76"
+      ]
+    ],
+    "state at geometric junction / same verdict": [
+      "anonymous_copy_source",
+      "(temporary)@L7:dot",
+      null
+    ],
+    "target and holders of a loan / unchanged state on same line": [
+      "assign_branch_reborrow_holder_1482",
+      "t.0@L94-104:bracket:partial_privilege",
+      [
+        "t.0@L94-95:line:full_privilege",
+        "points",
+        "place",
+        "L102-103: on a path here t.0 borrows a, not z"
+      ]
+    ],
+    "branch condition / now": [
+      "c3__shop_checkout",
+      "lamp@L19:dot:owner_go_out_of_scope",
+      null
+    ],
+    "branch condition / same destruction, condition newly visible": [
+      "c3__shop_checkout",
+      "lamp@L19:dot:owner_go_out_of_scope",
+      [
+        "lamp@L19:dot:owner_go_out_of_scope",
+        "stillmaybe",
+        "drop",
+        "lamp has its value on every way: it is always dropped"
+      ]
+    ],
+    "state at geometric junction / same loan, corrected subject": [
+      "dead_loan_write_796",
+      "s.n@L73:dot",
+      [
+        "s.n@L73:dot",
+        "readonly",
+        "state",
+        "rustc accepts `let _ = &mut s;` behind L73"
+      ]
+    ],
+    "branch condition / same verdict": [
+      "edition2024__scrutinee_temp_split_chain_1386",
+      "(temporary)@b4_p0@L11:dot:owner_go_out_of_scope#2",
+      null
+    ],
+    "target and holders of a loan / changed active loan": [
+      "inline__two_borrows_top",
+      "p@b10_p0@L46-47:line:partial_privilege",
+      [
+        "p@b10_p0@L46-47:line:partial_privilege",
+        "borrowed",
+        "left out",
+        "L46-47: r keeps the borrow of p too, and isn't named; rustc: borrow later used by `r`"
+      ]
+    ],
+    "target and holders of a loan / same loan, changed holders": [
+      "inline__two_borrows_top",
+      "p@b10_p0.a@L46-47:line:partial_privilege",
+      [
+        "p@b10_p0.a@L46-47:line:partial_privilege",
+        "borrowed",
+        "left out",
+        "L46-47: r2 keeps the borrow of p.a too, and isn't named; rustc: borrow later used by `r`"
+      ]
+    ],
+    "target and holders of a loan / previous verdict gone or changed": [
+      "arm_ref_binding_value_1327",
+      "o1@L10:dot",
+      null
+    ],
+    "state at geometric junction / previous verdict gone or changed": [
+      "arm_ref_binding_value_1327",
+      "o1@L10:dot",
+      null
+    ]
+  }
+}
