@@ -1218,3 +1218,30 @@ lost 243 in 209 Counter({(False, True, True): 238, (True, True, True): 3, (False
 new 0 in 0 Counter()
 Reached on dataflow edges 0
 2026-12-24T06:56:34Z Require an entered binding for a source scope end
+2026-12-24T06:56:34Z 9258308f71a186c702e422a89ae264b6bd705e30 Require an entered binding for a source scope end
+2026-12-24T06:56:35Z written11 Name the value whose destruction keeps the loan alive, also the loop, use the actual surviving drop as the source of its back arrow
+2026-12-24T06:57:10Z written11 Name the value whose destruction keeps the loan alive, also the loop, use the actual surviving drop as the source of its back arrow
+2026-12-24T06:57:30Z #43. Exactly 2 columns lost in the latest change, wv in known_bugs/1682_vec_macro_element_move.rs L57 and v in rv3_issues/1774_vec_macro_diverging_element.rs L4. Neither one received a value on any edge. Picture of the second in outbox/written10-shots-never.png. In fn f(c: bool) -> usize { let s=String::from("s"); if c { let v=vec![s,return 0]; return v.len(); } 0 } s moves into a temporary but v never receives anything. The entire fixture also has a pv with a panic, unchanged. Counting all such names including earlier versions. End plan as #43.
+2026-12-24T06:58:13Z op11 {'calls.hidden': 23016, 'calls.signed': 33668, 'junctions': 15649, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,74,0,0,0,0,0 cases/programs 2.orphan 74/42
+written10 bindings on 4706 inputs (locals/programs) {'written': [25588, 4606], 'written argument': [7750, 2899], 'written argument column': [7714, 2874], 'written argument no column': [36, 27], 'written lost': [2, 2], 'written no store': [14, 9], 'written no store column': [2, 2], 'written no store no column': [12, 7], 'written off-path only': [4, 3], 'written off-path only no column': [4, 3], 'written received': [17820, 4313], 'written received column': [17565, 4311], 'written received no column': [255, 185], 'written unchanged': [25586, 4606]}
+2026-12-24T06:58:25Z op11 raw 3 groups (cases/programs) state 1805/393, unexplained-read 77/36, word 234/67
+op11 exact 2 groups (cases/programs) state 835/256, word 7/3
+op11 q 4 groups (cases/programs) matched 146143/4447, no solid line 27104/2603, other binding 380/103, unreachable 4517/849
+op11 point 3 groups (cases/programs) bound 146369/4447, different body 812/123, different declaration 630/118
+op11 state 4 groups (cases/programs) different body 464/73, different declaration 506/83, point also disagrees 38/17, probe met itself in loop 797/239
+op11 unexplained-read 2 groups (cases/programs) different body 58/25, different declaration 19/11
+op11 word 2 groups (cases/programs) different declaration 227/64, word disagrees with chosen instruction 7/3
+2026-12-24T06:58:27Z op10 to op11 disposition (cases/programs) state persists 835/256, word persists 7/3
+2026-12-24T06:58:31Z op11 questions on named part or referent 1664 (cases/programs) column itself 10462/1720, agree mut 700/233, agree read 700/233, part 505/170, other or unresolved binding 485/70, agree assign 230/91, referent 212/80, no source expression 201/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
+2026-12-24T06:58:34Z op11 limits at insertion probes pieces/programs shown 11825/1842, same body 11823/1841, file not asked 2/1
+2026-12-24T07:00:10Z written11 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T07:00:15Z written11 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6747/2094, compiler end 24229/2628, end occurrences 24229/2628, marks 21070/2628, reasonless 667/377
+2026-12-24T07:00:33Z written11 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T07:00:38Z written11 unnamed places 4706 files, 2 error groups. Cases/programs drop blocks only 2/1, drop matched twice 1081/547, error column without lifetime 194/155, error name without lifetime 227/186, lifetime hidden 450/341, named place 1625/892, same type and row 28/27, sole keeper at boundary 334/254, visible place 1312/683
+2026-12-24T07:00:46Z written11 cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17549/4106, confirmed by second compiler dump 13287/3934, exit Always 1433/656, field 672/264, exit Never 551/273, on parent 289/189, confirmed destructor call 219/119, exit Sometimes 132/70, Sometimes to Always 66/49, Sometimes to Never 66/55, confirmed through lowered pointer 40/28, confirmed through coroutine field 5/2, confirmed through captured field 2/2
+2026-12-24T07:00:55Z written11 interior checks cases/programs blank pieces 16769/2300, positive span 16769/2300, silent-over-statement trials 2300/2300, silent-state trials 2300/2300, silent-hover trials 2300/2300, silent-line trials 2298/2298 missed 0
+2026-12-24T07:01:17Z written11 rustc probes inside blank sections, rows/programs refused 6998/2259, accepted 416/125, accepted, unreachable 7/7
+2026-12-24T07:01:29Z written11 accepted insertion in MIR rows/programs another body 420/124, same function unreachable 1/1, same function 2/1
+2026-12-24T07:01:31Z written11 compiled insertions on 8759 rows with displayed limits, pieces/programs same body 12112/1930, probe failure 2/1
+#43 all inputs in core.artifacts/round4/binding/columns.json.gz. 25,588 matching name spans, 2 lost no gains. No column and no reachable store 16 names in 10 programs (12 no store at all, 4 only off path). Two other unstored declarations have columns as they should. Separate 291 unchanged missing direct root headers are 243 guard references, 28 arguments in rustviz: hide, 8 async wrapper params, 5 iter inside for, 7 from macro bodies. Picture in outbox and full evidence in round4/README.
+2026-12-24T07:01:31Z Account for each lost header and every user local without a reachable store
