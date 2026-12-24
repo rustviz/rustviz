@@ -119,7 +119,7 @@ impl Group {
                 if s.may!=sentence.may || k!=last || b!=branch || to.how()!=loans.how() {continue;}
                 if s.may && to.names()!=loans.names() {continue;}
                 for loan in loans.iter() {
-                    if !to.iter().any(|l|l.what()==loan.what()) {to.push(loan.clone());}
+                    to.push(loan.clone());
                 }
                 return i;
             }
@@ -174,6 +174,26 @@ mod tests {
         check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves to t.");
         check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:"String".into()},"The caller passes a String as s.");
         check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:"String".into()}),method:Method::Move},"s gets a String.");
+    }
+    #[test]
+    fn two_loans_of_one_place_have_two_identities_and_one_subject() {
+        for may in [false,true] {
+            let end = |id| Fact::<()>::Event {
+                what: Event::End {
+                    last: None,
+                    loan: Loan::record("q".into(),How::Shared,Some(id)),
+                    branch: false,
+                },
+                when: None, may,
+            };
+            let c = caption([&end(3), &end(7), &end(3)]);
+            let verb = if may { "may end" } else { "ends" };
+            assert_eq!(c.words(),format!("The immutable borrow of q {verb} here."));
+            let wire = serde_json::to_value(c).unwrap();
+            let claim = &wire[0]["claim"]["BorrowEnds"];
+            assert_eq!(claim["loans"],serde_json::json!([3,7]));
+            assert_eq!(claim["of"].as_array().unwrap().len(),1);
+        }
     }
     #[test]
     fn one_line_one_state_without_a_condition() {

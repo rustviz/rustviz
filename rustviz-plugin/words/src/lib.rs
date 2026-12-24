@@ -160,22 +160,30 @@ impl Keeper { fn of_a_test(n: &str) -> Self { Self(n.into()) } }
 pub struct Loans(Vec<Loan>);
 impl From<Loan> for Loans { fn from(l: Loan) -> Self { Self(vec![l]) } }
 impl Loans {
-    pub fn how(&self) -> How { self.0[0].how }
-    pub fn iter(&self) -> impl Iterator<Item=&Loan> { self.0.iter() }
-    pub fn names(&self) -> Vec<&Name> { self.0.iter().map(Loan::what).collect() }
-    pub fn push(&mut self, loan: Loan) {
+    fn how(&self) -> How { self.0[0].how }
+    fn iter(&self) -> impl Iterator<Item=&Loan> { self.0.iter() }
+    // Several loan identities can end in one place. Only the list of
+    // subjects in the sentence coalesces equal names.
+    fn names(&self) -> Vec<&Name> {
+        let mut names = Vec::new();
+        for name in self.iter().map(Loan::what) {
+            if !names.contains(&name) { names.push(name); }
+        }
+        names
+    }
+    fn push(&mut self, loan: Loan) {
         assert_eq!(loan.how, self.how());
-        self.0.push(loan);
+        if !self.0.contains(&loan) { self.0.push(loan); }
     }
 }
-fn group<S: Serializer>(key: &str, loans: &[Loan], how: Option<How>, s: S) -> Result<S::Ok, S::Error> {
+fn group<S: Serializer>(key: &str, names: Vec<&Name>, loans: &[Loan], how: Option<How>, s: S) -> Result<S::Ok, S::Error> {
     let mut fields = s.serialize_map(None)?;
     if let Some(h) = how { fields.serialize_entry("how", &h)?; }
-    fields.serialize_entry(key, &loans.iter().map(Loan::what).collect::<Vec<_>>())?;
+    fields.serialize_entry(key, &names)?;
     fields.serialize_entry("loans", &loans.iter().filter_map(|l| l.number).collect::<Vec<_>>())?;
     fields.end()
 }
 impl Serialize for Loans {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { group("of", &self.0, Some(self.how()), s) }
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { group("of", self.names(), &self.0, Some(self.how()), s) }
 }
-fn as_borrows<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("borrows", loans, None, s) }
+fn as_borrows<S: Serializer>(loans: &[Loan], s: S) -> Result<S::Ok, S::Error> { group("borrows", loans.iter().map(Loan::what).collect(), loans, None, s) }

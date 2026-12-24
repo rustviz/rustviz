@@ -126,6 +126,9 @@ def check(f):
                             lines=[printed[n] for n in claim["MovedOut"]["lines"]],
                         )
                     }
+                elif printed and "Borrowed" in claim and claim["Borrowed"].get("line"):
+                    loan = claim["Borrowed"]
+                    claim = {"Borrowed": dict(loan, line=printed[loan["line"]])}
                 match = "bound" if wire == claim else "page and table differ"
         if verdict != "same":
             match = "diagnostic did not reproduce"

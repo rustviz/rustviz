@@ -374,3 +374,9 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## One number on the code and on the timeline
 
 [Visible rows and common ends](marked-limits/README.md) eliminated 12 backwards dates and renumbered 72 hovers. The reader found 5,932 problems, 340 fewer. Five numeric limits still lack a precise loan ID in the combined end claim. [Strict outcomes](outcomes.md) were 2,590 in review, down 28, 1,851 undecided, up 23 in state, and 403,162 confirmed, up five.
+
+## The identity of a grouped return
+
+[Every one of the 9,263 numbered reasons now has its release on all ways](end-identities/README.md). The panels are unchanged, down to the last byte. The only changes to exported captions are additions to the loan IDs of 463 claims. The [strict outcomes](outcomes.md) remain 2,590 in review, 1,851 undecided, 403,162 confirmed. The independent 37-rule count stayed at 5,932.
+
+[The first 49-rule pass](first49/README.md), on written39b, found 169 disagreements in 40,181 predictions, down from 227 on written37. Each of the 35 new apparent acceptances changes the closure's capture. The other 134 reveal missing rules about moving and changing captures. The holder count rose by five to twelve. In the three swaps, either later use keeps both original Strings borrowed.

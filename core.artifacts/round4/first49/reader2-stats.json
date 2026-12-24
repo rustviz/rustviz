@@ -1,0 +1,315 @@
+{
+  "elapsed_sec": 441.52,
+  "static_sec": 3.37,
+  "pages": 4706,
+  "type_pairs_checked": 73396,
+  "copy_claims_checked": 22916,
+  "ref_target_cases_checked": 3407,
+  "borrow_holder_cases_checked": 6078,
+  "pred_total_eligible": 259134,
+  "pred_eligible_by_place_kind": {
+    "loop": 20832,
+    "straight": 191850,
+    "branch": 40380,
+    "match_arm": 4261,
+    "closure": 1811
+  },
+  "pred_tested": 40181,
+  "pred_skipped": 819,
+  "by_place_kind": {
+    "branch": [
+      11105,
+      0,
+      63
+    ],
+    "match_arm": [
+      4046,
+      0,
+      99
+    ],
+    "straight": [
+      14820,
+      0,
+      64
+    ],
+    "loop": [
+      8412,
+      0,
+      185
+    ],
+    "closure": [
+      1798,
+      169,
+      126
+    ]
+  },
+  "by_op": {
+    "change": [
+      14138,
+      114,
+      537
+    ],
+    "read": [
+      14136,
+      0,
+      0
+    ],
+    "move": [
+      11907,
+      55,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      13811,
+      134,
+      537
+    ],
+    "moved": [
+      10594,
+      0,
+      0
+    ],
+    "lent_imm": [
+      8098,
+      35,
+      0
+    ],
+    "lent_mut": [
+      5701,
+      0,
+      0
+    ],
+    "uninit": [
+      1977,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "branch:change": [
+      3784,
+      0,
+      63
+    ],
+    "branch:read": [
+      3783,
+      0,
+      0
+    ],
+    "branch:move": [
+      3538,
+      0,
+      0
+    ],
+    "match_arm:read": [
+      1563,
+      0,
+      0
+    ],
+    "match_arm:move": [
+      920,
+      0,
+      0
+    ],
+    "straight:move": [
+      4869,
+      0,
+      0
+    ],
+    "straight:change": [
+      4976,
+      0,
+      64
+    ],
+    "match_arm:change": [
+      1563,
+      0,
+      99
+    ],
+    "straight:read": [
+      4975,
+      0,
+      0
+    ],
+    "loop:move": [
+      2242,
+      0,
+      0
+    ],
+    "loop:change": [
+      3085,
+      0,
+      185
+    ],
+    "loop:read": [
+      3085,
+      0,
+      0
+    ],
+    "closure:change": [
+      730,
+      114,
+      126
+    ],
+    "closure:move": [
+      338,
+      55,
+      0
+    ],
+    "closure:read": [
+      730,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "branch:alive": [
+      3347,
+      0,
+      63
+    ],
+    "branch:moved": [
+      3425,
+      0,
+      0
+    ],
+    "branch:lent_imm": [
+      2469,
+      0,
+      0
+    ],
+    "match_arm:lent_mut": [
+      164,
+      0,
+      0
+    ],
+    "match_arm:lent_imm": [
+      303,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      3424,
+      0,
+      0
+    ],
+    "branch:lent_mut": [
+      1255,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      3426,
+      0,
+      0
+    ],
+    "match_arm:alive": [
+      2810,
+      0,
+      99
+    ],
+    "straight:alive": [
+      3423,
+      0,
+      64
+    ],
+    "loop:moved": [
+      2915,
+      0,
+      0
+    ],
+    "straight:moved": [
+      3426,
+      0,
+      0
+    ],
+    "branch:uninit": [
+      609,
+      0,
+      0
+    ],
+    "straight:uninit": [
+      1121,
+      0,
+      0
+    ],
+    "loop:lent_imm": [
+      1676,
+      0,
+      0
+    ],
+    "loop:alive": [
+      2792,
+      0,
+      185
+    ],
+    "match_arm:moved": [
+      717,
+      0,
+      0
+    ],
+    "loop:lent_mut": [
+      834,
+      0,
+      0
+    ],
+    "loop:uninit": [
+      195,
+      0,
+      0
+    ],
+    "closure:alive": [
+      1439,
+      134,
+      126
+    ],
+    "closure:lent_imm": [
+      226,
+      35,
+      0
+    ],
+    "closure:lent_mut": [
+      22,
+      0,
+      0
+    ],
+    "closure:moved": [
+      111,
+      0,
+      0
+    ],
+    "match_arm:uninit": [
+      52,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "source_compiler_method_name": 3967,
+    "agree_line_style": 813,
+    "hover_duplicate_sentence": 345,
+    "agree_drop_triangle": 450,
+    "story_until_no_end": 268,
+    "hover_kept_by_drop_wrong_line": 4,
+    "hover_self_transfer": 14,
+    "type_unreadable_name": 89,
+    "hover_dangling_if_it_does": 111,
+    "story_certainty_flip": 44,
+    "story_move_line_mismatch": 126,
+    "story_until_past_or_oob": 6,
+    "story_move_line_out_of_panel": 9,
+    "story_drop_contradicts_state": 29,
+    "hover_contradict_drop": 24,
+    "story_reappear_without_gets": 4,
+    "story_after_scope_end": 10,
+    "agree_column_subject": 6,
+    "agree_header_mut": 2,
+    "type_rustc_mismatch": 6,
+    "ref_target_rustc_mismatch": 6,
+    "borrow_holder_rustc_mismatch": 12,
+    "predict_rustc_ref_not_mut": 537,
+    "predict_rustc_disagree": 169
+  }
+}
