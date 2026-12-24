@@ -72,7 +72,7 @@ pub(crate) struct Plan {
     pub ledger:Ledger<Visible>,
     pub hidden:hide::Hidden,
     pins:Vec<Vec<(Point,Reason)>>,
-    intervals:Vec<Vec<Interval>>,
+    pub(super) intervals:Vec<Vec<Interval>>,
     column:Vec<Option<usize>>,
 }
 
@@ -154,8 +154,8 @@ pub(crate) fn project(t:&Table) -> Plan {
         let mut states:Vec<_> = on.iter().map(|i|state(i,waiting)).collect();
         let mut idle=BTreeSet::new();
         if v.ty.reference.is_some() {
-            for (e,x) in t.graph.edges.iter().enumerate() {
-                if states[e]!=l::State::NOTHING && !t.flow.live(s,x.to) {
+            for (e,i) in on.iter().enumerate() {
+                if states[e]!=l::State::NOTHING && !i.needed {
                     states[e]=l::State::NOTHING;
                     idle.insert(e);
                 }
@@ -214,7 +214,28 @@ impl Plan {
         } else {self.boundary(t,c,e)}
     }
 
-    fn shown(&self,t:&Table,c:usize,d:l::Drawn) -> Shown {
+    fn junction(&self,t:&Table,c:usize,d:&l::Drawn,dot:&l::Dot) -> Option<Reason> {
+        let (into,out):(Vec<_>,Vec<_>)=d.pieces.iter().filter(|p|p.from==dot.node||p.to==dot.node)
+            .partition(|p|p.to==dot.node);
+        let (change,p,above)=match (&into[..],&out[..]) {
+            ([],[])=>return None,
+            ([],[p,..])=>(Change::Start,*p,false),
+            ([p,..],[])=>(Change::End,*p,true),
+            ([p],[q]) if p.state==q.state && p.lane==q.lane => return None,
+            ([_],[q])=>(Change::State,*q,false),
+            ([p],[_,_,..])=>(Change::Fork,*p,true),
+            ([_,_,..],[p,..])=>(Change::Join,*p,false),
+        };
+        let spans=stretches(d,p);
+        let &(a,b)=if above {spans.last()} else {spans.first()}?;
+        let edge=d.leaves.entering(p,a,b);
+        let mut line=self.boundary(t,c,edge);
+        line.site.fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
+        line.site.row=dot.row;
+        Some(Reason {site:line.site,data:Fact::State(line.stretch)})
+    }
+
+    fn shown(&self,t:&Table,c:usize,mut d:l::Drawn) -> Shown {
         let s=self.slots[c];
         let mut site=Evidence::new(t,Key::Header(s),0,None);
         site.row=t.vars[s].row;
@@ -222,6 +243,7 @@ impl Plan {
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
             Reason {site:site.clone(),data:Fact::Rule(rule)}).collect()};
         let mut dots=Vec::new();
+        let mut kept=vec![];
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &m in &dot.marks {
@@ -229,17 +251,11 @@ impl Plan {
                 if let Fact::Event {when,..}=&mut reason.data { *when=t.source.case(&reason.site.arms,dot.row); }
                 mark.add(reason);
             }
-            // The join of paths can itself change the state. Use its
-            // actual incoming or outgoing edge, without borrowing any
-            // neighbouring event or its condition.
             if dot.marks.is_empty() {
-                let outside=dot.nodes.iter().filter_map(|&n| t.graph.nodes.get(n))
-                    .flat_map(|q| &q.after).copied().filter(|&e| !dot.nodes.contains(&t.graph.edges[e].to)).collect::<Vec<_>>();
-                let mut incoming=dot.nodes.iter().filter_map(|&n|t.graph.nodes.get(n))
-                    .flat_map(|q|&q.before).copied().filter(|&e|!dot.nodes.contains(&t.graph.edges[e].from));
-                let edge=if outside.len()==1 {outside.first().copied()} else {incoming.next().or_else(||outside.first().copied())};
-                if let Some(e)=edge {mark=self.boundary(t,c,e).mark();}
+                let Some(change)=self.junction(t,c,&d,dot) else {continue};
+                mark.add(change);
             }
+            kept.push(dot.clone());
             mark.causes.sort_by_key(|r| match &r.data {
                 Fact::Event {what:Event::Leaves {..},..} => 1,
                 Fact::Event {what:Event::Destruction(_),..} => 2,
@@ -247,6 +263,7 @@ impl Plan {
             });
             dots.push(mark);
         }
+        d.dots=kept;
         let lines=d.pieces.iter().map(|p|
             stretches(&d,p).into_iter().map(|(a,b)|self.piece(t,c,&d,p,a,b)).collect()
         ).collect();

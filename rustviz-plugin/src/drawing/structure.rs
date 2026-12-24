@@ -21,12 +21,31 @@ impl Audit {
         let mut events = BTreeSet::new();
         let mut transfers = BTreeMap::new();
         let mut calls = BTreeSet::new();
-        for col in &picture.columns {
+        for (c,col) in picture.columns.iter().enumerate() {
             let s=col.slot;
             let v=&t.vars[s];
             let d=&col.drawn;
             for (dot,m) in d.dots.iter().zip(&col.dots) {
-                if !m.causes.iter().any(|r|!matches!(r.fact,Key::Line(..)|Key::Header(_))) {
+                if dot.marks.is_empty() {
+                    *self.totals.entry("junctions".into()).or_default()+=1;
+                }
+                let junction=|change| {
+                    let from=d.pieces.iter().filter(|p|p.from==dot.node).collect::<Vec<_>>();
+                    let to=d.pieces.iter().filter(|p|p.to==dot.node).collect::<Vec<_>>();
+                    match change {
+                        Change::Fork=>from.len()>1,
+                        Change::Join=>to.len()>1,
+                        Change::Start=>to.is_empty()&&!from.is_empty(),
+                        Change::End=>from.is_empty()&&!to.is_empty(),
+                        Change::State=>from.len()==1 && to.len()==1 &&
+                            (from[0].state!=to[0].state || from[0].lane!=to[0].lane),
+                    }
+                };
+                if !m.causes.iter().any(|r|match r.fact {
+                    Key::Junction{slot,node,change}=>slot==s && node==dot.node && junction(change),
+                    Key::Line(..)|Key::Header(_)=>false,
+                    _=>!dot.marks.is_empty(),
+                }) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
                 }
                 for r in &m.causes { events.insert((s,r.fact)); }
@@ -44,8 +63,8 @@ impl Audit {
                     self.flag(t,"4.early",(&v.label,a,v.row));
                 }
                 for &e in &piece.edges {
-                    let Some(edge)=t.graph.edges.get(e) else { continue };
-                    if v.ty.reference.is_some() && !t.flow.live(s,edge.to) {
+                    let Some(_edge)=t.graph.edges.get(e) else { continue };
+                    if v.ty.reference.is_some() && !p.intervals[c][e].needed {
                         self.flag(t,"4.after-last-use",(&v.label,a,b,e));
                     }
                     if !t.flow.value(&t.graph,s,At::Along(e)).stored {
@@ -75,7 +94,12 @@ impl Audit {
         }
         let hidden:BTreeSet<_>=p.hidden.entries.iter().map(|(_,e)|e.fact)
             .chain(p.hidden.arrows.iter().map(|(_,a)|a.site.fact)).collect();
-        for (why,_) in &p.hidden.arrows {
+        let mut omitted_calls=BTreeSet::new();
+        for (why,a) in &p.hidden.arrows {
+            let (from,to)=a.transfer.ends();
+            for tip in [from,to] {
+                if let Tip::Call(n)=tip {omitted_calls.insert(*n);}
+            }
             *self.totals.entry(format!("omitted.arrow.{why:?}")).or_default()+=1;
         }
         for e in &p.ledger.entries {
@@ -95,9 +119,24 @@ impl Audit {
         // result in a named place still needs its arrow.
         for (n,step) in t.steps.iter().enumerate() {
             if let Some(call)=&step.call {
-                if !calls.contains(&n) {
-                    self.flag(t,"6.no-sign",(n,&call.written,t.source.sites[n].generated));
-                }
+                // A call is owed a sign if it exchanges a value with
+                // the page. A constant operand has no source column.
+                let effects=step.uses.iter().enumerate().filter_map(|(index,u)|{
+                    let gives=u.op==Operation::Store && step.form!=Form::Diverge && !t.vars[u.slot].ty.unit;
+                    let takes=matches!(u.op,Operation::Move|Operation::Copy|Operation::Borrow);
+                    (gives||takes).then_some(Key::Access(Input{at:n,index}))
+                }).collect::<Vec<_>>();
+                let category=if calls.contains(&n) {
+                    "calls.signed"
+                } else if effects.is_empty() {
+                    "calls.no-transfer"
+                } else if effects.iter().all(|key|hidden.contains(key)) && omitted_calls.contains(&n) {
+                    "calls.hidden"
+                } else {
+                    self.flag(t,"6.no-sign",(n,&call.written,t.source.sites[n].generated,effects));
+                    "calls.missing"
+                };
+                *self.totals.entry(category.into()).or_default()+=1;
             }
             for (index,u) in step.uses.iter().enumerate() {
                 let input=Input {at:n,index};

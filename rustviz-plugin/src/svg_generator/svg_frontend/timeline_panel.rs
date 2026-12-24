@@ -1604,14 +1604,9 @@ fn render_generic_arrow(
 /// in `render_arrow`): the L-shaped arrow from outside the scope.
 #[allow(clippy::too_many_arguments)]
 fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
-        let is_owned = matches!(
-            param,
-            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_)
-        );
-        // A static doesn't come from the caller (#690).
-        if !is_owned || param.is_static() {
-            return;
-        }
+        // Only an incoming argument passage can request this
+        // arrow. A reference is passed by the caller too.
+        debug_assert!(!param.is_static());
         let timeline = fetch_timeline(param.hash(), resource_owners_layout, *id, &ctx.arrows);
         let cx = timeline.x_val as f64;
         let y = column_event_y(param.hash(), *id, *line_number, &ctx.arrows);

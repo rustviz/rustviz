@@ -429,7 +429,10 @@ pub(crate) fn render_crate(
     rv.checks=Some(serde_json::json!({"marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(page_texts::claims(&ctx.marks)); }
-  rv.timeline_panel=page_texts::put(&rv.timeline_panel,&ctx.marks,&page_texts::Texts::from_marks(&ctx.marks));
+  // Conditions quote source too. XML character conversion must include
+  // those attributes, even when a string literal contains a control.
+  rv.timeline_panel=crate::utils::xml_chars(page_texts::put(
+      &rv.timeline_panel,&ctx.marks,&page_texts::Texts::from_marks(&ctx.marks)));
   if let (Some(path),Some(data))=(export.filter(|p|p!="1"),&rv.facts) {
     if let Err(e)=std::fs::write(&path,serde_json::to_vec(data).unwrap()) {
         eprintln!("Could not write the compiler table to {path:?}. {e}");

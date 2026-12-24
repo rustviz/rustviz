@@ -32,6 +32,9 @@ pub(crate) struct Interval {
     pub may: bool,
     pub until: Option<usize>,
     pub until_new: bool,
+    /// The binding, as distinct from its present value, still has
+    /// a use. A reassignment is also a use of the binding.
+    pub needed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +54,7 @@ impl Last {
 struct Future {
     last: Last,
     assigned: bool,
+    store: bool,
 }
 
 impl State {
@@ -76,7 +80,8 @@ impl Table {
                 .is_some_and(|s|s.contains(&l.loan))));
         let until=before.iter().find_map(|&e| on[e].until.filter(|_|on[e].mode==mode));
         let until_new=!state.value.whole() && before.iter().any(|&e|on[e].until_new);
-        std::borrow::Cow::Owned(Interval { state,mode,may,until,until_new })
+        let needed=before.iter().any(|&e|on[e].needed);
+        std::borrow::Cow::Owned(Interval { state,mode,may,until,until_new,needed })
     }
 
     /// One answer per edge. Compute the next assignment and the common
@@ -89,20 +94,21 @@ impl Table {
             let must = self.limits.certain[edge.from].0.as_ref();
             let may = mode.is_some() && !state.limits.iter().any(|l|
                 Some(l.mode)==mode && must.is_some_and(|s| s.contains(&l.loan)));
-            Interval { state, mode, may, until:None, until_new:false }
+            Interval { state, mode, may, until:None, until_new:false,needed:false }
         }).collect();
         let v = &self.vars[slot];
         let future = g.solve(Direction::Backward,Future::default(),
-            |a,b| { a.assigned &= b.assigned; a.last = a.last.meet(b.last); },
+            |a,b| { a.store |= b.store; a.assigned &= b.assigned; a.last = a.last.meet(b.last); },
             |n,out| {
                 let step = &self.steps[n];
                 let mut a = **out;
                 if step.uses.iter().any(|u| matches!(u.op,Operation::Begin|Operation::Close) &&
                     self.vars[u.slot].key.contains(&v.key)) {
                     a.assigned = false;
+                    a.store = false;
                 }
                 if step.dest().is_some_and(|s| self.vars[s].key.contains(&v.key)) &&
-                    step.form!=Form::Diverge { a.assigned = true; }
+                    step.form!=Form::Diverge { a.assigned = true; a.store=true; }
 
                 let node = &g.nodes[n];
                 let mut incoming = node.before.iter().map(|&e| intervals[e].mode);
@@ -127,6 +133,7 @@ impl Table {
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
+            a.needed = future.store || self.flow.live(slot,edge.to);
             a.until_new = !a.state.value.whole() && future.assigned;
             if let Last::Row(row) = future.last {
                 if row > 0 && a.mode.is_some() { a.until = Some(row); }

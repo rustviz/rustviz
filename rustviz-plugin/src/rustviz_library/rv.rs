@@ -69,7 +69,7 @@ impl Rustviz {
     ****************************************** */
     let (code_panel, timeline_panel, height) =
       svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, ctx);
-    let (code_panel, timeline_panel) = (crate::utils::xml_chars(code_panel), crate::utils::xml_chars(timeline_panel));
+    let code_panel = crate::utils::xml_chars(code_panel);
     Ok(Rustviz { code_panel, timeline_panel, height, facts: None, claims: None, checks: None, warnings: Vec::new(), notes: Vec::new() })
   }
 }

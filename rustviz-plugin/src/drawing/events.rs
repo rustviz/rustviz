@@ -72,7 +72,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let r=&t.routes.paths[&i];
     let what=name(t,s);
     let from=Tip::Column(s,n);
-    if step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
+    if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
         return e.event(t,Event::Guard {what});
     }
     match operand.op {
@@ -182,7 +182,10 @@ fn access(t:&Table,i:Input) -> Entry {
                 e.state(e.site(t),Status::Empty {what:name(t,s),may:false});
             }
         }
-        Operation::Close if t.flow.value(&t.graph,s,At::Before(n)).stored =>
+        // A reference's visible lifetime ends with its last use.
+        // StorageDead still has its inventory entry, but neither
+        // consumes a reference nor ends any of its active loans.
+        Operation::Close if v.ty.reference.is_none() && t.flow.value(&t.graph,s,At::Before(n)).stored =>
             e.event(t,Event::Leaves {what:name(t,s)}),
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => destruction(t,n,&t.destruction[&n],&mut e),
@@ -241,7 +244,7 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
         if step.form==Form::Return {
             for &s in &arguments {
-                if t.routes.uses[s].closes.is_empty() {
+                if t.vars[s].ty.reference.is_none() && t.routes.uses[s].closes.is_empty() {
                     let mut e=Entry::new(Key::Scope(n,s),n,s);
                     e.event(t,Event::Leaves {what:name(t,s)});
                     entries.push(e);

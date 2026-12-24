@@ -596,3 +596,23 @@ fn environment_access_and_capture_mutability_are_both_needed() {
         })
     }
 }
+
+#[test]
+fn using_a_place_reads_its_index_without_transferring_it() {
+    with("learner/match_guard_then_break_moves", |t| {
+        let mut found=0;
+        for step in &t.steps {
+            for access in &step.uses {
+                for part in &t.vars[access.slot].key.projection {
+                    if let Part::Index(index)=part {
+                        let mut matching=step.uses.iter().filter(|u| u.slot==*index);
+                        assert_eq!(matching.next().map(|u|u.op),Some(Operation::Read),"{step:?}");
+                        assert!(matching.all(|u|u.op==Operation::Read),"{step:?}");
+                        found+=1;
+                    }
+                }
+            }
+        }
+        assert!(found>0);
+    });
+}

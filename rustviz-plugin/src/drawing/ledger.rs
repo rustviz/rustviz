@@ -10,8 +10,13 @@ use std::marker::PhantomData;
 pub(crate) enum Key {
     Entry(Slot), Header(Slot), Line(Slot,Way), Access(Input),
     OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point),
-    Saved(usize), Scope(Point,Slot),
+    Saved(usize), Scope(Point,Slot), Junction {slot:Slot,node:usize,change:Change},
 }
+
+/// Changes of a line are also visible events, even with no MIR
+/// operand on the row. Each has a witness in the incident pieces.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
+pub(crate) enum Change { Fork, Join, Start, End, State }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Tip {
@@ -69,6 +74,7 @@ impl Reason {
             Fact::Rule(_) => Rule,
             Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
             Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
+            Fact::State(_) if matches!(self.fact,Key::Junction {..}) => Dot("change"),
             Fact::State(_) => Line,
             Fact::Event {what,..} => match what {
                 Event::Transfer(p) => match p {

@@ -2,7 +2,7 @@
 //! instruction, including compiler temporaries, fake reads and implicit calls.
 //! A place used twice at one location has two operand numbers.
 use super::*;
-use mir::visit::{VisitPlacesWith, Visitor, PlaceContext as Context, NonUseContext as Marker,
+use mir::visit::{Visitor, PlaceContext as Context, NonUseContext as Marker,
                  NonMutatingUseContext as Read, MutatingUseContext as Write};
 use mir::{StatementKind as Statement, TerminatorKind as Term, Rvalue};
 use rustc_borrowck::consumers::TwoPhaseActivation;
@@ -164,6 +164,24 @@ pub(crate) struct Detached {
     pub step: Step,
 }
 
+/// The visitor calls `visit_place` for operands and `visit_local` for
+/// the local in an Index projection. Rustc calls the latter a Copy too,
+/// but the index is only read. It does not travel with the operand.
+#[derive(Default)]
+struct Accesses<'tcx>(Vec<(Place<'tcx>,Context)>);
+impl<'tcx> Visitor<'tcx> for Accesses<'tcx> {
+    fn visit_place(&mut self,p:&Place<'tcx>,ctxt:Context,at:Location) {
+        self.0.push((*p,ctxt));
+        self.visit_projection(p.as_ref(),ctxt,at);
+    }
+    fn visit_local(&mut self,local:Local,ctxt:Context,_:Location) {
+        let role=if ctxt==Context::NonMutatingUse(Read::Copy) {
+            Context::NonMutatingUse(Read::Projection)
+        } else {ctxt};
+        self.0.push((Place::from(local),role));
+    }
+}
+
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
                           p: &mut Places<'tcx>) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
     let b = &raw.body;
@@ -194,8 +212,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
             .flat_map(|(block, data)| (0..=data.statements.len()).map(move |statement_index| Location { block, statement_index }));
     for at in g.nodes.iter().map(|q| q.at).chain(off_graph) {
         let mut step = Step { loan: set.get_index_of(&at), ..Default::default() };
-        let mut visits = Vec::new();
-        let mut visitor = VisitPlacesWith(|place, ctxt| visits.push((place, ctxt)));
+        let mut visitor = Accesses::default();
         if let Some(stmt) = b[at.block].statements.get(at.statement_index) {
             visitor.visit_statement(stmt, at);
             match &stmt.kind {
@@ -269,7 +286,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Term::InlineAsm { .. } => { step.unlisted = Some(Outside::Assembly); Form::Other }
             };
         }
-        for (place, context) in visits {
+        for (place, context) in visitor.0 {
             let slot = p.intern(place);
             let op = match context {
                 Context::NonUse(Marker::StorageLive) => Operation::Begin,
