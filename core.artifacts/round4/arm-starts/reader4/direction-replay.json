@@ -1,0 +1,166 @@
+{
+  "requested": 58,
+  "programs": 30,
+  "evidence": [
+    [
+      "different",
+      "changed capture",
+      "change",
+      3
+    ],
+    [
+      "different",
+      "changed capture",
+      "move",
+      3
+    ],
+    [
+      "different",
+      "earlier operation conflicts",
+      "move",
+      1
+    ],
+    [
+      "same",
+      "changed capture",
+      "change",
+      1
+    ],
+    [
+      "same",
+      "changed capture",
+      "move",
+      1
+    ],
+    [
+      "unresolved",
+      "Fn bound rejects inserted capture use",
+      "change",
+      2
+    ],
+    [
+      "unresolved",
+      "Fn bound rejects inserted capture use",
+      "move",
+      2
+    ],
+    [
+      "unresolved",
+      "changed capture",
+      "change",
+      1
+    ],
+    [
+      "unresolved",
+      "changed capture",
+      "move",
+      35
+    ],
+    [
+      "unresolved",
+      "fresh local accepts move",
+      "move",
+      9
+    ]
+  ],
+  "captures": [
+    [
+      "mutable",
+      "mutable",
+      "owned",
+      "owned",
+      3
+    ],
+    [
+      "mutable",
+      "owned",
+      "owned",
+      "owned",
+      3
+    ],
+    [
+      "owned",
+      "mutable",
+      "owned",
+      "owned",
+      2
+    ],
+    [
+      "owned",
+      "shared",
+      "owned",
+      "owned",
+      1
+    ],
+    [
+      "shared",
+      "owned",
+      "mutable",
+      "owned",
+      7
+    ],
+    [
+      "shared",
+      "owned",
+      "owned",
+      "owned",
+      24
+    ],
+    [
+      "shared",
+      "shared",
+      "owned",
+      "owned",
+      11
+    ]
+  ],
+  "reader": [
+    [
+      "different",
+      "changed capture",
+      6
+    ],
+    [
+      "same",
+      "changed capture",
+      2
+    ],
+    [
+      "unresolved",
+      "Fn bound rejects inserted capture use",
+      4
+    ],
+    [
+      "unresolved",
+      "changed capture",
+      36
+    ]
+  ],
+  "directions": [
+    [
+      "different",
+      "changed capture",
+      6
+    ],
+    [
+      "different",
+      "earlier operation conflicts",
+      1
+    ],
+    [
+      "unresolved",
+      "Fn bound rejects inserted capture use",
+      4
+    ],
+    [
+      "unresolved",
+      "changed capture",
+      36
+    ],
+    [
+      "unresolved",
+      "fresh local accepts move",
+      9
+    ]
+  ]
+}

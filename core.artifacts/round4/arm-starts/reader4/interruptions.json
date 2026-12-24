@@ -1,0 +1,255 @@
+[
+  {
+    "prog": "no_crash__type_ever_larger",
+    "line": 8,
+    "var": "nest",
+    "mark": "nest@L7-8:line:full_privilege_uninit",
+    "operation": "change",
+    "kind": "straight",
+    "state": "moved",
+    "prediction": false,
+    "result": "compilation interrupted",
+    "original": {
+      "code": 0,
+      "diagnostics": [],
+      "process": [],
+      "time": 0.06
+    },
+    "statement": "let _ = core::hint::black_box(&mut nest);",
+    "same": {
+      "code": null,
+      "timeout": 25
+    },
+    "control": {
+      "code": 1,
+      "diagnostics": [
+        [
+          "E0382",
+          "borrow of moved value: `nest`",
+          [
+            [
+              7,
+              false,
+              "value moved here"
+            ],
+            [
+              8,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              6,
+              false,
+              "move occurs because `nest` has type `Nest<&String>`, which does not implement the `Copy` trait"
+            ]
+          ]
+        ],
+        [
+          "E0596",
+          "cannot borrow `nest` as mutable, as it is not declared as mutable",
+          [
+            [
+              8,
+              true,
+              "cannot borrow as mutable"
+            ]
+          ]
+        ]
+      ],
+      "process": [],
+      "time": 0.07,
+      "verdict": {
+        "where": "at use",
+        "codes": [
+          "E0382",
+          "E0596"
+        ]
+      }
+    }
+  },
+  {
+    "prog": "no_crash__type_ever_larger",
+    "line": 7,
+    "var": "name",
+    "mark": "name@L6-7:line:partial_privilege",
+    "operation": "move",
+    "kind": "straight",
+    "state": "lent_imm",
+    "prediction": false,
+    "result": "compilation interrupted",
+    "original": {
+      "code": 0,
+      "diagnostics": [],
+      "process": [],
+      "time": 0.06
+    },
+    "statement": "core::mem::drop(name);",
+    "same": {
+      "code": null,
+      "timeout": 25
+    },
+    "control": {
+      "code": 1,
+      "diagnostics": [
+        [
+          "E0505",
+          "cannot move out of `name` because it is borrowed",
+          [
+            [
+              7,
+              true,
+              "move out of `name` occurs here"
+            ],
+            [
+              6,
+              false,
+              "borrow of `name` occurs here"
+            ],
+            [
+              5,
+              false,
+              "binding `name` declared here"
+            ],
+            [
+              8,
+              false,
+              "borrow later used here"
+            ]
+          ]
+        ]
+      ],
+      "process": [],
+      "time": 0.06,
+      "verdict": {
+        "where": "at use",
+        "codes": [
+          "E0505"
+        ]
+      }
+    }
+  },
+  {
+    "prog": "no_crash__type_ever_larger",
+    "line": 8,
+    "var": "nest",
+    "mark": "nest@L7-8:line:full_privilege_uninit",
+    "operation": "read",
+    "kind": "straight",
+    "state": "moved",
+    "prediction": false,
+    "result": "compilation interrupted",
+    "original": {
+      "code": 0,
+      "diagnostics": [],
+      "process": [],
+      "time": 0.05
+    },
+    "statement": "let _ = core::hint::black_box(&nest);",
+    "same": {
+      "code": null,
+      "timeout": 25
+    },
+    "control": {
+      "code": 1,
+      "diagnostics": [
+        [
+          "E0382",
+          "borrow of moved value: `nest`",
+          [
+            [
+              7,
+              false,
+              "value moved here"
+            ],
+            [
+              8,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              6,
+              false,
+              "move occurs because `nest` has type `Nest<&String>`, which does not implement the `Copy` trait"
+            ]
+          ]
+        ]
+      ],
+      "process": [],
+      "time": 0.06,
+      "verdict": {
+        "where": "at use",
+        "codes": [
+          "E0382"
+        ]
+      }
+    }
+  },
+  {
+    "prog": "no_crash__type_ever_larger",
+    "line": 7,
+    "var": "name",
+    "mark": "name@L6-7:line:partial_privilege",
+    "operation": "change",
+    "kind": "straight",
+    "state": "lent_imm",
+    "prediction": false,
+    "result": "compilation interrupted",
+    "original": {
+      "code": 0,
+      "diagnostics": [],
+      "process": [],
+      "time": 0.06
+    },
+    "statement": "let _ = core::hint::black_box(&mut name);",
+    "same": {
+      "code": null,
+      "timeout": 25
+    },
+    "control": {
+      "code": 1,
+      "diagnostics": [
+        [
+          "E0502",
+          "cannot borrow `name` as mutable because it is also borrowed as immutable",
+          [
+            [
+              7,
+              true,
+              "mutable borrow occurs here"
+            ],
+            [
+              6,
+              false,
+              "immutable borrow occurs here"
+            ],
+            [
+              8,
+              false,
+              "immutable borrow later used here"
+            ]
+          ]
+        ],
+        [
+          "E0596",
+          "cannot borrow `name` as mutable, as it is not declared as mutable",
+          [
+            [
+              7,
+              true,
+              "cannot borrow as mutable"
+            ]
+          ]
+        ]
+      ],
+      "process": [],
+      "time": 0.05,
+      "verdict": {
+        "where": "at use",
+        "codes": [
+          "E0502",
+          "E0596"
+        ]
+      }
+    }
+  }
+]

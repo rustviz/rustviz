@@ -1,0 +1,608 @@
+[
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "empty",
+    "statement": "let _ = ();",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "length",
+    "statement": "let _ = done.len();",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "length",
+    "statement": "if false { let _ = done.len(); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "length",
+    "statement": "let _ = done.len();",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "length",
+    "statement": "if false { let _ = done.len(); loop {} }",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "borrow",
+    "statement": "let _ = &done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "borrow",
+    "statement": "if false { let _ = &done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "borrow",
+    "statement": "let _ = &done;",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "borrow",
+    "statement": "if false { let _ = &done; loop {} }",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "bind",
+    "statement": "let _owner = done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "bind",
+    "statement": "if false { let _owner = done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "bind",
+    "statement": "let _owner = done;",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "bind",
+    "statement": "if false { let _owner = done; loop {} }",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "pass",
+    "statement": "drop(done);",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 14,
+    "operation": "pass",
+    "statement": "if false { drop(done); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "pass",
+    "statement": "drop(done);",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "unchanged",
+    "row": 15,
+    "operation": "pass",
+    "statement": "if false { drop(done); loop {} }",
+    "diagnostic": {
+      "where": "across previous conflict",
+      "codes": [
+        "E0505"
+      ]
+    },
+    "errors": [
+      [
+        "E0505",
+        "cannot move out of `queue` because it is borrowed",
+        [
+          [
+            14,
+            true,
+            "move out of `queue` occurs here"
+          ],
+          [
+            4,
+            false,
+            "borrow of `queue` occurs here"
+          ],
+          [
+            2,
+            false,
+            "binding `queue` declared here"
+          ],
+          [
+            15,
+            false,
+            "borrow later used here"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "empty",
+    "statement": "let _ = ();",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "length",
+    "statement": "let _ = done.len();",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "length",
+    "statement": "if false { let _ = done.len(); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "length",
+    "statement": "let _ = done.len();",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "length",
+    "statement": "if false { let _ = done.len(); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "borrow",
+    "statement": "let _ = &done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "borrow",
+    "statement": "if false { let _ = &done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "borrow",
+    "statement": "let _ = &done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "borrow",
+    "statement": "if false { let _ = &done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "bind",
+    "statement": "let _owner = done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "bind",
+    "statement": "if false { let _owner = done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "bind",
+    "statement": "let _owner = done;",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "bind",
+    "statement": "if false { let _owner = done; loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "pass",
+    "statement": "drop(done);",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 14,
+    "operation": "pass",
+    "statement": "if false { drop(done); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "pass",
+    "statement": "drop(done);",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  },
+  {
+    "test": "no reference stored",
+    "row": 15,
+    "operation": "pass",
+    "statement": "if false { drop(done); loop {} }",
+    "diagnostic": {
+      "where": "accepted",
+      "codes": []
+    },
+    "errors": []
+  }
+]

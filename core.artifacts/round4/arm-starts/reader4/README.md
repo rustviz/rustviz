@@ -27,3 +27,14 @@ The seven disagreements in the last row include six in closures and the vector a
 [The four small controls](controls.json) include an intentionally wrong prediction, which the observer must flag. [The twelve cause controls](causes.json) cover conflicts before a reference use, a move, a mutable loan, reservation, a shared return lifetime and a possibly initialized immutable binding. While a push is being evaluated a read succeeds and a nested write fails. Both work on the branch that avoids the push. Giving the second input an independent lifetime allows moving that input while the first remains restricted. The function body is identical in both copies. A single refusal would miss the reason. Reassignment of the immutable binding fails on both probes if a preceding arm could have initialized it. It works on both when there was no earlier write.
 
 [Commands and reader identity](../../../reader-check/README.md) are separate from the product.
+
+## Recompile the disputed uses
+
+[The replay](direction-replay.json) covers 58 distinct uses in 30 programs. These are the union of all 48 objections in the independent reader, the seven differences and the 49 unresolved in the third row. [The evidence per use](direction-replay.json.gz) includes a control which inserts an empty statement.
+
+* In 44 cases the insertion changed the MIR capture field or closure receiver. These include all six closure disagreements from checking both directions. The new program asks the enclosing function to provide a different closure.
+* In four cases both insertions give E0525. Rustc requires `Fn` and names the inserted use that would require `FnOnce` or `FnMut` instead. The primary span is on the closure.
+* Nine attempts to move a `ManuallyDrop` with `drop` hit the `undropped_manually_drops` lint. The same transfers into a fresh binding all compile.
+* The remaining disagreement is `done` before L15. [34 controls](collection.json) compare both sides of the move of `queue`. On the original, taking the length, borrowing the vector, moving it to a fresh variable and passing it to `drop` are legal before the move. All four give E0505 afterwards, even on a branch with no continuation. Removing the pushes, with the vector type unchanged, makes all eight refusals disappear. The conflict depends on the stored references.
+
+[Four retries](interruptions.json) confirmed that the unchanged `type_ever_larger` compiles. Each insertion exceeded a separate 25 second compiler limit. Keeping the identical use and replacing `Box<Nest<(T, T)>>` with `Box<Nest<T>>` gives a borrow or move error at each of the four uses. Those are controls on a different type. The four original questions remain open.

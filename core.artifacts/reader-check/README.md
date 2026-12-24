@@ -23,6 +23,9 @@ python3 -IB core.artifacts/tools/reader_errors.py "$PAGE/reader4-cases" "$TARGET
     --seed 42 --summary --stats-out "$TARGET/reader4-stats.json" \
     -o "$PAGE/reader4-findings.jsonl" 2> "$TARGET/reader4-summary.txt"
 gzip -cn "$PAGE/reader4-findings.jsonl" > "$TARGET/reader4-findings.jsonl.gz"
+python3 -IB core.artifacts/tools/direction_replay.py "$PAGE" "$TARGET"
+python3 -IB core.artifacts/tools/collection_controls.py > "$TARGET/collection.json"
+python3 -IB core.artifacts/tools/reader_interruptions.py "$PAGE" "$TARGET"
 ```
 
-[The observer](../tools/reader_errors.py) calls the reader's own group evaluator and returns its original answers. It saves a copy of the compiler diagnostics, compiles the original program as a control and runs a second copy of each probe on a branch that cannot rejoin. The count of requests must match the reader's decisions plus its skips. Results from the extra compiles never enter the independent reader's counters.
+[The observer](../tools/reader_errors.py) calls the reader's own group evaluator and returns its original answers. It saves a copy of the compiler diagnostics, compiles the original program as a control and runs a second copy of each probe on a branch that cannot rejoin. The count of requests must match the reader's decisions plus its skips. Results from the extra compiles never enter the independent reader's counters. [Capture comparisons](../tools/direction_replay.py) use the same debug binding in the same MIR closure on either side of an insertion. A reference to a closure in a caption is insufficient evidence.
