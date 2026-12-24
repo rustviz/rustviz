@@ -25,3 +25,9 @@ The 2,102 new controls include taking away the closure constructor, changing the
 [2,550 / 937 → 2,409 / 862](review3.json). The [drop test](boxes.py) checks the exact owner and projection, its initialized state and the absent part behind the dereference. A drop expansion must have either an explicit destructor on this receiver (154 sites) or a retained drop of this Box (three sites). Starting at these blocks and working backwards, every normal path from every entry to the expansion has to reach one. A single judgment can cover several sites on the same row. Cleanup calls do not suffice.
 
 All 705 additional controls stayed in review, including adding a real path around each drop. Cumulative controls 9,326. Six of the eight Box cases in the hundred are proved, all judge errors. No. 83 has a second, conditional site at that row and no. 87 has the dot on a jump before the destructor's source line. They stay in review.
+
+## A function pointer
+
+[2,409 / 862 → 2,270 / 842](review4.json). [The comparison](function_pointer.py) tests the outer constructor of the unshortened type rustc gives the exact local. The binding must be Copy, require no drop, be in the drawn column, and have the corresponding parameter or assignment for an arrival. Of these 139 type claims, 34 have a higher-ranked binder and eight return `!`. These counts can overlap. This proves the noun only.
+
+All 1,249 further alterations stayed in review, including a function item with the same signature, a reference to a function pointer, a closure and an Option containing the same type. Total 10,575. Three more of the hundred are accounted for, all judge errors.

@@ -58,3 +58,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T05:39:59Z Judge 1/6 on written2, review 3855 -> 2892. 6519 controls. Next calls and closures spanning lines. Run "$RUNDIR/rejudge" written2 2 after adding to core.artifacts/judge/rejudge.py. No product edits until after #42 judge six, send ROUND PLEASE then.
 2026-12-24T05:43:40Z Judge 2/6 on written2, 2892 -> 2550, controls 8621. Next Box destructors behind moved fields. Remaining closure capture 2978 (borrowed s shown owning) warrants reader check.
 2026-12-24T05:45:30Z Judge 3/6 on written2, 2550 -> 2409. 9326 controls. Next function pointers by raw unshortened rustc type.
+2026-12-24T05:46:34Z Judge 4/6, 2409 -> 2270. 10575 controls. Next incoming loan ends, then or-patterns. Only then ROUND PLEASE and switch to product fixes.
