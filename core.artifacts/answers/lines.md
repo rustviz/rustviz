@@ -17,3 +17,11 @@ Two copies locate the questions. One contains a wildcard binding for each name. 
 | Of these, inserted move meets itself in a loop | 784 | 793 |
 
 The drawing takes lexical boundaries from HIR and maps them to the MIR instruction where the statement could stand. It uses the entry of the following statement, the implicit unit result before scope cleanup, or the exit of a tail expression. The same state supplies the brush and the words. [Changes in coverage](lines-coverage.json) count every earlier conflict again, including the two for which there is no longer a solid line. The [comparison](../tools/answer_delta.py) also counts six newly visible conflicts.
+
+## Which place is restricted?
+
+A limit shown on the line of a reference may be on what the reference points to. The [first probes](through.json) include both assignments. In seven cases rustc lets the reference itself be replaced and reports E0506 for an assignment through it. The lines now take their subject from the corresponding entry in rustc’s borrow set. They say “what r points to”. [The original check](place-lines.json) continues to count the same 15 and 9, including those seven. It asks only about the column.
+
+[The additional check](../tools/subject.py) spells the named subject as a Rust expression and queries rustc about it at the same insertion. The [1,656 replies](subjects.json) include 504 new queries. At 503 occurrences of fields and 211 of referents, reading and trying to borrow mutably gave the predicted answers. There are 228 assignment questions about shared loans. All were refused at the insertion. For 34 of the other questions, [the specific reason was E0501](subjects.jsonl). In every one of them the diagnostic names unique access by a closure. These count separately from E0502 and E0499.
+
+The check could not spell 208 places, could not match 640 bindings and lacked a comparison for one program. A place with the same spelling as the column is already in the main check.

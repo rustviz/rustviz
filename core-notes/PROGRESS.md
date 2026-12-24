@@ -202,3 +202,16 @@ pages5 review [10690, 2537] 17 groups (cases/programs) release of a loan 2079/59
 2026-12-24T02:21:59Z pages7 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
 2026-12-24T02:22:03Z pages7 1361 programs, 5 kinds of named temporary (marks/programs) multiple uses Temporary 8083/1006, single use Temporary 130/70, use and destruction Temporary 3518/361, multiple uses Generated 1040/66, use and destruction Generated 4/1
 2026-12-24T02:22:36Z Use the loan's own place for the holder list, restriction and last row
+2026-12-24T02:22:37Z 119282fd18a311da2dc2d721491be9600220dd90 Use the loan's own place for the holder list, restriction and last row
+2026-12-24T02:23:17Z structure9 raw 3 groups (cases/programs) state 2163/423, unexplained-read 65/35, word 511/142
+structure9 exact 3 groups (cases/programs) state 883/267, unexplained-read 9/9, word 15/10
+structure9 q 4 groups (cases/programs) matched 145716/4447, no solid line 27265/2679, other binding 646/126, unreachable 4517/849
+structure9 point 3 groups (cases/programs) bound 145981/4447, different body 1086/146, different declaration 629/118
+structure9 state 9 groups (cases/programs) different body 774/93, different declaration 506/83, one input of join 3/1, other row Code 10/5, other row ScopeEnd 5/2, other row Silent 9/4, point also disagrees 38/17, probe met itself in loop 793/239, same row ScopeEnd 25/11
+structure9 unexplained-read 6 groups (cases/programs) different body 37/15, different declaration 19/11, one input of join 1/1, other row Code 1/1, other row Silent 4/4, same row ScopeEnd 3/3
+structure9 word 6 groups (cases/programs) different body 269/71, different declaration 227/64, other row Code 4/3, other row ScopeEnd 1/1, same row ScopeEnd 3/3, word disagrees with chosen instruction 7/3
+2026-12-24T02:23:19Z structure8 to structure9 disposition (cases/programs) state persists 883/267, unexplained-read persists 9/9, word persists 15/10
+2026-12-24T02:23:24Z structure9 questions on named part or referent 1656 (cases/programs) column itself 10472/1720, agree mut 714/241, agree read 714/241, other or unresolved binding 640/107, part 503/170, agree assign 228/91, referent 211/80, no source expression 208/75, no comparison 1/1
+2026-12-24T02:23:27Z pages7 truth-all {'confirmed': [439157, 4704], 'contradicted': [10398, 2648], 'undecided': [16178, 2419]} unread {'unread/': [108, 43]} 21 groups (cases/programs) act 1143/673, arrow 116/50, condition 102/31, dest 274/80, drop 145/101, ended 104/67, holder 762/174, how 66/20, kept 344/177, left out 23/14, mode 791/619, one end 1205/667, part 525/298, paths 663/243, place 745/307, scope 436/220, state 1912/685, state/partly 1/1, stretch 167/46, type 416/62, until 458/119
+2026-12-24T02:26:26Z structure9 questions on named part or referent 1656 (cases/programs) column itself 10472/1720, agree mut 697/233, agree read 697/233, other or unresolved binding 640/107, part 503/170, agree assign 228/91, referent 211/80, no source expression 208/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
+2026-12-24T02:27:25Z Probe the place named by each restriction as well as the column
