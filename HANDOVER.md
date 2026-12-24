@@ -1,5 +1,23 @@
 # The page's texts: handover
 
+## Where this stands (24 December, session j7244)
+**The texts and their old foundation are written new by another worker (Astra). Nothing here is to be repaired sentence by sentence any more.** What that worker needs from here is on one page: `cp90.artifacts/reasons.md`: the reasons marks need, where each fact comes from, the hard cases with their programs, the six differences of the last round.
+
+| Commit | What |
+|---|---|
+| 25e479f7 | a sentence that holds only on some ways says so, each one; parts that moved have their own lines |
+| 4e69977a | a sentence with "borrow" exists only with a loan: `lent.rs`, `Loan` can't be made elsewhere |
+| 1a720775 | **every arrow carries the one reason it is drawn for** (`Mark.why`, `Reason` in `facts/marks.rs`, filled in `facts/graph_lines/arrows.rs`) |
+| a30dcb7a | `tools/reasons.py` counts arrows by reason and shows what they say today |
+
+**Not done:** `arrow_text` doesn't use the reasons yet; `between_ends`, `result_text`, `element_copied` and the substitute text in `meets.rs` are still there. Causes 3, 5, 6 and 7 of the 80 programs (names shared by function and variable, triangle and sentence, wording, missing sentences) and `truth-test.patch` rest. Dots and lines have no reasons yet.
+
+**Checks:** a full round ran on 4e69977a: six differences, all in reasons.md, section 6; everything else passed. No round ran on 1a720775; there all 1,096 programs drawn give byte-identical pages, 0 texts changed, the plugin's 149 unit tests pass.
+
+**Tools of this session** (`cp90.artifacts/tools/`): `quick.sh TAG BASE` builds, draws 1,096 programs, checks them and shows what changed, in one command; `fast.py` draws without cargo; `at.py DIR NAME:LINES` prints a drawn page's texts beside the code; `why.sh` shows why a text came out as it did.
+
+The rest of this file describes the old texts, as they are on this branch.
+
 State: the branch that has this file. The closed list of 28 sentences drives every text of a page, in 95 forms on 100 programs that readers had (`tools/forms.py` counts them; 217 before). Rulings and history: `PROGRESS.md` and `inbox/` of run j5923-g1. Which claim is which of the 28: `cp90.artifacts/claims-list.md`.
 
 ## How a text is made (`rustviz-plugin/src/account/`)
