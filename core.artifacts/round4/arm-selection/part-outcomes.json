@@ -1,0 +1,30 @@
+{
+  "changes": {
+    "old / hidden conditional part": 51
+  },
+  "shapes": {
+    "BTree / conditional members": 3,
+    "E / conditional members": 2,
+    "Out / shared exit": 2,
+    "P / conditional members": 1,
+    "array / conditional members": 12,
+    "tuple / conditional members": 31
+  },
+  "total": 51,
+  "types": {
+    "(bool, (std::string::String, std::string::String), (std::string::String, std::string::String))": 4,
+    "(std::option::Option<std::boxed::Box<std::string::String>>, std::option::Option<std::boxed::Box<std::string::String>>)": 4,
+    "(std::option::Option<std::option::Option<std::string::String>>, std::option::Option<std::option::Option<std::string::String>>)": 2,
+    "(std::option::Option<std::string::String>, std::option::Option<std::string::String>)": 16,
+    "(std::option::Option<std::string::String>, std::option::Option<std::string::String>, std::string::String)": 3,
+    "(std::string::String, std::string::String, std::string::String)": 2,
+    "BTree": 3,
+    "E": 2,
+    "Out": 2,
+    "P": 1,
+    "[(u8, std::string::String); 2]": 4,
+    "[Watch; 2]": 2,
+    "[std::string::String; 2]": 4,
+    "[std::string::String; 3]": 2
+  }
+}

@@ -1,0 +1,2804 @@
+{
+  "markers": {
+    "guards": {
+      "before": {
+        "files": 78,
+        "counts": {
+          "source boundaries": 528,
+          "before": 306,
+          "after": 216,
+          "empty": 76,
+          "body preserved": 80,
+          "edges agree": 430,
+          "after tail": 88,
+          "agrees": 430,
+          "absent in both": 78,
+          "matched marker": 450,
+          "no anchor": 78,
+          "wrong incoming edges": 11,
+          "wrong point": 11,
+          "missing point": 9,
+          "edge split by marker": 1,
+          "edge-specific marker": 1
+        }
+      },
+      "after": {
+        "files": 78,
+        "counts": {
+          "source boundaries": 528,
+          "before": 306,
+          "after": 216,
+          "empty": 76,
+          "body preserved": 80,
+          "edges agree": 450,
+          "after tail": 88,
+          "agrees": 450,
+          "absent in both": 78,
+          "matched marker": 450,
+          "no anchor": 78,
+          "edge split by marker": 1,
+          "edge-specific marker": 1
+        }
+      }
+    },
+    "extension": {
+      "before": {
+        "files": 674,
+        "counts": {
+          "source boundaries": 5173,
+          "before": 2696,
+          "after": 1861,
+          "empty": 1290,
+          "body preserved": 674,
+          "edges agree": 4250,
+          "after tail": 835,
+          "agrees": 4250,
+          "absent in both": 621,
+          "matched marker": 4552,
+          "no anchor": 621,
+          "missing point": 226,
+          "wrong incoming edges": 76,
+          "wrong point": 76
+        }
+      },
+      "after": {
+        "files": 674,
+        "counts": {
+          "source boundaries": 5173,
+          "before": 2696,
+          "after": 1861,
+          "empty": 1290,
+          "body preserved": 674,
+          "edges agree": 4552,
+          "after tail": 835,
+          "agrees": 4552,
+          "absent in both": 621,
+          "matched marker": 4552,
+          "no anchor": 621
+        }
+      }
+    },
+    "success": {
+      "before": {
+        "files": 492,
+        "counts": {
+          "source boundaries": 3125,
+          "before": 1968,
+          "after": 1353,
+          "empty": 296,
+          "body preserved": 492,
+          "edges agree": 2158,
+          "after tail": 615,
+          "agrees": 2158,
+          "missing point": 178,
+          "absent in both": 729,
+          "matched marker": 2396,
+          "no anchor": 729,
+          "wrong incoming edges": 60,
+          "wrong point": 60,
+          "edge split by marker": 44,
+          "edge-specific marker": 44
+        }
+      },
+      "after": {
+        "files": 492,
+        "counts": {
+          "source boundaries": 3125,
+          "before": 1968,
+          "after": 1353,
+          "empty": 296,
+          "body preserved": 492,
+          "edges agree": 2396,
+          "after tail": 615,
+          "agrees": 2396,
+          "absent in both": 729,
+          "matched marker": 2396,
+          "no anchor": 729,
+          "edge split by marker": 44,
+          "edge-specific marker": 44
+        }
+      }
+    },
+    "loops": {
+      "before": {
+        "files": 412,
+        "counts": {
+          "source boundaries": 2424,
+          "before": 1504,
+          "after": 768,
+          "body preserved": 412,
+          "edges agree": 1848,
+          "after tail": 736,
+          "agrees": 1848,
+          "missing point": 108,
+          "absent in both": 420,
+          "matched marker": 2004,
+          "no anchor": 420,
+          "edge split by marker": 48,
+          "edge-specific marker": 32,
+          "wrong incoming edges": 48,
+          "wrong point": 48,
+          "empty": 384
+        }
+      },
+      "after": {
+        "files": 412,
+        "counts": {
+          "source boundaries": 2424,
+          "before": 1504,
+          "after": 768,
+          "body preserved": 412,
+          "edges agree": 2004,
+          "after tail": 736,
+          "agrees": 2004,
+          "absent in both": 420,
+          "matched marker": 2004,
+          "no anchor": 420,
+          "edge split by marker": 48,
+          "edge-specific marker": 32,
+          "empty": 384
+        }
+      }
+    },
+    "alternatives": {
+      "before": {
+        "files": 256,
+        "counts": {
+          "source boundaries": 2112,
+          "before": 1024,
+          "after": 768,
+          "empty": 576,
+          "body preserved": 256,
+          "edges agree": 1576,
+          "after tail": 256,
+          "agrees": 1576,
+          "missing point": 256,
+          "absent in both": 280,
+          "matched marker": 1832,
+          "no anchor": 280
+        }
+      },
+      "after": {
+        "files": 256,
+        "counts": {
+          "source boundaries": 2112,
+          "before": 1024,
+          "after": 768,
+          "empty": 576,
+          "body preserved": 256,
+          "edges agree": 1832,
+          "after tail": 256,
+          "agrees": 1832,
+          "absent in both": 280,
+          "matched marker": 1832,
+          "no anchor": 280
+        }
+      }
+    },
+    "rare": {
+      "after": {
+        "files": 59,
+        "counts": {
+          "source boundaries": 500,
+          "before": 369,
+          "after": 302,
+          "body preserved": 137,
+          "edges agree": 487,
+          "agrees": 487,
+          "matched marker": 487,
+          "after tail": 15,
+          "absent in both": 13,
+          "no anchor": 13,
+          "empty": 37,
+          "edge split by marker": 3,
+          "edge-specific marker": 2
+        }
+      }
+    },
+    "markers-all": {
+      "after": {
+        "files": 4706,
+        "counts": {
+          "source boundaries": 63018,
+          "before": 49816,
+          "after": 41568,
+          "body preserved": 11903,
+          "edges agree": 61080,
+          "after tail": 2757,
+          "agrees": 61080,
+          "matched marker": 61080,
+          "empty": 1067,
+          "absent in both": 1938,
+          "no anchor": 1938,
+          "edge split by marker": 4,
+          "edge-specific marker": 4,
+          "test mode only before": 15,
+          "test mode only after": 15
+        }
+      }
+    }
+  },
+  "drawings": {
+    "guards": {
+      "before": {
+        "counts": {
+          "5.states": 657,
+          "arrow": 387,
+          "branch_line": 279,
+          "branch_line.no-claim": 89,
+          "call": 42,
+          "dot": 1016,
+          "fn": 156,
+          "header": 280,
+          "line": 1860,
+          "line.no-claim": 568
+        },
+        "problems": {},
+        "programs": 76,
+        "statuses": {
+          "ok": 76
+        }
+      },
+      "after": {
+        "counts": {
+          "5.states": 649,
+          "arrow": 376,
+          "branch_line": 261,
+          "branch_line.no-claim": 79,
+          "call": 42,
+          "dot": 1020,
+          "fn": 156,
+          "header": 272,
+          "line": 1872,
+          "line.no-claim": 570
+        },
+        "problems": {},
+        "programs": 76,
+        "statuses": {
+          "ok": 76
+        }
+      },
+      "comparison": {
+        "unchanged": 58,
+        "code_panel": 8,
+        "timeline_panel": 18,
+        "claims": 18,
+        "changed": 18,
+        "height": 3
+      }
+    },
+    "extension": {
+      "before": {
+        "counts": {
+          "5.states": 11422,
+          "arrow": 4298,
+          "branch_line": 2748,
+          "branch_line.no-claim": 802,
+          "call": 12,
+          "dot": 10997,
+          "fn": 1292,
+          "header": 3588,
+          "line": 29933,
+          "line.no-claim": 10620
+        },
+        "problems": {
+          "res_1_1_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_1_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_1_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_1_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_2_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_2_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_2_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_2_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_3_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_3_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_3_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_3_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_4_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_4_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_4_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_4_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_5_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_5_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_5_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_5_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_6_exit": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_6_jumper": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_6_leave": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+          "res_1_6_tail": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `check` (internal error at events.rs:193: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."
+        },
+        "programs": 674,
+        "statuses": {
+          "compiler": 24,
+          "ok": 650
+        }
+      },
+      "after": {
+        "counts": {
+          "5.states": 11636,
+          "arrow": 4430,
+          "branch_line": 2616,
+          "branch_line.no-claim": 626,
+          "call": 12,
+          "dot": 11737,
+          "fn": 1340,
+          "header": 3708,
+          "line": 31951,
+          "line.no-claim": 11010
+        },
+        "problems": {},
+        "programs": 674,
+        "statuses": {
+          "ok": 674
+        }
+      },
+      "comparison": {
+        "unchanged": 360,
+        "timeline_panel": 290,
+        "claims": 290,
+        "changed": 290,
+        "code_panel": 48,
+        "height": 12
+      }
+    },
+    "success": {
+      "before": {
+        "counts": {
+          "5.states": 4553,
+          "arrow": 2588,
+          "branch_line": 2040,
+          "branch_line.no-claim": 695,
+          "call": 372,
+          "dot": 6212,
+          "fn": 1100,
+          "header": 1980,
+          "line": 11863,
+          "line.no-claim": 3858
+        },
+        "problems": {},
+        "programs": 492,
+        "statuses": {
+          "ok": 492
+        }
+      },
+      "after": {
+        "counts": {
+          "5.states": 4357,
+          "arrow": 2540,
+          "branch_line": 1810,
+          "branch_line.no-claim": 525,
+          "call": 372,
+          "dot": 6336,
+          "fn": 1100,
+          "header": 1932,
+          "line": 12193,
+          "line.no-claim": 3832
+        },
+        "problems": {},
+        "programs": 492,
+        "statuses": {
+          "ok": 492
+        }
+      },
+      "comparison": {
+        "timeline_panel": 238,
+        "claims": 238,
+        "changed": 238,
+        "unchanged": 254,
+        "code_panel": 48
+      }
+    },
+    "loops": {
+      "before": {
+        "counts": {
+          "arrow": 2083,
+          "branch_line": 70,
+          "dot": 4696,
+          "fn": 160,
+          "header": 1923,
+          "line": 9736
+        },
+        "problems": {},
+        "programs": 412,
+        "statuses": {
+          "ok": 412
+        }
+      },
+      "after": {
+        "counts": {
+          "arrow": 2067,
+          "branch_line": 86,
+          "dot": 4700,
+          "fn": 160,
+          "header": 1907,
+          "line": 10160
+        },
+        "problems": {},
+        "programs": 412,
+        "statuses": {
+          "ok": 412
+        }
+      },
+      "comparison": {
+        "timeline_panel": 140,
+        "claims": 128,
+        "changed": 140,
+        "unchanged": 272,
+        "code_panel": 16
+      }
+    },
+    "alternatives": {
+      "before": {
+        "counts": {
+          "5.states": 4199,
+          "arrow": 1504,
+          "branch_line": 1271,
+          "branch_line.no-claim": 358,
+          "dot": 3472,
+          "fn": 512,
+          "header": 1136,
+          "line": 9407,
+          "line.no-claim": 3841
+        },
+        "problems": {},
+        "programs": 256,
+        "statuses": {
+          "ok": 256
+        }
+      },
+      "after": {
+        "counts": {
+          "5.states": 3680,
+          "arrow": 1504,
+          "branch_line": 1228,
+          "branch_line.no-claim": 180,
+          "dot": 3728,
+          "fn": 512,
+          "header": 1136,
+          "line": 9852,
+          "line.no-claim": 3500
+        },
+        "problems": {},
+        "programs": 256,
+        "statuses": {
+          "ok": 256
+        }
+      },
+      "comparison": {
+        "timeline_panel": 256,
+        "claims": 256,
+        "changed": 256
+      }
+    }
+  },
+  "all generated and p3_5": {
+    "before": {
+      "source boundaries": 13362,
+      "before": 7498,
+      "after": 4966,
+      "empty": 2622,
+      "body preserved": 1914,
+      "edges agree": 10262,
+      "after tail": 2530,
+      "agrees": 10262,
+      "absent in both": 2128,
+      "matched marker": 11234,
+      "no anchor": 2128,
+      "wrong incoming edges": 195,
+      "wrong point": 195,
+      "missing point": 777,
+      "edge split by marker": 93,
+      "edge-specific marker": 77
+    },
+    "after": {
+      "source boundaries": 13362,
+      "before": 7498,
+      "after": 4966,
+      "empty": 2622,
+      "body preserved": 1914,
+      "edges agree": 11234,
+      "after tail": 2530,
+      "agrees": 11234,
+      "absent in both": 2128,
+      "matched marker": 11234,
+      "no anchor": 2128,
+      "edge split by marker": 93,
+      "edge-specific marker": 77
+    }
+  },
+  "trials": {
+    "rare-58k": {
+      "files": 59,
+      "cases": {
+        "source boundaries": [
+          500,
+          59
+        ],
+        "matched marker": [
+          487,
+          59
+        ],
+        "edges agree": [
+          486,
+          59
+        ],
+        "agrees": [
+          486,
+          59
+        ],
+        "before": [
+          369,
+          59
+        ],
+        "after": [
+          302,
+          58
+        ],
+        "body preserved": [
+          137,
+          59
+        ],
+        "empty": [
+          37,
+          25
+        ],
+        "after tail": [
+          15,
+          8
+        ],
+        "absent in both": [
+          13,
+          5
+        ],
+        "no anchor": [
+          13,
+          5
+        ],
+        "edge split by marker": [
+          3,
+          1
+        ],
+        "edge-specific marker": [
+          2,
+          1
+        ],
+        "wrong incoming edges": [
+          1,
+          1
+        ],
+        "wrong point": [
+          1,
+          1
+        ]
+      },
+      "examples": {
+        "after tail": [
+          "argument_of_failing_operation",
+          [
+            441,
+            463,
+            [
+              443,
+              461
+            ],
+            []
+          ]
+        ],
+        "no anchor": [
+          "argument_of_failing_operation",
+          [
+            81,
+            [
+              [
+                "after",
+                [
+                  50,
+                  82,
+                  61,
+                  80,
+                  "statement"
+                ]
+              ]
+            ]
+          ]
+        ],
+        "edge-specific marker": [
+          "body_selection",
+          [
+            "try_it",
+            409,
+            32,
+            [
+              27
+            ],
+            [
+              27,
+              112
+            ]
+          ]
+        ],
+        "wrong incoming edges": [
+          "body_selection",
+          [
+            "try_it",
+            409,
+            [
+              [
+                27,
+                32
+              ]
+            ],
+            [
+              [
+                27,
+                32
+              ],
+              [
+                79,
+                102
+              ]
+            ]
+          ]
+        ],
+        "wrong point": [
+          "body_selection",
+          [
+            409,
+            [
+              [
+                "before",
+                [
+                  391,
+                  432,
+                  409,
+                  418,
+                  "statement"
+                ]
+              ]
+            ],
+            [
+              [
+                "try_it",
+                [
+                  32
+                ]
+              ]
+            ],
+            [
+              [
+                "try_it",
+                [
+                  32,
+                  102
+                ]
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    "chosen-58k": {
+      "files": 492,
+      "cases": {
+        "source boundaries": [
+          3125,
+          492
+        ],
+        "edges agree": [
+          2312,
+          464
+        ],
+        "agrees": [
+          2312,
+          464
+        ],
+        "matched marker": [
+          2312,
+          464
+        ],
+        "before": [
+          1968,
+          492
+        ],
+        "after": [
+          1353,
+          492
+        ],
+        "absent in both": [
+          659,
+          386
+        ],
+        "no anchor": [
+          659,
+          386
+        ],
+        "after tail": [
+          573,
+          464
+        ],
+        "body preserved": [
+          464,
+          464
+        ],
+        "empty": [
+          296,
+          156
+        ],
+        "edge split by marker": [
+          44,
+          44
+        ],
+        "different step": [
+          28,
+          28
+        ],
+        "failed KeyError": [
+          28,
+          28
+        ],
+        "edge-specific marker": [
+          16,
+          16
+        ]
+      },
+      "examples": {
+        "after tail": [
+          "alls_0_0_0",
+          [
+            46,
+            226,
+            [
+              52,
+              224
+            ],
+            [
+              53
+            ]
+          ]
+        ],
+        "no anchor": [
+          "alls_0_0_0",
+          [
+            167,
+            [
+              [
+                "after",
+                [
+                  127,
+                  168,
+                  145,
+                  154,
+                  "statement"
+                ]
+              ]
+            ]
+          ]
+        ],
+        "edge-specific marker": [
+          "bound_0_2_0",
+          [
+            "check",
+            133,
+            36,
+            [
+              30
+            ],
+            [
+              30,
+              70,
+              75
+            ]
+          ]
+        ],
+        "different step": [
+          "cond_1_2_0",
+          [
+            "check",
+            31,
+            [
+              [
+                147,
+                154
+              ],
+              "Other",
+              [],
+              [
+                32,
+                32
+              ]
+            ],
+            [
+              [
+                147,
+                154
+              ],
+              "Other",
+              [],
+              [
+                50
+              ]
+            ]
+          ]
+        ],
+        "failed KeyError": [
+          "cond_1_2_0",
+          "'entered'"
+        ]
+      }
+    },
+    "alts-58k": {
+      "files": 256,
+      "cases": {
+        "source boundaries": [
+          2112,
+          256
+        ],
+        "matched marker": [
+          1832,
+          256
+        ],
+        "edges agree": [
+          1770,
+          256
+        ],
+        "agrees": [
+          1770,
+          256
+        ],
+        "before": [
+          1024,
+          256
+        ],
+        "after": [
+          768,
+          256
+        ],
+        "empty": [
+          576,
+          256
+        ],
+        "absent in both": [
+          280,
+          256
+        ],
+        "no anchor": [
+          280,
+          256
+        ],
+        "body preserved": [
+          256,
+          256
+        ],
+        "after tail": [
+          256,
+          256
+        ],
+        "wrong incoming edges": [
+          50,
+          50
+        ],
+        "wrong point": [
+          50,
+          50
+        ],
+        "missing point": [
+          12,
+          12
+        ]
+      },
+      "examples": {
+        "after tail": [
+          "or_0_0_0_0",
+          [
+            84,
+            283,
+            [
+              90,
+              281
+            ],
+            [
+              55
+            ]
+          ]
+        ],
+        "wrong incoming edges": [
+          "or_0_0_0_0",
+          [
+            "check",
+            209,
+            [
+              [
+                27,
+                32
+              ]
+            ],
+            [
+              [
+                27,
+                31
+              ],
+              [
+                27,
+                32
+              ]
+            ]
+          ]
+        ],
+        "wrong point": [
+          "or_0_0_0_0",
+          [
+            209,
+            [
+              [
+                "before",
+                [
+                  191,
+                  232,
+                  209,
+                  218,
+                  "statement"
+                ]
+              ]
+            ],
+            [
+              [
+                "check",
+                [
+                  32
+                ]
+              ]
+            ],
+            [
+              [
+                "check",
+                [
+                  31,
+                  32
+                ]
+              ]
+            ]
+          ]
+        ],
+        "no anchor": [
+          "or_0_0_0_0",
+          [
+            231,
+            [
+              [
+                "after",
+                [
+                  191,
+                  232,
+                  209,
+                  218,
+                  "statement"
+                ]
+              ]
+            ]
+          ]
+        ],
+        "missing point": [
+          "or_0_0_2_0",
+          [
+            239,
+            [
+              [
+                "before",
+                [
+                  221,
+                  262,
+                  239,
+                  248,
+                  "statement"
+                ]
+              ]
+            ],
+            [
+              [
+                "check",
+                [
+                  32
+                ]
+              ]
+            ],
+            []
+          ]
+        ]
+      }
+    },
+    "alts-58l": {
+      "files": 256,
+      "cases": {
+        "source boundaries": [
+          2112,
+          256
+        ],
+        "matched marker": [
+          1832,
+          256
+        ],
+        "edges agree": [
+          1820,
+          256
+        ],
+        "agrees": [
+          1820,
+          256
+        ],
+        "before": [
+          1024,
+          256
+        ],
+        "after": [
+          768,
+          256
+        ],
+        "empty": [
+          576,
+          256
+        ],
+        "absent in both": [
+          280,
+          256
+        ],
+        "no anchor": [
+          280,
+          256
+        ],
+        "body preserved": [
+          256,
+          256
+        ],
+        "after tail": [
+          256,
+          256
+        ],
+        "missing point": [
+          12,
+          12
+        ]
+      },
+      "examples": {
+        "after tail": [
+          "or_0_0_0_0",
+          [
+            84,
+            283,
+            [
+              90,
+              281
+            ],
+            [
+              55
+            ]
+          ]
+        ],
+        "no anchor": [
+          "or_0_0_0_0",
+          [
+            231,
+            [
+              [
+                "after",
+                [
+                  191,
+                  232,
+                  209,
+                  218,
+                  "statement"
+                ]
+              ]
+            ]
+          ]
+        ],
+        "missing point": [
+          "or_0_0_2_0",
+          [
+            239,
+            [
+              [
+                "before",
+                [
+                  221,
+                  262,
+                  239,
+                  248,
+                  "statement"
+                ]
+              ]
+            ],
+            [
+              [
+                "check",
+                [
+                  32
+                ]
+              ]
+            ],
+            []
+          ]
+        ]
+      }
+    },
+    "markers-all-58m": {
+      "files": 4706,
+      "cases": {
+        "source boundaries": [
+          63018,
+          4706
+        ],
+        "matched marker": [
+          61080,
+          4706
+        ],
+        "edges agree": [
+          61073,
+          4706
+        ],
+        "agrees": [
+          61073,
+          4706
+        ],
+        "before": [
+          49816,
+          4706
+        ],
+        "after": [
+          41568,
+          4554
+        ],
+        "body preserved": [
+          11903,
+          4706
+        ],
+        "after tail": [
+          2757,
+          1651
+        ],
+        "absent in both": [
+          1938,
+          1098
+        ],
+        "no anchor": [
+          1938,
+          1098
+        ],
+        "empty": [
+          1067,
+          654
+        ],
+        "test mode only before": [
+          15,
+          2
+        ],
+        "test mode only after": [
+          15,
+          2
+        ],
+        "wrong incoming edges": [
+          7,
+          7
+        ],
+        "wrong point": [
+          7,
+          7
+        ],
+        "edge split by marker": [
+          4,
+          4
+        ],
+        "edge-specific marker": [
+          4,
+          4
+        ]
+      },
+      "examples": {
+        "after tail": [
+          "adapter_loops_on_mut_1066",
+          [
+            239,
+            338,
+            [
+              249,
+              332
+            ],
+            [
+              51
+            ]
+          ]
+        ],
+        "no anchor": [
+          "approx_loop_nested_853",
+          [
+            679,
+            [
+              [
+                "after",
+                [
+                  576,
+                  680,
+                  668,
+                  674,
+                  "statement"
+                ]
+              ]
+            ]
+          ]
+        ],
+        "wrong incoming edges": [
+          "inline__leaving_sides_leaving_side_of_a_let_else_reaches_no_join",
+          [
+            "main",
+            171,
+            [
+              [
+                99,
+                100
+              ]
+            ],
+            [
+              [
+                91,
+                98
+              ]
+            ]
+          ]
+        ],
+        "wrong point": [
+          "inline__leaving_sides_leaving_side_of_a_let_else_reaches_no_join",
+          [
+            171,
+            [
+              [
+                "before",
+                [
+                  157,
+                  190,
+                  171,
+                  180,
+                  "statement"
+                ]
+              ]
+            ],
+            [
+              [
+                "main",
+                [
+                  100
+                ]
+              ]
+            ],
+            [
+              [
+                "main",
+                [
+                  98
+                ]
+              ]
+            ]
+          ]
+        ],
+        "edge-specific marker": [
+          "loop_maybe_init_in_arm_1495",
+          [
+            "match_arm_loop",
+            731,
+            17,
+            [
+              15
+            ],
+            [
+              15,
+              45
+            ]
+          ]
+        ],
+        "test mode only before": [
+          "rv3_1954_inline_calls",
+          [
+            1346,
+            [
+              1340,
+              1602,
+              1346,
+              1381,
+              "statement"
+            ],
+            [
+              [
+                "runtime_checks",
+                [
+                  0
+                ]
+              ]
+            ]
+          ]
+        ],
+        "test mode only after": [
+          "rv3_1954_inline_calls",
+          [
+            1386,
+            [
+              1340,
+              1602,
+              1346,
+              1381,
+              "statement"
+            ],
+            [
+              [
+                "runtime_checks",
+                [
+                  34
+                ]
+              ]
+            ]
+          ]
+        ]
+      }
+    }
+  },
+  "rejected": 80,
+  "controls": {
+    "both_0_0_0": {
+      "outcomes": [
+        [
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ]
+        ],
+        [
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_0_1_0": {
+      "outcomes": [
+        [
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ]
+        ],
+        [
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_0_0_1": {
+      "outcomes": [
+        [
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ]
+        ],
+        [
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_0_1_1": {
+      "outcomes": [
+        [
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ]
+        ],
+        [
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_1_0_0": {
+      "outcomes": [
+        [
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ]
+        ],
+        [
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_1_1_0": {
+      "outcomes": [
+        [
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ]
+        ],
+        [
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_1_0_1": {
+      "outcomes": [
+        [
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ],
+          [
+            18,
+            1,
+            21
+          ]
+        ],
+        [
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            18,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ],
+          [
+            20,
+            0,
+            21
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_1_1_1": {
+      "outcomes": [
+        [
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ],
+          [
+            19,
+            1,
+            22
+          ]
+        ],
+        [
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            19,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ],
+          [
+            21,
+            0,
+            22
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_2_0_0": {
+      "outcomes": [
+        [
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ]
+        ],
+        [
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_2_1_0": {
+      "outcomes": [
+        [
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ]
+        ],
+        [
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_2_0_1": {
+      "outcomes": [
+        [
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ],
+          [
+            20,
+            1,
+            23
+          ]
+        ],
+        [
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            20,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ],
+          [
+            22,
+            0,
+            23
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_2_1_1": {
+      "outcomes": [
+        [
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ],
+          [
+            21,
+            1,
+            24
+          ]
+        ],
+        [
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            21,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ],
+          [
+            23,
+            0,
+            24
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_3_0_0": {
+      "outcomes": [
+        [
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ]
+        ],
+        [
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_3_1_0": {
+      "outcomes": [
+        [
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ]
+        ],
+        [
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_3_0_1": {
+      "outcomes": [
+        [
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ],
+          [
+            11,
+            1,
+            14
+          ]
+        ],
+        [
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            11,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ],
+          [
+            13,
+            0,
+            14
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    },
+    "both_3_1_1": {
+      "outcomes": [
+        [
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ],
+          [
+            12,
+            1,
+            15
+          ]
+        ],
+        [
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            12,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ],
+          [
+            14,
+            0,
+            15
+          ]
+        ]
+      ],
+      "rejected": {
+        "opposite outcome": "split changed by other insertions",
+        "not a jump": "different length",
+        "jump has an operand": "different length",
+        "two successors": "different length",
+        "wrong marker instruction": "unexpected sequence"
+      }
+    }
+  }
+}

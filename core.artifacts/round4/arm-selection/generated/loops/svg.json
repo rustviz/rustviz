@@ -1,0 +1,16 @@
+{
+  "counts": {
+    "elements.arrow": 2067,
+    "elements.dot": 4700,
+    "elements.fn": 160,
+    "elements.line": 10246,
+    "verified.guard-start": 96,
+    "wanted.arrow": 2067,
+    "wanted.dot": 5155,
+    "wanted.fn": 160,
+    "wanted.line": 10246
+  },
+  "examples": {},
+  "files": 412,
+  "programs": {}
+}

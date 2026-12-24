@@ -1,0 +1,1446 @@
+{
+  "counts": {
+    "raw": 37,
+    "proved": 37,
+    "unresolved": 0,
+    "assignments": 26,
+    "jumps": 11
+  },
+  "proofs": [
+    {
+      "program": "arm_join_boundaries_1966",
+      "body": 15,
+      "mark": "trace@b15_p2@L79-80:line:revoked_privilege",
+      "row": 80,
+      "proof": [
+        {
+          "drop": [
+            3,
+            10
+          ],
+          "place": {
+            "local": 9,
+            "projection": []
+          },
+          "successor": [
+            4,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            3,
+            9
+          ],
+          "compiler_span": [
+            1750,
+            1755
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              3,
+              9
+            ],
+            [
+              3,
+              10
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "break_join_boundaries_1966",
+      "body": 9,
+      "mark": "text@b9_p0@L16-17:branch_line:revoked_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            5,
+            10
+          ],
+          "place": {
+            "local": 10,
+            "projection": []
+          },
+          "successor": [
+            6,
+            0
+          ],
+          "loans": [
+            2
+          ],
+          "jump": [
+            5,
+            9
+          ],
+          "compiler_span": [
+            356,
+            361
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              5,
+              9
+            ],
+            [
+              5,
+              10
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends",
+      "body": 9,
+      "mark": "a@b9_p0@L8-9:line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            4,
+            1
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            5,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            207,
+            208
+          ],
+          "assignment": [
+            207,
+            270
+          ]
+        }
+      ]
+    },
+    {
+      "program": "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends",
+      "body": 9,
+      "mark": "a@b9_p0@L9-10:line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            4,
+            1
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            5,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            207,
+            208
+          ],
+          "assignment": [
+            207,
+            270
+          ]
+        }
+      ]
+    },
+    {
+      "program": "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends",
+      "body": 9,
+      "mark": "a@b9_p0@L10-11:line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            4,
+            1
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            5,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            207,
+            208
+          ],
+          "assignment": [
+            207,
+            270
+          ]
+        }
+      ]
+    },
+    {
+      "program": "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends",
+      "body": 9,
+      "mark": "a@b9_p0@L12-13:line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            4,
+            1
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            5,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            207,
+            208
+          ],
+          "assignment": [
+            207,
+            270
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L11-12:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L12-13:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L13-14:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L15-16:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L57-58:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L58-59:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L59-60:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 17,
+      "mark": "old@b17_p3@L69-70:line:partial_privilege",
+      "row": 72,
+      "proof": [
+        {
+          "drop": [
+            3,
+            1
+          ],
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "successor": [
+            4,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1789,
+            1790
+          ],
+          "assignment": [
+            1789,
+            1816
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__drops_guard_with_break",
+      "body": 10,
+      "mark": "active@L18-19:line:partial_privilege",
+      "row": 19,
+      "proof": [
+        {
+          "drop": [
+            13,
+            4
+          ],
+          "place": {
+            "local": 20,
+            "projection": []
+          },
+          "successor": [
+            20,
+            0
+          ],
+          "loans": [
+            4
+          ],
+          "jump": [
+            13,
+            1
+          ],
+          "compiler_span": [
+            377,
+            382
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              13,
+              1
+            ],
+            [
+              13,
+              2
+            ],
+            [
+              13,
+              3
+            ],
+            [
+              13,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__mutex_guard_in_condition_continue",
+      "body": 4,
+      "mark": "tickets@L7-8:line:partial_privilege",
+      "row": 8,
+      "proof": [
+        {
+          "drop": [
+            13,
+            4
+          ],
+          "place": {
+            "local": 12,
+            "projection": []
+          },
+          "successor": [
+            22,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            13,
+            1
+          ],
+          "compiler_span": [
+            218,
+            219
+          ],
+          "keyword": "continue",
+          "path": [
+            [
+              13,
+              1
+            ],
+            [
+              13,
+              2
+            ],
+            [
+              13,
+              3
+            ],
+            [
+              13,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__mutex_while_let_temporary",
+      "body": 4,
+      "mark": "queue@L7-8:line:partial_privilege",
+      "row": 8,
+      "proof": [
+        {
+          "drop": [
+            13,
+            4
+          ],
+          "place": {
+            "local": 12,
+            "projection": []
+          },
+          "successor": [
+            19,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            13,
+            1
+          ],
+          "compiler_span": [
+            208,
+            209
+          ],
+          "keyword": "continue",
+          "path": [
+            [
+              13,
+              1
+            ],
+            [
+              13,
+              2
+            ],
+            [
+              13,
+              3
+            ],
+            [
+              13,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__rc_refcell_account",
+      "body": 5,
+      "mark": "partner@L9-10:line:partial_privilege",
+      "row": 11,
+      "proof": [
+        {
+          "drop": [
+            18,
+            9
+          ],
+          "place": {
+            "local": 18,
+            "projection": []
+          },
+          "successor": [
+            23,
+            0
+          ],
+          "loans": [
+            3
+          ],
+          "jump": [
+            18,
+            6
+          ],
+          "compiler_span": [
+            306,
+            311
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              18,
+              6
+            ],
+            [
+              18,
+              7
+            ],
+            [
+              18,
+              8
+            ],
+            [
+              18,
+              9
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__rc_refcell_account",
+      "body": 5,
+      "mark": "partner@L10-11:line:partial_privilege",
+      "row": 11,
+      "proof": [
+        {
+          "drop": [
+            18,
+            9
+          ],
+          "place": {
+            "local": 18,
+            "projection": []
+          },
+          "successor": [
+            23,
+            0
+          ],
+          "loans": [
+            3
+          ],
+          "jump": [
+            18,
+            6
+          ],
+          "compiler_span": [
+            306,
+            311
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              18,
+              6
+            ],
+            [
+              18,
+              7
+            ],
+            [
+              18,
+              8
+            ],
+            [
+              18,
+              9
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__refcell_guard_continue",
+      "body": 4,
+      "mark": "queue@L6-7:line:partial_privilege",
+      "row": 7,
+      "proof": [
+        {
+          "drop": [
+            12,
+            4
+          ],
+          "place": {
+            "local": 10,
+            "projection": []
+          },
+          "successor": [
+            20,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            12,
+            1
+          ],
+          "compiler_span": [
+            187,
+            188
+          ],
+          "keyword": "continue",
+          "path": [
+            [
+              12,
+              1
+            ],
+            [
+              12,
+              2
+            ],
+            [
+              12,
+              3
+            ],
+            [
+              12,
+              4
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__refcell_guard_in_condition_nested",
+      "body": 4,
+      "mark": "words@L6-7:line:partial_privilege",
+      "row": 8,
+      "proof": [
+        {
+          "drop": [
+            35,
+            0
+          ],
+          "place": {
+            "local": 13,
+            "projection": []
+          },
+          "successor": [
+            36,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            19,
+            4
+          ],
+          "compiler_span": [
+            250,
+            251
+          ],
+          "keyword": "continue",
+          "path": [
+            [
+              19,
+              4
+            ],
+            [
+              19,
+              5
+            ],
+            [
+              19,
+              6
+            ],
+            [
+              34,
+              0
+            ],
+            [
+              34,
+              1
+            ],
+            [
+              35,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__refcell_guard_in_condition_nested",
+      "body": 4,
+      "mark": "words@L7-8:line:partial_privilege",
+      "row": 8,
+      "proof": [
+        {
+          "drop": [
+            35,
+            0
+          ],
+          "place": {
+            "local": 13,
+            "projection": []
+          },
+          "successor": [
+            36,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            19,
+            4
+          ],
+          "compiler_span": [
+            250,
+            251
+          ],
+          "keyword": "continue",
+          "path": [
+            [
+              19,
+              4
+            ],
+            [
+              19,
+              5
+            ],
+            [
+              19,
+              6
+            ],
+            [
+              34,
+              0
+            ],
+            [
+              34,
+              1
+            ],
+            [
+              35,
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "learner__refcell_guard_in_while_let",
+      "body": 4,
+      "mark": "queue@L6-7:line:partial_privilege",
+      "row": 7,
+      "proof": [
+        {
+          "drop": [
+            12,
+            5
+          ],
+          "place": {
+            "local": 10,
+            "projection": []
+          },
+          "successor": [
+            20,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            12,
+            1
+          ],
+          "compiler_span": [
+            169,
+            174
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              12,
+              1
+            ],
+            [
+              12,
+              2
+            ],
+            [
+              12,
+              3
+            ],
+            [
+              12,
+              4
+            ],
+            [
+              12,
+              5
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_1916_drop_holder_field",
+      "body": 13,
+      "mark": "b@L8-9:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            8,
+            1
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            9,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            237,
+            238
+          ],
+          "assignment": [
+            237,
+            306
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_1916_drop_holder_field",
+      "body": 13,
+      "mark": "b@L9-10:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            8,
+            1
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            9,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            237,
+            238
+          ],
+          "assignment": [
+            237,
+            306
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_1916_drop_holder_field",
+      "body": 13,
+      "mark": "b@L11-12:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            8,
+            1
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            9,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            237,
+            238
+          ],
+          "assignment": [
+            237,
+            306
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_1916_drop_holder_short_circuit",
+      "body": 9,
+      "mark": "b@L12-13:branch_line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            8,
+            2
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            9,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            195,
+            196
+          ],
+          "assignment": [
+            195,
+            295
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_1916_drop_holder_short_circuit_release",
+      "body": 9,
+      "mark": "b@L10-11:branch_line:partial_privilege",
+      "row": 12,
+      "proof": [
+        {
+          "drop": [
+            10,
+            2
+          ],
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "successor": [
+            11,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            194,
+            195
+          ],
+          "assignment": [
+            194,
+            290
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1677_drop_holder_reassign_if",
+      "body": 9,
+      "mark": "b@L9-10:line:partial_privilege",
+      "row": 15,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            202,
+            203
+          ],
+          "assignment": [
+            202,
+            278
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1677_drop_holder_reassign_if",
+      "body": 9,
+      "mark": "b@L10-11:line:partial_privilege",
+      "row": 15,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            202,
+            203
+          ],
+          "assignment": [
+            202,
+            278
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1677_drop_holder_reassign_if",
+      "body": 9,
+      "mark": "b@L11-12:line:partial_privilege",
+      "row": 15,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            202,
+            203
+          ],
+          "assignment": [
+            202,
+            278
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1677_drop_holder_reassign_if",
+      "body": 9,
+      "mark": "b@L13-14:line:partial_privilege",
+      "row": 15,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            202,
+            203
+          ],
+          "assignment": [
+            202,
+            278
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1778_drop_holder_moved_in_rhs",
+      "body": 9,
+      "mark": "b@L12-13:branch_line:partial_privilege",
+      "row": 14,
+      "proof": [
+        {
+          "drop": [
+            10,
+            1
+          ],
+          "place": {
+            "local": 7,
+            "projection": []
+          },
+          "successor": [
+            11,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            221,
+            222
+          ],
+          "assignment": [
+            221,
+            316
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1783_reassign_drop_before_move_in",
+      "body": 9,
+      "mark": "b@L7-8:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            198,
+            199
+          ],
+          "assignment": [
+            198,
+            274
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1783_reassign_drop_before_move_in",
+      "body": 9,
+      "mark": "b@L8-9:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            198,
+            199
+          ],
+          "assignment": [
+            198,
+            274
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1783_reassign_drop_before_move_in",
+      "body": 9,
+      "mark": "b@L9-10:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            198,
+            199
+          ],
+          "assignment": [
+            198,
+            274
+          ]
+        }
+      ]
+    },
+    {
+      "program": "rv3_issues__1783_reassign_drop_before_move_in",
+      "body": 9,
+      "mark": "b@L11-12:line:partial_privilege",
+      "row": 13,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            198,
+            199
+          ],
+          "assignment": [
+            198,
+            274
+          ]
+        }
+      ]
+    }
+  ],
+  "questions": []
+}

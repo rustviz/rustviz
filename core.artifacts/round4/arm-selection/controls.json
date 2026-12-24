@@ -1,0 +1,983 @@
+[
+  {
+    "source": "same_1_2_0",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_0",
+    "arm": "None",
+    "use": "drop(value);",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_0",
+    "arm": "Some(_)",
+    "use": "drop(value);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_0",
+    "arm": "Some(x)",
+    "use": "drop(value);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `value`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_0",
+    "arm": "Some(x)",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_1",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_1",
+    "arm": "None",
+    "use": "drop(value);",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_1",
+    "arm": "Some(_)",
+    "use": "drop(value);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_1",
+    "arm": "Some(x)",
+    "use": "drop(value);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `value`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_1",
+    "arm": "Some(x)",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_2",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_2",
+    "arm": "None",
+    "use": "drop(value);",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_2",
+    "arm": "Some(_)",
+    "use": "drop(value);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_2",
+    "arm": "Some(x)",
+    "use": "drop(value);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `value`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_2",
+    "arm": "Some(x)",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_3",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_3",
+    "arm": "None",
+    "use": "drop(value);",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_3",
+    "arm": "Some(_)",
+    "use": "drop(value);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_3",
+    "arm": "Some(x)",
+    "use": "drop(value);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `value`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "same_1_2_3",
+    "arm": "Some(x)",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "after successful guard",
+    "use": "let _ = s.len();",
+    "line": 15,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "after successful guard",
+    "use": "drop(s);",
+    "line": 15,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "after successful guard",
+    "use": "drop(item);",
+    "line": 15,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `item`",
+        "at": [
+          15
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        15
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "after successful guard",
+    "use": "let _ = items.len();",
+    "line": 15,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `items`",
+        "at": [
+          15
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        15
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "after successful guard",
+    "use": "let _ = out.len();",
+    "line": 15,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in None",
+    "use": "let _ = s.len();",
+    "line": 19,
+    "expected": "E0425",
+    "errors": [
+      {
+        "code": "E0425",
+        "message": "cannot find value `s` in this scope",
+        "at": [
+          19
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0425",
+        19
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in None",
+    "use": "drop(s);",
+    "line": 19,
+    "expected": "E0425",
+    "errors": [
+      {
+        "code": "E0425",
+        "message": "cannot find value `s` in this scope",
+        "at": [
+          19
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0425",
+        19
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in None",
+    "use": "drop(item);",
+    "line": 19,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in None",
+    "use": "let _ = items.len();",
+    "line": 19,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `items`",
+        "at": [
+          19
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        19
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in None",
+    "use": "let _ = out.len();",
+    "line": 19,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in guard",
+    "use": "drop(s);",
+    "line": 12,
+    "expected": "E0507",
+    "errors": [
+      {
+        "code": "E0507",
+        "message": "cannot move out of `s` in pattern guard",
+        "at": [
+          12
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0507",
+        12
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in guard",
+    "use": "let _ = &item;",
+    "line": 12,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in guard",
+    "use": "drop(item);",
+    "line": 12,
+    "expected": "E0505",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of moved value",
+        "at": [
+          10
+        ]
+      },
+      {
+        "code": "E0505",
+        "message": "cannot move out of `item` because it is borrowed",
+        "at": [
+          12
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0505",
+        12
+      ],
+      [
+        "E0382",
+        10
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_narrow",
+    "arm": "in guard",
+    "use": "let _ = out.len();",
+    "line": 12,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "after successful guard",
+    "use": "let _ = s.len();",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "after successful guard",
+    "use": "drop(s);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "after successful guard",
+    "use": "drop(item);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `item`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "after successful guard",
+    "use": "let _ = items.len();",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `items`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "after successful guard",
+    "use": "let _ = out.len();",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in None",
+    "use": "let _ = s.len();",
+    "line": 8,
+    "expected": "E0425",
+    "errors": [
+      {
+        "code": "E0425",
+        "message": "cannot find value `s` in this scope",
+        "at": [
+          8
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0425",
+        8
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in None",
+    "use": "drop(s);",
+    "line": 8,
+    "expected": "E0425",
+    "errors": [
+      {
+        "code": "E0425",
+        "message": "cannot find value `s` in this scope",
+        "at": [
+          8
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0425",
+        8
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in None",
+    "use": "drop(item);",
+    "line": 8,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in None",
+    "use": "let _ = items.len();",
+    "line": 8,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `items`",
+        "at": [
+          8
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        8
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in None",
+    "use": "let _ = out.len();",
+    "line": 8,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in guard",
+    "use": "drop(s);",
+    "line": 6,
+    "expected": "E0507",
+    "errors": [
+      {
+        "code": "E0507",
+        "message": "cannot move out of `s` in pattern guard",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0507",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in guard",
+    "use": "let _ = &item;",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in guard",
+    "use": "drop(item);",
+    "line": 6,
+    "expected": "E0505",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of moved value",
+        "at": [
+          5
+        ]
+      },
+      {
+        "code": "E0505",
+        "message": "cannot move out of `item` because it is borrowed",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0505",
+        6
+      ],
+      [
+        "E0382",
+        5
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "p3_5_multiline_spurious_temp_wide",
+    "arm": "in guard",
+    "use": "let _ = out.len();",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "Ok",
+    "use": "drop(x);",
+    "line": 5,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `x`",
+        "at": [
+          5
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        5
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "Ok",
+    "use": "let _ = t.len();",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "Err",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `x`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "Err",
+    "use": "drop(t);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "fallback",
+    "use": "drop(x);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "after match",
+    "use": "drop(x);",
+    "line": 11,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `x`",
+        "at": [
+          11
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        11
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "moved",
+    "arm": "after match",
+    "use": "if let Err(y) = x { drop(y); }",
+    "line": 11,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `x`",
+        "at": [
+          11
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        11
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "original",
+    "use": null,
+    "line": null,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "Ok",
+    "use": "drop(x);",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "Ok",
+    "use": "let _ = t.len();",
+    "line": 5,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "Err",
+    "use": "drop(x);",
+    "line": 6,
+    "expected": "E0382",
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of partially moved value: `x`",
+        "at": [
+          6
+        ]
+      }
+    ],
+    "required": [
+      [
+        "E0382",
+        6
+      ]
+    ],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "Err",
+    "use": "drop(t);",
+    "line": 6,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "fallback",
+    "use": "drop(x);",
+    "line": 9,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "after match",
+    "use": "drop(x);",
+    "line": 11,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  },
+  {
+    "source": "borrowed",
+    "arm": "after match",
+    "use": "if let Err(y) = x { drop(y); }",
+    "line": 11,
+    "expected": null,
+    "errors": [],
+    "required": [],
+    "confirmed": true
+  }
+]

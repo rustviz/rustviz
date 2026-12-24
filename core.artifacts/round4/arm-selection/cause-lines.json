@@ -1,0 +1,568 @@
+{
+ "counts": {
+  "E0381": [
+   2795,
+   170
+  ],
+  "E0381 bound": [
+   2631,
+   170
+  ],
+  "E0381 bound / another claim": [
+   12,
+   1
+  ],
+  "E0381 bound / same rows": [
+   2619,
+   170
+  ],
+  "E0381 here": [
+   2795,
+   170
+  ],
+  "E0381 rejected different declaration": [
+   2619,
+   170
+  ],
+  "E0381 same / assign": [
+   3,
+   1
+  ],
+  "E0381 same / move": [
+   872,
+   170
+  ],
+  "E0381 same / mut": [
+   872,
+   170
+  ],
+  "E0381 same / read": [
+   872,
+   170
+  ],
+  "E0381 unmatched / no named line": [
+   92,
+   9
+  ],
+  "E0381 unmatched / other body": [
+   56,
+   7
+  ],
+  "E0381 unmatched / other lane": [
+   16,
+   3
+  ],
+  "E0382": [
+   98298,
+   4116
+  ],
+  "E0382 / implicit call / extra page row": [
+   9,
+   1
+  ],
+  "E0382 / implicit call / same rows": [
+   4902,
+   176
+  ],
+  "E0382 / into closure here / different rows": [
+   12,
+   1
+  ],
+  "E0382 / into closure here / same rows": [
+   2223,
+   127
+  ],
+  "E0382 / method call / different rows": [
+   661,
+   38
+  ],
+  "E0382 / method call / extra page row": [
+   9,
+   1
+  ],
+  "E0382 / method call / same rows": [
+   2743,
+   189
+  ],
+  "E0382 / multiple / extra page row": [
+   60,
+   7
+  ],
+  "E0382 / multiple / same rows": [
+   622,
+   80
+  ],
+  "E0382 / partially moved / different rows": [
+   625,
+   33
+  ],
+  "E0382 / partially moved / extra page row": [
+   653,
+   51
+  ],
+  "E0382 / partially moved / same rows": [
+   9295,
+   724
+  ],
+  "E0382 / previous iteration / extra page row": [
+   5,
+   1
+  ],
+  "E0382 / previous iteration / only inserted move": [
+   1564,
+   393
+  ],
+  "E0382 / previous iteration / same rows": [
+   314,
+   9
+  ],
+  "E0382 bound": [
+   51048,
+   2250
+  ],
+  "E0382 bound / different rows": [
+   679,
+   39
+  ],
+  "E0382 bound / extra page row": [
+   937,
+   62
+  ],
+  "E0382 bound / only inserted move": [
+   1564,
+   393
+  ],
+  "E0382 bound / same rows": [
+   47861,
+   2038
+  ],
+  "E0382 bound / unidentified cause": [
+   7,
+   2
+  ],
+  "E0382 elsewhere": [
+   44313,
+   4113
+  ],
+  "E0382 elsewhere / caused by insertion": [
+   43727,
+   4113
+  ],
+  "E0382 elsewhere / no insertion label": [
+   586,
+   78
+  ],
+  "E0382 here": [
+   53985,
+   2306
+  ],
+  "E0382 label / capture use": [
+   2322,
+   133
+  ],
+  "E0382 label / closure": [
+   2319,
+   133
+  ],
+  "E0382 label / implicit": [
+   5022,
+   181
+  ],
+  "E0382 label / method": [
+   3551,
+   234
+  ],
+  "E0382 label / operator": [
+   114,
+   10
+  ],
+  "E0382 label / partially": [
+   10972,
+   729
+  ],
+  "E0382 label / previous iteration": [
+   1931,
+   401
+  ],
+  "E0382 multiple rows": [
+   694,
+   84
+  ],
+  "E0382 rejected extra and missing row": [
+   47861,
+   2038
+  ],
+  "E0382 requires panel numbering": [
+   114,
+   13
+  ],
+  "E0382 same / assign": [
+   166,
+   43
+  ],
+  "E0382 same / move": [
+   15845,
+   2038
+  ],
+  "E0382 same / mut": [
+   15925,
+   2038
+  ],
+  "E0382 same / read": [
+   15925,
+   2038
+  ],
+  "E0382 self on previous iteration": [
+   1612,
+   396
+  ],
+  "E0382 unmatched / no named line": [
+   2745,
+   166
+  ],
+  "E0382 unmatched / other body": [
+   139,
+   18
+  ],
+  "E0382 unmatched / other declaration": [
+   8,
+   2
+  ],
+  "E0382 unmatched / other lane": [
+   45,
+   8
+  ],
+  "earlier conflict on read": [
+   6352,
+   729
+  ],
+  "earlier read / E0282": [
+   4,
+   3
+  ],
+  "earlier read / E0373": [
+   21,
+   4
+  ],
+  "earlier read / E0499": [
+   1976,
+   129
+  ],
+  "earlier read / E0500": [
+   9,
+   3
+  ],
+  "earlier read / E0501": [
+   35,
+   7
+  ],
+  "earlier read / E0502": [
+   3528,
+   501
+  ],
+  "earlier read / E0503": [
+   146,
+   28
+  ],
+  "earlier read / E0505": [
+   376,
+   120
+  ],
+  "earlier read / E0506": [
+   243,
+   64
+  ],
+  "earlier read / E0524": [
+   5,
+   1
+  ],
+  "earlier read / E0597": [
+   9,
+   2
+  ],
+  "earlier read / flagged readable": [
+   633,
+   68
+  ],
+  "earlier read / flagged unreadable": [
+   790,
+   102
+  ],
+  "repeats same": [
+   104095,
+   4138
+  ]
+ },
+ "labels": [
+  [
+   "E0382",
+   "secondary",
+   "move occurs because `…` has type `…`, which does not implement the `…` trait",
+   78594
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value moved here",
+   72138
+  ],
+  [
+   "E0382",
+   "primary",
+   "value borrowed here after move",
+   58872
+  ],
+  [
+   "E0382",
+   "primary",
+   "value used here after move",
+   26106
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value partially moved here",
+   10182
+  ],
+  [
+   "E0382",
+   "primary",
+   "value borrowed here after partial move",
+   7382
+  ],
+  [
+   "E0382",
+   "secondary",
+   "inside of this loop",
+   6684
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` moved due to this implicit call to `…`",
+   4981
+  ],
+  [
+   "E0382",
+   "primary",
+   "value used here after partial move",
+   3694
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value moved here, in previous iteration of loop",
+   3083
+  ],
+  [
+   "E0381",
+   "secondary",
+   "binding declared here but left uninitialized",
+   2795
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` moved due to this method call",
+   2717
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value moved into closure here",
+   2616
+  ],
+  [
+   "E0382",
+   "secondary",
+   "variable moved due to use in closure",
+   2616
+  ],
+  [
+   "E0381",
+   "primary",
+   "`…` used here but it is possibly-uninitialized",
+   2550
+  ],
+  [
+   "E0382",
+   "primary",
+   "value moved here, in previous iteration of loop",
+   1612
+  ],
+  [
+   "E0382",
+   "secondary",
+   "this reinitialization might get skipped",
+   1371
+  ],
+  [
+   "E0381",
+   "secondary",
+   "binding initialized here in some conditions",
+   1343
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` partially moved due to this method call",
+   850
+  ],
+  [
+   "E0382",
+   "primary",
+   "value partially assigned here after move",
+   598
+  ],
+  [
+   "E0382",
+   "secondary",
+   "this move could be avoided by cloning the original `…`, which is inexpensive",
+   489
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` moved due to this call",
+   463
+  ],
+  [
+   "E0382",
+   "secondary",
+   "use occurs due to use in closure",
+   359
+  ],
+  [
+   "E0382",
+   "secondary",
+   "borrow occurs due to use in closure",
+   327
+  ],
+  [
+   "E0381",
+   "primary",
+   "`…` used here but it isn't initialized",
+   230
+  ],
+  [
+   "E0381",
+   "secondary",
+   "if this `…` condition is `…`, `…` is not initialized",
+   120
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` moved due to usage in operator",
+   114
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value partially moved here, in previous iteration of loop",
+   95
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value partially moved into closure here",
+   90
+  ],
+  [
+   "E0382",
+   "secondary",
+   "variable partially moved due to use in closure",
+   90
+  ],
+  [
+   "E0382",
+   "secondary",
+   "value moved into closure here, in previous iteration of loop",
+   80
+  ],
+  [
+   "E0381",
+   "secondary",
+   "an `…` arm might be missing here, initializing `…`",
+   75
+  ],
+  [
+   "E0381",
+   "secondary",
+   "if the `…` condition is `…` and this `…` arm is executed, `…` is not initialized",
+   60
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` partially moved due to this implicit call to `…`",
+   57
+  ],
+  [
+   "E0381",
+   "secondary",
+   "if the `…` loop runs 0 times, `…` is not initialized",
+   33
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` partially moved due to this call",
+   30
+  ],
+  [
+   "E0382",
+   "primary",
+   "value assigned here after move",
+   30
+  ],
+  [
+   "E0381",
+   "primary",
+   "`…` partially assigned here but it isn't fully initialized",
+   15
+  ],
+  [
+   "E0382",
+   "secondary",
+   "variable moved due to use in coroutine",
+   10
+  ],
+  [
+   "E0381",
+   "secondary",
+   "if this pattern is matched, `…` is not initialized",
+   9
+  ],
+  [
+   "E0382",
+   "secondary",
+   "borrow occurs due to use in coroutine",
+   8
+  ],
+  [
+   "E0382",
+   "secondary",
+   "use occurs due to use in coroutine",
+   6
+  ],
+  [
+   "E0381",
+   "secondary",
+   "if this condition isn't met and the `…` loop runs 0 times, `…` is not initialized",
+   6
+  ],
+  [
+   "E0382",
+   "primary",
+   "value matched on here after move",
+   2
+  ],
+  [
+   "E0382",
+   "secondary",
+   "`…` moved due to this call, in previous iteration of loop",
+   2
+  ]
+ ]
+}

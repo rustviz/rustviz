@@ -1,0 +1,98 @@
+{
+  "cases": {
+    "exit to gap": [
+      320,
+      96
+    ],
+    "inside operation": [
+      647,
+      307
+    ],
+    "operations": [
+      1504,
+      412
+    ],
+    "partial join": [
+      68,
+      56
+    ],
+    "plain event": [
+      6472,
+      412
+    ],
+    "possible event": [
+      814,
+      319
+    ],
+    "statement state": [
+      9058,
+      412
+    ]
+  },
+  "examples": {
+    "operations": [
+      "bind_0_0_0",
+      [
+        3,
+        0
+      ]
+    ],
+    "statement state": [
+      "bind_0_0_0",
+      [
+        "t@L1-2:line:partial_privilege",
+        3,
+        2,
+        {
+          "Before": 0
+        }
+      ]
+    ],
+    "plain event": [
+      "bind_0_0_0",
+      [
+        "caller>t@L1:arrow:init_ref_param",
+        3,
+        {
+          "Entry": 1
+        }
+      ]
+    ],
+    "possible event": [
+      "bind_0_0_0",
+      [
+        "t>x@L3:arrow:copy",
+        3,
+        {
+          "Access": {
+            "at": 10,
+            "index": 1
+          }
+        }
+      ]
+    ],
+    "inside operation": [
+      "bind_0_1_0",
+      [
+        3,
+        12,
+        13
+      ]
+    ],
+    "partial join": [
+      "both_0_0_0",
+      [
+        3,
+        4,
+        14
+      ]
+    ],
+    "exit to gap": [
+      "last_0_0_0",
+      [
+        3,
+        0
+      ]
+    ]
+  }
+}

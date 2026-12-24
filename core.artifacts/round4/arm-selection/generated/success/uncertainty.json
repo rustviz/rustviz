@@ -1,0 +1,42 @@
+{
+  "files": 492,
+  "counts": {
+    "excluded cleanup": [
+      6866,
+      492
+    ],
+    "proved cause": [
+      2668,
+      388
+    ],
+    "rejected equal edges and empty span": [
+      2668,
+      388
+    ],
+    "texts / And": [
+      108,
+      24
+    ],
+    "texts / For": [
+      48,
+      24
+    ],
+    "texts / Guard": [
+      1524,
+      364
+    ],
+    "texts / Match": [
+      48,
+      24
+    ],
+    "texts / Or": [
+      108,
+      24
+    ],
+    "uncertain texts": [
+      1812,
+      388
+    ]
+  },
+  "issues": []
+}

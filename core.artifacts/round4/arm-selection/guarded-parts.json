@@ -1,0 +1,518 @@
+{
+  "same_1_2_0": {
+    "at": [
+      18,
+      1
+    ],
+    "proof": [
+      {
+        "predecessor": 10,
+        "arrival": {
+          "absent": false,
+          "any": true,
+          "parts": [
+            {
+              "absent": false,
+              "init": false,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  }
+                ]
+              }
+            },
+            {
+              "absent": false,
+              "init": false,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "root": true,
+          "via": [
+            10,
+            18
+          ],
+          "whole": false
+        },
+        "part": {
+          "absent": false,
+          "init": false,
+          "place": {
+            "local": 13,
+            "projection": [
+              {
+                "downcast": 1
+              },
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "test": {
+          "aggregate": null,
+          "arity": null,
+          "at": [
+            7,
+            4
+          ],
+          "auto_ref": false,
+          "bool": null,
+          "callable": null,
+          "callee": null,
+          "checked_c9": false,
+          "constant": false,
+          "fields": [],
+          "ignored_let": false,
+          "input": {
+            "local": 13,
+            "projection": []
+          },
+          "k": "Assignment",
+          "op": "Discriminant",
+          "operator": null,
+          "place": {
+            "local": 17,
+            "projection": []
+          },
+          "repr": {
+            "glue": false,
+            "plain": true
+          },
+          "successor": null,
+          "type": "isize",
+          "unit": false,
+          "unit_literal": false,
+          "unsize_slice": false,
+          "usize": null,
+          "variants": [
+            {
+              "arity": 0,
+              "destructor": false,
+              "empty": true,
+              "glue": [],
+              "index": 0,
+              "name": "None",
+              "parts": [],
+              "tag": "0"
+            },
+            {
+              "arity": 1,
+              "destructor": false,
+              "empty": false,
+              "glue": [
+                0
+              ],
+              "index": 1,
+              "name": "Some",
+              "parts": [
+                {
+                  "local": 13,
+                  "projection": [
+                    {
+                      "downcast": 1
+                    },
+                    {
+                      "field": 0
+                    }
+                  ]
+                }
+              ],
+              "tag": "1"
+            }
+          ]
+        },
+        "bb": 7,
+        "choice": "None"
+      },
+      {
+        "predecessor": 15,
+        "arrival": {
+          "absent": false,
+          "any": true,
+          "parts": [
+            {
+              "absent": false,
+              "init": true,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  }
+                ]
+              }
+            },
+            {
+              "absent": false,
+              "init": true,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "root": true,
+          "via": [
+            15,
+            18
+          ],
+          "whole": true
+        },
+        "part": {
+          "absent": false,
+          "init": true,
+          "place": {
+            "local": 13,
+            "projection": [
+              {
+                "downcast": 1
+              },
+              {
+                "field": 0
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "drop": {
+      "at": [
+        18,
+        1
+      ],
+      "cleanup": false,
+      "environment": null,
+      "fields": [
+        "0"
+      ],
+      "glue": true,
+      "guard": {
+        "flag": 28,
+        "off": 17,
+        "on": 19,
+        "switch": 18
+      },
+      "place": {
+        "local": 13,
+        "projection": [
+          {
+            "downcast": 1
+          },
+          {
+            "field": 0
+          }
+        ]
+      },
+      "pointer": null,
+      "runtime": [
+        19,
+        0
+      ],
+      "saved": null,
+      "type": "std::string::String",
+      "variant_gate": null
+    },
+    "page": [
+      {
+        "may": false,
+        "what": {
+          "Leaves": {
+            "then": {
+              "Dropped": {
+                "noun": "Option"
+              }
+            },
+            "what": {
+              "place": {
+                "local": 13,
+                "projection": []
+              },
+              "text": "value",
+              "var": "value"
+            }
+          }
+        },
+        "when": "On each pass"
+      }
+    ],
+    "rejected reversed discriminants": true
+  },
+  "same_1_2_1": {
+    "at": [
+      18,
+      1
+    ],
+    "proof": [
+      {
+        "predecessor": 10,
+        "arrival": {
+          "absent": false,
+          "any": true,
+          "parts": [
+            {
+              "absent": false,
+              "init": false,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  }
+                ]
+              }
+            },
+            {
+              "absent": false,
+              "init": false,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "root": true,
+          "via": [
+            10,
+            18
+          ],
+          "whole": false
+        },
+        "part": {
+          "absent": false,
+          "init": false,
+          "place": {
+            "local": 13,
+            "projection": [
+              {
+                "downcast": 1
+              },
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "test": {
+          "aggregate": null,
+          "arity": null,
+          "at": [
+            7,
+            4
+          ],
+          "auto_ref": false,
+          "bool": null,
+          "callable": null,
+          "callee": null,
+          "checked_c9": false,
+          "constant": false,
+          "fields": [],
+          "ignored_let": false,
+          "input": {
+            "local": 13,
+            "projection": []
+          },
+          "k": "Assignment",
+          "op": "Discriminant",
+          "operator": null,
+          "place": {
+            "local": 17,
+            "projection": []
+          },
+          "repr": {
+            "glue": false,
+            "plain": true
+          },
+          "successor": null,
+          "type": "isize",
+          "unit": false,
+          "unit_literal": false,
+          "unsize_slice": false,
+          "usize": null,
+          "variants": [
+            {
+              "arity": 0,
+              "destructor": false,
+              "empty": true,
+              "glue": [],
+              "index": 0,
+              "name": "None",
+              "parts": [],
+              "tag": "0"
+            },
+            {
+              "arity": 1,
+              "destructor": false,
+              "empty": false,
+              "glue": [
+                0
+              ],
+              "index": 1,
+              "name": "Some",
+              "parts": [
+                {
+                  "local": 13,
+                  "projection": [
+                    {
+                      "downcast": 1
+                    },
+                    {
+                      "field": 0
+                    }
+                  ]
+                }
+              ],
+              "tag": "1"
+            }
+          ]
+        },
+        "bb": 7,
+        "choice": "None"
+      },
+      {
+        "predecessor": 15,
+        "arrival": {
+          "absent": false,
+          "any": true,
+          "parts": [
+            {
+              "absent": false,
+              "init": true,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  }
+                ]
+              }
+            },
+            {
+              "absent": false,
+              "init": true,
+              "place": {
+                "local": 13,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              }
+            }
+          ],
+          "root": true,
+          "via": [
+            15,
+            18
+          ],
+          "whole": true
+        },
+        "part": {
+          "absent": false,
+          "init": true,
+          "place": {
+            "local": 13,
+            "projection": [
+              {
+                "downcast": 1
+              },
+              {
+                "field": 0
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "drop": {
+      "at": [
+        18,
+        1
+      ],
+      "cleanup": false,
+      "environment": null,
+      "fields": [
+        "0"
+      ],
+      "glue": true,
+      "guard": {
+        "flag": 28,
+        "off": 17,
+        "on": 19,
+        "switch": 18
+      },
+      "place": {
+        "local": 13,
+        "projection": [
+          {
+            "downcast": 1
+          },
+          {
+            "field": 0
+          }
+        ]
+      },
+      "pointer": null,
+      "runtime": [
+        19,
+        0
+      ],
+      "saved": null,
+      "type": "std::string::String",
+      "variant_gate": null
+    },
+    "page": [
+      {
+        "may": false,
+        "what": {
+          "Leaves": {
+            "then": {
+              "Dropped": {
+                "noun": "Option"
+              }
+            },
+            "what": {
+              "place": {
+                "local": 13,
+                "projection": []
+              },
+              "text": "value",
+              "var": "value"
+            }
+          }
+        },
+        "when": "On each pass"
+      }
+    ],
+    "rejected reversed discriminants": true
+  }
+}

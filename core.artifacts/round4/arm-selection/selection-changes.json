@@ -1,0 +1,27 @@
+{
+  "axes": {},
+  "baseline": "c55f9cd9",
+  "by_step": {},
+  "changed": 0,
+  "compiler_updated": {
+    "decisions": 9
+  },
+  "errors": [],
+  "inputs": {
+    "rare58n-full": {
+      "added": [
+        "body_selection"
+      ],
+      "compared": 58
+    },
+    "written58n": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "select the arm before entering its body"
+  ],
+  "pages": 4764
+}

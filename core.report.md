@@ -2,9 +2,9 @@
 
 ## Current answer
 
-The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [expression run](core.artifacts/round4/inside/README.md) drew all 4,486 test inputs, 220 reader inputs and 58 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
+The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [arm selection run](core.artifacts/round4/arm-selection/README.md) drew all 4,486 test inputs, 220 reader inputs and 59 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
 
-**The accuracy goal is still open.** In particular, putting a short-circuit expression on two rows can change what the caller is told. Reformatting a match can add a temporary. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
+**The accuracy goal is still open.** In particular, putting a short-circuit expression on two rows can change what the caller is told. Reformatting a match can change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
 ## How to follow one mark
 
@@ -197,3 +197,7 @@ A count correction on 57b brings state disagreements from 850 to 853 in 258 prog
 ## The same input at different widths
 
 The [neutral change run](core.artifacts/round4/neutral/README.md) on 57d flags 2,779 of 9,495 width comparisons, 1,898 of 1,920 exchanged alternatives and 95 of 4,936 spelling changes. Rechecking every usable width pair finds 796 changes in certainty, including 18 among the passes. All 2,963 spelling transformations that failed to draw were invalid. Rustc accepts one narrow match that stopped RustViz in `ways.rs`. This is a separate failure from the [outside run](core.artifacts/round4/neutral/release/compare.json), which reproduced all 26,009 earlier statuses including four size limits.
+
+## After a guard
+
+[58n](core.artifacts/round4/arm-selection/README.md) puts the body entrance after the move of the binding. The extra temporary in the narrow example has gone. The five new sets exposed 777 missing boundaries and 195 wrong points or incoming edges. All 72,801 executable markers in the seven sets now agree with rustc. All 24 guarded `Result` examples that failed to draw now draw. There was no visible change on the 4,764 existing pages. Two objections about empty variants have [separate evidence from rustc](core.artifacts/round4/arm-selection/guarded-parts.json). The certainty of the move still differs between the two spellings of the match.

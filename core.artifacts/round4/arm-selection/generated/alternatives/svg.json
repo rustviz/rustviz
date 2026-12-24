@@ -1,0 +1,20 @@
+{
+  "counts": {
+    "elements.arrow": 1504,
+    "elements.dot": 3728,
+    "elements.fn": 512,
+    "elements.line": 11080,
+    "inside-expression": 3680,
+    "raw.no-text-line": 3680,
+    "raw.silent-line": 3680,
+    "raw.states": 3680,
+    "verified.guard-start": 640,
+    "wanted.arrow": 1504,
+    "wanted.dot": 6116,
+    "wanted.fn": 512,
+    "wanted.line": 11080
+  },
+  "examples": {},
+  "files": 256,
+  "programs": {}
+}

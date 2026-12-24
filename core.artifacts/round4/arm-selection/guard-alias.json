@@ -1,0 +1,84 @@
+{
+  "counts": {
+    "projected capture column": [
+      646,
+      363
+    ],
+    "wrong capture rejected": [
+      4717,
+      363
+    ],
+    "environment rejected": [
+      4717,
+      363
+    ],
+    "projected capture name": [
+      4071,
+      363
+    ],
+    "full capture projection": [
+      44,
+      34
+    ],
+    "closure with its own drop": [
+      90,
+      22
+    ],
+    "same named binding": [
+      218,
+      171
+    ],
+    "detected missing dereference": [
+      218,
+      171
+    ],
+    "detected missing binding": [
+      218,
+      171
+    ],
+    "detected wrong heading": [
+      242,
+      119
+    ],
+    "dereferenced name": [
+      367,
+      171
+    ],
+    "reborrow from named reference": [
+      19,
+      7
+    ],
+    "wrong reborrow name rejected": [
+      19,
+      7
+    ],
+    "verified iterator": [
+      35,
+      35
+    ],
+    "wrong iterator rejected": [
+      35,
+      35
+    ],
+    "wrong iterator spelling rejected": [
+      35,
+      35
+    ],
+    "temporary across a gap": [
+      18,
+      17
+    ],
+    "keeper name": [
+      164,
+      17
+    ],
+    "keeper of named capture": [
+      2,
+      2
+    ]
+  },
+  "raw": 1522,
+  "verified": 1522,
+  "unresolved": [],
+  "failures": []
+}

@@ -236,14 +236,32 @@ def loops(root, pairs):
     return files
 
 
-def alternatives(root,pairs):
-    files={}
-    for i,pat in enumerate(("E::A(t) | E::B(t)", "E::A(_) | E::B(_)", "E::A(_) | E::B(_) | E::C", "E::B(_) | E::A(_) | E::C")):
-        for j,guard in enumerate([""," if yes"," if !yes && some"," if yes || some"]):
-            for l,extra in enumerate(["", "E::C => {}","E::A(t) | E::B(t) if yes => {}", "E::D if !yes => {}"]):
-                for k,last in enumerate(["_", "E::D", "E::C | E::D", "E::A(_) | E::B(_) | E::C | E::D"]):
-                    tail="" if k in [0,3] else "_ => {}"
-                    text=f"""enum E {{ A(String), B(String), C, D }}
+def alternatives(root, pairs):
+    files = {}
+    for i, pat in enumerate(
+        (
+            "E::A(t) | E::B(t)",
+            "E::A(_) | E::B(_)",
+            "E::A(_) | E::B(_) | E::C",
+            "E::B(_) | E::A(_) | E::C",
+        )
+    ):
+        for j, guard in enumerate(
+            ["", " if yes", " if !yes && some", " if yes || some"]
+        ):
+            for l, extra in enumerate(
+                [
+                    "",
+                    "E::C => {}",
+                    "E::A(t) | E::B(t) if yes => {}",
+                    "E::D if !yes => {}",
+                ]
+            ):
+                for k, last in enumerate(
+                    ["_", "E::D", "E::C | E::D", "E::A(_) | E::B(_) | E::C | E::D"]
+                ):
+                    tail = "" if k in [0, 3] else "_ => {}"
+                    text = f"""enum E {{ A(String), B(String), C, D }}
 
 fn check(input: Vec<E>, yes:bool, some:bool) {{
     for x in input {{
@@ -259,8 +277,9 @@ fn check(input: Vec<E>, yes:bool, some:bool) {{
     }}
 }}
 """
-                    save(root,files,f'or_{i}_{j}_{l}_{k}',text)
+                    save(root, files, f"or_{i}_{j}_{l}_{k}", text)
     return files
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

@@ -1,0 +1,86 @@
+{
+  "cases": {
+    "exit to gap": [
+      3096,
+      674
+    ],
+    "inside operation": [
+      3368,
+      674
+    ],
+    "operations": [
+      2696,
+      674
+    ],
+    "plain event": [
+      19186,
+      674
+    ],
+    "possible event": [
+      864,
+      426
+    ],
+    "statement state": [
+      18435,
+      674
+    ]
+  },
+  "examples": {
+    "operations": [
+      "all_0_0_exit",
+      [
+        3,
+        0
+      ]
+    ],
+    "exit to gap": [
+      "all_0_0_exit",
+      [
+        3,
+        0
+      ]
+    ],
+    "inside operation": [
+      "all_0_0_exit",
+      [
+        3,
+        2,
+        3
+      ]
+    ],
+    "statement state": [
+      "all_0_0_exit",
+      [
+        "input@L10-11:line:full_privilege_uninit",
+        3,
+        11,
+        {
+          "Before": 45
+        }
+      ]
+    ],
+    "plain event": [
+      "all_0_0_exit",
+      [
+        "caller>input@L1:arrow:init_ref_param",
+        3,
+        {
+          "Entry": 1
+        }
+      ]
+    ],
+    "possible event": [
+      "all_0_3_exit",
+      [
+        "n@L4:dot:test",
+        3,
+        {
+          "Access": {
+            "at": 41,
+            "index": 1
+          }
+        }
+      ]
+    ]
+  }
+}

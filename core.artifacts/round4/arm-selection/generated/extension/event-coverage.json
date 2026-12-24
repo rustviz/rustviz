@@ -1,0 +1,1587 @@
+{
+  "counts": {
+    "avoiding path": [
+      626,
+      426
+    ],
+    "lane On each pass": [
+      1340,
+      674
+    ],
+    "no avoiding path": [
+      10108,
+      674
+    ],
+    "rejected added may": [
+      18946,
+      674
+    ],
+    "rejected lost may": [
+      864,
+      426
+    ],
+    "several instructions False": [
+      2026,
+      674
+    ],
+    "several instructions True": [
+      12,
+      12
+    ],
+    "unprojected scope": [
+      7028,
+      674
+    ],
+    "variable outlives variant test": [
+      96,
+      72
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "all_0_3_exit",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_3_jumper",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_3_leave",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_3_tail",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_4_exit",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_4_jumper",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_4_leave",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_4_tail",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_6_exit",
+        [
+          4,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"pick\",\"var\":\"pick\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_6_jumper",
+        [
+          4,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"pick\",\"var\":\"pick\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "lane On each pass": [
+      [
+        "all_0_0_exit",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_0_jumper",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_0_leave",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_0_tail",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_1_exit",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_1_jumper",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_1_leave",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_1_tail",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_2_exit",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ],
+      [
+        "all_0_2_jumper",
+        [
+          15,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"String\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "all_0_0_exit",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_jumper",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_leave",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_tail",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_exit",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_jumper",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_leave",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_tail",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_2_exit",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_2_jumper",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Vec\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "all_0_0_exit",
+        [
+          1,
+          5,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_jumper",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_leave",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_0_tail",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_exit",
+        [
+          1,
+          5,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_jumper",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_leave",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_1_tail",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_2_exit",
+        [
+          1,
+          5,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "all_0_2_jumper",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"input\",\"var\":\"input\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions True": [
+      [
+        "variants_0_3_exit",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_3_jumper",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_3_leave",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_3_tail",
+        [
+          3,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_4_exit",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_4_jumper",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_4_leave",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_4_tail",
+        [
+          2,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"flag\",\"var\":\"flag\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_6_exit",
+        [
+          4,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"pick\",\"var\":\"pick\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "variants_0_6_jumper",
+        [
+          4,
+          4,
+          [
+            [
+              "read",
+              "{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"pick\",\"var\":\"pick\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "all_0_0_exit",
+        [
+          "input@L5:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[48,1]}",
+            29
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          5
+        ]
+      ],
+      [
+        "all_0_0_jumper",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[45,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_0_leave",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[43,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_0_tail",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[45,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_1_exit",
+        [
+          "input@L5:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[62,1]}",
+            37
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          5
+        ]
+      ],
+      [
+        "all_0_1_jumper",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[61,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_1_leave",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[61,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_1_tail",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[61,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ],
+      [
+        "all_0_2_exit",
+        [
+          "input@L5:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[62,1]}",
+            39
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          5
+        ]
+      ],
+      [
+        "all_0_2_jumper",
+        [
+          "input@L11:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[61,1]}",
+            null
+          ],
+          "input goes out of scope. Its value moved on L2, so nothing is dropped here.",
+          11
+        ]
+      ]
+    ],
+    "variable outlives variant test": [
+      [
+        "named_0_1_exit",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              21
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_1_jumper",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_1_leave",
+        [
+          41,
+          {
+            "at": 41,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 41
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_1_tail",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_2_exit",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              21
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_2_jumper",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_2_leave",
+        [
+          41,
+          {
+            "at": 41,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 41
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_2_tail",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              19
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_3_exit",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              24
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ],
+      [
+        "named_0_3_jumper",
+        [
+          44,
+          {
+            "at": 44,
+            "blocks": [
+              22
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Before": 44
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": null,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 15,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 15,
+              "projection": [
+                {
+                  "downcast": 1
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 15,
+              "projection": []
+            }
+          }
+        ]
+      ]
+    ]
+  },
+  "files": 674
+}
