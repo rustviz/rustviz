@@ -1,0 +1,942 @@
+[
+  {
+    "program": "rustviz-plugin/tests/loop_move_before_break_980.rs",
+    "body": "in_while",
+    "binding": [
+      "in_while",
+      1
+    ],
+    "variable": "w",
+    "row": 71,
+    "operation": "read",
+    "answer": "E0382",
+    "result": "unexplained-read",
+    "cause": "silent instruction before join",
+    "claim": "Holds",
+    "stretch": [
+      70,
+      71
+    ],
+    "chosen": [
+      0,
+      null,
+      "Other"
+    ],
+    "boundary": 26,
+    "marker_after": [
+      [
+        60,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "the return value"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      2
+    ],
+    "variable": "r",
+    "row": 13,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      12,
+      13
+    ],
+    "chosen": [
+      13,
+      7,
+      "Other"
+    ],
+    "boundary": 12,
+    "marker_after": [
+      [
+        13,
+        7,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍10₎"
+          ],
+          [
+            "Borrow",
+            "b"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+    "body": "branch",
+    "binding": [
+      "branch",
+      3
+    ],
+    "variable": "w",
+    "row": 59,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      58,
+      59
+    ],
+    "chosen": [
+      59,
+      9,
+      "Other"
+    ],
+    "boundary": 12,
+    "marker_after": [
+      [
+        59,
+        6,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍12₎"
+          ],
+          [
+            "Copy",
+            "cond"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+    "body": "branch",
+    "binding": [
+      "branch",
+      3
+    ],
+    "variable": "w",
+    "row": 60,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      59,
+      60
+    ],
+    "chosen": [
+      60,
+      7,
+      "Other"
+    ],
+    "boundary": 16,
+    "marker_after": [
+      [
+        60,
+        7,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍15₎"
+          ],
+          [
+            "Borrow",
+            "h"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+    "body": "dead",
+    "binding": [
+      "dead",
+      2
+    ],
+    "variable": "x",
+    "row": 72,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      71,
+      72
+    ],
+    "chosen": [
+      72,
+      22,
+      "Other"
+    ],
+    "boundary": 12,
+    "marker_after": [
+      [
+        72,
+        22,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍13₎"
+          ],
+          [
+            "Borrow",
+            "early"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/loop_break_join_1296.rs",
+    "body": "nested_break",
+    "binding": [
+      "nested_break",
+      2
+    ],
+    "variable": "s",
+    "row": 49,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "no entry for next statement",
+    "claim": "MovedOut",
+    "stretch": [
+      47,
+      50
+    ],
+    "chosen": [
+      52,
+      18,
+      "Assign"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        50,
+        1,
+        "Other",
+        [
+          [
+            "Close",
+            "t₍10₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/loop_break_after_move.rs",
+    "body": "while_loop",
+    "binding": [
+      "while_loop",
+      1
+    ],
+    "variable": "u",
+    "row": 45,
+    "operation": "read",
+    "answer": "E0382",
+    "result": "unexplained-read",
+    "cause": "silent instruction before join",
+    "claim": "Holds",
+    "stretch": [
+      44,
+      45
+    ],
+    "chosen": [
+      0,
+      null,
+      "Other"
+    ],
+    "boundary": 33,
+    "marker_after": [
+      [
+        35,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "the return value"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/ref_column_styles_1860.rs",
+    "body": "repointed",
+    "binding": [
+      "repointed",
+      3
+    ],
+    "variable": "w",
+    "row": 34,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      33,
+      34
+    ],
+    "chosen": [
+      34,
+      6,
+      "Other"
+    ],
+    "boundary": 12,
+    "marker_after": [
+      [
+        34,
+        3,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍12₎"
+          ],
+          [
+            "Copy",
+            "c"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/ref_column_styles_1860.rs",
+    "body": "repointed",
+    "binding": [
+      "repointed",
+      3
+    ],
+    "variable": "w",
+    "row": 35,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      34,
+      35
+    ],
+    "chosen": [
+      35,
+      7,
+      "Other"
+    ],
+    "boundary": 16,
+    "marker_after": [
+      [
+        35,
+        7,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍15₎"
+          ],
+          [
+            "Borrow",
+            "h"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/loop_break_call_arg.rs",
+    "body": "one_break",
+    "binding": [
+      "one_break",
+      0
+    ],
+    "variable": "g",
+    "row": 42,
+    "operation": "read",
+    "answer": "E0502",
+    "result": "unexplained-read",
+    "cause": "no exit at end of block",
+    "claim": "Holds",
+    "stretch": [
+      41,
+      42
+    ],
+    "chosen": [
+      42,
+      2,
+      "Other"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        40,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍12₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/shapes/str8_match_arm_after_continuation.rs",
+    "body": "loop_match_arm_before_top",
+    "binding": [
+      "loop_match_arm_before_top",
+      1
+    ],
+    "variable": "b",
+    "row": 21,
+    "operation": "read",
+    "answer": "E0502",
+    "result": "unexplained-read",
+    "cause": "no exit at end of block",
+    "claim": "Holds",
+    "stretch": [
+      19,
+      21
+    ],
+    "chosen": [
+      22,
+      24,
+      "Assign"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        12,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍10₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/loop_break_reassign_drop.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      0
+    ],
+    "variable": "a",
+    "row": 14,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "no exit at end of block",
+    "claim": "MovedOut",
+    "stretch": [
+      13,
+      14
+    ],
+    "chosen": [
+      14,
+      2,
+      "Destroy"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        11,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍21₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/inv_library_checkout.rs",
+    "body": "Library::check_out",
+    "binding": [
+      "Library::check_out",
+      0
+    ],
+    "variable": "self.books",
+    "row": 22,
+    "operation": "read",
+    "answer": "E0502",
+    "result": "unexplained-read",
+    "cause": "no exit at end of block",
+    "claim": "Holds",
+    "stretch": [
+      21,
+      22
+    ],
+    "chosen": [
+      22,
+      1,
+      "Other"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        17,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍12₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/geometry_1907/rv3_1907_2711_15_arrow_along_leg.rs",
+    "body": "run",
+    "binding": [
+      "run",
+      1
+    ],
+    "variable": "o",
+    "row": 21,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "exit follows different arm",
+    "claim": "MovedOut",
+    "stretch": [
+      20,
+      21
+    ],
+    "chosen": [
+      22,
+      1,
+      "Other"
+    ],
+    "boundary": 116,
+    "marker_after": [
+      [
+        19,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍43₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/learner/methods_sell_one_item.rs",
+    "body": "Inventory::sell",
+    "binding": [
+      "Inventory::sell",
+      0
+    ],
+    "variable": "self.items",
+    "row": 17,
+    "operation": "read",
+    "answer": "E0502",
+    "result": "unexplained-read",
+    "cause": "no exit at end of block",
+    "claim": "Holds",
+    "stretch": [
+      16,
+      17
+    ],
+    "chosen": [
+      17,
+      1,
+      "Other"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        12,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍9₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/p4_replay_review.rs",
+    "body": "reborrow_after_repoint",
+    "binding": [
+      "reborrow_after_repoint",
+      2
+    ],
+    "variable": "r",
+    "row": 6,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "loan named the binding in place of the referent",
+    "claim": "Borrowed",
+    "stretch": [
+      5,
+      6
+    ],
+    "chosen": [
+      6,
+      45,
+      "Other"
+    ],
+    "boundary": 12,
+    "marker_after": [
+      [
+        6,
+        45,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍10₎"
+          ],
+          [
+            "Borrow",
+            "y"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/geometry_routes_continuation_skip_starts_at_jump.rs",
+    "body": "sum_valid",
+    "binding": [
+      "sum_valid",
+      4
+    ],
+    "variable": "item",
+    "row": 11,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "no entry for next statement",
+    "claim": "MovedOut",
+    "stretch": [
+      10,
+      12
+    ],
+    "chosen": [
+      13,
+      8,
+      "Assign"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        14,
+        1,
+        "Destroy",
+        [
+          [
+            "Drop",
+            "_step"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/geometry_routes_ports_inner_and_outer_merges_are_connected.rs",
+    "body": "f",
+    "binding": [
+      "f",
+      0
+    ],
+    "variable": "s",
+    "row": 15,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "exit follows different arm",
+    "claim": "MovedOut",
+    "stretch": [
+      14,
+      15
+    ],
+    "chosen": [
+      15,
+      1,
+      "Other"
+    ],
+    "boundary": 66,
+    "marker_after": [
+      [
+        13,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍8₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/loop_primes.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      1
+    ],
+    "variable": "primes",
+    "row": 8,
+    "operation": "mut",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "no entry for next statement",
+    "claim": "Borrowed",
+    "stretch": [
+      7,
+      9
+    ],
+    "chosen": [
+      9,
+      0,
+      "Assign"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        9,
+        1,
+        "Other",
+        [
+          [
+            "Close",
+            "t₍33₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/loop_primes.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      1
+    ],
+    "variable": "primes",
+    "row": 8,
+    "operation": "assign",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "no entry for next statement",
+    "claim": "Borrowed",
+    "stretch": [
+      7,
+      9
+    ],
+    "chosen": [
+      9,
+      0,
+      "Assign"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        9,
+        1,
+        "Other",
+        [
+          [
+            "Close",
+            "t₍33₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/edition2024/progen_1906_2711_remaining_04.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      1
+    ],
+    "variable": "p",
+    "row": 15,
+    "operation": "read",
+    "answer": "E0382",
+    "result": "unexplained-read",
+    "cause": "no exit at end of block",
+    "claim": "Holds",
+    "stretch": [
+      14,
+      15
+    ],
+    "chosen": [
+      15,
+      1,
+      "Other"
+    ],
+    "boundary": null,
+    "marker_after": [
+      [
+        10,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍11₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/tooltip_jump_end_nested_fallthrough.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      3
+    ],
+    "variable": "s",
+    "row": 10,
+    "operation": "read",
+    "answer": "accepted",
+    "result": "word",
+    "cause": "exit follows different arm",
+    "claim": "MovedOut",
+    "stretch": [
+      9,
+      10
+    ],
+    "chosen": [
+      10,
+      1,
+      "Other"
+    ],
+    "boundary": 121,
+    "marker_after": [
+      [
+        5,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "t₍18₎"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/tooltip_pass_path_current_values_2.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      1
+    ],
+    "variable": "owner",
+    "row": 12,
+    "operation": "read",
+    "answer": "E0382",
+    "result": "unexplained-read",
+    "cause": "silent instruction before join",
+    "claim": "Holds",
+    "stretch": [
+      11,
+      12
+    ],
+    "chosen": [
+      0,
+      null,
+      "Other"
+    ],
+    "boundary": 20,
+    "marker_after": [
+      [
+        1,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "the return value"
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "program": "rustviz-plugin/tests/inline/tooltip_pass_path_current_values.rs",
+    "body": "main",
+    "binding": [
+      "main",
+      1
+    ],
+    "variable": "owner",
+    "row": 11,
+    "operation": "read",
+    "answer": "E0382",
+    "result": "unexplained-read",
+    "cause": "silent instruction before join",
+    "claim": "Holds",
+    "stretch": [
+      10,
+      11
+    ],
+    "chosen": [
+      0,
+      null,
+      "Other"
+    ],
+    "boundary": 20,
+    "marker_after": [
+      [
+        1,
+        1,
+        "Assign",
+        [
+          [
+            "Store",
+            "the return value"
+          ]
+        ]
+      ]
+    ]
+  }
+]
