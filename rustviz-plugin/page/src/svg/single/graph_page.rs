@@ -1,4 +1,4 @@
-//! A column from the control-flow graph (`facts::graph_lines`): its strokes,
+//! A column from the control-flow graph: its strokes,
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
@@ -77,15 +77,18 @@ fn paint(s: &Stroke, hash: u64, rv: &str, interactive:bool) -> String {
     let dash = |d: &str| if d.is_empty() { String::new() } else { format!(" stroke-dasharray: {d};") };
     let waits = if s.waits { "9 5" } else { "" };
     let line = |class: &str, p: &[Xy], dash: String| format!("<polyline data-hash=\"{hash}\" class=\"{class}\" points=\"{}\" style=\"fill: none; stroke-linejoin: round;{dash}\"/>", points(p));
-    let ink = match s.brush {
-        Brush::Solid => line("solid", &s.points, dash(waits)),
+    let draw = |p:&[Xy]| match s.brush {
+        Brush::Solid => line("solid", p, dash(waits)),
         Brush::Hollow | Brush::Unusable => {
             let dashes = if s.waits || s.brush == Brush::Hollow { waits } else { "4 4" };
-            [-SIDE, SIDE].map(|by| line("hollow", &beside(&s.points, by), dash(dashes))).concat()
+            [-SIDE, SIDE].map(|by| line("hollow", &beside(p, by), dash(dashes))).concat()
         }
-        Brush::Lent => line("lent", &s.points, dash(waits)),
-        Brush::Part => line("part", &s.points, dash(waits)),
+        Brush::Lent => line("lent", p, dash(waits)),
+        Brush::Part => line("part", p, dash(waits)),
     };
+    let mut ink=String::new();
+    for leg in &s.inlets {ink.push_str(&draw(leg));}
+    ink.push_str(&draw(&s.points));
     if !interactive {
         return format!("        <g data-rv-hover=\"\"{rv}>{ink}</g>\n");
     }
@@ -140,6 +143,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
         ink.push_str(&paint(&s, hash, &rv,interactive));
+        rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
     let mut rails = String::new();

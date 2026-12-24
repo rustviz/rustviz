@@ -187,6 +187,10 @@ impl Outgoing {
 
 #[derive(Clone,Default)]
 pub(super) struct Occurrences {
+    /// Releases whose visit is the destruction of the last holder.
+    /// The arm containing that binding determines the domain of
+    /// the release on both dots and their arrow.
+    pub at_drop:BTreeSet<Key>,
     /// Rows of actual dots by compiler release, after contraction.
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     drops:BTreeMap<Point,BTreeSet<ModelRow>>,
@@ -281,10 +285,11 @@ impl Occurrences {
             // skipping the drop explained by another member.
             let mut leaving=BTreeMap::new();
             for &pin in &step.pins {
-                // A return arrow and the holder's copy both use the
-                // decision at the place where the loan ends.
-                if column.is_some_and(|c|c.marks[pin].what=="gives") {continue;}
+                // Decide once, on the lender for a use and on the
+                // holder for the end of its own scope. Another arm
+                // can join the lender without ever having this holder.
                 let r=&pins[pin];
+                if column.is_some_and(|c|c.marks[pin].what=="gives") != self.at_drop.contains(&r.fact) {continue;}
                 let Some(event)=meaning(t,r) else {continue};
                 if matches!(&r.data,Fact::Event {what:Event::Transfer(_),..}) {
                     self.transfers.entry(r.fact).or_default().insert((row,step.jump));

@@ -2322,3 +2322,171 @@ fn deadline_and_dot_point_to_the_same_last_use_in_both_layouts() {
         });
     }
 }
+
+#[test]
+fn a_separate_stroke_keeps_its_input_until_the_meeting() {
+    use crate::drawing::graph_lines::strokes::stretches;
+    use rustviz_words::{Stretch,State};
+    for (fixture,body,label,row) in [
+        ("inline/label_breaks_labelled_block_left_from_a_loop_inside_it","f","name",8),
+        ("geometry_1907/rv3_1907_2711_06_arrow_along_leg","run","s",18)
+    ] {
+        in_body(fixture,body,move|t| {
+            let s=var(t,label);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let lines=c.drawn.pieces.iter().zip(&c.lines).flat_map(|(p,ms)|
+                stretches(&c.drawn,p).into_iter().zip(ms).map(move |(span,m)|(span,p,m)));
+            let mut seen=(false,false);
+            for ((lo,hi),p,line) in lines {
+                let Stretch::Here(State::Moved{may,..})=&line.stretch else {continue};
+                if lo==row {
+                    assert!(!may.possible());
+                    // The last separate interval reaches the brace.
+                    assert_eq!(c.drawn.rows[&p.to],row+1);
+                    assert!(c.drawn.pieces.iter().filter(|q|q.to==p.to).count()>1);
+                    assert_eq!(t.source.insertions[&(row+1)],t.graph.point(line.point()));
+                    let state=t.state(s,line.point());
+                    assert!(state.value.absent && !state.value.present);
+                    assert_eq!(hi,row+1);
+                    seen.0=true;
+                }
+                if lo==row+1 {
+                    assert!(may.possible());
+                    // The gap right after the brace is joined, even
+                    // if the next event is on the following row.
+                    assert_eq!(c.drawn.rows[&p.from],row+1);
+                    assert_eq!(c.drawn.pieces.iter().filter(|q|q.from==p.from).count(),1);
+                    assert_eq!(t.source.insertions[&(row+2)],t.graph.point(line.point()));
+                    let state=t.state(s,line.point());
+                    assert!(state.value.present && state.value.absent);
+                    seen.1=true;
+                }
+            }
+            assert_eq!(seen,(true,true),"{fixture}");
+        });
+    }
+}
+
+#[test]
+fn two_paths_returning_a_loan_have_two_reachable_dots() {
+    in_body("else_if_condition_row_1380","repro",|t| {
+        let e=var(t,"e");
+        let r=var(t,"r");
+        let plan=crate::drawing::project(t);
+        let pic=plan.draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==e).unwrap();
+        let mut lanes=BTreeSet::new();
+        let mut words=BTreeSet::new();
+        for (d,m) in c.drawn.dots.iter().zip(&c.dots).filter(|(d,_)|d.row==11) {
+            assert!(c.drawn.pieces.iter().any(|p|p.to==d.node && c.drawn.meets[&p.to]==d.lane ||
+                p.lane==d.lane && p.passes.contains(&d.node)));
+            lanes.insert(d.lane);
+            words.insert(m.text().words());
+        }
+        assert_eq!((lanes.len(),words.len()),(2,2));
+        // There is no holder line inside the idle arm. Its
+        // endpoint is at the fork and the loan ends on the arm.
+        assert!(words.iter().any(|m|m.contains("on this branch")));
+        assert!(words.iter().any(|m|m.contains("after this")));
+        let holder=pic.columns.iter().find(|c|c.slot==r).unwrap();
+        assert_eq!(holder.drawn.dots.iter().filter(|d|d.row==11).count(),1);
+        let mut ends=Vec::new();
+        for arrow in &pic.arrows {
+            let crate::drawing::End::Dot(from,d)=arrow.from else {continue};
+            let crate::drawing::End::Dot(to,j)=arrow.to else {continue};
+            if pic.columns[from].slot!=r || pic.columns[to].slot!=e {continue;}
+            let point=&holder.drawn.dots[d];
+            let endpoint=&c.drawn.dots[j];
+            ends.push((point.row,endpoint.row));
+            if let Some(edge)=arrow.mark.causes[0].way {
+                assert!(!t.flow.live(r,t.graph.edges[edge].to));
+                assert_eq!(t.intervals(r)[edge].tenure,Tenure::AfterUse);
+                assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&edge)));
+                // An uninterrupted stroke can pass through a
+                // contraction node. Require the painted endpoint
+                // to coincide exactly with this dot on its own lane.
+                let strokes=crate::drawing::graph_lines::strokes::strokes(
+                    &holder.drawn,&|x|x as f64*25.,&|y|y as f64*30.);
+                let peg=(point.lane as f64*25.,point.row as f64*30.);
+                assert!(strokes.iter().any(|a|a.points.last()==Some(&peg)));
+                assert!(strokes.iter().any(|a|a.points.first()==Some(&peg)));
+            }
+        }
+        ends.sort();
+        assert_eq!(ends,[(10,11),(11,11)]);
+        assert!(!plan.checked_structure(t,&pic).keys().any(|k|k.starts_with("structure.")));
+    });
+}
+
+#[test]
+fn a_field_returning_with_its_parent_meets_the_other_drop_lane() {
+    in_body("inline/partial_rails_mutually_exclusive_moves_deny_a_fixed_read_on_the_join","test",|t| {
+        let root=var(t,"s");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let mut checked=0;
+        for c in pic.columns {
+            if !t.vars[c.slot].field || t.vars[c.slot].root()!=root {continue;}
+            let d=&c.drawn;
+            let dot=d.dots.iter().find(|q|q.row==4).unwrap();
+            let tips=d.pieces.iter().filter(|p|d.rows[&p.to]==4).collect::<Vec<_>>();
+            assert_eq!(tips.len(),2);
+            assert_ne!(tips[0].lane,tips[1].lane);
+            assert!(tips.iter().all(|p|d.meets[&p.to]==dot.lane));
+            checked+=1;
+        }
+        assert_eq!(checked,2);
+    });
+}
+
+#[test]
+fn a_container_leaves_scope_even_after_its_last_readable_gap() {
+    use rustviz_words::{Event,Fact};
+    in_body("rare/ways_into_an_exit","stop_after_read",|t| {
+        let s=var(t,"value");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        let mut ends=BTreeSet::new();
+        for (d,m) in c.drawn.dots.iter().zip(&c.dots) {
+            for r in &m.causes {
+                let Fact::Event{what:Event::Leaves{..},may,..}=&r.data else {continue};
+                ends.insert((d.row,may.possible()));
+                if d.row==12 {assert!(t.state(s,At::Before(r.at)).spent());}
+            }
+        }
+        assert_eq!(ends,BTreeSet::from([(7,true),(12,false)]));
+    });
+}
+
+#[test]
+fn a_release_at_a_holder_drop_is_certain_on_either_arm() {
+    use rustviz_words::Fact;
+    for (name,row) in [("earlier",24),("later",34)] {
+        in_body("rare/ways_into_an_exit",name,move |t| {
+            let guard=var(t,"_guard");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let mut counts=(0,0);
+            for col in &pic.columns {
+                for (d,m) in col.drawn.dots.iter().zip(&col.dots) {
+                    for r in &m.causes {
+                        let crate::drawing::Key::End(i)=r.fact else {continue};
+                        if t.limits.ends[i].drop!=Some(guard) {continue;}
+                        assert_eq!(d.row,row);
+                        assert!(matches!(&r.data,Fact::Event{may,..} if !may.possible()));
+                        counts.0+=1;
+                    }
+                }
+            }
+            for arrow in pic.arrows {
+                for r in arrow.mark.causes {
+                    let crate::drawing::Key::End(i)=r.fact else {continue};
+                    if t.limits.ends[i].drop==Some(guard) {
+                        assert!(matches!(r.data,Fact::Event{may,..} if !may.possible()));
+                        counts.1+=1;
+                    }
+                }
+            }
+            assert_eq!(counts,(2,1));
+        });
+    }
+}

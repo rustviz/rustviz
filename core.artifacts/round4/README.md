@@ -424,3 +424,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ### 55a
 
 [Release points](point-deadlines/README.md) recovered the second formatting pair. All 9,982 numeric deadlines lead to matching ends. Three newly linked numbers expose a misplaced dot and a generated scope end pushed one call down. The strict review rose from 5,615 to 5,625 and the 49-rule count from 580 to 581. The comparison lists all 156 changed pages.
+
+### Arm ends, in progress
+
+[56m](arm-ends/README.md) closes lanes at the first shared gap. It restores the 471 expected returns missing in trial 56l. Four cases differ between the holder and its arrow. The subset has zero hidden different dot texts, zero loose ends beside a dot and six return endpoints flagged by the additional line check. The [trial table](arm-ends/trials.json) distinguishes the rejected versions.

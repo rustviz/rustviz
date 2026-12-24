@@ -276,6 +276,7 @@ pub(crate) fn render_crate(
         let mut witness=checker::inventory::witnesses(&t);
         witness["gap_table"]=plan.inspected_gaps(&t);
         witness["paths"]=plan.inspected_paths(&graph);
+        witness["joins"]=plan.inspected_joins(&t,&graph);
         witnesses.push(witness);
       }
       for (&reason,&n) in &graph.hidden.by { *hidden.entry(reason).or_insert(0usize)+=n; }

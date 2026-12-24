@@ -119,6 +119,49 @@ impl Plan {
         if !p.caller.is_empty() {out.push(proof(None,vec![],&self.returns(),&p.caller));}
         Value::Array(out)
     }
+    /// Layout and raw values on the incoming edges, for the independent
+    /// check of which ways each stretch stands for. No selected groups or
+    /// verdicts. Kept out of the page unless inspection is requested.
+    pub fn inspected_joins(&self,t:&checker::Table,p:&Picture)->Value {
+        use checker::At;
+        let mut out=Vec::new();
+        for (c,col) in p.columns.iter().enumerate() {
+            let d=&col.drawn;
+            if d.pieces.is_empty() {continue;}
+            let mut joins=BTreeMap::new();
+            let values=|at| {
+                let v=t.flow.certainty(&t.graph,col.slot,at);
+                [v.present,v.absent,v.stored,v.ever,v.partial]
+            };
+            let mut paths=vec![];
+            for (piece,parts) in d.pieces.iter().zip(&col.lines) {
+                for &e in piece.edges.iter().chain(&piece.approaches) {
+                    let Some(edge)=t.graph.edges.get(e) else {continue};
+                    let n=edge.to;
+                    let ways=&t.graph.nodes[n].before;
+                    if ways.len()<2 {continue;}
+                    joins.entry(n).or_insert_with(|| {
+                        let inputs=ways.iter().map(|&w|(w,values(At::Along(w)))).collect::<Vec<_>>();
+                        let loans=t.flow.loans(At::Before(n)).iter().map(|l|l.id).collect::<Vec<_>>();
+                        let parts=ways.iter().map(|&e|t.flow.missing_parts(&t.graph,col.slot,At::Along(e))).collect::<Vec<_>>();
+                        (inputs,values(At::Before(n)),loans,parts,t.flow.missing_parts(&t.graph,col.slot,At::Before(n)))
+                    });
+                }
+                let spans=stretches(d,piece).into_iter().zip(parts).map(|((a,b),l)| {
+                    let what=match &l.stretch {
+                        rustviz_words::Stretch::Here(_)=>"here",
+                        rustviz_words::Stretch::Inside{..}=>"inside",
+                        rustviz_words::Stretch::Elsewhere=>"away",
+                    };
+                    (a,b,what,l.point(),values(l.point()))
+                }).collect::<Vec<_>>();
+                paths.push((piece.from,piece.to,piece.lane,d.meets[&piece.from],d.meets[&piece.to],
+                    &piece.edges,&piece.approaches,spans));
+            }
+            if !joins.is_empty() {out.push(json!([self.slots[c],joins,paths]));}
+        }
+        Value::Array(out)
+    }
     pub fn inspected_gaps(&self,t:&checker::Table) -> Value {
         use rustviz_words::{Fact,State,Stretch};
         let slots=t.relations.ends.iter().map(|r| {

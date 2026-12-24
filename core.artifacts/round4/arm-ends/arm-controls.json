@@ -1,0 +1,371 @@
+[
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(name: String) {\n    'all: {\n        for i in 0..3 {\n            if i > 1 {\n                break 'all;\n            }\n        }\n        let _ = &name; drop(name);\n    }\n    println!(\"end\");\n}\n",
+    "test": "label_before"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            8,
+            14,
+            8,
+            18,
+            "value moved here"
+          ],
+          [
+            8,
+            29,
+            8,
+            34,
+            "value borrowed here after move"
+          ],
+          [
+            1,
+            6,
+            1,
+            10,
+            "move occurs because `name` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn f(name: String) {\n    'all: {\n        for i in 0..3 {\n            if i > 1 {\n                break 'all;\n            }\n        }\n        drop(name); let _ = &name;\n    }\n    println!(\"end\");\n}\n",
+    "test": "label_after"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            8,
+            14,
+            8,
+            18,
+            "value moved here"
+          ],
+          [
+            10,
+            13,
+            10,
+            18,
+            "value borrowed here after move"
+          ],
+          [
+            1,
+            6,
+            1,
+            10,
+            "move occurs because `name` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn f(name: String) {\n    'all: {\n        for i in 0..3 {\n            if i > 1 {\n                break 'all;\n            }\n        }\n        drop(name);\n    }\n    let _ = &name; println!(\"end\");\n}\n",
+    "test": "label_joined"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(name: String) {\n    'all: {\n        for i in 0..3 {\n            if i > 1 {\n                let _ = &name; break 'all;\n            }\n        }\n        drop(name);\n    }\n    println!(\"end\");\n}\n",
+    "test": "label_break"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            4,
+            13,
+            4,
+            15,
+            "`e` is borrowed here"
+          ],
+          [
+            5,
+            5,
+            5,
+            8,
+            "`e` is assigned to here but it was already borrowed"
+          ],
+          [
+            6,
+            20,
+            6,
+            21,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn look(_: &i32) -> bool { true }\nfn test(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    e=1; if a {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\n",
+    "test": "before_fork"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn look(_: &i32) -> bool { true }\nfn test(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a { e=1;\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\n",
+    "test": "first_arm"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            4,
+            13,
+            4,
+            15,
+            "`e` is borrowed here"
+          ],
+          [
+            6,
+            17,
+            6,
+            20,
+            "`e` is assigned to here but it was already borrowed"
+          ],
+          [
+            6,
+            27,
+            6,
+            28,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn look(_: &i32) -> bool { true }\nfn test(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    } else if { e=1; look(r) } {\n    } else {\n    }\n    println!(\"{}\", e);\n}\n",
+    "test": "before_last_use"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn look(_: &i32) -> bool { true }\nfn test(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    } else if look(r) { e=1;\n    } else {\n    }\n    println!(\"{}\", e);\n}\n",
+    "test": "after_last_use"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn look(_: &i32) -> bool { true }\nfn test(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    } else if look(r) {\n    } else {\n    }\n    e=1; println!(\"{}\", e);\n}\n",
+    "test": "after_arms"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            2,
+            11,
+            2,
+            15,
+            "`opt` is borrowed here"
+          ],
+          [
+            3,
+            22,
+            3,
+            25,
+            "`opt` is assigned to here but it was already borrowed"
+          ],
+          [
+            3,
+            47,
+            3,
+            48,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn f(mut opt: Option<String>) {\n    match &opt {\n        Some(s) => { opt=None; println!(\"{}\", s) },\n        None => println!(\"none\"),\n    }\n}\n",
+    "test": "order_1_arm_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(mut opt: Option<String>) {\n    match &opt {\n        Some(s) => println!(\"{}\", s),\n        None => { opt=None; println!(\"none\") },\n    }\n}\n",
+    "test": "order_1_arm_1"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            2,
+            11,
+            2,
+            15,
+            "`opt` is borrowed here"
+          ],
+          [
+            4,
+            22,
+            4,
+            25,
+            "`opt` is assigned to here but it was already borrowed"
+          ],
+          [
+            4,
+            47,
+            4,
+            48,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn f(mut opt: Option<String>) {\n    match &opt {\n        None => println!(\"none\"),\n        Some(s) => { opt=None; println!(\"{}\", s) },\n    }\n}\n",
+    "test": "order_0_arm_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(mut opt: Option<String>) {\n    match &opt {\n        None => { opt=None; println!(\"none\") },\n        Some(s) => println!(\"{}\", s),\n    }\n}\n",
+    "test": "order_0_arm_1"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            23,
+            28,
+            23,
+            38,
+            "first mutable borrow occurs here"
+          ],
+          [
+            23,
+            41,
+            23,
+            46,
+            "second mutable borrow occurs here"
+          ],
+          [
+            24,
+            5,
+            24,
+            6,
+            "first borrow might be used here, when `_guard` is dropped and runs the `Drop` code for type `Guard`"
+          ]
+        ]
+      }
+    ],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value); value.clear();\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_0_way_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A'); value.clear();\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_0_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value.clear();\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_0_way_2"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            33,
+            28,
+            33,
+            38,
+            "first mutable borrow occurs here"
+          ],
+          [
+            33,
+            41,
+            33,
+            46,
+            "second mutable borrow occurs here"
+          ],
+          [
+            34,
+            5,
+            34,
+            6,
+            "first borrow might be used here, when `_guard` is dropped and runs the `Drop` code for type `Guard`"
+          ]
+        ]
+      }
+    ],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value); value.clear();\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_1_way_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A'); value.clear();\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_1_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value.clear();\n    value\n}\n\nfn main() {}\n",
+    "test": "guard_1_way_2"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0502",
+        "spans": [
+          [
+            9,
+            9,
+            9,
+            18,
+            "mutable borrow occurs here"
+          ],
+          [
+            5,
+            32,
+            5,
+            34,
+            "immutable borrow occurs here"
+          ],
+          [
+            9,
+            25,
+            9,
+            30,
+            "immutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear(); dbg!(value);\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "after_clear"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        dbg!(value); s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "test": "before_clear"
+  }
+]

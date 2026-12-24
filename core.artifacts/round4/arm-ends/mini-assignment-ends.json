@@ -1,0 +1,364 @@
+{
+  "counts": {
+    "raw": 10,
+    "proved": 10,
+    "unresolved": 0,
+    "assignments": 8,
+    "jumps": 2
+  },
+  "proofs": [
+    {
+      "program": "arm_join_boundaries_1966",
+      "body": 15,
+      "mark": "trace@b15_p2@L79-80:line:revoked_privilege",
+      "row": 80,
+      "proof": [
+        {
+          "drop": [
+            3,
+            10
+          ],
+          "place": {
+            "local": 9,
+            "projection": []
+          },
+          "successor": [
+            4,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "jump": [
+            3,
+            9
+          ],
+          "compiler_span": [
+            1750,
+            1755
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              3,
+              9
+            ],
+            [
+              3,
+              10
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "break_join_boundaries_1966",
+      "body": 9,
+      "mark": "text@b9_p0@L16-17:branch_line:revoked_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            5,
+            10
+          ],
+          "place": {
+            "local": 10,
+            "projection": []
+          },
+          "successor": [
+            6,
+            0
+          ],
+          "loans": [
+            2
+          ],
+          "jump": [
+            5,
+            9
+          ],
+          "compiler_span": [
+            356,
+            361
+          ],
+          "keyword": "break",
+          "path": [
+            [
+              5,
+              9
+            ],
+            [
+              5,
+              10
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L11-12:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L12-13:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L13-14:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 9,
+      "mark": "b@L15-16:line:partial_privilege",
+      "row": 17,
+      "proof": [
+        {
+          "drop": [
+            6,
+            1
+          ],
+          "place": {
+            "local": 6,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            1
+          ],
+          "left": [
+            418,
+            419
+          ],
+          "assignment": [
+            418,
+            494
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L57-58:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L58-59:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 16,
+      "mark": "old@b16_p2@L59-60:line:partial_privilege",
+      "row": 60,
+      "proof": [
+        {
+          "drop": [
+            5,
+            8
+          ],
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "successor": [
+            7,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1485,
+            1486
+          ],
+          "assignment": [
+            1485,
+            1533
+          ]
+        }
+      ]
+    },
+    {
+      "program": "known_bugs__1677_drop_holder_rhs",
+      "body": 17,
+      "mark": "old@b17_p3@L69-70:line:partial_privilege",
+      "row": 72,
+      "proof": [
+        {
+          "drop": [
+            3,
+            1
+          ],
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "successor": [
+            4,
+            0
+          ],
+          "loans": [
+            0
+          ],
+          "left": [
+            1789,
+            1790
+          ],
+          "assignment": [
+            1789,
+            1816
+          ]
+        }
+      ]
+    }
+  ],
+  "questions": []
+}

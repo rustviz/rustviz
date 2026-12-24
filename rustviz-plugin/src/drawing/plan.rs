@@ -118,8 +118,7 @@ fn graph(t:&Table) -> l::Graph {
 pub(crate) fn project(t:&Table) -> Plan {
     let (ledger,hidden) = events::collect(t).check(t).split(t);
     let mut slots = BTreeSet::new();
-    let requests:Vec<_>=ledger.pins().collect();
-    for p in &requests {
+    for p in ledger.pins() {
         let s = owner(t,p.slot);
         let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
         if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") {
@@ -178,7 +177,7 @@ pub(crate) fn project(t:&Table) -> Plan {
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
     let mut pins = vec![vec![];slots.len()];
-    for p in requests {
+    for p in ledger.pins() {
         if let Some(c) = column[p.slot] {
             let node = match (p.why.fact,p.why.way) {
                 (Key::Entry(_),_) => g.start,
@@ -190,6 +189,12 @@ pub(crate) fn project(t:&Table) -> Plan {
                 }),
                 _=>p.at,
             };
+            // A silent check may be the last use, or the entry
+            // into a written arm on which a loan ends. Its mark
+            // makes it a position of its own, before the next code.
+            if g.nodes[node].kind==Kind::Silent && matches!(p.why.fact,Key::End(_)) {
+                g.nodes[node].kind=Kind::Meet;
+            }
             let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
             let exit=match p.why.fact {
                 Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
@@ -215,6 +220,77 @@ impl Plan {
         if inputs.len()>1 && inputs.iter().all(|k|p.edges.contains(k)) {
             At::Before(q.to)
         } else {At::Along(e)}
+    }
+
+    /// An instruction can own both the first shared gap before it
+    /// and a dot where it runs. The gap starts at the closing brace.
+    /// Close the incoming lanes there, retaining the actual instruction
+    /// and all of its pins at the other end of the new stretch.
+    fn meetings(&self,t:&Table,c:usize,d:&mut l::Drawn) {
+        let mut arrivals=BTreeMap::<usize,Vec<usize>>::new();
+        for (j,p) in d.pieces.iter().enumerate() {arrivals.entry(p.to).or_default().push(j);}
+        let mut fresh=d.rows.keys().chain(d.meets.keys()).copied().max().unwrap_or(0)+1;
+        let mut replaced=BTreeSet::new();
+        for (to,parts) in arrivals {
+            if parts.len()<2 {continue;}
+            let bottom=d.rows[&to];
+            let above=parts.iter().map(|&i|d.rows[&d.pieces[i].from]).max().unwrap();
+            if bottom<=above {continue;}
+            let paths=parts.iter().map(|&j|&d.pieces[j]);
+            let all=paths.clone().flat_map(|p|p.edges.iter().copied()).collect();
+            let gap=|r|t.source.ops.opening(&t.graph,r,&all);
+            let opening=gap(bottom);
+            let Opening::Here(at,_)=opening else {continue};
+            let n=t.graph.point(at);
+            let allowed=|e:&Way|match at {
+                At::Along(w)=>*e==w, At::Entering(id,_)=>t.source.ops.cuts[id.0].ways.contains(e),
+                At::Before(_)=>true,
+            };
+            let inputs=t.graph.nodes[n].before.iter().copied().filter(allowed).collect::<BTreeSet<_>>();
+            if inputs.is_empty() {continue;}
+            let mut entering=&inputs;
+            let inherited;
+            // A common tail can carry several copies of one edge.
+            // The inputs of the original join identify these copies.
+            if let Some(exits)=t.source.cleanup.get(&n).filter(|x|x.len()>1) {
+                if let Some(q)=paths.clone().flat_map(|p|&p.approaches).map(|&e|t.graph.edges[e].to)
+                    .find(|j|t.source.cleanup.get(j)==Some(exits)) {
+                    inherited=t.graph.nodes[q].before.iter().copied().collect();
+                    entering=&inherited;
+                }
+            }
+            let carries=|p:&l::Piece,e:&Way|p.edges.contains(e)||p.approaches.contains(e);
+            if entering.len()<2 || !entering.iter().all(|e|paths.clone().any(|p|carries(p,e))) ||
+                !paths.clone().all(|p|entering.iter().any(|e|carries(p,e))) {continue;}
+            let mut top=bottom-1;
+            while top>above && gap(top)==opening {top-=1;}
+            if paths.clone().any(|p|p.passes.iter().any(|v|d.rows.get(v).is_some_and(|&r|r>top))) {continue;}
+            let joint=t.interval(self.slots[c],at,&self.intervals[c]);
+            if joint.tenure!=Tenure::Within {continue;}
+            let stroke=state(&joint,false);
+            let node=fresh;
+            fresh+=1;
+            d.rows.insert(node,top);
+            let lane=d.meets[&to];
+            d.meets.insert(node,lane);
+            if let Some(before)=d.before.get(&to).cloned() {d.before.insert(node,before);}
+            for j in parts {
+                let p=&mut d.pieces[j];
+                if d.rows[&p.from]==top {
+                    let from=d.meets[&p.from];
+                    if from!=lane {d.inlets.entry(node).or_default().insert(from);}
+                    replaced.insert(j);
+                    continue;
+                }
+                p.to=node;
+                p.rows.retain(|&r|r<=top);
+                p.rows.insert(top);
+            }
+            d.pieces.push(l::Piece {from:node,to,state:stroke,lane,rows:BTreeSet::from([top,bottom]),
+                edges:inputs,passes:BTreeSet::new(),approaches:BTreeSet::new()});
+        }
+        let mut index=0;
+        d.pieces.retain(|_| {let keep=!replaced.contains(&index);index+=1;keep});
     }
 
     fn boundary(&self,t:&Table,ways:&Occurrences,c:usize,at:At,row:usize,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
@@ -381,6 +457,7 @@ impl Plan {
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
+        self.meetings(t,c,&mut d);
         let lines=self.lines(t,ways,c,&mut d);
         let strand=super::strands::sections(t,s,&d,&lines);
         Shown {slot:s,header,drawn:d,dots,lines,strand}
@@ -395,10 +472,19 @@ impl Plan {
         let results=self.returns();
         let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
         let mut ways=Occurrences::default();
+        for arrow in &self.ledger.arrows {
+            if let Key::End(i)=arrow.site.fact {
+                if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}
+            }
+        }
         for (c,d) in drawn.iter().enumerate() {
             for (id,dot) in d.dots.iter().enumerate() {
                 for &(pin,jump) in &dot.marks {
-                    ways.placed(t,&self.pins[c][pin],ModelRow(dot.row),id,jump);
+                    if self.graph.columns[c].marks[pin].what!="gives" {
+                        // One end event. A holder may have stopped at
+                        // the fork but the loan ends on the arm.
+                        ways.placed(t,&self.pins[c][pin],ModelRow(dot.row),id,jump);
+                    }
                 }
             }
             for (&row,steps) in &d.visits {

@@ -1,0 +1,14 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/graph_lines/lines.rs	955	932	0	23	0	85	1017
+page/src/graph_lines/rows.rs	218	215	0	3	0	11	226
+page/src/graph_lines/strokes.rs	98	97	0	1	0	6	103
+page/src/svg/single/graph_page.rs	191	185	0	6	0	10	195
+src/checker/dataflow.rs	492	492	0	0	0	11	503
+src/checker/limits.rs	379	375	0	4	0	4	379
+src/checker/source.rs	1138	1135	0	3	0	4	1139
+src/checker/tests/boundaries.rs	2211	2211	0	0	0	163	2374
+src/drawing/inspect.rs	163	163	0	0	0	43	206
+src/drawing/plan.rs	450	447	0	3	0	88	535
+src/drawing/ways.rs	370	367	0	3	0	8	375
+src/plugin.rs	331	331	0	0	0	1	332
+changed files	6996	6950	0	46	0	434	7384

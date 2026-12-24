@@ -10784,5 +10784,191 @@
     1
    ]
   }
+ },
+ "written56l": {
+  "review": [
+   5413,
+   1413
+  ],
+  "undecided": [
+   1711,
+   642
+  ],
+  "confirmed": [
+   399106,
+   4705
+  ],
+  "raw": [
+   9568,
+   2420
+  ],
+  "matched": [
+   7599,
+   1860
+  ],
+  "frozen": [
+   7009,
+   1691
+  ],
+  "groups": {
+   "drop": [
+    274,
+    156
+   ],
+   "holder": [
+    290,
+    79
+   ],
+   "move": [
+    83,
+    36
+   ],
+   "reason": [
+    20,
+    14
+   ],
+   "state": [
+    637,
+    193
+   ],
+   "unread": [
+    360,
+    234
+   ],
+   "until": [
+    11,
+    6
+   ],
+   "when": [
+    36,
+    22
+   ]
+  },
+  "forms": {
+   "drop/dropped": [
+    87,
+    55
+   ],
+   "drop/notdropped": [
+    11,
+    7
+   ],
+   "drop/old": [
+    65,
+    37
+   ],
+   "drop/oldmaybe": [
+    17,
+    9
+   ],
+   "drop/scope": [
+    10,
+    6
+   ],
+   "drop/stillmaybe": [
+    84,
+    67
+   ],
+   "holder/borrowed": [
+    174,
+    52
+   ],
+   "holder/borrows": [
+    8,
+    5
+   ],
+   "holder/going": [
+    8,
+    4
+   ],
+   "holder/lend": [
+    75,
+    23
+   ],
+   "holder/points": [
+    25,
+    5
+   ],
+   "move/callergets": [
+    17,
+    15
+   ],
+   "move/moves": [
+    58,
+    23
+   ],
+   "move/newvalue": [
+    8,
+    3
+   ],
+   "reason/changes": [
+    4,
+    3
+   ],
+   "reason/reads": [
+    16,
+    14
+   ],
+   "state/limit": [
+    1,
+    1
+   ],
+   "state/mayhave": [
+    16,
+    14
+   ],
+   "state/moved": [
+    87,
+    40
+   ],
+   "state/none": [
+    6,
+    3
+   ],
+   "state/partly": [
+    28,
+    18
+   ],
+   "state/reserved": [
+    48,
+    17
+   ],
+   "state/value": [
+    451,
+    113
+   ],
+   "unread/": [
+    360,
+    234
+   ],
+   "until/ends": [
+    10,
+    5
+   ],
+   "until/stretches": [
+    1,
+    1
+   ],
+   "when/callergets": [
+    2,
+    1
+   ],
+   "when/dropped": [
+    5,
+    4
+   ],
+   "when/newvalue": [
+    5,
+    3
+   ],
+   "when/scope": [
+    23,
+    17
+   ],
+   "when/stillmaybe": [
+    1,
+    1
+   ]
+  }
  }
 }

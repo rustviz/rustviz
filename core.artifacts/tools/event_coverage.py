@@ -74,6 +74,25 @@ def proofs(w,raw,gaps,note):
         return (j is not None or None not in es or p>=len(w['locations'])
                 or tuple(w['locations'][p]) not in stopped)
     occ={}
+    # A destructor on a holder in just one arm has its own
+    # visiting paths, even when another arm joins the lender at
+    # the very same brace. Check the destructor, its MIR place
+    # and the loan end before using those paths on both ends.
+    subjects=set()
+    for slot,pins,rows,roles in w['paths']:
+        for pin,role in zip(pins,roles):
+            if role!='gives':continue
+            i=pin['fact']['End']
+            rel=w['releases'][i]
+            drop=rel['cause']['drop']
+            if drop is None:continue
+            at=w['locations'][rel['from']]
+            evidence=[ev for ev in raw['events'] if ev['at']==at]
+            if not (any(ev['k']=='DropSite' and ev['drop_live'] for ev in evidence)
+                and any(ev['k']=='LoanEnd' and ev['loan']==rel['loan'] and not ev['imaginary'] for ev in evidence)
+                and drop in rel['cause']['last']):
+                note('error absent drop behind a release',[slot,i,rel])
+            subjects.add(i)
     for slot,pins,rows,roles in w['paths']:
         for row,nodes in rows:
             exits={i:es for i,(_,_,_,es,_) in enumerate(nodes) if es}
@@ -98,7 +117,9 @@ def proofs(w,raw,gaps,note):
                             break
                 for m in ids:
                     r=pins[m]
-                    if roles and roles[m]=='gives':continue
+                    duty=isinstance(r['fact'],dict) and r['fact'].get('End') in subjects
+                    if bool(roles and roles[m]=='gives')!=duty:continue
+                    if duty:note('release at a holder drop')
                     if 'Event' not in r['data']:continue
                     if 'UntilDrop' in r['data']['Event']['what']:continue
                     when=introduction(w,r,row,j)

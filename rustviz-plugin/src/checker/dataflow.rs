@@ -189,6 +189,18 @@ impl Flow {
         let partial = p.exact && present && p.parts.iter().any(|&bit| v.missing.contains(bit));
         Value { stored, ever, present, absent, partial }
     }
+    /// For checking joins, expose the missing bits even on an
+    /// input where the entire place is absent. Partial availability
+    /// is computed *after* the union of those bits.
+    pub fn missing_parts(&self,g:&Graph,slot:Slot,at:At)->Vec<usize> {
+        let mut out=vec![];
+        if let Some(p)=self.paths[slot].as_ref().filter(|p|p.exact && !self.permanent.contains(&slot)) {
+            let m=&self.values(g,at).missing;
+            out.extend(p.parts.iter().filter(|&&i|m.contains(i)).map(|i|i.index()));
+        }
+        out
+    }
+
     /// Some strict subplace was moved on every way to this
     /// point. There can be a drop of a sibling, but no whole
     /// value of this place to hand to its drop glue.

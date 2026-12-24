@@ -1,0 +1,163 @@
+{
+  "55a": {
+    "examples": {},
+    "gaps": {},
+    "op": {
+      "omitted.arrow.Check": 298,
+      "omitted.arrow.Desugared": 12987,
+      "omitted.arrow.Temporary": 149119
+    },
+    "probes": {
+      "exact state": [
+        850,
+        258
+      ],
+      "exact word": [
+        31,
+        9
+      ]
+    },
+    "reader37": {
+      "programs": 230,
+      "rules": {
+        "agree_column_subject": 190,
+        "hover_dangling_if_it_does": 4,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 3,
+        "source_phantom_column": 44,
+        "story_borrow_not_reflected": 34,
+        "story_certainty_flip": 43,
+        "story_drop_contradicts_state": 7,
+        "story_move_line_mismatch": 69,
+        "story_until_no_end": 4
+      },
+      "total": 412
+    },
+    "reader49": {
+      "programs": 310,
+      "rules": {
+        "agree_column_subject": 265,
+        "borrow_holder_rustc_mismatch": 20,
+        "geom_timeline_gap": 16,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 7,
+        "ref_target_rustc_mismatch": 3,
+        "source_missing_method_call": 6,
+        "source_phantom_column": 44,
+        "story_certainty_flip": 43,
+        "story_drop_contradicts_state": 7,
+        "story_move_line_mismatch": 69,
+        "story_until_no_end": 4,
+        "type_rustc_mismatch": 83
+      },
+      "total": 581
+    }
+  },
+  "56i": {
+    "examples": {},
+    "gaps": {
+      "error side": 423,
+      "error wrong gap": 76
+    },
+    "op": {
+      "omitted.arrow.Check": 298,
+      "omitted.arrow.Desugared": 12987,
+      "omitted.arrow.Temporary": 149134,
+      "structure.4.after-last-use": 127
+    },
+    "probes": {
+      "exact state": [
+        1032,
+        317
+      ],
+      "exact unexplained-read": [
+        77,
+        62
+      ],
+      "exact word": [
+        31,
+        9
+      ]
+    },
+    "reader37": null,
+    "reader49": null
+  },
+  "56l": {
+    "examples": {},
+    "gaps": {},
+    "op": {
+      "omitted.arrow.Check": 298,
+      "omitted.arrow.Desugared": 12987,
+      "omitted.arrow.HolderEnded": 471,
+      "omitted.arrow.Temporary": 149134,
+      "structure.1.missing-return-visit": 471
+    },
+    "probes": {
+      "exact state": [
+        850,
+        258
+      ],
+      "exact word": [
+        31,
+        9
+      ]
+    },
+    "reader37": {
+      "programs": 197,
+      "rules": {
+        "agree_column_subject": 190,
+        "hover_dangling_if_it_does": 4,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 2,
+        "source_phantom_column": 44,
+        "story_borrow_not_reflected": 17,
+        "story_certainty_flip": 15,
+        "story_drop_contradicts_state": 8,
+        "story_move_line_mismatch": 68,
+        "story_until_no_end": 4
+      },
+      "total": 366
+    },
+    "reader49": {
+      "programs": 292,
+      "rules": {
+        "agree_column_subject": 265,
+        "borrow_holder_rustc_mismatch": 20,
+        "geom_timeline_gap": 16,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 7,
+        "ref_target_rustc_mismatch": 3,
+        "source_missing_method_call": 5,
+        "source_phantom_column": 44,
+        "story_certainty_flip": 15,
+        "story_drop_contradicts_state": 8,
+        "story_move_line_mismatch": 68,
+        "story_until_no_end": 4,
+        "type_rustc_mismatch": 83
+      },
+      "total": 552
+    }
+  },
+  "56m": {
+    "examples": {},
+    "gaps": null,
+    "op": {
+      "omitted.arrow.Check": 298,
+      "omitted.arrow.Desugared": 12987,
+      "omitted.arrow.Temporary": 149134,
+      "structure.2.unrelated-dot": 4
+    },
+    "probes": {
+      "exact state": [
+        850,
+        258
+      ],
+      "exact word": [
+        31,
+        9
+      ]
+    },
+    "reader37": null,
+    "reader49": null
+  }
+}

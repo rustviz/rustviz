@@ -251,11 +251,11 @@ impl Table {
         rustviz_words::ScopedName::local(v.name.clone())
     }
 
-    /// Storage can outlast the value visible to a reader. A reference
-    /// ends at its last use. A container of references also ends there
-    /// if a later access invalidates a loan stored inside it.
+    /// A reference line ends at its last use. The binding of a
+    /// container has its own scope even after an invalidation makes
+    /// a reference inside it unusable.
     pub fn scope_end(&self,s:Slot,at:At)->Option<rustviz_words::ScopedName> {
-        if self.vars[s].ty.reference.is_some() || !self.in_scope(s,at) || self.state(s,at).spent() {return None;}
+        if self.vars[s].ty.reference.is_some() || !self.in_scope(s,at) {return None;}
         self.scope_name(s)
     }
 

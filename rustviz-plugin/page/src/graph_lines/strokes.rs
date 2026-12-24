@@ -22,6 +22,7 @@ pub enum Brush {
 
 pub struct Stroke {
     pub points: Vec<(f64, f64)>,
+    pub inlets: Vec<[(f64,f64);2]>,
     pub brush: Brush,
     /// Only other paths run code beside it: long dashes in its own brush.
     pub waits: bool,
@@ -66,7 +67,11 @@ pub fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) ->
                 Ink::Wait => (brush(d, seen(&p.state)), true),
                 Ink::Here(s) => (brush(d, seen(&s)), false),
             };
-            out.push(Stroke { points, brush, waits, dim: p.state.starts_with(UNRUN), of: (i, k), rows: (from, to) });
+            let inlets=if from==a {
+                d.inlets.get(&p.from).into_iter().flatten().map(|&arm|
+                    [(x(arm),y(from)),(xl,y(from)+SLANT)]).collect()
+            } else {vec![]};
+            out.push(Stroke { points, inlets, brush, waits, dim: p.state.starts_with(UNRUN), of: (i, k), rows: (from, to) });
         }
     }
     out

@@ -201,7 +201,11 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
     for &(a, b) in &pairs { next[a].push(b); prev[b].push(a); }
     // The rows of the next code after a node, one per way.
     let mut below: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); u.nodes.len()];
+    // The last straight part of a pass ends at the copy of the
+    // test, even when a generated assignment names the header.
+    let mut returning=vec![false;u.nodes.len()];
     for &n in order.iter().rev() {
+        returning[n]=u.copies.contains(&n) || !next[n].is_empty() && next[n].iter().all(|&m|returning[m]);
         for &m in &next[n] {
             if u.kinds[m].1 == Kind::Code { below[n].insert(u.kinds[m].0); } else { let more = below[m].clone(); below[n].extend(more); }
         }
@@ -211,14 +215,18 @@ pub(super) fn rows(g: &Graph, u: &Unrolled) -> Vec<usize> {
     for &n in &order {
         let floor = prev[n].iter().map(|&m| row[m]).max().unwrap_or(0);
         let (own, kind) = u.kinds[n];
-        // (A scope's end isn't held up by code written above what ran.)
+        // The next instruction can name the beginning of an
+        // enclosing expression. It cannot follow a cleanup placed
+        // below that expression. Keep both at the floor in that case.
         let first = below[n].first().copied().unwrap_or(usize::MAX);
-        let below = below[n].range(floor..).next().copied().unwrap_or(usize::MAX);
         row[n] = match kind {
             // (R2: on a jump's way out nothing has a row of its own.)
             _ if u.nodes[n].1.is_some() => floor,
             Kind::Code => own.max(floor),
-            Kind::ScopeEnd => own.min(below).max(floor),
+            Kind::Meet if u.copies.contains(&n) => own.max(floor),
+            Kind::ScopeEnd if returning[n] =>
+                own.min(below[n].range(floor..).next().copied().unwrap_or(usize::MAX)).max(floor),
+            Kind::ScopeEnd => own.min(first).max(floor),
             Kind::Meet => own.min(first).min(last).max(floor),
             Kind::Silent => floor,
         };

@@ -162,3 +162,7 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## Where the borrow ends
 
 [55a](core.artifacts/round4/point-deadlines/README.md) now keeps the point and edge of each release through to layout. All 9,982 numeric deadlines lead to the corresponding mark. One of the eight formatting and branch comparisons agrees. The 49-rule reader rose from 580 to 581 and strict review from 5,615 to 5,625. Of 156 changed pages, three programs need corrections to the positions of ends, including a loop where `w.clear()` moved down two lines. All 28 compiler controls agreed.
+
+## Where arms meet
+
+[56m](core.artifacts/round4/arm-ends/README.md) puts the physical meeting at the start of the shared compiler gap. Four of eight layout comparisons agree, up from one. All 21 new compiler controls agree. Two rejected trials explain the change. One let strokes run past the last use. The next lost 471 return visits. The current version restores all of them. Of 4,542 programs checked, four have a holder mark whose condition differs from its arrow. The full comparisons are still running.

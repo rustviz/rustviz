@@ -248,9 +248,10 @@ impl BodySource {
         let arm=self.edges[way].iter().rev().find(|&&id|!test.arms.contains(&id));
         let Some(&id)=arm else {return test.row};
         let a=&self.arms[id];
-        if a.span.is_empty() || !(a.first..=a.last).contains(&target.row) {
-            a.row
-        } else {target.row}
+        let at=g.nodes[to].span.source_callsite();
+        if a.span.is_empty() {a.row}
+        else if contains(a.span,at) {target.row}
+        else {a.first}
     }
 }
 
