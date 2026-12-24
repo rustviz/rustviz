@@ -39,7 +39,7 @@ pub(crate) struct Interval {
 
 /// Several loans can impose the same restriction. They can share
 /// holders and an end date only for the very same borrowed place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 struct Restriction { place:Slot, mode:Mode }
 
 impl Restriction {
@@ -55,24 +55,25 @@ impl Interval {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Last {
-    #[default] Unknown, Row(Restriction,usize), Split,
+/// A second, more specific borrow can change the restriction
+/// selected for display without ending the one displayed earlier.
+/// Track the last row of *each* restriction still in force.
+/// A missing key means unseen. None means no common last row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Future {
+    last:BTreeMap<Restriction,Option<usize>>,
+    assigned:bool,
+    store:bool,
 }
-impl Last {
-    fn meet(self, b: Self) -> Self {
-        match (self,b) {
-            (Self::Unknown,r) | (r,Self::Unknown) => r,
-            (a,b) if a==b => a,
-            _ => Self::Split,
+impl Future {
+    fn meet(&mut self,other:&Self) {
+        self.store|=other.store;
+        self.assigned&=other.assigned;
+        for (&limit,&row) in &other.last {
+            let here=self.last.entry(limit).or_insert(row);
+            if *here!=row {*here=None;}
         }
     }
-}
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Future {
-    last: Last,
-    assigned: bool,
-    store: bool,
 }
 
 impl State {
@@ -124,10 +125,10 @@ impl Table {
         }).collect();
         let v = &self.vars[slot];
         let future = g.solve(Direction::Backward,Future::default(),
-            |a,b| { a.store |= b.store; a.assigned &= b.assigned; a.last = a.last.meet(b.last); },
+            Future::meet,
             |n,out| {
                 let step = &self.steps[n];
-                let mut a = **out;
+                let mut a=Future {assigned:out.assigned,store:out.store,..Future::default()};
                 if step.uses.iter().any(|u| matches!(u.op,Operation::Begin|Operation::Close) &&
                     self.vars[u.slot].key.contains(&v.key)) {
                     a.assigned = false;
@@ -137,21 +138,27 @@ impl Table {
                     step.form!=Form::Diverge { a.assigned = true; a.store=true; }
 
                 let node = &g.nodes[n];
-                let mut incoming = node.before.iter().map(|&e| intervals[e].restriction);
-                let first = incoming.next().flatten();
-                let restriction = if incoming.any(|m| m!=first) {
-                    self.state(slot,At::Before(n)).restriction(self,slot)
-                } else { first };
-                if let Some(limit)=restriction {
-                    let same = node.after.iter().filter(|&&e| intervals[e].restriction==restriction).count();
-                    if same==0 {
-                        a.last = Last::Row(limit,self.source.limit_end(n));
-                    } else if same!=node.after.len() ||
-                        node.after.iter().any(|&e| limit.mode==Mode::Shared &&
-                            (!intervals[e].state.readable || !intervals[e].state.direct_read_known)) {
-                        a.last = Last::Split;
-                    }
-                } else {a.last=Last::Split;}
+                let here=|e:Way|intervals[e].state.limits.iter().map(|l|Restriction::of(self,l));
+                for limit in node.before.iter().flat_map(|&e|here(e)) {
+                    if !matches!(limit.mode,Mode::Exclusive|Mode::Shared) || a.last.contains_key(&limit) {continue}
+                    let same=node.after.iter().filter(|&&e|here(e).any(|r|r==limit)).count();
+                    let row=if node.after.is_empty() {
+                        // A terminal instruction has no successor at
+                        // which this permission has been restored.
+                        None
+                    } else if same==0 {
+                        Some(self.source.limit_end(n))
+                    } else if same!=node.after.len() || limit.mode==Mode::Shared &&
+                        node.after.iter().any(|&e| {
+                            let s=&intervals[e].state;
+                            !s.readable || !s.direct_read_known
+                        }) {
+                        None
+                    } else if let Some(&end)=out.last.get(&limit) {
+                        end
+                    } else {continue};
+                    a.last.insert(limit,row);
+                }
                 if a != **out { *out = Rc::new(a); }
             });
         for (i,edge) in g.edges.iter().enumerate() {
@@ -159,9 +166,8 @@ impl Table {
             let a = &mut intervals[i];
             a.needed = future.store || self.flow.live(slot,edge.to);
             a.until_new = !a.state.value.whole() && future.assigned;
-            if let Last::Row(limit,row) = future.last {
-                if a.restriction==Some(limit) && self.source.ops.ahead(i,row) { a.until = Some(row); }
-            }
+            a.until=a.restriction.and_then(|r|future.last.get(&r).copied().flatten())
+                .filter(|&row|self.source.ops.ahead(i,row));
         }
         intervals
     }

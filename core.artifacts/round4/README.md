@@ -31,6 +31,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Guard references](guards/results.json) | 6119/2051 | 4063/1357 | 3411/1064 | 1670/625 | 5483/1115 |
 | [Delivered loan](reborrow/results.json) | 6093/2047 | 4037/1353 | 3385/1060 | 1644/621 | 5483/1115 |
 | [Exit of the loop](deadlines/results.json) | 6109/2050 | 4053/1356 | 3401/1063 | 1660/624 | 5483/1115 |
+| [Overlapping loans](concurrent/results.json) | 6089/2046 | 4033/1352 | 3381/1059 | 1640/620 | 5483/1115 |
 
 ## Which way did the pattern go?
 
@@ -235,3 +236,13 @@ In case 19 the source says `let s: &String = &gx;`. Rustc first borrows `gx`, th
 - [Walk forward](../tools/deadlines.py) from every displayed gap, stopping on each path at the first edge where no loan with that place and kind remains. Record raw compiler ends, their byte ranges, and the displayed rows of the return marks. The [old audit](deadlines/before.json) found 859 deadlines at or above the first row of a line, in 205 files. [Now](deadlines/deadlines.json) there are none. The separate same-row count for endings fell from 13 to 12.
 - [Of the 936 changed claims](deadlines/limit-changes.json), 916 match the closing brace from the raw span, a compiler end on every way and any drawn release. Changing the row one up or down fails for each. 18 backwards promises went away. Two in `n2_note_lanes` say L46, the actual brace, but their end dot is still on L44. There are 65 discrepancies with drawn ends in all, 35 restrictions reaching a terminal instruction without a succeeding edge, and 45 with a compiler site outside the promised row. These groups overlap. A compiler point can belong to an assignment spanning several rows. [The evidence](deadlines/deadlines.json.gz) keeps every path's first exit.
 - Review rose by 16 in three programs, all about a state at an insertion. **These are real page faults.** All 16 are among the 916 that agree in file coordinates. `if_inside_for` has its brace on L18 in the file and L15 on the panel. `if_let_inside_for` has it on L15 and L13. `inline/tooltip_pass_path_later_iterator` has braces on L6, L9 and L12, printed as L5, L8 and L11. All hide some lines of source. I counted these errors and kept them in review. The panel numbering needs to be applied to all row references before making the words.
+
+### When two permissions overlap
+
+The restriction on a place can still be in force when a second loan becomes the one to explain. For [the box](concurrent/written31-shots-simultaneous.png), `r2 = &*b` on L5 still keeps the contents borrowed while L12 reads the box. L13 uses `r2`. For the match in the second picture the alternatives release the same restriction on L10, L11 or L13. None is a common last row.
+
+I followed each distinct place and permission through the graph, including edges where another loan has priority in the words. A terminal point without a normal successor supplies no evidence of a change in permission. The [independent walk](../tools/deadlines.py) starts with the loan indices active at the indicated gap and reads the release events and active places on all outgoing paths.
+
+- [55 changes](concurrent/limit-changes.json), including 18 new rows inside the corresponding rustc spans. 35 promises at a terminal point and two with divergent last rows went away. None of the 9,309 numeric line captions and 324 numeric echoes now lacks a release. [All paths](concurrent/deadlines.json.gz) and [differences](concurrent/limit-changes.json.gz).
+- [44 differences](concurrent/deadlines.json) with the rows of other end marks remain, down from 65. 23 are outside the raw release span, down from 45. The release at the old value of an assignment such as `h = if …` may refer just to `h`, while the assignment ends several rows later. The count retains these. The twelve same-row echoes and the numbering of hidden lines are still open.
+- [Review](concurrent/disputes.json.gz) fell by 20, including 17 at statement gaps. One endpoint objection now quotes L13 in place of L12. All 12,011 judge controls still worked. Structure checks found no mismatch across 4,486 programs.

@@ -1410,3 +1410,21 @@ fn a_deadline_names_the_exit_and_never_the_previous_pass() {
         assert_eq!(until,[None,None,Some(9),Some(9),Some(19),Some(19)]);
     });
 }
+
+#[test]
+fn another_borrow_can_change_the_displayed_subject_without_ending_the_first_loan() {
+    for (path,owner,line,expected) in [
+        ("known_bugs/1686_box_shared_across_read","b",6,Some(13)),
+        ("geometry_1907/rv3_1907_1127_22_arrow_along_leg","o",10,None),
+    ] {
+        with(path,|t|{
+            let s=var(t,owner);
+            let at=At::Before(t.source.insertions[&line]);
+            let all=t.intervals(s);
+            let before=t.interval(s,at,&all);
+            assert_eq!(before.mode(),Some(Mode::Shared));
+            assert_ne!(before.group(t).next().map(|l|t.borrows[l.loan].place),Some(s));
+            assert_eq!(before.until,expected);
+        });
+    }
+}

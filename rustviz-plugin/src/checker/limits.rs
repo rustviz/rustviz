@@ -3,7 +3,7 @@
 //! last point only when all its ways have that same ending.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Mode { Shared, Exclusive, Reserved, Fixed }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
