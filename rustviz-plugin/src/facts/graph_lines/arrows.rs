@@ -13,7 +13,7 @@ use super::marks::Lines;
 use super::through::{Flow, Goal, How, Source};
 use crate::facts::effects::{EffectId, EffectKind, EffectSlot};
 use crate::facts::left::is_part;
-use crate::facts::marks::Goes;
+use crate::facts::marks::{Goes, Lent, Reason};
 use crate::facts::schema::PlaceId;
 use rustc_middle::mir::{BasicBlock, Location};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,14 +33,28 @@ pub(crate) struct Arrow {
     pub what: What,
     /// Where it leaves and where it arrives: each instruction it stands for.
     pub at: BTreeSet<(Location, Location)>,
-    pub loans: BTreeSet<usize>,
-    /// The values that go along it.
+    /// The loans it stands for, or the values that go along it.
+    pub lent: BTreeSet<Lent>,
     pub goes: BTreeSet<Goes>,
     /// It stands for what arrives, not for what leaves: something on the way
     /// takes it out of that, or it arrives on every pass of a loop.
     pub arrives: bool,
     /// What of the program it stands for.
     pub events: Vec<EffectId>,
+}
+
+impl Arrow {
+    /// Why it is drawn. (An arrow of a value without the value is a mistake here.)
+    pub(crate) fn why(&self) -> Reason {
+        let (goes, lent) = (self.goes.iter().cloned().collect(), self.lent.iter().copied().collect());
+        match self.what {
+            What::Move if self.from == Tip::Caller => Reason::Given,
+            What::Move | What::Copy if self.arrives => Reason::Arrives { copied: self.what == What::Copy, each: goes },
+            What::Move | What::Copy => Reason::Goes { copied: self.what == What::Copy, each: goes },
+            What::Lend { mutable } => Reason::Lent { mutable, arrives: self.arrives, each: lent },
+            What::Back { mutable } => Reason::Back { mutable, each: lent },
+        }
+    }
 }
 
 /// A call with a sign of its own. (`result`: whether what comes out is said to
@@ -70,11 +84,11 @@ impl List<'_> {
 
     fn row(&self, t: Tip) -> usize { if let Tip::Dot(c, d) = t { self.lines.columns[c].drawn.dots[d].row } else { 0 } }
 
-    fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location), loan: Option<usize>) {
-        let new = || Arrow { from, to, what, at: BTreeSet::new(), loans: BTreeSet::new(), goes: BTreeSet::new(), arrives: false, events: Vec::new() };
+    fn add(&mut self, from: Tip, to: Tip, what: What, at: (Location, Location)) -> &mut Arrow {
+        let new = || Arrow { from, to, what, at: BTreeSet::new(), lent: BTreeSet::new(), goes: BTreeSet::new(), arrives: false, events: Vec::new() };
         let a = self.of.entry((from, to, what)).or_insert_with(new);
         a.at.insert(at);
-        a.loans.extend(loan);
+        a
     }
 }
 
@@ -85,7 +99,7 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
     for p in given {
         let Some(c) = list.column(p) else { continue };
         let first = lines.columns[c].drawn.dots.iter().position(|d| d.what.contains("param"));
-        if let Some(d) = first { list.add(Tip::Caller, Tip::Dot(c, d), What::Move, (Location::START, Location::START), None); }
+        if let Some(d) = first { list.add(Tip::Caller, Tip::Dot(c, d), What::Move, (Location::START, Location::START)); }
     }
     for f in flows {
         // (From the last dot of its column that borrows it on.)
@@ -105,8 +119,9 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
         if let (Tip::Call(a), Tip::Call(b)) = (from, to) { list.on.insert((a, b)); continue; }
         if let (Tip::Dot(a, _), Tip::Dot(b, _)) = (from, to) { if a == b { continue; } }
         let what = match f.how { How::Move => What::Move, How::Copy => What::Copy, How::Shared => What::Lend { mutable: false }, How::Mut => What::Lend { mutable: true } };
-        list.add(from, to, what, (out, f.into), if f.how.lends() { loan(f.out) } else { None });
-        if let Some(a) = list.of.get_mut(&(from, to, what)) { if !f.how.lends() { a.goes.insert(f.goes.clone()); } a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..))); }
+        let a = list.add(from, to, what, (out, f.into));
+        if f.how.lends() { a.lent.insert(Lent { loan: loan(f.out), out: f.out, into: f.into }); } else { a.goes.insert(f.goes.clone()); }
+        a.arrives |= f.taken_out && !f.how.lends() && matches!((from, to), (Tip::Dot(..), Tip::Dot(..)));
     }
     // A loan goes back from who has it last: not from one that passes it on
     // there, to one that gives it back.
@@ -114,7 +129,7 @@ pub(super) fn arrows(lines: &Lines, places: Vec<&[PlaceId]>, flows: &[Flow], hel
         .any(|f| matches!(&f.to, Goal::Column(to) if back.iter().any(|o| o.loan == e.loan && o.at == e.at && o.holder == *to && *to != e.holder)));
     for e in back.iter().filter(|e| !passes_on(e)) {
         let (Some(from), Some(to)) = (list.dot(&e.holder, e.by, Role::Does), list.dot(&e.lender, e.at, Role::Back)) else { continue };
-        list.add(from, to, What::Back { mutable: e.mutable }, (e.by, e.at), Some(e.loan));
+        list.add(from, to, What::Back { mutable: e.mutable }, (e.by, e.at)).lent.insert(Lent { loan: Some(e.loan), out: e.by, into: e.at });
     }
     lent(&mut list, held);
     list.of.into_values().collect()
@@ -153,7 +168,7 @@ fn lent(list: &mut List<'_>, all: &[Held]) {
                 if !own_row && before.is_none() && dots(to, Role::Gets).any(|(d2, l)| row(to, d2) < row(to, d) && lines.onward.leads(e.made, l) && lines.onward.leads(l, into)) { continue; }
                 let (made, from) = before.map_or((e.made, tail), |(_, l, t)| (l, t));
                 if from != tail && arrives(list, lender, from, head) { continue; }
-                list.add(from, head, What::Lend { mutable: e.mutable }, (made, into), e.loan);
+                list.add(from, head, What::Lend { mutable: e.mutable }, (made, into)).lent.insert(Lent { loan: e.loan, out: made, into });
             }
         }
     }
@@ -206,13 +221,13 @@ pub(super) fn events(list: &mut [Arrow], places: &[&[PlaceId]], all: &[(EffectId
         a.arrives |= matches!((a.what, a.to), (What::Lend { .. } | What::Copy | What::Move, Tip::Dot(..))) && matches!(a.from, Tip::Dot(..)) && a.at.iter().all(|&(from, to)| again(to, from));
         let of = |t: Tip, p: &Option<PlaceId>| match (t, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q) || is_part(q, p)), _ => false };
         let gets = |p: &Option<PlaceId>| match (a.to, p) { (Tip::Dot(c, _), Some(p)) => places[c].iter().any(|q| is_part(p, q)), _ => false };
-        let lent = |e: &EffectId| matches!(&e.slot, EffectSlot::Loan(l) if a.loans.contains(&l.loan));
+        let lent = |e: &EffectId| matches!(&e.slot, EffectSlot::Loan(l) if a.lent.iter().any(|x| x.loan == Some(l.loan)));
         let (from, to): (BTreeSet<Location>, BTreeSet<Location>) = a.at.iter().copied().unzip();
         a.events = all.iter().filter(|(e, p)| match a.what {
             What::Move | What::Copy | What::Lend { .. } if a.arrives => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
             What::Move | What::Copy if matches!(a.from, Tip::Dot(..)) => matches!(e.role, EffectKind::Move | EffectKind::Copy) && from.contains(&e.occurrence.at) && of(a.from, p),
             What::Move | What::Copy => e.role == EffectKind::Init && to.contains(&e.occurrence.at) && gets(p),
-            What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.loans.is_empty() && from.contains(&e.occurrence.at) && of(a.from, p)),
+            What::Lend { .. } => e.role == EffectKind::Borrow && (lent(e) || a.lent.iter().all(|x| x.loan.is_none()) && from.contains(&e.occurrence.at) && of(a.from, p)),
             What::Back { .. } => matches!(e.role, EffectKind::BorrowEnd | EffectKind::HoldEnd) && to.contains(&e.occurrence.at) && lent(e),
         }).map(|(e, _)| e.clone()).collect();
         // (What goes through a place without a column: by its instruction alone.)

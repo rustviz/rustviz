@@ -207,7 +207,7 @@ fn finalize_dots_and_render_arrows(
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     own_marks.sort_by_key(|(_, row, ..)| *row);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.end_ys, arrows.identities, arrow_lanes, painted, width, rctx,
-        own_marks.into_iter().map(|(b, _, m, id)| { let mut identity = id.identity(b.as_u32()); identity.body = Some(b.as_u32()); OwnMark { identity, ..m } }).collect());
+        own_marks.into_iter().map(|(b, _, m, id)| { let mut identity = id.identity(b.as_u32()); identity.body = Some(b.as_u32()); identity.why = vec![crate::facts::marks::Reason::Returned { early: m.early, each: m.gives.iter().map(|&at| crate::facts::marks::Return { at }).collect() }]; OwnMark { identity, ..m } }).collect());
     // Statics have no local lifetime column. Give each static its
     // own labelled marks at the MIR operations, beyond the painted
     // lanes and call icons. Never attach a write to a nearby local.

@@ -231,16 +231,59 @@ pub(crate) struct Because {
     pub against: Option<Location>,
 }
 
+/// Why an arrow is drawn: the one thing it shows. Whoever decides to draw it
+/// says so there (`graph_lines::arrows`), and its text says this and nothing
+/// else. What happens at several places has one entry for each: the branches of
+/// a `let` share an arrow, and so do two loans of one place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Reason {
+    /// A value goes from one end to the other. A call's result, too: it starts
+    /// at the call.
+    Goes { copied: bool, each: Vec<Goes> },
+    /// The same, but what arrives isn't what left: a `for` hands it out on each
+    /// pass, a `?` takes it out of its `Ok`.
+    Arrives { copied: bool, each: Vec<Goes> },
+    /// One end lends to the other, or hands on a loan it has. (`arrives`: on
+    /// each pass of a loop anew.)
+    Lent { mutable: bool, arrives: bool, each: Vec<Lent> },
+    /// A loan ends: `out` is its holder's last use, `into` where it ends.
+    Back { mutable: bool, each: Vec<Lent> },
+    /// A parameter gets its value from the caller.
+    Given,
+    /// The caller gets a value that no column and no call stands for: made at
+    /// these places. (`early`: a `?` that fails gives it.)
+    Returned { early: bool, each: Vec<Return> },
+}
+
+/// Where a value is handed to the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Return { #[serde(serialize_with = "crate::facts::schema::location")] pub at: Location }
+
+/// One loan, or a `&` that is only passed on (`loan`: none), on its way along
+/// an arrow: where it leaves, and where it arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct Lent {
+    /// By rustc's number (`BorrowIndex`).
+    pub loan: Option<usize>,
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub out: Location,
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub into: Location,
+}
+
 /// A value that goes along an arrow: where it is before that (a temporary's
 /// place too), and the instruction that takes it from there. (Of `v[i]` the one
-/// that takes the element. The mark's events have only the loan of `v` for the
-/// indexing then: the facts have none for what goes through a reference without
-/// a name.) `part`: it becomes only a part of what the arrow leads to (`Some(String::from(..))`).
+/// that takes the element; of what a call makes, the call.) `into`: the one it
+/// arrives with, and what it becomes there, if that has a place. `part`: it
+/// becomes only a part of what the arrow leads to (`Some(String::from(..))`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Goes {
     pub place: PlaceId,
     #[serde(serialize_with = "crate::facts::schema::location")]
     pub at: Location,
+    #[serde(serialize_with = "crate::facts::schema::location")]
+    pub into: Location,
+    pub becomes: Option<PlaceId>,
     pub part: bool,
 }
 
@@ -291,8 +334,8 @@ pub(crate) struct Mark {
     /// that reach this line on some way.
     pub gone: Vec<Gone>,
     pub without: Vec<Without>,
-    /// The values an arrow stands for. (A loan's: none.)
-    pub goes: Vec<Goes>,
+    /// An arrow's one reason; for the ƒ of a call, those of its arrows.
+    pub why: Vec<Reason>,
     /// The triangle of a dot, or of its tick: whether what stands there drops
     /// the value on every way that comes, on some, or on none.
     pub falls: Option<super::graph_lines::lines::Falls>,

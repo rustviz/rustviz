@@ -506,6 +506,7 @@ pub(crate) fn write(svg: &str, marks: &Marks, all: &Texts) {
         let mark = mine.get(id.as_str()).copied().or_else(|| renamed(id));
         if mark.is_none() { missing.push(id.as_str()); }
         let _ = writeln!(out, "## {id} [{state}]\ntoday: {text}\ntrial: {}", mark.map_or("", |m| &texts[m]));
+        if let Some(m) = mark.map(|m| &marks.list[m]).filter(|m| m.kind == MarkKind::Arrow) { let _ = writeln!(out, "why: {}", serde_json::to_string(&m.why).unwrap_or_default()); }
         // (For whoever checks what is said, not how.)
         if let Some(c) = mark.map(|m| &claims[m]).filter(|c| !c.is_empty()) { let _ = writeln!(out, "claims: {}", serde_json::to_string(c).unwrap_or_default()); }
     }

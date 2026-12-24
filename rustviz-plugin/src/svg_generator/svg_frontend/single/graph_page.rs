@@ -153,14 +153,15 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
     use crate::facts::exits::{ExitKind, ExitTarget};
     for body in rs.bodies.iter().filter(|b| b.is_fn) {
         let ix = body.function.body.index;
-        let mut out: BTreeMap<usize, (MarkIdentity, bool)> = BTreeMap::new();
+        let mut out: BTreeMap<usize, (MarkIdentity, bool, Vec<Location>)> = BTreeMap::new();
         // (`Ok(x + y)`: built here, from what no variable holds. A closure on
         // one line of a function gives nothing at the function's edge.)
         let within = |b: &SingleBody| b.function.body != body.function.body && b.fn_line <= body.fn_line && body.closing_line <= b.closing_line;
         let aside = body.fn_line == body.closing_line && rs.bodies.iter().any(within);
         for at in body.gives.iter().filter(|_| !aside).filter(|at| !arrows.to_caller.contains(&(ix, **at))) {
             let Some(&row) = body.graph.rows.get(at) else { continue };
-            let (identity, _) = out.entry(row).or_default();
+            let (identity, _, gives) = out.entry(row).or_default();
+            gives.push(*at);
             for e in body.model.transfers.iter().filter(|t| t.returned && t.at == *at).flat_map(|t| &t.proof.effects) { identity.effect(e.clone()); }
         }
         for e in body.model.exit_points.iter().filter(|e| e.kind == ExitKind::Try && e.target == ExitTarget::Return && !e.departure.is_empty()) {
@@ -168,14 +169,14 @@ pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
             let row = e.departure.iter().filter_map(|(from, _)| body.graph.rows.get(from)).copied().max().unwrap_or(0).max(e.written.0);
             out.entry(row).or_default().1 = true;
         }
-        for (model_row, (identity, early)) in out {
+        for (model_row, (identity, early, gives)) in out {
             let Some(&SvgRow(row)) = rs.display.get(&ModelRow(model_row)) else { continue };
             if arrows.caller_rows.contains(&(ix, row)) { continue; }
             // (A closure's way out on the row of its function's: one sign. But a
             // `?` leaves another function than the closure on its row does.)
-            if let Some((.., have)) = rs.own_marks.iter_mut().find(|(_, _, m, _)| m.row == row && !(early || m.early)) { have.extend(&identity); continue; }
+            if let Some((.., m, have)) = rs.own_marks.iter_mut().find(|(_, _, m, _)| m.row == row && !(early || m.early)) { have.extend(&identity); m.gives.extend(gives); continue; }
             let id = OWN_MARK_BASE + rs.own_marks.len();
-            rs.own_marks.push((ix, model_row, OwnMark { id, row, early, identity: Identity::default() }, identity));
+            rs.own_marks.push((ix, model_row, OwnMark { id, row, early, gives, identity: Identity::default() }, identity));
         }
     }
 }

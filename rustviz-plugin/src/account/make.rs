@@ -574,7 +574,8 @@ impl<'a> Account<'a, '_> {
     pub(super) fn element_copied(&self, m: &Mark) -> Option<Claim> {
         use rustc_middle::mir::{Operand, Rvalue, StatementKind};
         if m.kind != MarkKind::Arrow || m.on.as_ref().and_then(End::column).is_none() { return None; }
-        let [g] = &m.goes[..] else { return None };
+        let [crate::facts::marks::Reason::Goes { each, .. } | crate::facts::marks::Reason::Arrives { each, .. }] = &m.why[..] else { return None };
+        let [g] = &each[..] else { return None };
         if m.events.iter().any(|e| e.occurrence.at == g.at || e.role != crate::facts::effects::EffectKind::Borrow) { return None; }
         let s = self.body[g.at.block].statements.get(g.at.statement_index)?;
         let StatementKind::Assign(a) = &s.kind else { return None };

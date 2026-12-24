@@ -1043,6 +1043,8 @@ pub(super) struct OwnMark {
     pub(super) row: usize,
     /// A failing `?` goes this way.
     pub(super) early: bool,
+    /// Where the value is handed over.
+    pub(super) gives: Vec<rustc_middle::mir::Location>,
     pub(super) identity: Identity,
 }
 
