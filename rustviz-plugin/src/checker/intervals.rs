@@ -149,10 +149,7 @@ impl Table {
                     } else if same==0 {
                         Some(self.source.limit_end(n))
                     } else if same!=node.after.len() || limit.mode==Mode::Shared &&
-                        node.after.iter().any(|&e| {
-                            let s=&intervals[e].state;
-                            !s.readable || !s.direct_read_known
-                        }) {
+                        node.after.iter().any(|&e| !intervals[e].state.readable) {
                         None
                     } else if let Some(&end)=out.last.get(&limit) {
                         end

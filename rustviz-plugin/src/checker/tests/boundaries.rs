@@ -1570,3 +1570,28 @@ fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field(
         assert!(count>0);
     });
 }
+
+#[test]
+fn borrowing_a_container_still_limits_it_when_its_elements_are_references() {
+    use rustviz_words::{Stretch,State};
+    for (path,body,label,row) in [
+        ("basic_for2","main","animals",5),
+        ("for_ref_copy_str","main","words",10),
+        ("borrow_elem_vec_of_refs_894","by_index","names",13),
+    ] {
+        in_body(path,body,move |t|{
+            let s=var(t,label);
+            let at=At::Before(t.source.insertions[&row]);
+            let st=t.state(s,at);
+            assert!(st.readable && !st.writable && !st.movable && !st.assignable);
+            let limit=st.limits.iter().find(|l|l.mode==Mode::Shared && t.borrows[l.loan].place==s).unwrap();
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let line=c.lines.iter().flatten().find(|l|l.point()==at && matches!(l.stretch,Stretch::Here(_))).unwrap();
+            let Stretch::Here(State::Lent(loan))=&line.stretch else {panic!("{label} {line:?}")};
+            assert_eq!(loan.loan.what().text,label);
+            assert_eq!(&loan.loan,&t.loan(limit.loan).unwrap());
+            assert!(!loan.may);
+        });
+    }
+}

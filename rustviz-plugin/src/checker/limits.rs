@@ -32,7 +32,6 @@ pub(crate) struct State {
     pub readable: bool,
     pub movable: bool,
     pub assignable: bool,
-    pub direct_read_known: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -278,14 +277,14 @@ impl Table {
         let mut carries = BTreeSet::new();
         let mut former = BTreeSet::new();
         let mut blocked = BTreeSet::new();
-        let mut direct_read_known = true;
         for r in history.contents(&v.key) {
             carries.insert(r.loan);
             if !r.current {former.insert(r.loan);}
             if let Some(point) = r.invalidated { blocked.insert((r.loan,point)); }
-            let b = &self.borrows[r.loan];
-            if !b.tracked || !self.flow.loans(at).iter().any(|l| l.id == r.loan) { direct_read_known = false; }
         }
+        // A reference stored inside a collection can come from outside
+        // the local BorrowSet. Only a conflict or an invalidation of that
+        // origin can prevent a read, not the absence of a local loan ID.
         let readable = value.whole() && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
         let writable = readable && v.writable && limits.is_empty();
         let movable = readable && (v.ty.copy || v.can_move_out && limits.is_empty());
@@ -303,6 +302,6 @@ impl Table {
             self.flow.can_skip_move(&self.graph,part,at)
         });
         State { value, lost, possible_move, limits, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
-            target: history.target(&v.key), writable, readable, movable, assignable, direct_read_known }
+            target: history.target(&v.key), writable, readable, movable, assignable }
     }
 }

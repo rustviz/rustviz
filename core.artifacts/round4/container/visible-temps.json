@@ -1,0 +1,312 @@
+{
+  "cases": {
+    "drop blocks only": [
+      4,
+      3
+    ],
+    "drop matched twice": [
+      1112,
+      564
+    ],
+    "error column without lifetime": [
+      733,
+      489
+    ],
+    "error keeper": [
+      2,
+      2
+    ],
+    "error name without lifetime": [
+      786,
+      526
+    ],
+    "lifetime hidden": [
+      412,
+      312
+    ],
+    "named place": [
+      2255,
+      1205
+    ],
+    "same type and row": [
+      28,
+      27
+    ],
+    "sole keeper at boundary": [
+      370,
+      277
+    ],
+    "visible place": [
+      1868,
+      968
+    ]
+  },
+  "examples": {
+    "named place": [
+      "named place",
+      "adapter_loops_on_mut_1066",
+      8,
+      "13",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::Iter<'_, i32>>",
+      [
+        "self@b8_p0.a@L8-9:line:revoked_privilege",
+        "self@b8_p0.a@L9-10:line:revoked_privilege"
+      ],
+      []
+    ],
+    "sole keeper at boundary": [
+      "sole keeper at boundary",
+      "adapter_loops_on_mut_1066",
+      8,
+      "13",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::Iter<'_, i32>>",
+      [
+        "self@b8_p0.a@L8-9:line:revoked_privilege",
+        "self@b8_p0.a@L9-10:line:revoked_privilege"
+      ],
+      [],
+      {
+        "Keeper": {
+          "at": 66,
+          "chain": 31,
+          "loan": 0
+        }
+      }
+    ],
+    "lifetime hidden": [
+      "lifetime hidden",
+      "adapter_loops_on_mut_1066",
+      11,
+      "13",
+      [
+        "Generated",
+        26,
+        1,
+        0,
+        true
+      ],
+      {
+        "Keeper": {
+          "at": 60,
+          "chain": 34,
+          "loan": 0
+        }
+      },
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::IterMut<'_, i32>>"
+    ],
+    "drop matched twice": [
+      "drop matched twice",
+      "aggregate_iterator_controls_agg7",
+      16,
+      "10",
+      [
+        "Generated",
+        19,
+        1,
+        1,
+        false
+      ],
+      "std::array::IntoIter<&i32, 2>",
+      [
+        "second@L19-20:line:partial_privilege",
+        "second@L19:dot:borrow"
+      ],
+      [],
+      [
+        true,
+        {
+          "blocks": [
+            6
+          ],
+          "destructors": {},
+          "frequency": "Always",
+          "parts": {
+            "10": {
+              "blocks": [
+                6
+              ],
+              "frequency": "Always"
+            }
+          },
+          "place": 10,
+          "replaced": false,
+          "unmapped": []
+        }
+      ]
+    ],
+    "visible place": [
+      "visible place",
+      "aggregate_operand_loans_1657",
+      31,
+      "9",
+      [
+        "Temporary",
+        123,
+        1,
+        0,
+        true
+      ],
+      "&mut std::vec::Vec<(&i32, &i32)>",
+      [
+        "hdr:the_temporary_&mut_Vec<(&i32,_&i32)>",
+        "saved>the_temporary_&mut_Vec<(&i32,_&i32)>@L123:arrow:mutable_borrow"
+      ],
+      [
+        60
+      ]
+    ],
+    "error column without lifetime": [
+      "error column without lifetime",
+      "alias_d_capture",
+      9,
+      "1",
+      [
+        "Capture",
+        13,
+        1,
+        0,
+        true
+      ],
+      "&mut {closure@/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/alias_d_capture.rs:13:22: 13:24}",
+      [
+        "hdr:t@b9_p1",
+        "hdr:x@b9_p1"
+      ],
+      [
+        16,
+        17
+      ]
+    ],
+    "error name without lifetime": [
+      "error name without lifetime",
+      "alias_d_capture",
+      9,
+      "1",
+      [
+        "Capture",
+        13,
+        1,
+        0,
+        true
+      ],
+      "&mut {closure@/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/alias_d_capture.rs:13:22: 13:24}",
+      [
+        "hdr:t@b9_p1",
+        "hdr:x@b9_p1"
+      ],
+      [
+        16,
+        17
+      ]
+    ],
+    "same type and row": [
+      "same type and row",
+      "chain_writes_1082",
+      6,
+      24,
+      "std::vec::Vec<std::string::String>",
+      [
+        "45",
+        "51"
+      ]
+    ],
+    "drop blocks only": [
+      "drop blocks only",
+      "learner__async_move_block_and_borrow",
+      6,
+      "1",
+      [
+        "Capture",
+        4,
+        2,
+        1,
+        false
+      ],
+      "{async block@/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/learner/async_move_block_and_borrow.rs:4:5: 4:15}",
+      [
+        "hdr:path@b6_p1",
+        "path@b6_p1@L4-5:line:partial_privilege"
+      ],
+      [
+        2
+      ],
+      [
+        true,
+        {
+          "blocks": [
+            5
+          ],
+          "destructors": {},
+          "frequency": "Always",
+          "parts": {
+            "16": {
+              "blocks": [
+                5
+              ],
+              "frequency": "Always"
+            }
+          },
+          "place": 1,
+          "replaced": false,
+          "unmapped": []
+        }
+      ]
+    ],
+    "error keeper": [
+      "error keeper",
+      "learner__threads_move_vec",
+      5,
+      "6",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      "std::slice::Iter<'_, i32>",
+      [
+        "numbers@b5_p1@L8-9:line:partial_privilege",
+        "numbers@b5_p1@L9-10:line:partial_privilege"
+      ],
+      [],
+      [
+        true,
+        [
+          {
+            "active": true,
+            "id": 0
+          }
+        ],
+        [
+          6
+        ],
+        {
+          "loan": 0,
+          "region": 13,
+          "via": [
+            3,
+            12,
+            4,
+            11,
+            13
+          ]
+        }
+      ]
+    ]
+  }
+}
