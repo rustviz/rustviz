@@ -47,6 +47,15 @@ pub(super) fn placed(mut r:Reason,t:&Table,row:usize,jump:Option<Point>) -> Reas
     r
 }
 
+/// The transfer still belongs to its exact edge. Only the
+/// holder sees it from the choice, before the edge is decided.
+pub(super) fn at_fork(mut r:Reason,choice:rustviz_words::Fork)->Reason {
+    let Fact::Event {what:Event::Transfer(Passage::Back{..}),may,when}=&mut r.data else {unreachable!()};
+    *when=None;
+    *may=rustviz_words::Certainty::Possible(choice);
+    r
+}
+
 pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
     use rustviz_words::{Destruction,Frequency,ScopeDrop,State};
     use Appearance::*;

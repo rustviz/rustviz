@@ -354,12 +354,25 @@ fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
                 let row=match lender {"a"=>80,"b"=>77,_=>continue};
                 assert_eq!(t.source.entrance(&t.graph,way),row);
                 assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
-                for end in [arrow.from,arrow.to] {
-                    let End::Dot(column,dot)=end else {panic!("{end:?}")};
-                    let c=&picture.columns[column];
-                    assert_eq!(c.drawn.dots[dot].row,row);
-                    assert!(c.dots[dot].causes.contains(r));
-                }
+                let (End::Dot(x,u),End::Dot(y,v))=(arrow.from,arrow.to) else {panic!()};
+                let (holder,owner)=(&picture.columns[x],&picture.columns[y]);
+                assert_eq!(owner.drawn.dots[v].row,row);
+                assert!(owner.dots[v].causes.contains(r));
+                let at=t.graph.edges[way].from;
+                assert_eq!(holder.drawn.dots[u].row,76);
+                assert_eq!(t.source.row(at),76);
+                assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&way)));
+                let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
+                let rustviz_words::Fact::Event{what,when:None,may:rustviz_words::Certainty::Possible(f)}=&other.data else {panic!("{other:?}")};
+                assert!(matches!(&r.data,rustviz_words::Fact::Event{what:w,may,..} if w==what && !may.possible()));
+                assert_eq!(f.at,t.graph.at(at).block.as_u32() as usize);
+                assert_eq!(f.along[0],t.graph.at(t.graph.edges[way].to).block.as_u32() as usize);
+                assert!(t.graph.nodes[at].after.iter().any(|&sibling|sibling!=way &&
+                    f.along[1]==t.graph.at(t.graph.edges[sibling].to).block.as_u32() as usize &&
+                    t.flow.loans(At::Along(sibling)).iter().any(|l|l.id==b.id)));
+                assert!(holder.dots[u].text().words().contains("may end here"));
+                assert!(owner.dots[v].text().words().contains("on this branch"));
+                assert!(arrow.mark.text().words().contains("on this branch"));
                 seen.insert(lender);
             }
         }
@@ -2402,6 +2415,10 @@ fn two_paths_returning_a_loan_have_two_reachable_dots() {
             if let Some(edge)=arrow.mark.causes[0].way {
                 assert!(!t.flow.live(r,t.graph.edges[edge].to));
                 assert_eq!(t.intervals(r)[edge].tenure,Tenure::AfterUse);
+                let start=holder.dots[d].text().words();
+                assert!(start.contains("may end here") && !start.contains("on this branch"),"{start}");
+                assert!(arrow.mark.text().words().contains("on this branch"));
+                assert!(c.dots[j].text().words().contains("on this branch"));
                 assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&edge)));
                 // An uninterrupted stroke can pass through a
                 // contraction node. Require the painted endpoint
@@ -2510,9 +2527,14 @@ fn a_return_belongs_to_one_arm_even_where_the_condition_can_exit() {
                 for r in &a.mark.causes {
                     if !matches!(r.fact,Key::End(_)) || r.way.is_none() {continue;}
                     assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
-                    assert!(c.dots[i].causes.contains(r));
+                    let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
+                    assert!(matches!(&source.data,rustviz_words::Fact::Event {when:None,what,..}
+                        if matches!(&r.data,rustviz_words::Fact::Event{what:w,..} if w==what)));
                     assert!(d.dots[j].causes.contains(r));
-                    if c.drawn.dots[i].row!=d.drawn.dots[j].row {split+=1;}
+                    if c.drawn.dots[i].row!=d.drawn.dots[j].row {
+                        assert!(matches!(source.data,rustviz_words::Fact::Event {may,..}if may.possible()));
+                        split+=1;
+                    }
                 }
             }
             assert!(split>0,"{fixture}");
@@ -2543,7 +2565,7 @@ fn two_lenders_meet_at_the_gap_after_a_labelled_block() {
 }
 
 #[test]
-fn both_ends_have_the_same_limit_after_just_one_loan_expires() {
+fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
     use crate::drawing::{project,End,Key};
     for (fixture,body,holder) in [
         ("edition2024/two_ends_one_line_still_borrowed_1440","other_arm_end_while_shared","r5"),
@@ -2563,7 +2585,9 @@ fn both_ends_have_the_same_limit_after_just_one_loan_expires() {
                     if r.way.is_none() {continue;}
                     assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
                     let limit=&a.mark.following[&k];
-                    assert_eq!(c.dots[i].following.get(&k),Some(limit));
+                    assert!(!c.dots[i].following.contains_key(&k));
+                    let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
+                    assert!(matches!(source.data,rustviz_words::Fact::Event{may,..}if may.possible()));
                     assert_eq!(d.dots[j].following.get(&k),Some(limit));
                     // The other borrow ends at this use. Its deadline
                     // cannot be a new, future row from the earlier dot.

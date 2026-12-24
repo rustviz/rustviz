@@ -1,0 +1,46 @@
+{
+  "axes": {
+    "claims": 906,
+    "code_panel": 16,
+    "height": 14,
+    "timeline_panel": 934
+  },
+  "baseline": "4bf2d99d",
+  "by_step": {
+    "arm span": 93,
+    "close at the shared gap": 550,
+    "end at a guard drop": 5,
+    "end at the last holder position": 132,
+    "loop exit and scope position": 73,
+    "return to the parent lane": 21,
+    "scope of a moved binding": 177,
+    "silent check with a loan end": 33
+  },
+  "changed": 934,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare56o-full": {
+      "added": [
+        "ways_into_an_exit"
+      ],
+      "compared": 55
+    },
+    "written56o": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "scope of a moved binding",
+    "loop exit and scope position",
+    "arm span",
+    "silent check with a loan end",
+    "end at a guard drop",
+    "end at the last holder position",
+    "return to the parent lane",
+    "close at the shared gap"
+  ],
+  "pages": 4761
+}

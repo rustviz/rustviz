@@ -1,0 +1,23 @@
+# Where a reference stops at a choice
+
+In [the first condition](../../../rustviz-plugin/tests/else_if_condition_row_1380.rs), a reference `r` reaches the choice on L10. One way stops using it. The other way goes on to use it in `look(r)`. Moving the first end of the arrow up to L10 left a misleading sentence in 56o. “On this branch” did not say which way out of the choice.
+
+The dot on `r` now says “The immutable borrow of e may end here.” The arrow and the dot on `e` in the first arm still explain why that arm does not use `r`. If the condition already reads the reference there, both explanations belong to the same dot. A later write to the lender can invalidate a reference before its next use. That case needs the same treatment.
+
+## What the code checks
+
+A [release at the choice](../../../rustviz-plugin/src/checker/limits.rs) needs a specific dying edge, another checked exit carrying this loan and their common written decision. A drop, another live use or a continuing borrow of the holder prevents this placement. Placing the pin on the decision itself also lets the drawing combine it with other events there. The presentation of the holder records the common choice and clears the condition specific to the arm. Both ends still cite the same release. On the arm, scope, case, deadline and any other ongoing loans come from its edge.
+
+The [event check](../../tools/event_coverage.py) identifies the position from visits to graph nodes. It looks for a real rustc end on that exact edge and for a different successor where the loan survives. It then checks both claims, the fork witness, the arrow and its condition. On 4,706 pages it identified [690 of these positions in 341 programs](event-coverage.json) with zero event errors. Tests also check a condition with `?`, an expression with two roles on one dot, arrows ending at different heights and the absence of a stroke on the idle arm. All 189 plugin tests passed with three ignored. Page and words passed 33 and 14. The inventory found no structural errors on 4,542 programs.
+
+The 49-rule reader stayed at 551 findings in 291 programs and the 37-rule reader at 368 in 196. Exact probes kept the same 850 state and 31 wording disagreements. The original strict review fell from 5,779 to 5,771 reports. **The number of affected programs rose from 1,508 to 1,537.** The [independent judgments](../../judge/README.md) keep the frozen result alongside any new proof.
+
+## Comparison with 56o
+
+The [comparison](fork-differences.json) covers 4,706 main pages and 56 controls. The compiler dump, flow, operations, releases and order of events are identical. 166 pages changed the timeline and assertions, four of them also the height and code panel. On 165 the visit of a holder moved to its actual decision. The corresponding arrow still has the arm's words. Nineteen explanations of the continuing restriction no longer appear on the earlier dot. The state on that edge need not hold over the whole choice. Six calls and their six dots became certain when the return of a different loan left their row. This dependence on sharing a row is still open.
+
+**The remaining page failed the comparison.** In [the match inside a loop](../../../rustviz-plugin/tests/learner/match_none_assigns_shortest.rs), `best` already has a dot on L6. The change removed the old rule that moved one pin there during layout. Although this value is finished, the name can be used again in a later pass. The new pin did not qualify and fell on L7 without a stroke. This is an error. Whether this value has a later use is a different compiler question from whether the name will ever be used again.
+
+[1,160 branch returns](return-dots.json) include 239 at different heights, up from 126. On the holder 1,145 ends touch a stroke, up from 1,092. Five miss it, down from 58, and ten have no strokes in their column. Nine of those ten share a dot with another event. The three detached lender ends persist. All 49 former misses before a conflicting write are gone. [4,734 line ends near a dot](meetings.json) and [1,679 meetings](stroke-inputs.json) passed. I inspected the two L11 destinations for the L10 and L11 returns from `r`. Both dots are individually accessible. Four of [eight direct comparisons](format-pairs.json) still agree, counting the stated property for each pair. The stricter geometry comparison of `p4_1` also records the change of which arm is on the main line.
+
+[Reports on release](return-reports.json) fell from 439 to 434. There were 96 additions in 68 programs and 101 removals. Every new cause has an exact compiler end and a sibling on which that loan stays active. The remaining reports stay open unless independently proved.

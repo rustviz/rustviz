@@ -204,11 +204,30 @@ impl Audit {
                     for tip in [a.from,a.to] {
                         if let End::Dot(c,j)=tip {
                             let col=&picture.columns[c];
-                            if !col.dots[j].causes.contains(r) {
+                            let choice=r.way.filter(|_|tip==a.from)
+                                .and_then(|e|t.release_fork(i,&p.intervals[c][e]));
+                            let expected=choice.map(|f|at_fork(r.clone(),f));
+                            if !col.dots[j].causes.contains(expected.as_ref().unwrap_or(r)) {
                                 self.flag(t,"2.unrelated-dot",(tip,occurrence));
                             }
-                            if col.dots[j].following.get(&i)!=a.mark.following.get(&i) {
+                            let next=if choice.is_some() {None} else {a.mark.following.get(&i)};
+                            if col.dots[j].following.get(&i)!=next {
                                 self.flag(t,"2.different-continuation",(tip,occurrence));
+                            }
+                            if let Some(f)=choice {
+                                let edge=r.way.unwrap();
+                                let at=t.graph.edges[edge].from;
+                                let other=t.graph.nodes[at].after.iter().any(|&e| {
+                                    let to=t.graph.edges[e].to;
+                                    t.graph.at(to).block.as_u32() as usize==f.along[1] &&
+                                        t.flow.loans(At::Along(e)).iter().any(|l|l.id==t.relations.ends[i].loan)
+                                });
+                                if !other || f.at!=t.graph.at(at).block.as_u32() as usize ||
+                                    f.along[0]!=t.graph.at(t.graph.edges[edge].to).block.as_u32() as usize ||
+                                    !col.drawn.dots[j].marks.iter().any(|&(k,jump)|jump==r.jump &&
+                                        p.graph.columns[c].marks[k].node==at && p.pins[c][k].fact==r.fact) {
+                                    self.flag(t,"2.unproved-fork",(tip,occurrence,f));
+                                }
                             }
                         }
                     }

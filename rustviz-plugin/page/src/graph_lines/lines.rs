@@ -761,22 +761,9 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         // (Not the entry, which only stands for the way in.)
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
             if again(n) || !m.exit.on(u.nodes[n].1) { continue; }
-            // If a branch no longer uses the reference, its last
-            // line reaches the fork. Attach its end of the return
-            // there. The visit itself is still on the outgoing way.
-            let mut peg=n;
-            if m.what=="gives" {
-                if let [i]=u.into[n][..] {
-                    let (from,_,way)=u.edges[i];
-                    if c.idle.contains(&way) && g.cuts.get(&way)==Some(&m.node) {
-                        peg=from;
-                    }
-                }
-            }
-            marks.entry(group[peg]).or_default().insert(m.what.clone());
-            of.entry(group[peg]).or_default().insert((i,u.nodes[n].1));
+            marks.entry(group[n]).or_default().insert(m.what.clone());
+            of.entry(group[n]).or_default().insert((i,u.nodes[n].1));
             pins.entry(n).or_default().push(i);
-            let n=peg;
             if m.what!="scope" && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
         }
     }

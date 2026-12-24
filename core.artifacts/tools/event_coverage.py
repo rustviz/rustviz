@@ -224,6 +224,42 @@ def joined(w,gaps,i,row,at):
             return 'after join',[at],(words,said)
     return 'no limit behind join',[at],None
 
+def departures(w,raw,arrows,note):
+    """A pin placed on the choice quantifies over *all* its exits.
+    Determine this from the physical visits, independently of the
+    caption. The arrow itself is still checked at the edge below.
+    """
+    found={}
+    for slot,pins,rows,roles in w['paths']:
+        if not roles or 'gives' not in roles:continue
+        for row,nodes in rows:
+            for n,jump,inputs,exits,marks in nodes:
+                for m in marks:
+                    if roles[m]!='gives' or pins[m]['way'] is None:continue
+                    i=pins[m]['fact']['End']
+                    rel=w['releases'][i]
+                    if n!=rel['from']:continue
+                    link=w['body'],i,jump
+                    e=pins[m]['way']
+                    src,to=w['edges'][e]
+                    loan=rel['loan']
+                    live=[z for k,(a,z) in enumerate(w['edges']) if a==src and loan in w['active'][k]]
+                    pos=w['locations'][src]
+                    end=w['locations'][to]
+                    here=pos[0]
+                    choices=w['forks']['choices'].get(str(here))
+                    siblings=[w['locations'][u][0]for u in live]
+                    raw_end=any(q['k']=='LoanEnd' and not q['imaginary'] and q['loan']==loan and
+                        q['at']==pos and q['successor']==end for q in raw['events'])
+                    if (e!=rel['edge'] or src!=n or not raw_end or not choices or not live
+                        or loan in w['active'][e] or link not in arrows or link in found):
+                        note('error unproved branch return',[slot,row,i,n,live])
+                        continue
+                    origin,event=arrows[link]
+                    found[i,jump]=(origin,event,row,here,end[0],siblings)
+                    note('release seen from fork')
+    return found
+
 def check(f):
     q=json.load(gzip.open(f))
     d=q['checks']
@@ -234,7 +270,16 @@ def check(f):
         if x is not None:examples.setdefault(what,[f.name[:-8],x])
     raw={r['body']:r for r in d['rustc']}
     tables={}
+    arrows={}
+    for m in d['marks']['list']:
+        if m['kind']!='Arrow':continue
+        for body,part in m['reason']['parts']:
+            for r in part['causes']:
+                if 'End' in r['fact']:
+                    arrows[body,r['fact']['End'],r.get('jump')]=(m['on'],r['data']['Event']['what'])
+    choices={}
     for w in d['witnesses']:
+        choices[w['body']]=departures(w,raw[w['body']],arrows,note)
         gaps=Gaps(w,raw[w['body']])
         tables[w['body']]=(w,proofs(w,raw[w['body']],gaps,note),gaps)
     ids=dict(d['marks']['elements'])
@@ -292,6 +337,17 @@ def check(f):
                     continue
                 may,when,row,exits,failure_only=results[link]
                 ref=[mid,link,words,row]
+                i=r['fact'].get('End')
+                split=choices[body].get((i,r.get('jump')))
+                seen_from_fork=split and item['kind']=='Dot' and item['on']==split[0]
+                if seen_from_fork:
+                    origin,action,peg,bb,ending,live=split
+                    forks=r.get('forks',[])
+                    if (item['rows']!=[peg,peg] or ev['what']!=action or len(forks)!=1
+                        or forks[0]['at']!=bb or forks[0]['entering'] or
+                        forks[0]['along'][0]!=ending or forks[0]['along'][1] not in live):
+                        note('error different fork input',ref)
+                    may,when,row,exits,failure_only=True,None,peg,None,False
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
                 if ev['may'] and (not r.get('forks') or r['forks'][0]['failure_only']!=failure_only):

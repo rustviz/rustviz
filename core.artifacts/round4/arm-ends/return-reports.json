@@ -1,0 +1,50 @@
+{
+  "added": {
+    "causes": {
+      "compiler end": 277,
+      "first row of mark different from cause": 157,
+      "first row of mark same as cause": 120,
+      "step Branch": 267,
+      "step Call": 1,
+      "step Check": 9,
+      "surviving elsewhere": 267
+    },
+    "errors": {},
+    "point": {
+      "kept": 70,
+      "paths": 75,
+      "place": 84,
+      "until": 31
+    },
+    "programs": 98,
+    "total": 260
+  },
+  "current": 439,
+  "previous": 293,
+  "removed": 114,
+  "retained": {
+    "causes": {
+      "check qualification": 1,
+      "compiler end": 224,
+      "first row of mark different from cause": 26,
+      "first row of mark same as cause": 198,
+      "step Assign": 10,
+      "step Branch": 179,
+      "step Call": 4,
+      "step Check": 1,
+      "step Other": 27,
+      "step Replace": 3,
+      "surviving elsewhere": 179
+    },
+    "errors": {},
+    "point": {
+      "how": 15,
+      "kept": 22,
+      "paths": 4,
+      "place": 76,
+      "until": 62
+    },
+    "programs": 90,
+    "total": 179
+  }
+}

@@ -235,6 +235,23 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
 }
 
 impl Table {
+    /// The last holder stops at the choice if the loan is lost on
+    /// this edge and survives a sibling. Its value must have reached
+    /// the choice. A subsequent conflicting write on the unused way
+    /// ends the stroke just as a last use on the other way would.
+    pub fn release_fork(&self,i:usize,after:&Interval)->Option<rustviz_words::Fork> {
+        let r=&self.relations.ends[i];
+        let why=&self.limits.ends[i];
+        if r.certain || why.drop.is_some() || !why.unused_after ||
+            after.tenure==Tenure::Within || !after.state.blocked.is_empty() {return None;}
+        let edge=r.edge?;
+        let other=self.graph.nodes[r.at].after.iter().copied().find(|&e|
+            self.flow.loans(At::Along(e)).iter().any(|l|l.id==r.loan))?;
+        let block=|n|self.graph.at(n).block.as_u32() as usize;
+        let path=|e:Way|[block(r.at),block(self.graph.edges[e].to)];
+        self.source.forks.between(&path(edge),&path(other))
+    }
+
     /// StorageLive precedes evaluation of an initializer. An early
     /// exit may free that storage without ever entering the binding.
     /// A declaration without an initializer creates its name at once.

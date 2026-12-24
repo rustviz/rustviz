@@ -1,0 +1,719 @@
+{
+ "totals": {
+  "shared to owned": 5,
+  "shared to mutable": 20
+ },
+ "questions": [
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/question_steps_in_loop.rs",
+    26,
+    "route",
+    "move"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__take(route);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:24:43: 24:48}, _2: StepError) -> i32 {",
+     "place": "(*(_1.0: &std::string::String))",
+     "variable": "route"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:24:43: 24:48}, _2: StepError) -> i32 {",
+     "place": "(_1.0: std::string::String)",
+     "variable": "route"
+    }
+   ],
+   "verdict": "shared to owned"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    9,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    9,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    10,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    10,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    11,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    11,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    12,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    12,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    13,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    13,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:40}, _2: &(String, u32)) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/closure_with_cond.rs",
+    17,
+    "s",
+    "move"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__take(s);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: &{closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(*((*_1).1: &std::string::String))",
+     "variable": "s"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(_1.1: std::string::String)",
+     "variable": "s"
+    }
+   ],
+   "verdict": "shared to owned"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/closure_with_cond.rs",
+    15,
+    "s",
+    "move"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__take(s);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: &{closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(*((*_1).1: &std::string::String))",
+     "variable": "s"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(_1.1: std::string::String)",
+     "variable": "s"
+    }
+   ],
+   "verdict": "shared to owned"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/closure_with_cond.rs",
+    18,
+    "s",
+    "move"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__take(s);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: &{closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(*((*_1).1: &std::string::String))",
+     "variable": "s"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:12:13: 12:15}) -> () {",
+     "place": "(_1.1: std::string::String)",
+     "variable": "s"
+    }
+   ],
+   "verdict": "shared to owned"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_loop_and_count.rs",
+    8,
+    "rooms",
+    "mut"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut rooms);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:7:19: 7:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<std::string::String>))",
+     "variable": "rooms"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:7:19: 7:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<std::string::String>))",
+     "variable": "rooms"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_loop_and_count.rs",
+    8,
+    "rooms",
+    "assign"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "rooms = __mk();",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:7:19: 7:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<std::string::String>))",
+     "variable": "rooms"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:7:19: 7:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<std::string::String>))",
+     "variable": "rooms"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_move_in_loop.rs",
+    7,
+    "cities",
+    "mut"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut cities);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<std::string::String>))",
+     "variable": "cities"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<std::string::String>))",
+     "variable": "cities"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_move_in_loop.rs",
+    7,
+    "cities",
+    "assign"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "cities = __mk();",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<std::string::String>))",
+     "variable": "cities"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<std::string::String>))",
+     "variable": "cities"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_two_readers.rs",
+    7,
+    "scores",
+    "mut"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut scores);",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<i32>))",
+     "variable": "scores"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<i32>))",
+     "variable": "scores"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/learner/threads_scope_two_readers.rs",
+    7,
+    "scores",
+    "assign"
+   ],
+   "body": "main::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "scores = __mk();",
+   "before": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &std::vec::Vec<i32>))",
+     "variable": "scores"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn main::{closure#0}(_1: {closure@<anon>:6:19: 6:22}, _2: &Scope<'_, '_>) -> () {",
+     "place": "(*(_1.0: &mut std::vec::Vec<i32>))",
+     "variable": "scores"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    9,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    9,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    10,
+    "self.limit",
+    "mut"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__mutb(&mut self.limit);",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    10,
+    "self.limit",
+    "assign"
+   ],
+   "body": "Shelf::tidy::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "self.limit = __mk();",
+   "before": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn <impl at <anon>:6:1: 6:11>::tidy::{closure#0}(_1: &mut {closure@<anon>:8:27: 8:35}, _2: &u32) -> bool {",
+     "place": "(*((*_1).0: &mut u32))",
+     "variable": "self__limit"
+    }
+   ],
+   "verdict": "shared to mutable"
+  },
+  {
+   "question": [
+    "rustviz-plugin/tests/inline/return_paths_only_the_returned_capture_gets_a_receipt.rs",
+    6,
+    "left",
+    "move"
+   ],
+   "body": "f::{closure#0}",
+   "claim": "Borrowed",
+   "how": "Shared",
+   "insertion": "__take(left);",
+   "before": [
+    {
+     "signature": "fn f::{closure#0}(_1: &{closure@<anon>:4:16: 4:18}) -> &String {",
+     "place": "(*((*_1).0: &std::string::String))",
+     "variable": "left"
+    }
+   ],
+   "after": [
+    {
+     "signature": "fn f::{closure#0}(_1: {closure@<anon>:4:16: 4:18}) -> &String {",
+     "place": "(_1.0: std::string::String)",
+     "variable": "left"
+    }
+   ],
+   "verdict": "shared to owned"
+  }
+ ],
+ "controls": [
+  {
+   "source": "fn twice(mut f: impl FnMut()) { f(); f(); }\nfn demo() {\n    let mut text = String::from(\"a\");\n    twice(|| {\n        text.push('x');\n        drop(text.len());\n    });\n}\n",
+   "errors": [],
+   "fields": [
+    "debug text => _1;",
+    "debug text => (*((*_1).0: &mut std::string::String));"
+   ]
+  },
+  {
+   "source": "fn twice(mut f: impl FnMut()) { f(); f(); }\nfn demo() {\n    let mut text = String::from(\"a\");\n    twice(|| {\n        text.push('x');\n        let _ = &mut text;\n    });\n}\n",
+   "errors": [],
+   "fields": [
+    "debug text => _1;",
+    "debug text => (*((*_1).0: &mut std::string::String));"
+   ]
+  },
+  {
+   "source": "fn twice(mut f: impl FnMut()) { f(); f(); }\nfn demo() {\n    let mut text = String::from(\"a\");\n    twice(|| {\n        text.push('x');\n        drop(text);\n    });\n}\n",
+   "errors": [
+    [
+     "E0507",
+     "cannot move out of `text`, a captured variable in an `FnMut` closure"
+    ]
+   ],
+   "fields": []
+  },
+  {
+   "source": "fn twice(mut f: impl FnMut()) { f(); f(); }\nfn demo() {\n    let mut text = 0u32;\n    twice(|| {\n        text += 1;\n        drop(text);\n    });\n}\n",
+   "errors": [],
+   "fields": [
+    "debug text => _1;",
+    "debug text => (*((*_1).0: &mut u32));"
+   ]
+  }
+ ]
+}

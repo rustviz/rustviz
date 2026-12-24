@@ -54,7 +54,12 @@
     }
   },
   "56i": {
-    "examples": {},
+    "examples": {
+      "4.after-last-use": [
+        "rustviz-plugin/tests/learner/match_ref_mut_guard.rs",
+        "main (\"text\", 5, 9, 26)"
+      ]
+    },
     "gaps": {
       "error side": 423,
       "error wrong gap": 76
@@ -83,7 +88,12 @@
     "reader49": null
   },
   "56l": {
-    "examples": {},
+    "examples": {
+      "1.missing-return-visit": [
+        "rustviz-plugin/tests/inline/geometry_routes_guard_rail_borrowed_match.rs",
+        "collect_long (End(13), None)"
+      ]
+    },
     "gaps": {},
     "op": {
       "omitted.arrow.Check": 298,
@@ -139,8 +149,13 @@
     }
   },
   "56m": {
-    "examples": {},
-    "gaps": null,
+    "examples": {
+      "2.unrelated-dot": [
+        "rustviz-plugin/tests/edition2024/if_let_chain_else_try.rs",
+        "f (Dot(2, 0), (End(11), None))"
+      ]
+    },
+    "gaps": {},
     "op": {
       "omitted.arrow.Check": 298,
       "omitted.arrow.Desugared": 12987,
@@ -159,5 +174,59 @@
     },
     "reader37": null,
     "reader49": null
+  },
+  "56o": {
+    "examples": {},
+    "gaps": {},
+    "op": {
+      "omitted.arrow.Check": 298,
+      "omitted.arrow.Desugared": 12987,
+      "omitted.arrow.Temporary": 149134
+    },
+    "probes": {
+      "exact state": [
+        850,
+        258
+      ],
+      "exact word": [
+        31,
+        9
+      ]
+    },
+    "reader37": {
+      "programs": 196,
+      "rules": {
+        "agree_column_subject": 190,
+        "hover_dangling_if_it_does": 4,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 5,
+        "source_phantom_column": 44,
+        "story_borrow_not_reflected": 17,
+        "story_certainty_flip": 14,
+        "story_drop_contradicts_state": 8,
+        "story_move_line_mismatch": 68,
+        "story_until_no_end": 4
+      },
+      "total": 368
+    },
+    "reader49": {
+      "programs": 291,
+      "rules": {
+        "agree_column_subject": 265,
+        "borrow_holder_rustc_mismatch": 20,
+        "geom_timeline_gap": 16,
+        "hover_self_transfer": 14,
+        "predict_rustc_disagree": 7,
+        "ref_target_rustc_mismatch": 3,
+        "source_missing_method_call": 5,
+        "source_phantom_column": 44,
+        "story_certainty_flip": 14,
+        "story_drop_contradicts_state": 8,
+        "story_move_line_mismatch": 68,
+        "story_until_no_end": 4,
+        "type_rustc_mismatch": 83
+      },
+      "total": 551
+    }
   }
 }

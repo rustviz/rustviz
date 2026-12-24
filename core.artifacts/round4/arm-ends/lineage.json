@@ -1,13 +1,13 @@
 {
   "start": "4bf2d99d",
   "totals": {
-    "before": 6996,
-    "same path": 6950,
+    "before": 7361,
+    "same path": 7309,
     "moved out": 0,
-    "removed or rewritten": 46,
+    "removed or rewritten": 52,
     "moved in": 0,
-    "added or rewritten": 434,
-    "after": 7384
+    "added or rewritten": 551,
+    "after": 7860
   },
   "destinations": {}
 }

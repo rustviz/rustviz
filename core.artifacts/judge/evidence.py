@@ -24,11 +24,16 @@ def simple(ty):
 
 
 def prefix(p, q):
-    return p["local"] == q["local"] and q["projection"][: len(p["projection"])] == p["projection"]
+    return (
+        p["local"] == q["local"]
+        and q["projection"][: len(p["projection"])] == p["projection"]
+    )
 
 
 def key(p):
-    return p["local"], json.dumps(p["projection"], sort_keys=True, separators=(",", ":"))
+    return p["local"], json.dumps(
+        p["projection"], sort_keys=True, separators=(",", ":")
+    )
 
 
 def has(ep, body, place):
@@ -91,7 +96,9 @@ class Body:
 
     def matching(self, k, place):
         return [
-            e for e in self.by_place.get(key(place), ()) if e["k"] == k and self.active(e["at"])
+            e
+            for e in self.by_place.get(key(place), ())
+            if e["k"] == k and self.active(e["at"])
         ]
 
     def variable(self, p):
@@ -104,6 +111,7 @@ class Body:
 class Page:
     def __init__(self, root, k, source):
         doc = json.load(gzip.open(root / "pages" / (k + ".json.gz")))
+        self._timeline = doc["timeline_panel"]
         cs = doc["checks"]
         src = Path(source).read_bytes()
         self.bodies = {b["body"]: Body(b, src) for b in cs["rustc"]}
@@ -126,6 +134,12 @@ class Page:
             if mid in self.mark and self.mark[mid] != m["list"][num]:
                 self.ambiguous.add(mid)
             self.mark[mid] = m["list"][num]
+
+    @cached_property
+    def landings(self):
+        from landing import positions
+
+        return positions(self._timeline)
 
     def question(self, i, rec, r):
         mid = r["id"]
@@ -162,6 +176,11 @@ class Page:
             m.get("to"),
             m["rows"],
             self.bodies[b],
+            (
+                self.landings.get(mid)
+                if ":arrow:" in mid and tag == "BorrowEnds"
+                else None
+            ),
         )
 
 
@@ -180,6 +199,7 @@ class Question:
     end: object
     rows: list
     b: Body
+    landing: object = None
 
     @property
     def row(self):
@@ -192,7 +212,9 @@ class Question:
         return replace(self, value=dict(self.value, **fields))
 
     def shift(self):
-        return replace(self, rows=[0, 0], mid=re.sub(r"@L\d+(?:-\d+)?", "@L0", self.mid))
+        return replace(
+            self, rows=[0, 0], mid=re.sub(r"@L\d+(?:-\d+)?", "@L0", self.mid)
+        )
 
     def arrow(self):
         return ":arrow:" in self.mid

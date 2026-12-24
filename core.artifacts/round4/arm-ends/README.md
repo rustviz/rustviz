@@ -35,3 +35,32 @@ On 56m the plugin passed 186 tests with three ignored. The two stable packages p
 The lookup for the end of an arrow used the compiler node. Two returns can share that node. Each one now uses the identity of its release on that exit. The position of the transfer supplies the condition and next limit to both marks. The structural check now compares those limits too. At a join where a loan becomes uncertain, each path keeps its own inputs up to the start of the shared gap.
 
 The three new tests cover two roles for one name, a branch inside a condition with `?`, and two lenders meeting at the brace. The plugin passed 189 tests with three ignored. The two stable packages passed 33 and 14. Of 4,542 programs in the inventory none had a structural error. The four incorrect connections are gone. The [event check](event-coverage.json) across all 4,706 pages also found zero errors. It had reported three differing conditions, three mismatched claims and three incorrect continuation limits on 56m. The exact probes are unchanged. Strict review got worse from 5,625 reports in 1,500 programs on 55a to 5,779 in 1,508 on 56o. Of these, reports about ending a loan rose from 293 to 439.
+
+## Every changed page, 55a to 56o
+
+I compared all 4,706 main inputs and the 55 small controls common to both versions. One control was added. [934 pages changed](arm-changes.json). All 934 changed the timeline, 906 changed the assertions, 16 changed the code panel and 14 changed the height. No compiler events, operations, decisions, releases, cleanup, edges or locations differed. [Replaying the eight edits](../../tools/arm_changes.py) in order from `4bf2d99d` to `a7636f9f` on all 934 pages reproduced both the original and final SVG and assertions exactly. The [per-page file](arm-changes.json.gz) retains every intermediate effect. Several changes can apply to one page.
+
+[Strict review](arm-differences.json) added 381 reports and removed 227. I took the last edit that introduced each new mark or claim and the first that changed each old one. The [evidence for each report](arm-differences.json.gz) uses the text, mark and question, retaining duplicates.
+
+| Edit in replay order | Pages touched | Added reports | Removed reports |
+|---|---:|---:|---:|
+| Scope of a moved binding | 177 | 0 | 3 |
+| Position of a loop exit or end of scope | 73 | 79 | 34 |
+| Written extent of the arm | 93 | 138 | 96 |
+| Silent check that ends a loan | 33 | 1 | 24 |
+| Destruction of a guard | 5 | 0 | 0 |
+| End at the last position of the holder | 132 | 162 | 66 |
+| Return to the parent lane | 21 | 0 | 0 |
+| Close at the shared gap | 550 | 0 | 3 |
+| Mark and claim identical | | 1 | 1 |
+
+The largest difference is [ending a loan](return-reports.json). Of 260 new reports in 98 programs, 89 concern the holder, 81 the lender and 90 the arrow. The questions are about the place (84), paths (75), whether the loan continues (70) and where it ends (31). **All 277 cited causes have a matching rustc end.** On 267 there is also a way where that loan survives. The mark and the compiler cause start on different lines in 157 of the 277. A check that a loan ends on *some* path does not establish what belongs at one end of a sloping arrow. The [next step](../arm-forks/README.md) separates those two questions. The corresponding counts for the 179 retained reports are 224 matching ends, one with a condition still to check. There were 114 removals.
+
+The destination of an operand accounts for 45 added reports and three removals. Of the additions, 43 come from loop exit or scope position. I kept `loop_break_destructure_init_1396` and the renamed binding in `inline/review_guards_a_renamed_binding_keeps_the_stored_value_2` for further examination. A pin has moved inside a multiline expression. The replay identifies the cause, without deciding whether a narrower position would be more accurate.
+
+## Checks of the picture and text
+
+* The [incoming states at 1,679 meetings](stroke-inputs.json) agreed. Of [4,734 stroke ends near a dot](meetings.json), 4,692 arrive there and 42 continue. There were no loose ends and no coincident dots with different words. The identical pair at the alternatives of one pattern remains.
+* [Of 1,160 branch returns](return-dots.json), 126 have ends on different rows. Holder ends on a stroke went from 1,066 to 1,092, off a stroke from 84 to 58, with ten in a column with no stroke. The three lender ends off a stroke persisted. The [evidence on the affected paths](return-support.json) includes 49 holder ends with a later conflicting write.
+* All 9,979 numeric deadlines have a mark. All [36 outside the raw span](assignment-ends.json) were at an assignment (25) or a jump (11). The three previously unexplained positions are gone. I inspected the labelled block, two loans at a join, two releases on one row, a shared stroke and the renamed binding. The [eight comparisons](format-pairs.json) still agree on four. The five raw differences on `p4_3` follow the compiler's [guard drops](brace-drops.json).
+* The 49-rule reader went from 581 findings in 310 programs to 551 in 291. [Changes of certainty](certainty-changes.json) fell from 43 to 14. Each remaining one has a written choice and distinct checked paths. Findings about drop rose from seven to eight as on 56l. The 37-rule reader went from 412 in 230 to 368 in 196. Predictions rose from three to five with the wording of the flagged sentences unchanged. Both readers and the frozen strict count are retained.

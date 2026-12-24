@@ -32,9 +32,11 @@ workers = int(os.environ["STEVEDORE_THREADS"])
 
 def group(path, first):
     if path.endswith("drawing/plan.rs"):
-        if first > 398:
+        if first > 398 or first in {364, 368}:
             return 6
         return {119: 6, 121: 6, 181: 6, 193: 4, 218: 8, 384: 8, 398: 5}[first]
+    if path.endswith("/ways.rs") and first == 376:
+        return 6
     if path.endswith("/lines.rs"):
         if first in {648, 659, 669, 865, 898}:
             return 1
@@ -45,11 +47,10 @@ def group(path, first):
         return 8
     return {
         "limits.rs": 1,
+        "structure.rs": 6,
         "rows.rs": 2,
         "source.rs": 3,
         "ways.rs": 5,
-        "hide.rs": 6,
-        "plan.rs": 6,
         "strokes.rs": 8,
         "graph_page.rs": 8,
         "dataflow.rs": 8,

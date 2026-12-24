@@ -12,9 +12,19 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from evidence import Page
-import temporary, calls, boxes, function_pointer, arm, patterns
+import temporary, calls, boxes, function_pointer, arm, patterns, operations, choice, landing
 
-rules = [temporary, calls, boxes, function_pointer, arm, patterns]
+rules = [
+    temporary,
+    calls,
+    boxes,
+    function_pointer,
+    arm,
+    patterns,
+    operations,
+    choice,
+    landing,
+]
 root = Path(sys.argv[1])
 end = int(sys.argv[2]) if len(sys.argv) > 2 else len(rules)
 assert 1 <= end <= len(rules)
@@ -56,7 +66,15 @@ def run(args):
         for kind, y in rule.plant(x, proof):
             assert y != x
             other, incorrect = judge(y)
-            assert other is None, (k, x.mid, x.value, kind, y.value, other.title, incorrect)
+            assert other is None, (
+                k,
+                x.mid,
+                x.value,
+                kind,
+                y.value,
+                other.title,
+                incorrect,
+            )
             trials += 1
             tag = rule.title + " / " + kind
             count[tag] += 1
@@ -69,7 +87,9 @@ def main():
     jobs = defaultdict(list)
     records = []
     frozen = Counter()
-    with (root / "instruction-proof.jsonl").open() as raw, (root / "trace.jsonl").open() as trace:
+    with (root / "instruction-proof.jsonl").open() as raw, (
+        root / "trace.jsonl"
+    ).open() as trace:
         for i, (line, detail) in enumerate(zip(raw, trace, strict=True)):
             rec = json.loads(line)
             records.append(rec)
@@ -86,7 +106,9 @@ def main():
     pages = defaultdict(set)
     examples = {}
     with ProcessPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
-        for k, revised, count, planted, mistaken in pool.map(run, jobs.items(), chunksize=6):
+        for k, revised, count, planted, mistaken in pool.map(
+            run, jobs.items(), chunksize=6
+        ):
             for i, label, proof in revised:
                 assert i not in changes
                 changes[i] = (label, proof)
@@ -136,7 +158,9 @@ def main():
         planted=plants,
         examples=examples,
     )
-    (root / (stem + ".json")).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+    (root / (stem + ".json")).write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n"
+    )
     print(
         root.name,
         stem,
@@ -147,7 +171,9 @@ def main():
         counts.get("review", [0, 0]),
     )
     if both:
-        print(root.name, "retained in review after E0382", counts["wrong on both sides"])
+        print(
+            root.name, "retained in review after E0382", counts["wrong on both sides"]
+        )
     for group in ("confirmed by ", "review "):
         print(
             root.name,

@@ -1,0 +1,700 @@
+{
+ "counts": {
+  "accepted despite limit": [
+   25,
+   8
+  ],
+  "accepted despite limit Borrowed Shared assign": [
+   10,
+   5
+  ],
+  "accepted despite limit Borrowed Shared move": [
+   5,
+   3
+  ],
+  "accepted despite limit Borrowed Shared mut": [
+   10,
+   5
+  ],
+  "accepted despite limit assign": [
+   10,
+   5
+  ],
+  "accepted despite limit move": [
+   5,
+   3
+  ],
+  "accepted despite limit mut": [
+   10,
+   5
+  ],
+  "another subject Borrowed": [
+   22,
+   13
+  ],
+  "another subject MovedOut": [
+   156,
+   62
+  ],
+  "another subject NoValue": [
+   1,
+   1
+  ],
+  "caught accepted assign": [
+   12029,
+   1822
+  ],
+  "caught accepted move": [
+   28641,
+   3219
+  ],
+  "caught accepted mut": [
+   29775,
+   3321
+  ],
+  "caught accepted read": [
+   21913,
+   2661
+  ],
+  "checked pieces Borrowed": [
+   12140,
+   1835
+  ],
+  "checked pieces Guard": [
+   3,
+   1
+  ],
+  "checked pieces MovedOut": [
+   16617,
+   2031
+  ],
+  "checked pieces NoValue": [
+   808,
+   168
+  ],
+  "checked pieces Reserved": [
+   4,
+   3
+  ],
+  "different declaration": [
+   257,
+   69
+  ],
+  "error elsewhere": [
+   92,
+   29
+  ],
+  "error elsewhere Borrowed Shared assign": [
+   4,
+   2
+  ],
+  "error elsewhere Borrowed Shared move": [
+   40,
+   19
+  ],
+  "error elsewhere Borrowed Shared mut": [
+   4,
+   2
+  ],
+  "error elsewhere MovedOut - move": [
+   44,
+   10
+  ],
+  "error elsewhere assign": [
+   4,
+   2
+  ],
+  "error elsewhere move": [
+   84,
+   29
+  ],
+  "error elsewhere mut": [
+   4,
+   2
+  ],
+  "no insertion row": [
+   23,
+   5
+  ],
+  "no written subject Borrowed": [
+   660,
+   136
+  ],
+  "no written subject MovedOut": [
+   354,
+   44
+  ],
+  "no written subject NoValue": [
+   86,
+   9
+  ],
+  "no written subject Reserved": [
+   3,
+   2
+  ],
+  "other refusal": [
+   317,
+   39
+  ],
+  "other refusal Borrowed Mutable assign": [
+   59,
+   13
+  ],
+  "other refusal Borrowed Mutable move": [
+   59,
+   13
+  ],
+  "other refusal Borrowed Shared assign": [
+   98,
+   29
+  ],
+  "other refusal Borrowed Shared move": [
+   15,
+   5
+  ],
+  "other refusal Borrowed Shared mut": [
+   86,
+   27
+  ],
+  "other refusal assign": [
+   157,
+   39
+  ],
+  "other refusal move": [
+   74,
+   16
+  ],
+  "other refusal mut": [
+   86,
+   27
+  ],
+  "passed a Copy value": [
+   1068,
+   215
+  ],
+  "passed a Copy value Borrowed Shared move": [
+   1068,
+   215
+  ],
+  "passed a Copy value move": [
+   1068,
+   215
+  ],
+  "pieces Borrowed": [
+   12861,
+   1939
+  ],
+  "pieces Guard": [
+   3,
+   1
+  ],
+  "pieces MovedOut": [
+   17402,
+   2077
+  ],
+  "pieces NoValue": [
+   896,
+   176
+  ],
+  "pieces Reserved": [
+   7,
+   4
+  ],
+  "questions": [
+   101819,
+   3327
+  ],
+  "read allowed": [
+   7959,
+   1321
+  ],
+  "read allowed Borrowed Shared read": [
+   7955,
+   1319
+  ],
+  "read allowed Reserved Mutable read": [
+   4,
+   3
+  ],
+  "read allowed read": [
+   7959,
+   1321
+  ],
+  "refused here": [
+   92358,
+   3321
+  ],
+  "refused here Borrowed Mutable assign": [
+   4179,
+   829
+  ],
+  "refused here Borrowed Mutable move": [
+   4179,
+   829
+  ],
+  "refused here Borrowed Mutable mut": [
+   4238,
+   835
+  ],
+  "refused here Borrowed Mutable read": [
+   4238,
+   835
+  ],
+  "refused here Borrowed Shared assign": [
+   7843,
+   1308
+  ],
+  "refused here Borrowed Shared move": [
+   6827,
+   1162
+  ],
+  "refused here Borrowed Shared mut": [
+   7855,
+   1309
+  ],
+  "refused here Guard - assign": [
+   3,
+   1
+  ],
+  "refused here Guard - mut": [
+   3,
+   1
+  ],
+  "refused here MovedOut - move": [
+   16821,
+   2031
+  ],
+  "refused here MovedOut - mut": [
+   16865,
+   2031
+  ],
+  "refused here MovedOut - read": [
+   16865,
+   2031
+  ],
+  "refused here NoValue - move": [
+   810,
+   168
+  ],
+  "refused here NoValue - mut": [
+   810,
+   168
+  ],
+  "refused here NoValue - read": [
+   810,
+   168
+  ],
+  "refused here Reserved Mutable assign": [
+   4,
+   3
+  ],
+  "refused here Reserved Mutable move": [
+   4,
+   3
+  ],
+  "refused here Reserved Mutable mut": [
+   4,
+   3
+  ],
+  "refused here assign": [
+   12029,
+   1822
+  ],
+  "refused here move": [
+   28641,
+   3219
+  ],
+  "refused here mut": [
+   29775,
+   3321
+  ],
+  "refused here read": [
+   21913,
+   2661
+  ],
+  "unreachable warning": [
+   36,
+   3
+  ]
+ },
+ "examples": {
+  "read allowed read": [
+   [
+    "rustviz-plugin/tests/shapes/cr_p27_big30.rs",
+    7,
+    "s0",
+    "read"
+   ],
+   "main",
+   "s0",
+   "Borrowed",
+   "Shared",
+   true,
+   "read allowed",
+   [],
+   null
+  ],
+  "refused here mut": [
+   [
+    "rustviz-plugin/tests/shapes/cr_p27_big30.rs",
+    7,
+    "s0",
+    "mut"
+   ],
+   "main",
+   "s0",
+   "Borrowed",
+   "Shared",
+   false,
+   "refused here",
+   [
+    [
+     "E0502",
+     "here",
+     "cannot borrow `s0` as mutable because it is also borrowed as immutable",
+     [
+      6,
+      7
+     ]
+    ],
+    [
+     "E0596",
+     "here",
+     "cannot borrow `s0` as mutable, as it is not declared as mutable",
+     [
+      7
+     ]
+    ]
+   ],
+   null
+  ],
+  "refused here move": [
+   [
+    "rustviz-plugin/tests/shapes/cr_p27_big30.rs",
+    7,
+    "s0",
+    "move"
+   ],
+   "main",
+   "s0",
+   "Borrowed",
+   "Shared",
+   false,
+   "refused here",
+   [
+    [
+     "E0505",
+     "here",
+     "cannot move out of `s0` because it is borrowed",
+     [
+      5,
+      6,
+      7
+     ]
+    ]
+   ],
+   null
+  ],
+  "refused here assign": [
+   [
+    "rustviz-plugin/tests/shapes/cr_p27_big30.rs",
+    7,
+    "s0",
+    "assign"
+   ],
+   "main",
+   "s0",
+   "Borrowed",
+   "Shared",
+   false,
+   "refused here",
+   [
+    [
+     "E0506",
+     "here",
+     "cannot assign to `s0` because it is borrowed",
+     [
+      6,
+      7
+     ]
+    ]
+   ],
+   null
+  ],
+  "refused here read": [
+   [
+    "rustviz-plugin/tests/known_bugs/1594_let_else_one_line_binds_at_join.rs",
+    18,
+    "o",
+    "read"
+   ],
+   "by_move",
+   "o",
+   "MovedOut",
+   null,
+   false,
+   "refused here",
+   [
+    [
+     "E0382",
+     "here",
+     "borrow of partially moved value: `o`",
+     [
+      17,
+      18
+     ]
+    ]
+   ],
+   null
+  ],
+  "passed a Copy value move": [
+   [
+    "rustviz-plugin/tests/rv3_facts_review_1854.rs",
+    20,
+    "c",
+    "move"
+   ],
+   "store_through",
+   "c",
+   "Borrowed",
+   "Shared",
+   false,
+   "passed a Copy value",
+   [],
+   []
+  ],
+  "error elsewhere move": [
+   [
+    "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+    152,
+    "pear",
+    "move"
+   ],
+   "main",
+   "pear",
+   "MovedOut",
+   null,
+   false,
+   "error elsewhere",
+   [
+    [
+     "E0382",
+     154,
+     "borrow of moved value: `pear`",
+     [
+      119,
+      151,
+      152,
+      154
+     ]
+    ]
+   ],
+   null
+  ],
+  "other refusal move": [
+   [
+    "rustviz-plugin/tests/rv3_iterator_item_1972.rs",
+    3,
+    "*xs",
+    "move"
+   ],
+   "shared",
+   "xs",
+   "Borrowed",
+   "Shared",
+   false,
+   "other refusal",
+   [
+    [
+     "E0277",
+     "here",
+     "the size for values of type `[i32]` cannot be known at compilation time",
+     [
+      3
+     ]
+    ]
+   ],
+   null
+  ],
+  "other refusal assign": [
+   [
+    "rustviz-plugin/tests/rv3_iterator_item_1972.rs",
+    3,
+    "*xs",
+    "assign"
+   ],
+   "shared",
+   "xs",
+   "Borrowed",
+   "Shared",
+   false,
+   "other refusal",
+   [
+    [
+     "E0277",
+     "here",
+     "the size for values of type `[i32]` cannot be known at compilation time",
+     [
+      3
+     ]
+    ],
+    [
+     "E0277",
+     "here",
+     "the size for values of type `[i32]` cannot be known at compilation time",
+     [
+      3
+     ]
+    ]
+   ],
+   null
+  ],
+  "other refusal mut": [
+   [
+    "rustviz-plugin/tests/rv3_facts_review_1851.rs",
+    44,
+    "y",
+    "mut"
+   ],
+   "capture_match::{closure#0}",
+   "y",
+   "Borrowed",
+   "Shared",
+   false,
+   "other refusal",
+   [
+    [
+     "E0596",
+     "here",
+     "cannot borrow `y` as mutable, as it is not declared as mutable",
+     [
+      44
+     ]
+    ],
+    [
+     "E0596",
+     47,
+     "cannot borrow `c` as mutable, as it is not declared as mutable",
+     [
+      44,
+      47
+     ]
+    ]
+   ],
+   null
+  ],
+  "accepted despite limit move": [
+   [
+    "rustviz-plugin/tests/learner/question_steps_in_loop.rs",
+    26,
+    "route",
+    "move"
+   ],
+   "main::{closure#0}",
+   "route",
+   "Borrowed",
+   "Shared",
+   false,
+   "accepted despite limit",
+   [],
+   [
+    [
+     "E0277",
+     "here",
+     "the trait bound `String: Copy` is not satisfied",
+     [
+      26
+     ]
+    ]
+   ]
+  ],
+  "accepted despite limit mut": [
+   [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    9,
+    "self.limit",
+    "mut"
+   ],
+   "Shelf::tidy::{closure#0}",
+   "self.limit",
+   "Borrowed",
+   "Shared",
+   false,
+   "accepted despite limit",
+   [],
+   []
+  ],
+  "accepted despite limit assign": [
+   [
+    "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    9,
+    "self.limit",
+    "assign"
+   ],
+   "Shelf::tidy::{closure#0}",
+   "self.limit",
+   "Borrowed",
+   "Shared",
+   false,
+   "accepted despite limit",
+   [],
+   []
+  ],
+  "error elsewhere mut": [
+   [
+    "rustviz-plugin/tests/learner/threads_scope_loop_and_count.rs",
+    9,
+    "rooms",
+    "mut"
+   ],
+   "main::{closure#0}::{closure#0}",
+   "rooms",
+   "Borrowed",
+   "Shared",
+   false,
+   "error elsewhere",
+   [
+    [
+     "E0502",
+     13,
+     "cannot borrow `rooms` as immutable because it is also borrowed as mutable",
+     [
+      7,
+      8,
+      9,
+      13
+     ]
+    ]
+   ],
+   null
+  ],
+  "error elsewhere assign": [
+   [
+    "rustviz-plugin/tests/learner/threads_scope_loop_and_count.rs",
+    9,
+    "rooms",
+    "assign"
+   ],
+   "main::{closure#0}::{closure#0}",
+   "rooms",
+   "Borrowed",
+   "Shared",
+   false,
+   "error elsewhere",
+   [
+    [
+     "E0502",
+     13,
+     "cannot borrow `rooms` as immutable because it is also borrowed as mutable",
+     [
+      7,
+      8,
+      9,
+      13
+     ]
+    ]
+   ],
+   null
+  ]
+ }
+}

@@ -1,0 +1,19 @@
+{
+  "total": 39,
+  "evidence": {
+    "additional checked input for Moved": 9,
+    "unresolved": 5,
+    "loan ended on way into gap": 8,
+    "additional checked input for Lent": 4,
+    "no tracked loan": 9,
+    "intervening instruction for Lent": 1,
+    "move between gap and cleanup": 3
+  },
+  "diagnostics": {
+    "E0382": 23,
+    "E0502": 8,
+    "E0596": 8,
+    "E0499": 2
+  },
+  "trials": 33
+}

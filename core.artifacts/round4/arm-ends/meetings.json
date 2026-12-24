@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "arrive at dot": 4692,
+    "branch_line": 12884,
+    "continue": 42,
+    "dot": 106853,
+    "ends across from a dot": 4734,
+    "line": 171657
+  },
+  "files": 4706,
+  "issues": {
+    "repeat": [
+      [
+        "rv3_issues__1768_or_pattern_ref_nested_return",
+        "a8@L3:dot:acquire#2",
+        "a8@L3:dot:acquire",
+        440.0,
+        125.0
+      ]
+    ]
+  }
+}

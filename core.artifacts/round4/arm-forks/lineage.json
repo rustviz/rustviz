@@ -1,0 +1,18 @@
+{
+  "start": "a7636f9f",
+  "totals": {
+    "before": 5001,
+    "same path": 4973,
+    "moved out": 3,
+    "removed or rewritten": 25,
+    "moved in": 3,
+    "added or rewritten": 96,
+    "after": 5072
+  },
+  "destinations": {
+    "page/src/graph_lines/lines.rs": {
+      "src/drawing/plan.rs": 2,
+      "src/drawing/structure.rs": 1
+    }
+  }
+}

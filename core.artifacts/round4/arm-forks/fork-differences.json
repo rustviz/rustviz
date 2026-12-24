@@ -1,0 +1,57 @@
+{
+  "axes": {
+    "claims": 166,
+    "code_panel": 4,
+    "height": 4,
+    "timeline_panel": 166
+  },
+  "changed": 166,
+  "content": {
+    "added": {
+      "call BorrowMade": 6,
+      "dot BorrowEnds": 327,
+      "dot BorrowMade": 6,
+      "line IsReference": 1
+    },
+    "added excluding certainty": {
+      "dot BorrowEnds": 327,
+      "line IsReference": 1
+    },
+    "removed": {
+      "branch_line IsReference": 1,
+      "call BorrowMade": 6,
+      "dot BorrowEnds": 326,
+      "dot BorrowMade": 6,
+      "dot Borrowed": 19
+    },
+    "removed excluding certainty": {
+      "branch_line IsReference": 1,
+      "dot BorrowEnds": 326,
+      "dot Borrowed": 19
+    }
+  },
+  "effects": {
+    "joins": 1,
+    "paths": 343
+  },
+  "errors": {
+    "no departure": 1
+  },
+  "marks": {
+    "arrow appears": 115,
+    "arrow disappears": 115,
+    "arrow wording": 2,
+    "branch_line disappears": 1,
+    "call to certain": 6,
+    "dot appears": 109,
+    "dot disappears": 140,
+    "dot to certain": 6,
+    "dot wording": 240,
+    "line appears": 2,
+    "line disappears": 1
+  },
+  "other_rows": 0,
+  "pages": 4762,
+  "pins": 692,
+  "programs": 343
+}

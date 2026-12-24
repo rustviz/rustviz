@@ -21,6 +21,8 @@ pub(crate) struct Plan {
     pub ledger:Ledger<Visible>,
     pub hidden:hide::Hidden,
     pub(super) pins:Vec<Vec<Reason>>,
+    /// Release number to the choice at which its holder stops.
+    departures:BTreeMap<usize,rustviz_words::Fork>,
     pub(super) intervals:Vec<Vec<Interval>>,
     pub(super) column:Vec<Option<usize>>,
     pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At,ModelRow),GapAnswer>>,
@@ -177,9 +179,17 @@ pub(crate) fn project(t:&Table) -> Plan {
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
     let mut pins = vec![vec![];slots.len()];
+    let mut departures=BTreeMap::new();
     for p in ledger.pins() {
         if let Some(c) = column[p.slot] {
-            let node = match (p.why.fact,p.why.way) {
+            let departure=match (p.tag,p.why.fact,p.why.way) {
+                ("gives",Key::End(i),Some(e))=>t.release_fork(i,&intervals[c][e]).map(|fork| {
+                    departures.insert(i,fork);
+                    t.graph.edges[e].from
+                }),
+                _=>None,
+            };
+            let node = departure.unwrap_or_else(||match (p.why.fact,p.why.way) {
                 (Key::Entry(_),_) => g.start,
                 (_,Some(way)) => *g.cuts.entry(way).or_insert_with(|| {
                     let here=g.nodes.len();
@@ -188,7 +198,7 @@ pub(crate) fn project(t:&Table) -> Plan {
                     here
                 }),
                 _=>p.at,
-            };
+            });
             // A silent check may be the last use, or the entry
             // into a written arm on which a loan ends. Its mark
             // makes it a position of its own, before the next code.
@@ -204,7 +214,7 @@ pub(crate) fn project(t:&Table) -> Plan {
             pins[c].push(p.why.clone());
         }
     }
-    Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default() }
+    Plan { graph:g,slots,ledger,hidden,pins,departures,intervals,column,gaps:Default::default() }
 }
 
 #[derive(Debug,Serialize)]
@@ -440,6 +450,13 @@ impl Plan {
                 let pin=&self.pins[c][m];
                 let row=ways.position(pin,dot.row,jump);
                 let reason=ways.place(t,pin.clone(),row,jump);
+                if let Key::End(i)=pin.fact {
+                    if let Some(&choice)=self.departures.get(&i).filter(|_|self.graph.columns[c].marks[m].what=="gives") {
+                        // Neither arm is the common continuation here.
+                        mark.causes.push(at_fork(reason,choice));
+                        continue;
+                    }
+                }
                 if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains_key(&(reason.fact,jump))).is_some() {
                     mark.omitted.insert(reason.fact);
                 }

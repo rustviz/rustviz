@@ -1,0 +1,318 @@
+{
+  "added": {
+    "by_category": {
+      "destination of an operand": {
+        "count": 45,
+        "problems": {
+          "act": 45
+        },
+        "roles": {
+          "Arrow": 12,
+          "Dot": 23,
+          "holder": 1,
+          "lender": 9
+        },
+        "steps": {
+          "arm span": 1,
+          "end at the last holder position": 1,
+          "loop exit and scope position": 43
+        }
+      },
+      "destruction and remaining value": {
+        "count": 3,
+        "problems": {
+          "part": 1,
+          "scope": 2
+        },
+        "roles": {
+          "Dot": 3
+        },
+        "steps": {
+          "loop exit and scope position": 3
+        }
+      },
+      "operand classified as read": {
+        "count": 1,
+        "problems": {
+          "mode": 1
+        },
+        "roles": {
+          "lender": 1
+        },
+        "steps": {
+          "arm span": 1
+        }
+      },
+      "origin and destination of a borrow": {
+        "count": 2,
+        "problems": {
+          "state": 2
+        },
+        "roles": {
+          "Arrow": 1,
+          "lender": 1
+        },
+        "steps": {
+          "loop exit and scope position": 2
+        }
+      },
+      "passage endpoints": {
+        "count": 42,
+        "problems": {
+          "one end": 42
+        },
+        "roles": {
+          "arrow": 42
+        },
+        "steps": {
+          "arm span": 21,
+          "end at the last holder position": 19,
+          "loop exit and scope position": 1,
+          "silent check with a loan end": 1
+        }
+      },
+      "placement of scope exit": {
+        "count": 15,
+        "problems": {
+          "scope": 15
+        },
+        "roles": {
+          "Dot": 15
+        },
+        "steps": {
+          "loop exit and scope position": 15
+        }
+      },
+      "reason changes": {
+        "count": 8,
+        "problems": {
+          "act": 8
+        },
+        "roles": {
+          "Dot": 8
+        },
+        "steps": {
+          "loop exit and scope position": 8
+        }
+      },
+      "release of a loan": {
+        "count": 260,
+        "problems": {
+          "kept": 70,
+          "paths": 75,
+          "place": 84,
+          "until": 31
+        },
+        "roles": {
+          "arrow": 90,
+          "holder": 89,
+          "lender": 81
+        },
+        "steps": {
+          "arm span": 115,
+          "end at the last holder position": 138,
+          "loop exit and scope position": 7
+        }
+      },
+      "state at insertion on line": {
+        "count": 1,
+        "problems": {
+          "part": 1
+        },
+        "roles": {
+          "Line": 1
+        },
+        "steps": {
+          "same claim": 1
+        }
+      },
+      "target and holders of a loan": {
+        "count": 4,
+        "problems": {
+          "ended": 4
+        },
+        "roles": {
+          "arrow": 2,
+          "holder": 2
+        },
+        "steps": {
+          "end at the last holder position": 4
+        }
+      }
+    },
+    "edits": {
+      "arm span": 138,
+      "end at the last holder position": 162,
+      "loop exit and scope position": 79,
+      "same claim": 1,
+      "silent check with a loan end": 1
+    },
+    "programs": 130,
+    "total": 381
+  },
+  "out": {
+    "by_category": {
+      "destination of an operand": {
+        "count": 3,
+        "problems": {
+          "act": 3
+        },
+        "roles": {
+          "Arrow": 1,
+          "Dot": 1,
+          "Function": 1
+        },
+        "steps": {
+          "loop exit and scope position": 3
+        }
+      },
+      "destruction and remaining value": {
+        "count": 6,
+        "problems": {
+          "part": 1,
+          "paths": 1,
+          "scope": 4
+        },
+        "roles": {
+          "Dot": 6
+        },
+        "steps": {
+          "loop exit and scope position": 5,
+          "scope of a moved binding": 1
+        }
+      },
+      "operand classified as read": {
+        "count": 1,
+        "problems": {
+          "mode": 1
+        },
+        "roles": {
+          "Dot": 1
+        },
+        "steps": {
+          "arm span": 1
+        }
+      },
+      "origin and destination of a borrow": {
+        "count": 6,
+        "problems": {
+          "state": 6
+        },
+        "roles": {
+          "Arrow": 1,
+          "Call": 2,
+          "Dot": 2,
+          "lender": 1
+        },
+        "steps": {
+          "loop exit and scope position": 6
+        }
+      },
+      "passage endpoints": {
+        "count": 69,
+        "problems": {
+          "one end": 69
+        },
+        "roles": {
+          "arrow": 69
+        },
+        "steps": {
+          "arm span": 35,
+          "end at the last holder position": 17,
+          "loop exit and scope position": 4,
+          "silent check with a loan end": 13
+        }
+      },
+      "placement of scope exit": {
+        "count": 8,
+        "problems": {
+          "paths": 2,
+          "scope": 6
+        },
+        "roles": {
+          "Dot": 8
+        },
+        "steps": {
+          "loop exit and scope position": 6,
+          "scope of a moved binding": 2
+        }
+      },
+      "release of a loan": {
+        "count": 114,
+        "problems": {
+          "condition": 9,
+          "how": 7,
+          "kept": 11,
+          "place": 43,
+          "until": 44
+        },
+        "roles": {
+          "arrow": 30,
+          "holder": 32,
+          "lender": 52
+        },
+        "steps": {
+          "arm span": 60,
+          "end at the last holder position": 35,
+          "loop exit and scope position": 10,
+          "silent check with a loan end": 9
+        }
+      },
+      "state at insertion on line": {
+        "count": 6,
+        "problems": {
+          "part": 2,
+          "paths": 1,
+          "state": 1,
+          "until": 2
+        },
+        "roles": {
+          "Line": 6
+        },
+        "steps": {
+          "close at the shared gap": 3,
+          "same claim": 1,
+          "silent check with a loan end": 2
+        }
+      },
+      "state readonly": {
+        "count": 6,
+        "problems": {
+          "state": 6
+        },
+        "roles": {
+          "arrow": 3,
+          "holder": 3
+        },
+        "steps": {
+          "end at the last holder position": 6
+        }
+      },
+      "target and holders of a loan": {
+        "count": 8,
+        "problems": {
+          "left out": 2,
+          "state": 6
+        },
+        "roles": {
+          "arrow": 4,
+          "holder": 4
+        },
+        "steps": {
+          "end at the last holder position": 8
+        }
+      }
+    },
+    "edits": {
+      "arm span": 96,
+      "close at the shared gap": 3,
+      "end at the last holder position": 66,
+      "loop exit and scope position": 34,
+      "same claim": 1,
+      "scope of a moved binding": 3,
+      "silent check with a loan end": 24
+    },
+    "programs": 114,
+    "total": 227
+  }
+}
