@@ -1,0 +1,102 @@
+{
+  "combinations": {
+    "alive / accepted / accepted": 7299,
+    "alive / across previous conflict / accepted": 142,
+    "alive / across previous conflict / across previous conflict": 1,
+    "alive / at use / accepted": 249,
+    "alive / at use / at use": 3757,
+    "alive / later use / accepted": 2590,
+    "alive / later use / later use": 6,
+    "alive / later use / other": 9,
+    "alive / other / accepted": 3,
+    "alive / other / other": 6,
+    "lent_imm / accepted / accepted": 2886,
+    "lent_imm / across previous conflict / across previous conflict": 2,
+    "lent_imm / at use / accepted": 2910,
+    "lent_imm / at use / across previous conflict": 4,
+    "lent_imm / at use / at use": 2600,
+    "lent_imm / at use / later use": 5,
+    "lent_imm / later use / accepted": 3,
+    "lent_imm / later use / later use": 20,
+    "lent_imm / later use / other": 5,
+    "lent_mut / at use / accepted": 5415,
+    "lent_mut / at use / at use": 491,
+    "lent_mut / at use / later use": 5,
+    "moved / across previous conflict / at use": 4,
+    "moved / at use / at use": 10397,
+    "moved / later use / at use": 21,
+    "uninit / at use / at use": 2166
+  },
+  "decisions": {
+    "baseline unavailable": 4,
+    "different": 7,
+    "same": 40940,
+    "unresolved": 49
+  },
+  "states": {
+    "alive / change / branch": {
+      "same": 4955,
+      "unresolved": 2
+    },
+    "alive / move / branch": {
+      "different": 2,
+      "same": 4128,
+      "unresolved": 19
+    },
+    "alive / read / branch": {
+      "same": 4956
+    },
+    "lent_imm / change / -": {
+      "baseline unavailable": 1
+    },
+    "lent_imm / change / straight": {
+      "different": 3,
+      "same": 2876,
+      "unresolved": 1
+    },
+    "lent_imm / move / -": {
+      "baseline unavailable": 1
+    },
+    "lent_imm / move / straight": {
+      "different": 2,
+      "same": 2645,
+      "unresolved": 27
+    },
+    "lent_imm / read / straight": {
+      "same": 2881
+    },
+    "lent_mut / change / straight": {
+      "same": 2064
+    },
+    "lent_mut / move / straight": {
+      "same": 1783
+    },
+    "lent_mut / read / straight": {
+      "same": 2064
+    },
+    "moved / change / -": {
+      "baseline unavailable": 1
+    },
+    "moved / change / branch": {
+      "same": 3474
+    },
+    "moved / move / branch": {
+      "same": 3475
+    },
+    "moved / read / -": {
+      "baseline unavailable": 1
+    },
+    "moved / read / branch": {
+      "same": 3473
+    },
+    "uninit / change / branch": {
+      "same": 781
+    },
+    "uninit / move / branch": {
+      "same": 604
+    },
+    "uninit / read / branch": {
+      "same": 781
+    }
+  }
+}

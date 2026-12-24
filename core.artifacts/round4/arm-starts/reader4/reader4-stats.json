@@ -1,0 +1,304 @@
+{
+  "elapsed_sec": 688.81,
+  "static_sec": 4.08,
+  "pages": 4706,
+  "type_pairs_checked": 73444,
+  "copy_claims_checked": 22947,
+  "ref_target_cases_checked": 3163,
+  "borrow_holder_cases_checked": 6259,
+  "pred_total_eligible": 262177,
+  "pred_eligible_by_place_kind": {
+    "loop": 20992,
+    "straight": 191387,
+    "branch": 43263,
+    "match_arm": 4739,
+    "closure": 1796
+  },
+  "pred_tested": 40187,
+  "pred_skipped": 813,
+  "by_place_kind": {
+    "branch": [
+      11597,
+      0,
+      0
+    ],
+    "match_arm": [
+      4197,
+      0,
+      0
+    ],
+    "straight": [
+      14208,
+      0,
+      0
+    ],
+    "loop": [
+      8402,
+      0,
+      0
+    ],
+    "closure": [
+      1783,
+      48,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      14156,
+      7,
+      0
+    ],
+    "move": [
+      11876,
+      41,
+      0
+    ],
+    "read": [
+      14155,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      13319,
+      13,
+      0
+    ],
+    "moved": [
+      10356,
+      0,
+      0
+    ],
+    "lent_imm": [
+      8435,
+      35,
+      0
+    ],
+    "lent_mut": [
+      5911,
+      0,
+      0
+    ],
+    "uninit": [
+      2166,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "branch:change": [
+      3981,
+      0,
+      0
+    ],
+    "branch:move": [
+      3637,
+      0,
+      0
+    ],
+    "match_arm:move": [
+      1033,
+      0,
+      0
+    ],
+    "match_arm:change": [
+      1582,
+      0,
+      0
+    ],
+    "branch:read": [
+      3979,
+      0,
+      0
+    ],
+    "straight:move": [
+      4663,
+      0,
+      0
+    ],
+    "match_arm:read": [
+      1582,
+      0,
+      0
+    ],
+    "loop:read": [
+      3097,
+      0,
+      0
+    ],
+    "loop:change": [
+      3097,
+      0,
+      0
+    ],
+    "loop:move": [
+      2208,
+      0,
+      0
+    ],
+    "straight:read": [
+      4773,
+      0,
+      0
+    ],
+    "straight:change": [
+      4772,
+      0,
+      0
+    ],
+    "closure:change": [
+      724,
+      7,
+      0
+    ],
+    "closure:read": [
+      724,
+      0,
+      0
+    ],
+    "closure:move": [
+      335,
+      41,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "branch:alive": [
+      3206,
+      0,
+      0
+    ],
+    "branch:moved": [
+      3272,
+      0,
+      0
+    ],
+    "match_arm:alive": [
+      2780,
+      0,
+      0
+    ],
+    "straight:alive": [
+      3268,
+      0,
+      0
+    ],
+    "branch:lent_imm": [
+      2879,
+      0,
+      0
+    ],
+    "loop:alive": [
+      2641,
+      0,
+      0
+    ],
+    "loop:moved": [
+      2957,
+      0,
+      0
+    ],
+    "loop:lent_imm": [
+      1684,
+      0,
+      0
+    ],
+    "straight:moved": [
+      3269,
+      0,
+      0
+    ],
+    "branch:lent_mut": [
+      1483,
+      0,
+      0
+    ],
+    "branch:uninit": [
+      757,
+      0,
+      0
+    ],
+    "straight:uninit": [
+      1127,
+      0,
+      0
+    ],
+    "match_arm:moved": [
+      747,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      3271,
+      0,
+      0
+    ],
+    "match_arm:lent_mut": [
+      212,
+      0,
+      0
+    ],
+    "match_arm:lent_imm": [
+      371,
+      0,
+      0
+    ],
+    "loop:lent_mut": [
+      925,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      3273,
+      0,
+      0
+    ],
+    "closure:alive": [
+      1424,
+      13,
+      0
+    ],
+    "closure:lent_imm": [
+      230,
+      35,
+      0
+    ],
+    "closure:lent_mut": [
+      18,
+      0,
+      0
+    ],
+    "closure:moved": [
+      111,
+      0,
+      0
+    ],
+    "loop:uninit": [
+      195,
+      0,
+      0
+    ],
+    "match_arm:uninit": [
+      87,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "hover_self_transfer": 14,
+    "geom_timeline_gap": 16,
+    "story_move_line_mismatch": 68,
+    "story_certainty_flip": 14,
+    "story_drop_contradicts_state": 8,
+    "source_missing_method_call": 5,
+    "source_phantom_column": 1,
+    "story_until_no_end": 4,
+    "agree_column_subject": 4,
+    "type_rustc_mismatch": 83,
+    "borrow_holder_rustc_mismatch": 1,
+    "ref_target_rustc_mismatch": 3,
+    "predict_rustc_disagree": 48
+  }
+}

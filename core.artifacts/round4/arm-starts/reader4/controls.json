@@ -1,0 +1,192 @@
+{
+  "cases": [
+    {
+      "prog": "look",
+      "line": 3,
+      "var": "s",
+      "mark": "s",
+      "operation": "read",
+      "kind": "straight",
+      "state": "alive",
+      "prediction": true,
+      "result": "accepted",
+      "isolated": 0,
+      "isolated_errors": [],
+      "straight": {
+        "where": "accepted",
+        "codes": []
+      },
+      "branch": {
+        "where": "accepted",
+        "codes": []
+      },
+      "direction": "branch",
+      "decision": "same"
+    },
+    {
+      "prog": "look",
+      "line": 3,
+      "var": "s",
+      "mark": "s",
+      "operation": "move",
+      "kind": "straight",
+      "state": "alive",
+      "prediction": true,
+      "result": "refused by name",
+      "errors": [
+        [
+          "E0382",
+          "borrow of moved value: `s`",
+          [
+            [
+              3,
+              false,
+              "value moved here"
+            ],
+            [
+              4,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              2,
+              false,
+              "move occurs because `s` has type `String`, which does not implement the `Copy` trait"
+            ]
+          ]
+        ]
+      ],
+      "header": "",
+      "segment": "s owns a String.",
+      "capture_text": false,
+      "isolated": 0,
+      "isolated_errors": [],
+      "straight": {
+        "where": "later use",
+        "codes": [
+          "E0382"
+        ]
+      },
+      "branch": {
+        "where": "accepted",
+        "codes": []
+      },
+      "direction": "branch",
+      "decision": "same"
+    },
+    {
+      "prog": "look",
+      "line": 4,
+      "var": "s",
+      "mark": "s",
+      "operation": "move",
+      "kind": "straight",
+      "state": "lent_imm",
+      "prediction": false,
+      "result": "refused here",
+      "isolated": 0,
+      "isolated_errors": [],
+      "straight": {
+        "where": "at use",
+        "codes": [
+          "E0505"
+        ]
+      },
+      "branch": {
+        "where": "accepted",
+        "codes": []
+      },
+      "direction": "straight",
+      "decision": "same",
+      "errors": [
+        [
+          "E0505",
+          "cannot move out of `s` because it is borrowed",
+          [
+            [
+              4,
+              true,
+              "move out of `s` occurs here"
+            ],
+            [
+              3,
+              false,
+              "borrow of `s` occurs here"
+            ],
+            [
+              2,
+              false,
+              "binding `s` declared here"
+            ],
+            [
+              5,
+              false,
+              "borrow later used here"
+            ]
+          ]
+        ],
+        [
+          "E0382",
+          "borrow of moved value: `s`",
+          [
+            [
+              4,
+              false,
+              "value moved here"
+            ],
+            [
+              5,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              2,
+              false,
+              "move occurs because `s` has type `String`, which does not implement the `Copy` trait"
+            ]
+          ]
+        ]
+      ],
+      "header": "",
+      "segment": "s owns a String.",
+      "capture_text": false
+    },
+    {
+      "prog": "look",
+      "line": 5,
+      "var": "s",
+      "mark": "s",
+      "operation": "move",
+      "kind": "straight",
+      "state": "alive",
+      "prediction": false,
+      "result": "accepted",
+      "errors": [],
+      "header": "",
+      "segment": "s owns a String.",
+      "capture_text": false,
+      "isolated": 0,
+      "isolated_errors": [],
+      "straight": {
+        "where": "accepted",
+        "codes": []
+      },
+      "branch": {
+        "where": "accepted",
+        "codes": []
+      },
+      "direction": "branch",
+      "decision": "different"
+    }
+  ],
+  "raw": [
+    {
+      "program": "look",
+      "line": 5,
+      "mark": "s",
+      "sentence": "s owns a String.",
+      "rule": "predict_rustc_disagree",
+      "why": "[straight] From 's owns a String.' (header: ''), a reader predicts 'move' of 's' is forbidden before L5, but rustc accepts it."
+    }
+  ]
+}

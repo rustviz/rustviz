@@ -1,0 +1,694 @@
+[
+  {
+    "test": "use_of_reference",
+    "src": "fn f() {\n    let s = String::new();\n    let vr = &s;\n    drop(s);\n    INSERT\n}",
+    "use": "let _ = vr.len();",
+    "line": 5,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "across previous conflict",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `s` because it is borrowed",
+            [
+              [
+                4,
+                true,
+                "move out of `s` occurs here"
+              ],
+              [
+                3,
+                false,
+                "borrow of `s` occurs here"
+              ],
+              [
+                2,
+                false,
+                "binding `s` declared here"
+              ],
+              [
+                5,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "across previous conflict",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `s` because it is borrowed",
+            [
+              [
+                4,
+                true,
+                "move out of `s` occurs here"
+              ],
+              [
+                3,
+                false,
+                "borrow of `s` occurs here"
+              ],
+              [
+                2,
+                false,
+                "binding `s` declared here"
+              ],
+              [
+                5,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "test": "read_after_move",
+    "src": "fn f() {\n    let s = String::new();\n    drop(s);\n    INSERT\n}",
+    "use": "let _ = &s;",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0382"
+          ]
+        },
+        "errors": [
+          [
+            "E0382",
+            "borrow of moved value: `s`",
+            [
+              [
+                3,
+                false,
+                "value moved here"
+              ],
+              [
+                4,
+                true,
+                "value borrowed here after move"
+              ],
+              [
+                2,
+                false,
+                "move occurs because `s` has type `String`, which does not implement the `Copy` trait"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0382"
+          ]
+        },
+        "errors": [
+          [
+            "E0382",
+            "borrow of moved value: `s`",
+            [
+              [
+                3,
+                false,
+                "value moved here"
+              ],
+              [
+                4,
+                true,
+                "value borrowed here after move"
+              ],
+              [
+                2,
+                false,
+                "move occurs because `s` has type `String`, which does not implement the `Copy` trait"
+              ]
+            ]
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "test": "read_lent",
+    "src": "fn f() {\n    let mut s = String::new();\n    let r = &mut s;\n    INSERT\n    r.clear();\n}",
+    "use": "let _ = &s;",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0502"
+          ]
+        },
+        "errors": [
+          [
+            "E0502",
+            "cannot borrow `s` as immutable because it is also borrowed as mutable",
+            [
+              [
+                4,
+                true,
+                "immutable borrow occurs here"
+              ],
+              [
+                3,
+                false,
+                "mutable borrow occurs here"
+              ],
+              [
+                5,
+                false,
+                "mutable borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "move_lent",
+    "src": "fn f() {\n    let mut s = String::new();\n    let r = &mut s;\n    INSERT\n    r.clear();\n}",
+    "use": "drop(s);",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `s` because it is borrowed",
+            [
+              [
+                4,
+                true,
+                "move out of `s` occurs here"
+              ],
+              [
+                3,
+                false,
+                "borrow of `s` occurs here"
+              ],
+              [
+                2,
+                false,
+                "binding `s` declared here"
+              ],
+              [
+                5,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "read_during_arguments",
+    "src": "fn f() {\n    let mut items = vec![0];\n    items.push({\n        INSERT\n        1\n    });\n}",
+    "use": "let _ = items.len();",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "change_during_arguments",
+    "src": "fn f() {\n    let mut items = vec![0];\n    items.push({\n        INSERT\n        1\n    });\n}",
+    "use": "items.clear();",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0499"
+          ]
+        },
+        "errors": [
+          [
+            "E0499",
+            "cannot borrow `items` as mutable more than once at a time",
+            [
+              [
+                3,
+                false,
+                "first mutable borrow occurs here"
+              ],
+              [
+                4,
+                true,
+                "second mutable borrow occurs here"
+              ],
+              [
+                3,
+                false,
+                "first borrow later used by call"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "first_same",
+    "src": "fn pick<'a,'b>(x:&'a str,_y:&'a str)->&'a str { x }\nfn f() {\n    let a = String::new();\n    let b = String::new();\n    let r = pick(&a,&b);\n    INSERT\n    let _ = r.len();\n}",
+    "use": "drop(a);",
+    "line": 6,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `a` because it is borrowed",
+            [
+              [
+                6,
+                true,
+                "move out of `a` occurs here"
+              ],
+              [
+                5,
+                false,
+                "borrow of `a` occurs here"
+              ],
+              [
+                3,
+                false,
+                "binding `a` declared here"
+              ],
+              [
+                7,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "second_same",
+    "src": "fn pick<'a,'b>(x:&'a str,_y:&'a str)->&'a str { x }\nfn f() {\n    let a = String::new();\n    let b = String::new();\n    let r = pick(&a,&b);\n    INSERT\n    let _ = r.len();\n}",
+    "use": "drop(b);",
+    "line": 6,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `b` because it is borrowed",
+            [
+              [
+                6,
+                true,
+                "move out of `b` occurs here"
+              ],
+              [
+                5,
+                false,
+                "borrow of `b` occurs here"
+              ],
+              [
+                4,
+                false,
+                "binding `b` declared here"
+              ],
+              [
+                7,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "first_independent",
+    "src": "fn pick<'a,'b>(x:&'a str,_y:&'b str)->&'a str { x }\nfn f() {\n    let a = String::new();\n    let b = String::new();\n    let r = pick(&a,&b);\n    INSERT\n    let _ = r.len();\n}",
+    "use": "drop(a);",
+    "line": 6,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0505"
+          ]
+        },
+        "errors": [
+          [
+            "E0505",
+            "cannot move out of `a` because it is borrowed",
+            [
+              [
+                6,
+                true,
+                "move out of `a` occurs here"
+              ],
+              [
+                5,
+                false,
+                "borrow of `a` occurs here"
+              ],
+              [
+                3,
+                false,
+                "binding `a` declared here"
+              ],
+              [
+                7,
+                false,
+                "borrow later used here"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "second_independent",
+    "src": "fn pick<'a,'b>(x:&'a str,_y:&'b str)->&'a str { x }\nfn f() {\n    let a = String::new();\n    let b = String::new();\n    let r = pick(&a,&b);\n    INSERT\n    let _ = r.len();\n}",
+    "use": "drop(b);",
+    "line": 6,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  },
+  {
+    "test": "maybe_assigned",
+    "src": "fn f(flag: bool) {\n    let s: String;\n    if flag { s = String::new(); }\n    INSERT\n}",
+    "use": "s = String::new();",
+    "line": 4,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0384"
+          ]
+        },
+        "errors": [
+          [
+            "E0384",
+            "cannot assign twice to immutable variable `s`",
+            [
+              [
+                3,
+                false,
+                "first assignment to `s`"
+              ],
+              [
+                4,
+                true,
+                "cannot assign twice to immutable variable"
+              ]
+            ]
+          ]
+        ]
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "at use",
+          "codes": [
+            "E0384"
+          ]
+        },
+        "errors": [
+          [
+            "E0384",
+            "cannot assign twice to immutable variable `s`",
+            [
+              [
+                3,
+                false,
+                "first assignment to `s`"
+              ],
+              [
+                4,
+                true,
+                "cannot assign twice to immutable variable"
+              ]
+            ]
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "test": "unassigned",
+    "src": "fn f() {\n    let s: String;\n    INSERT\n}",
+    "use": "s = String::new();",
+    "line": 3,
+    "trials": [
+      {
+        "kind": "original",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "straight",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      },
+      {
+        "kind": "branch",
+        "diagnosis": {
+          "where": "accepted",
+          "codes": []
+        },
+        "errors": []
+      }
+    ]
+  }
+]

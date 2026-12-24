@@ -1,0 +1,487 @@
+{
+  "counts": {
+    "accepted": 10185,
+    "accepted before diverging": 2976,
+    "compilation interrupted": 4,
+    "different": 2983,
+    "different refused by name": 7,
+    "refused by name": 2797,
+    "refused here": 27999,
+    "requested": 41000,
+    "same": 37998,
+    "tested": 40981,
+    "unrelated or unnamed error": 15,
+    "unresolved": 19
+  },
+  "examples": {
+    "accepted": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "decision": "same",
+      "direction": "branch",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "loop",
+      "line": 9,
+      "mark": "n@L8-9:line:full_privilege",
+      "operation": "read",
+      "prediction": true,
+      "prog": "loop_body",
+      "result": "accepted",
+      "state": "alive",
+      "straight": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "var": "n"
+    },
+    "accepted before diverging": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "capture_text": true,
+      "decision": "same",
+      "direction": "branch",
+      "errors": [
+        [
+          "E0382",
+          "use of moved value: `c`",
+          [
+            [
+              8,
+              false,
+              "value moved here"
+            ],
+            [
+              9,
+              true,
+              "value used here after move"
+            ]
+          ]
+        ]
+      ],
+      "header": "The closure type isn't Copy, so assigning or passing c moves it.",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "branch",
+      "line": 8,
+      "mark": "c@b3_p0@L7-8:line:full_privilege",
+      "operation": "move",
+      "prediction": true,
+      "prog": "edition2024__progen_1906_restored_closure",
+      "result": "refused by name",
+      "segment": "c owns a closure.",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0382"
+        ],
+        "where": "later use"
+      },
+      "var": "c"
+    },
+    "compilation interrupted": {
+      "kind": "straight",
+      "line": 7,
+      "mark": "name@L6-7:line:partial_privilege",
+      "operation": "move",
+      "prediction": false,
+      "prog": "no_crash__type_ever_larger",
+      "result": "compilation interrupted",
+      "state": "lent_imm",
+      "var": "name"
+    },
+    "different": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "capture_text": true,
+      "decision": "same",
+      "direction": "branch",
+      "errors": [
+        [
+          "E0382",
+          "use of moved value: `c`",
+          [
+            [
+              8,
+              false,
+              "value moved here"
+            ],
+            [
+              9,
+              true,
+              "value used here after move"
+            ]
+          ]
+        ]
+      ],
+      "header": "The closure type isn't Copy, so assigning or passing c moves it.",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "branch",
+      "line": 8,
+      "mark": "c@b3_p0@L7-8:line:full_privilege",
+      "operation": "move",
+      "prediction": true,
+      "prog": "edition2024__progen_1906_restored_closure",
+      "result": "refused by name",
+      "segment": "c owns a closure.",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0382"
+        ],
+        "where": "later use"
+      },
+      "var": "c"
+    },
+    "different refused by name": {
+      "branch": {
+        "codes": [],
+        "where": "other"
+      },
+      "capture_text": false,
+      "decision": "unresolved",
+      "direction": "branch",
+      "errors": [
+        [
+          "E0382",
+          "borrow of moved value: `slot`",
+          [
+            [
+              23,
+              false,
+              "value moved here"
+            ],
+            [
+              24,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              22,
+              false,
+              "move occurs because `slot` has type `ManuallyDrop<String>`, which does not implement the `Copy` trait"
+            ]
+          ]
+        ]
+      ],
+      "header": "ManuallyDrop<String> isn't Copy, so assigning or passing slot moves it.",
+      "isolated": 1,
+      "isolated_errors": [
+        [
+          "undropped_manually_drops",
+          "calls to `std::mem::drop` with `std::mem::ManuallyDrop` instead of the inner value does nothing",
+          [
+            [
+              23,
+              false,
+              "argument has type `ManuallyDrop<String>`"
+            ],
+            [
+              23,
+              true,
+              ""
+            ]
+          ]
+        ]
+      ],
+      "kind": "straight",
+      "line": 23,
+      "mark": "slot@L22-23:line:full_privilege",
+      "operation": "move",
+      "prediction": true,
+      "prog": "manually_drop_by_hand",
+      "result": "refused by name",
+      "segment": "slot holds a ManuallyDrop.",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0382"
+        ],
+        "where": "later use"
+      },
+      "var": "slot"
+    },
+    "refused by name": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "capture_text": true,
+      "decision": "same",
+      "direction": "branch",
+      "errors": [
+        [
+          "E0382",
+          "use of moved value: `c`",
+          [
+            [
+              8,
+              false,
+              "value moved here"
+            ],
+            [
+              9,
+              true,
+              "value used here after move"
+            ]
+          ]
+        ]
+      ],
+      "header": "The closure type isn't Copy, so assigning or passing c moves it.",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "branch",
+      "line": 8,
+      "mark": "c@b3_p0@L7-8:line:full_privilege",
+      "operation": "move",
+      "prediction": true,
+      "prog": "edition2024__progen_1906_restored_closure",
+      "result": "refused by name",
+      "segment": "c owns a closure.",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0382"
+        ],
+        "where": "later use"
+      },
+      "var": "c"
+    },
+    "refused here": {
+      "branch": {
+        "codes": [
+          "E0596"
+        ],
+        "where": "at use"
+      },
+      "decision": "same",
+      "direction": "branch",
+      "isolated": 1,
+      "isolated_errors": [
+        [
+          "E0596",
+          "cannot borrow `s` as mutable, as it is not declared as mutable",
+          [
+            [
+              6,
+              true,
+              "cannot borrow as mutable"
+            ]
+          ]
+        ]
+      ],
+      "kind": "loop",
+      "line": 6,
+      "mark": "s@L5-6:line:partial_privilege",
+      "operation": "change",
+      "prediction": false,
+      "prog": "for_range",
+      "result": "refused here",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0596"
+        ],
+        "where": "at use"
+      },
+      "var": "s"
+    },
+    "requested": {
+      "kind": "straight",
+      "line": 7,
+      "mark": "name@L6-7:line:partial_privilege",
+      "operation": "move",
+      "prediction": false,
+      "prog": "no_crash__type_ever_larger",
+      "result": "compilation interrupted",
+      "state": "lent_imm",
+      "var": "name"
+    },
+    "same": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "decision": "same",
+      "direction": "branch",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "loop",
+      "line": 9,
+      "mark": "n@L8-9:line:full_privilege",
+      "operation": "read",
+      "prediction": true,
+      "prog": "loop_body",
+      "result": "accepted",
+      "state": "alive",
+      "straight": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "var": "n"
+    },
+    "tested": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "decision": "same",
+      "direction": "branch",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "loop",
+      "line": 9,
+      "mark": "n@L8-9:line:full_privilege",
+      "operation": "read",
+      "prediction": true,
+      "prog": "loop_body",
+      "result": "accepted",
+      "state": "alive",
+      "straight": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "var": "n"
+    },
+    "unrelated or unnamed error": {
+      "branch": {
+        "codes": [],
+        "where": "accepted"
+      },
+      "capture_text": false,
+      "decision": "same",
+      "direction": "branch",
+      "errors": [
+        [
+          "E0382",
+          "the type `Rc` does not implement `Copy`",
+          [
+            [
+              8,
+              false,
+              "value moved here"
+            ],
+            [
+              9,
+              true,
+              "value borrowed here after move"
+            ],
+            [
+              4,
+              false,
+              "this move could be avoided by cloning the original `Rc`, which is inexpensive"
+            ]
+          ]
+        ]
+      ],
+      "header": "Rc<i32> isn't Copy, so assigning or passing score moves it.",
+      "isolated": 0,
+      "isolated_errors": [],
+      "kind": "straight",
+      "line": 8,
+      "mark": "score@L7-8:line:full_privilege",
+      "operation": "move",
+      "prediction": true,
+      "prog": "learner__rc_get_mut",
+      "result": "unrelated or unnamed error",
+      "segment": "score owns an Rc.",
+      "state": "alive",
+      "straight": {
+        "codes": [
+          "E0382"
+        ],
+        "where": "later use"
+      },
+      "var": "score"
+    },
+    "unresolved": {
+      "kind": "straight",
+      "line": 7,
+      "mark": "name@L6-7:line:partial_privilege",
+      "operation": "move",
+      "prediction": false,
+      "prog": "no_crash__type_ever_larger",
+      "result": "compilation interrupted",
+      "state": "lent_imm",
+      "var": "name"
+    }
+  },
+  "groups": 3641,
+  "operations": {
+    "accepted": {
+      "change": 1226,
+      "move": 1122,
+      "read": 7837
+    },
+    "accepted before diverging": {
+      "change": 3,
+      "move": 2973
+    },
+    "compilation interrupted": {
+      "change": 2,
+      "move": 1,
+      "read": 1
+    },
+    "different": {
+      "change": 3,
+      "move": 2980
+    },
+    "different refused by name": {
+      "move": 7
+    },
+    "refused by name": {
+      "change": 4,
+      "move": 2793
+    },
+    "refused here": {
+      "change": 12926,
+      "move": 8755,
+      "read": 6318
+    },
+    "requested": {
+      "change": 14158,
+      "move": 12686,
+      "read": 14156
+    },
+    "same": {
+      "change": 14153,
+      "move": 9690,
+      "read": 14155
+    },
+    "tested": {
+      "change": 14156,
+      "move": 12670,
+      "read": 14155
+    },
+    "unrelated or unnamed error": {
+      "move": 15
+    },
+    "unresolved": {
+      "change": 2,
+      "move": 16,
+      "read": 1
+    }
+  },
+  "programs": {
+    "accepted": 2480,
+    "accepted before diverging": 1441,
+    "compilation interrupted": 1,
+    "different": 1443,
+    "different refused by name": 3,
+    "refused by name": 1398,
+    "refused here": 3261,
+    "requested": 3641,
+    "same": 3561,
+    "tested": 3639,
+    "unrelated or unnamed error": 10,
+    "unresolved": 11
+  },
+  "reader": "ecfbbaf57dab455ba23a3774f8c0dc341cf564ceef5b13292d20983a9f1e8631"
+}
