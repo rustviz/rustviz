@@ -1,0 +1,20 @@
+{
+  "total": 84,
+  "evidence": {
+    "additional checked input for Moved": 33,
+    "loan ended on way into gap": 25,
+    "unresolved": 4,
+    "sibling arm with two inputs for Lent": 4,
+    "additional checked input for Lent": 5,
+    "no tracked loan": 9,
+    "intervening instruction for Lent": 1,
+    "move between gap and cleanup": 3
+  },
+  "diagnostics": {
+    "E0382": 70,
+    "E0502": 18,
+    "E0596": 18,
+    "E0499": 2
+  },
+  "trials": 90
+}

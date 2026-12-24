@@ -4,6 +4,45 @@
 use super::{TypeName,Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
 use serde::Serialize;
 
+/// What the reader can point to. A choice of paths has no page row.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
+pub enum ForkKind { OrPattern, Guard, LetElse, And, Or, Question, For, While, Match, If, Loop, Macro }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub struct Fork {
+    pub kind:ForkKind,
+    pub source:[u32;2],
+    pub at:usize,
+    pub along:[usize;2],
+    /// At a loop header, the ways are entry and back edge. At a
+    /// conditional they are the two arms of the same terminator.
+    pub entering:bool,
+    /// The operand occurs only on a path that cannot return to
+    /// the ordinary continuation, such as a panic's arguments.
+    pub failure_only:bool,
+}
+
+
+/// A possible event or state carries the two distinct checker
+/// paths that justify qualifying it. The wire claim stays boolean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Certainty {
+    #[default]
+    Certain,
+    Possible(Fork),
+}
+impl Certainty {
+    pub fn possible(self)->bool {matches!(self, Self::Possible(_))}
+    pub fn witness(self)->Option<Fork> {
+        match self { Self::Certain=>None, Self::Possible(f)=>Some(f) }
+    }
+}
+impl Serialize for Certainty {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_bool(self.possible())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct NonEmpty<T>(Vec<T>);
@@ -32,8 +71,8 @@ pub enum State {
     Held { what:Name, owns:bool, noun:TypeName },
     Reference { what:Name, how:How, to:Name },
     Carrier { what:Keeper, noun:TypeName, borrows:NonEmpty<Loan> },
-    Empty { what:Name, may:bool },
-    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:bool, whole:Option<Name>, until_new:bool },
+    Empty { what:Name, may:Certainty },
+    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:Certainty, whole:Option<Name>, until_new:bool },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
     Guard { what:Name },
@@ -43,7 +82,7 @@ pub enum State {
 pub struct Lending {
     pub loan:Loan,
     pub by:NonEmpty<Keeper>,
-    pub may:bool,
+    pub may:Certainty,
     pub line:Option<Deadline>,
 }
 
@@ -89,8 +128,14 @@ impl<A> Passage<A> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Frequency { Always, Conditional }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency { Always, Conditional(Fork) }
+
+impl Serialize for Frequency {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_str(match self { Self::Always=>"Always",Self::Conditional(_)=>"Conditional" })
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
@@ -120,12 +165,24 @@ impl ScopedName {
 
 /// A consequence belongs to the scope end that justifies it. Its
 /// condition and certainty can only come from that same event.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScopeDrop {
     None,
     Dropped { noun:TypeName },
-    IfPresent,
+    IfPresent(Fork),
     Moved { lines:NonEmpty<Row> },
+}
+impl Serialize for ScopeDrop {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>}}
+        match self {
+            Self::None=>Effect::None,
+            Self::IfPresent(_)=>Effect::IfPresent,
+            Self::Dropped{noun}=>Effect::Dropped{noun},
+            Self::Moved{lines}=>Effect::Moved{lines},
+        }.serialize(s)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -162,7 +219,28 @@ pub enum Rule {
 /// An event may be absent on some ways through its row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Fact<A> {
-    Event { what:Event<A>, when:Option<Case>, may:bool },
+    Event { what:Event<A>, when:Option<Case>, may:Certainty },
     State(Stretch),
     Rule(Rule),
+}
+
+/// Event occurrence and disposition of the value are independent.
+/// The same dot can have one witness for each.
+impl<A> Fact<A> {
+    pub fn forks(&self)->impl Iterator<Item=Fork> {
+        let timing=match self {
+            Self::Event{may,..}=>may.witness(),
+            Self::State(Stretch::Here(
+                State::Empty{may,..}|State::Moved{may,..}|State::Lent(Lending{may,..})
+            ))=>may.witness(),
+            _=>None,
+        };
+        let effect=match self {
+            Self::Event{what:Event::Leaves{then:ScopeDrop::IfPresent(f),..}|
+                Event::Destruction(Destruction::Old{frequency:Frequency::Conditional(f),..}|
+                                   Destruction::Part{frequency:Frequency::Conditional(f),..}),..}=>Some(*f),
+            _=>None,
+        };
+        timing.into_iter().chain(effect)
+    }
 }

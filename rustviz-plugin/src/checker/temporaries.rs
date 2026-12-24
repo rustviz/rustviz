@@ -29,7 +29,14 @@ pub(super) fn analyze(g:&Graph,vars:&[Variable], source:&BodySource, drops:&BTre
         let root=vars[drop.place].root();
         let v=&vars[root];
         if v.temporary() && v.ty.needs_drop && drop.frequency!=Frequency::Never {
-            needed.life.entry(root).or_insert(Lifetime::Drop {at});
+            // Prefer the drop of this value to a preceding replacement
+            // of one field. A closure can overwrite a captured reference's
+            // pointee and still have a destructor for the closure itself.
+            let own=|d:&Destruction| d.place==root && !d.replaced;
+            let proof=needed.life.entry(root).or_insert(Lifetime::Drop {at});
+            if let Lifetime::Drop{at:previous}=proof {
+                if own(drop) && !own(&drops[previous]) {*previous=at;}
+            }
         }
     }
     for entrance in source.ops.entrances(g) {

@@ -139,7 +139,7 @@ impl Audit {
                     if v.ty.reference.is_some() && !p.intervals[c][e].needed {
                         self.flag(t,"4.after-last-use",(&v.label,a,b,e));
                     }
-                    if !t.flow.value(&t.graph,s,At::Along(e)).stored {
+                    if !t.flow.certainty(&t.graph,s,At::Along(e)).stored {
                         self.flag(t,"4.after-scope",(&v.label,a,b,e));
                     }
                 }

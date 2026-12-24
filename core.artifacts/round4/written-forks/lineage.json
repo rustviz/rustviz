@@ -1,0 +1,13 @@
+{
+  "start": "a06863f3",
+  "totals": {
+    "before": 10634,
+    "same path": 10453,
+    "moved out": 0,
+    "removed or rewritten": 181,
+    "moved in": 0,
+    "added or rewritten": 999,
+    "after": 11452
+  },
+  "destinations": {}
+}

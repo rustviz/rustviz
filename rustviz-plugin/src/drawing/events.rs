@@ -128,7 +128,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
         }));
     }
-    let init=t.flow.value(&t.graph,s,At::Before(n));
+    let init=t.flow.certainty(&t.graph,s,At::Before(n));
     if step.invocation().is_some() && !v.ty.unit {
         let target=match t.routes.result[n] {
             Some(Sink::Read|Sink::Value(_))|None => Tip::Column(s,n),
@@ -165,26 +165,35 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else {e.event(t,Event::Store(receipt(t,s)));}
 }
 
-fn rate(frequency:Frequency)->Option<Rate> {
+fn rate(t:&Table,c:&Cleanup,place:Slot,frequency:Frequency)->Option<Rate> {
     match frequency {
         Frequency::Never=>None,
         Frequency::Always=>Some(Rate::Always),
-        Frequency::Sometimes=>Some(Rate::Conditional),
+        Frequency::Sometimes=>Some(Rate::Conditional(t.value_choice(place,&c.inputs).unwrap())),
     }
 }
 
-fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
+fn destruction(t:&Table,id:usize,c:&Cleanup,joint:bool) -> Entry {
     let (s,frequency)=c.subject();
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
+    let frequency=if joint {
+        e.includes.push(Key::Member(id));
+        c.frequency
+    } else { frequency };
     let event=if d.replaced {
-        let Some(frequency)=rate(frequency) else {return e};
+        let Some(frequency)=rate(t,c,s,frequency) else {return e};
         Event::Destruction(Disposal::Old {of:name(t,s),frequency})
     } else {
-        let then=if c.in_parts {ScopeDrop::None} else {match frequency {
-            Frequency::Always=>ScopeDrop::Dropped {noun:noun(v)},
-            Frequency::Sometimes=>ScopeDrop::IfPresent,
+        let then=if c.in_parts && !joint {ScopeDrop::None} else {match frequency {
+            Frequency::Always=>ScopeDrop::Dropped {
+                noun:if joint {t.vars[c.place].ty.spelling.clone()} else {noun(v)},
+            },
+            Frequency::Sometimes=>{
+                let target=if joint {c.place} else {s};
+                ScopeDrop::IfPresent(t.value_choice(target,&c.inputs).unwrap())
+            }
             Frequency::Never=>{
                 let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
                 ScopeDrop::Moved {lines}
@@ -207,7 +216,7 @@ fn access(t:&Table,i:Input) -> Entry {
     match u.op {
         Operation::Begin => {
             if t.source.bindings.get(&s).is_some_and(|b| b.uninitialized) {
-                e.state(e.site(t),Status::Empty {what:name(t,s),may:false});
+                e.state(e.site(t),Status::Empty {what:name(t,s),may:rustviz_words::Certainty::Certain});
             }
         }
         // A reference's visible lifetime ends with its last use.
@@ -288,15 +297,20 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
     }
     // A part takes its own column only if the program already
     // uses it. A destruction by itself does not introduce a column.
+    // A prefix in a written access is itself a use of that field.
+    // For p.left.name this includes p.left, never its siblings.
     let members=entries.iter().filter(|e|!e.facts.is_empty())
-        .map(|e|super::plan::owner(t,e.slot)).collect::<std::collections::BTreeSet<_>>();
+        .flat_map(|e|std::iter::successors(Some(e.slot),|&s|t.vars[s].parent))
+        .map(|s|super::plan::owner(t,s)).collect::<std::collections::BTreeSet<_>>();
+    let shared=t.common_fate(&members);
     for (id,c) in t.cleanup.iter().enumerate() {
-        entries.push(destruction(t,id,c));
-        if c.member {
+        let joint=shared.contains(&id);
+        entries.push(destruction(t,id,c,joint));
+        if c.member && !joint {
             let s=c.place;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
             let mut e=Entry::new(Key::Member(id),c.at,column);
-            let frequency=rate(c.frequency).unwrap();
+            let frequency=rate(t,c,s,c.frequency).unwrap();
             let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};
             e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency}));
             entries.push(e);

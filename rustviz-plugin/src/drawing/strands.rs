@@ -40,8 +40,9 @@ pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Secti
             let first=states.next().unwrap();
             let same=states.all(|x|x==first);
             let common=if same {first}
-                else if points.iter().any(|&at|!t.flow.value(&t.graph,s,at).whole()) {
-                    State::Empty {what:explain::name(t,s),may:true}
+                else if points.iter().any(|&at|!t.flow.certainty(&t.graph,s,at).whole()) {
+                    let f=t.value_choice(s,&points.iter().copied().collect::<Vec<_>>()).unwrap();
+                    State::Empty {what:explain::name(t,s),may:rustviz_words::Certainty::Possible(f)}
                 } else {explain::held(t,s)};
             Stretch::Here(common)
         };

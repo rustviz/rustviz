@@ -3,7 +3,10 @@
 use super::*;
 use rustc_hir::{self as hir, ExprKind as E, MatchSource, PatKind, intravisit::{self,Visitor}};
 use rustc_span::DesugaringKind;
-use rustviz_words::Case;
+use rustviz_words::{Case,ForkKind};
+mod forks;
+pub(crate) use forks::{Forks,Trail,Trails};
+
 /// Every compiler span that enters the body is resolved here. Even a
 /// detached instruction or a saved coroutine field can have macro ancestry.
 pub(super) fn row(tcx:TyCtxt<'_>,span:Span) -> usize {
@@ -130,6 +133,7 @@ pub(crate) struct Binding {
 }
 
 pub(crate) struct BodySource {
+    pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
     pub frame: Option<Frame>,
     pub ops:Operations,
@@ -259,6 +263,7 @@ impl BodySource {
 }
 
 pub(super) struct Surface<'tcx> {
+    choices:forks::Choices,
     /// Anonymous constants can belong to a struct or enum in the HIR.
     /// The body being drawn owns their type results, not the enclosing item.
     types: &'tcx ty::TypeckResults<'tcx>,
@@ -321,6 +326,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         intravisit::walk_block(self,b);
     }
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
+        if l.els.is_some() {self.choices.insert(l.span,l.pat.span,ForkKind::LetElse);}
         let prev = self.local.replace(l);
         // The successful arm of a refutable binding is the pattern
         // store. It has no block of its own. Its other arm diverges,
@@ -334,6 +340,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         self.local = prev;
     }
     fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
+        if let PatKind::Or(_)=p.kind {self.choices.insert(p.span,p.span,ForkKind::OrPattern);}
         if let PatKind::Binding(_,id,ident,_) = p.kind {
             if !written_identifier(self.tcx,ident) {return intravisit::walk_pat(self,p);}
             self.tokens.binding(id,ident);
@@ -346,6 +353,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         intravisit::walk_pat(self,p);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        self.choices.expression(e);
         self.calls.record(self.tcx,self.types,e);
         self.tokens.expression(self.tcx,self.types,e);
         match e.kind {
@@ -546,7 +554,7 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     syntax
@@ -702,7 +710,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource {tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

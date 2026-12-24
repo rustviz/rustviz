@@ -90,11 +90,22 @@ pub struct Evidence {
     pub jump: Option<Point>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reason {
-    #[serde(flatten)]
     pub site: Evidence,
     pub data: Fact<Tip>,
+}
+impl Serialize for Reason {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        struct Record<'a> {
+            #[serde(flatten)] site:&'a Evidence,
+            data:&'a Fact<Tip>,
+            #[serde(skip_serializing_if="Vec::is_empty")]
+            forks:Vec<rustviz_words::Fork>,
+        }
+        Record {site:&self.site,data:&self.data,forks:self.data.forks().collect()}.serialize(s)
+    }
 }
 impl std::ops::Deref for Reason {
     type Target = Evidence;
@@ -127,10 +138,10 @@ fn explanation(r: &Reason) -> bool {
     !matches!(
         &r.data,
         Fact::Event {
-            may: true,
+            may: rustviz_words::Certainty::Possible(_),
             what: Event::UntilDrop { .. }
                 | Event::Destruction(Destruction::Old {
-                    frequency: Frequency::Conditional,
+                    frequency: Frequency::Conditional(_),
                     ..
                 }),
             ..
@@ -148,11 +159,25 @@ pub struct Section {
 
 /// This is the next gap's own limit. Its identity stays separate
 /// from the event that ended a loan on the way to that gap.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Following {
     pub slot: Slot,
     pub gaps: BTreeSet<At>,
     pub limit: Lending,
+}
+
+impl Serialize for Following {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        struct Record<'a> {
+            slot:Slot,
+            gaps:&'a BTreeSet<At>,
+            limit:&'a Lending,
+            #[serde(skip_serializing_if="Option::is_none")]
+            fork:Option<rustviz_words::Fork>,
+        }
+        Record {slot:self.slot,gaps:&self.gaps,limit:&self.limit,fork:self.limit.may.witness()}.serialize(s)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -177,12 +202,12 @@ impl Mark {
             let Fact::Event {what,may,when}=&r.data else {continue};
             let (conditional,leaves)=match what {
                 Event::Leaves {then:ScopeDrop::Dropped{..},..}=>(false,true),
-                Event::Leaves {then:ScopeDrop::IfPresent,..}=>(true,true),
-                Event::Destruction(Destruction::Part{frequency,..})=>(*frequency==Frequency::Conditional,true),
-                Event::Destruction(Destruction::Old{frequency,..})=>(*frequency==Frequency::Conditional,false),
+                Event::Leaves {then:ScopeDrop::IfPresent(_),..}=>(true,true),
+                Event::Destruction(Destruction::Part{frequency,..})=>(matches!(frequency,Frequency::Conditional(_)),true),
+                Event::Destruction(Destruction::Old{frequency,..})=>(matches!(frequency,Frequency::Conditional(_)),false),
                 _=>continue,
             };
-            let notch=if *may || conditional {Falls::Sometimes} else {Falls::Always};
+            let notch=if may.possible() || conditional {Falls::Sometimes} else {Falls::Always};
             if spur && leaves && r.jump.is_some() && when.is_some() {
                 exit=exit.max(notch);
             } else {

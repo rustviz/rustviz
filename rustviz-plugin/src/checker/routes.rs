@@ -90,7 +90,7 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
             // its own resumes only if it is still present and live.
             g.through([n],Direction::Forward,|e| {
                 if !ops.separates(e) {return true;}
-                let value=flow.value(g,s,At::Along(e));
+                let value=flow.certainty(g,s,At::Along(e));
                 if !value.stored || !value.whole() || !flow.live(s,g.edges[e].to) {return false;}
                 pending.entry(n).or_default().push(e);
                 true

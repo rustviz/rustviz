@@ -136,7 +136,7 @@ mod tests {
         }))]);
         let moves=caption([&Fact::Event {what:Event::Transfer(Passage::Give {
             from:Located::new((),"a".into()),to:Located::new((),To::Place("b".into())),method:Method::Move,
-        }),when:None,may:false}]);
+        }),when:None,may:rustviz_words::Certainty::Certain}]);
         let none=caption::<()>([]);
         let out = put(svg, &marks, &Texts { of: vec![holds.clone(), none.clone(), none.clone()] });
         let gaps=svg.replace("<g data-", "\n  <g data-");

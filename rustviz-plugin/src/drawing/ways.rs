@@ -49,32 +49,63 @@ pub(super) fn same_transfer(t:&Table,a:&Reason,b:&Reason)->bool {
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
 enum Encounter { Event(usize), Gap(At) }
 
-/// A prefix without the line can become relevant if it meets the
-/// declaration further along the same row. Keep it apart until then.
+/// At each join keep a representative path and the first pair of
+/// differing paths for each event lost from the intersection. An
+/// event encountered again on the common continuation is certain.
+#[derive(Clone,Default)]
+struct Observed {
+    path:Trail,
+    common:BTreeSet<Encounter>,
+    different:BTreeMap<usize,(Trail,Trail)>,
+}
+impl Observed {
+    fn include(&mut self,other:&Self) {
+        for (&id,&proof) in &other.different {
+            self.different.entry(id).or_insert(proof);
+        }
+        for event in self.common.symmetric_difference(&other.common) {
+            let Encounter::Event(id)=*event else {continue;};
+            let pair=if self.common.contains(event) {(self.path,other.path)} else {(other.path,self.path)};
+            self.different.entry(id).or_insert(pair);
+        }
+        self.common.retain(|id|other.common.contains(id));
+    }
+}
+
+/// A prefix without the binding becomes relevant if a declaration
+/// or an event is still to come. Until then it witnesses no claim.
 #[derive(Clone,Default)]
 struct Paths {
-    absent:bool,
-    common:Option<BTreeSet<Encounter>>,
+    absent:Option<Trail>,
+    seen:Option<Observed>,
 }
 impl Paths {
     fn include(&mut self,other:&Self) {
-        self.absent|=other.absent;
-        if let Some(events)=&other.common {
-            if let Some(ours)=&mut self.common {ours.retain(|id|events.contains(id));}
-            else {self.common=Some(events.clone());}
+        self.absent=self.absent.or(other.absent);
+        if let Some(events)=&other.seen {
+            if let Some(ours)=&mut self.seen {ours.include(events);}
+            else {self.seen=Some(events.clone());}
         }
     }
+
+    fn along(&mut self,paths:&mut Trails<'_>,e:Way) {
+        if let Some(prev)=&mut self.absent {*prev=paths.cross(*prev,e);}
+        if let Some(seen)=&mut self.seen {seen.path=paths.cross(seen.path,e);}
+    }
+
     fn cross(&mut self,t:&Table,row:usize,way:Way) {
-        if let Some(events)=&mut self.common {
+        if let Some(events)=&mut self.seen {
             if let Some(at)=t.source.ops.crossing(&t.graph,row+1,way) {
-                events.insert(Encounter::Gap(at));
+                events.common.insert(Encounter::Gap(at));
             }
         }
     }
+
     fn present(&mut self) {
-        if self.absent {
-            self.common=Some(BTreeSet::new());
-            self.absent=false;
+        if let Some(path)=self.absent.take() {
+            let prefix=Observed {path,..Observed::default()};
+            if let Some(seen)=&mut self.seen {seen.include(&prefix);}
+            else {self.seen=Some(prefix);}
         }
     }
 }
@@ -95,6 +126,11 @@ impl Visits {
         }
     }
 
+    fn along(&mut self,paths:&mut Trails<'_>,e:Way) {
+        self.any.along(paths,e);
+        for within in self.within.values_mut() {within.along(paths,e);}
+    }
+
     fn lane(&mut self, lane:Option<Case>) {
         if let Some(lane)=lane {
             self.within.insert(lane,self.any.clone());
@@ -108,13 +144,44 @@ impl Visits {
 
     fn record(&mut self, id:usize) {
         for paths in self.within.values_mut().chain([&mut self.any]) {
-            if let Some(events)=&mut paths.common { events.insert(Encounter::Event(id)); }
+            if let Some(events)=&mut paths.seen {
+                events.common.insert(Encounter::Event(id));
+                events.different.remove(&id);
+            }
         }
     }
 
-    fn certain(&self, id:usize, lane:Option<Case>) -> bool {
-        let paths=lane.map_or(&self.any,|k|&self.within[&k]);
-        paths.common.as_ref().is_some_and(|events|events.contains(&Encounter::Event(id)))
+    fn paths(&self, lane:Option<Case>)->Option<&Observed> {
+        match lane { Some(k)=>self.within.get(&k)?, None=>&self.any }.seen.as_ref()
+    }
+}
+
+/// Quantify over the ways that continue. A path to a diverging call
+/// can still explain an operand on the failure path itself. If the
+/// entire arm ends there, the arm is its own domain.
+#[derive(Default)]
+struct Outgoing {
+    normal:Visits,
+    failed:Visits,
+}
+impl Outgoing {
+    fn continuing(&self,lane:Option<Case>)->Option<&Observed> {
+        self.normal.paths(lane).or_else(||self.failed.paths(lane))
+    }
+
+    fn possible(&self,id:usize,lane:Option<Case>,routes:&Trails<'_>)->Option<rustviz_words::Fork> {
+        let paths=self.continuing(lane).unwrap();
+        if paths.common.contains(&Encounter::Event(id)) {return None;}
+        if let Some(&(yes,no))=paths.different.get(&id) {
+            return Some(routes.split(yes,no).unwrap());
+        }
+        // All normal ways avoid the operand. The two witnesses
+        // must come from opposite domains, not two failing arms.
+        let failed=self.failed.paths(lane).unwrap();
+        let hit=failed.different.get(&id).map_or(failed.path,|&(yes,_)|yes);
+        let mut choice=routes.split(hit,paths.path).unwrap();
+        choice.failure_only=true;
+        Some(choice)
     }
 }
 
@@ -123,7 +190,7 @@ pub(super) struct Occurrences {
     /// Rows of actual dots by compiler release, after contraction.
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     drops:BTreeMap<Point,BTreeSet<ModelRow>>,
-    pub possible:BTreeSet<(Key,Option<Point>)>,
+    pub possible:BTreeMap<(Key,Option<Point>),rustviz_words::Fork>,
     exits:BTreeMap<(Key,Option<Point>),ScopeDrop>,
     /// The line may end on all ways through a row, but two different
     /// dots on that row need not have the same disposition of the value.
@@ -186,7 +253,8 @@ impl Occurrences {
         let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
         let mut occurrences=vec![];
         let mut at:Vec<Visits>=Vec::with_capacity(steps.len());
-        let mut all=Visits::default();
+        let mut exits_by_kind=Outgoing::default();
+        let mut routes=Trails::new(t);
         let mut exits=BTreeMap::<(usize,usize),ExitEffect>::new();
         let mut writes=BTreeMap::new();
         let mut replaced=BTreeSet::new();
@@ -195,16 +263,21 @@ impl Occurrences {
         for step in steps {
             let mut here=Visits::default();
             for &(prev,e,live) in &step.inputs {
-                let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:true,common:None}, ..Visits::default()});
+                let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:Some(Trail::default()),seen:None}, ..Visits::default()});
+                ways.along(&mut routes,e);
                 if live {ways.present();}
                 if prev.is_some() {ways.any.cross(t,row,e);}
                 here.include(&ways);
             }
-            if step.inputs.is_empty() {here.any.absent=true;}
+            if step.inputs.is_empty() {here.any.absent=Some(Trail::default());}
             if let Some(site)=t.source.sites.get(step.jump.unwrap_or(step.point)) {
                 here.lane(t.source.case(&site.arms,row));
             }
             if !step.pins.is_empty() {here.present();}
+            // Several projected drops at this instruction can supply
+            // one owner's exit. A bare member has no separate way of
+            // skipping the drop explained by another member.
+            let mut leaving=BTreeMap::new();
             for &pin in &step.pins {
                 // A return arrow and the holder's copy both use the
                 // decision at the place where the loan ends.
@@ -231,7 +304,7 @@ impl Occurrences {
                         let c=&t.cleanup[i];
                         if let [e]=t.graph.nodes[c.at].after[..] {
                             let write=(t.graph.edges[e].to,step.jump);
-                            if c.frequency==Frequency::Always {
+                            if c.subject().1==Frequency::Always {
                                 replaced.insert((write,c.place));
                             }
                             prior.push((r.fact,step.jump,write,c.place));
@@ -240,48 +313,61 @@ impl Occurrences {
                     _=>{}
                 }
                 here.lane(lane);
-                let seen=here.any.common.as_mut().unwrap();
+                let paths=here.any.seen.as_mut().unwrap();
+                let seen=&mut paths.common;
                 if matches!(r.fact,Key::End(_)) {
                     seen.retain(|x|!matches!(x,Encounter::Gap(_)));
                 }
                 if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
                     let dot=self.outlets[&(r.fact,step.jump)];
-                    exits.entry((id,dot)).or_default().include(then,seen.contains(&Encounter::Event(id)));
+                    let path=paths.different.get(&id).map_or(paths.path,|p|p.1);
+                    let effect=leaving.entry((id,dot)).or_insert((then,seen.contains(&Encounter::Event(id)),path));
+                    if !matches!(then,ScopeDrop::None) {effect.0=then;}
                 }
                 // Testing a payload can bypass destruction of that
                 // payload. The variable still leaves on this path.
                 here.record(id);
                 occurrences.push((r,step.jump,id));
             }
+            for (key,(then,ended,path)) in leaving {
+                exits.entry(key).or_default().include(then,ended,path);
+            }
             for &exit in &step.exits {
                 let mut end=here.clone();
-                if let Some(e)=exit {end.any.cross(t,row,e);}
-                all.include(&end);
+                if let Some(e)=exit {end.along(&mut routes,e);end.any.cross(t,row,e);}
+                if exit.is_none() && step.jump.is_none() &&
+                    t.steps.get(step.point).is_some_and(|s|s.form==Form::Diverge) {
+                    exits_by_kind.failed.include(&end);
+                } else {
+                    exits_by_kind.normal.include(&end);
+                }
             }
             at.push(here);
         }
-        let joined=all.any.common.iter().flatten().find_map(|x|match x {
+        let joined=exits_by_kind.continuing(None).into_iter().flat_map(|x|&x.common).find_map(|x|match x {
             Encounter::Gap(at)=>Some(*at), _=>None,
         });
         // Several writes can have one receipt. "If it does" is true
         // only if every write behind it drops that place for certain.
+        let choices:Vec<_>=classes.iter().enumerate().map(|(id,(_,lane))|
+            exits_by_kind.possible(id,*lane,&routes)).collect();
         let mut linked=BTreeSet::new();
         for (old,jump,write,place) in prior {
             let Some(&id)=writes.get(&write) else {continue};
-            if !all.certain(id,classes[id].1) &&
+            if choices[id].is_some() &&
                 writes.iter().all(|(&site,&k)|k!=id || replaced.contains(&(site,place))) {
                 self.replacement.insert((old,jump),(id,true));
                 linked.insert(id);
             }
         }
-        let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result())).collect();
+        let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result(&routes))).collect();
         for (r,jump,id) in occurrences {
             if let Some(&dot)=self.outlets.get(&(r.fact,jump)) {
                 self.exits.insert((r.fact,jump),exits[&(id,dot)].clone());
             }
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
-            if all.certain(id,classes[id].1) {continue;}
-            self.possible.insert((r.fact,jump));
+            let Some(split)=choices[id] else {continue;};
+            self.possible.insert((r.fact,jump),split);
             if let (Key::End(i),Some(at))=(r.fact,joined) {self.joined.insert(i,at);}
         }
     }
@@ -291,9 +377,11 @@ impl Occurrences {
             if let Event::Leaves {then,..}=what {
                 *then=self.exits[&(r.site.fact,jump)].clone();
             }
-            *may=self.possible.contains(&(r.site.fact,jump));
-            if let Event::Destruction(Destruction::Part{frequency,..})=what {
-                if *may {*frequency=rustviz_words::Frequency::Conditional;}
+            if let Some(&choice)=self.possible.get(&(r.site.fact,jump)) {
+                *may=rustviz_words::Certainty::Possible(choice);
+                if let Event::Destruction(Destruction::Part{frequency,..})=what {
+                    *frequency=rustviz_words::Frequency::Conditional(choice);
+                }
             }
         }
         r

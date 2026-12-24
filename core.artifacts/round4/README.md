@@ -416,3 +416,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ### 52e and 53e
 
 [Holder and capture probes](holders-and-captures/README.md) and [one scope per local](local-scopes/README.md). The 49-rule count rose from 567 to 571 to 597. All 29 contradictions about the scope of a member disappeared. All 95 remaining type objections compare a surviving member to its owner. The strict review fell from 5,708 to 5,685 to 5,633. There are 198 hidden conditional member drops and 31 lost move explanations. The independent structural checks pass again on all 4,537 repository and additional pages.
+
+### 54h
+
+[Written choices](written-forks/README.md) give all 17,786 qualified texts a witness. All 19 compiler controls agreed. The owner now explains 149 of 198 hidden part drops, with two new omissions. The 49-rule count fell from 597 to 580. Warnings about the location of a move rose from 63 to 69 and those about a missing loan end from 2 to 4. Strict review fell from 5,633 to 5,615. The [fresh release run](written-forks/release/summary.md) drew 13,930 of 13,934 accepted inputs. All eight formatting and branch pairs still differ.

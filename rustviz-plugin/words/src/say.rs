@@ -4,7 +4,7 @@ use crate::claim::{Claim, Sentence};
 use super::*;
 
 fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
-    Claim::Borrowed {loan,by:by.as_slice().to_vec(),may,line}
+    Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line}
 }
 
 fn state(s:&State) -> Claim {
@@ -12,9 +12,9 @@ fn state(s:&State) -> Claim {
         State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
         State::Reference {what,how,to} => Claim::IsReference {what,how,to},
         State::Carrier {what,noun,borrows} => Claim::IsBorrowing {what,noun,borrows:borrows.as_slice().to_vec()},
-        State::Empty {what,may} => Claim::NoValue {what,may},
+        State::Empty {what,may} => Claim::NoValue {what,may:may.possible()},
         State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
-            what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may,whole,until_new,
+            what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may:may.possible(),whole,until_new,
         },
         State::Lent(reason) => borrowed(reason),
         State::Reserved {by,loan} => Claim::Reserved {by,loan},
@@ -55,8 +55,8 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
-            Destruction::Part {frequency:Frequency::Conditional,..} => Claim::DroppedIfThere,
-            Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:frequency==Frequency::Conditional},
+            Destruction::Part {frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere,
+            Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:matches!(frequency,Frequency::Conditional(_))},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
@@ -68,9 +68,9 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
         Fact::Event {what,when,may} => {
             let mut claim=event(what.clone());
             if let Claim::BorrowEnds {last,branch,..}=&mut claim {
-                if *may { *last=None; *branch=false; }
+                if may.possible() { *last=None; *branch=false; }
             }
-            return Some(Sentence {when:*when,may:*may,claim});
+            return Some(Sentence {when:*when,may:may.possible(),claim});
         }
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
@@ -189,10 +189,10 @@ pub fn with_limits<'a,A:Clone+'a>(
             let claim=match then {
                 ScopeDrop::None=>continue,
                 ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
-                ScopeDrop::IfPresent=>Claim::DroppedIfThere,
+                ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere,
                 ScopeDrop::Moved {lines}=>Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
             };
-            groups[n].add(Sentence {when:*when,may:*may,claim},None);
+            groups[n].add(Sentence {when:*when,may:may.possible(),claim},None);
         }
     }
     let mut ordered=Vec::<Explanation>::new();
@@ -209,7 +209,7 @@ mod tests {
     use super::*;
     fn check(p:Passage<usize>,expected:&str) {
         assert_eq!(p.ends(),(&7,&11));
-        let fact=Fact::Event {what:Event::Transfer(p),when:None,may:false};
+        let fact=Fact::Event {what:Event::Transfer(p),when:None,may:Certainty::Certain};
         assert_eq!(caption([&fact]).words(),expected);
     }
     #[test]
@@ -227,7 +227,9 @@ mod tests {
                     loan: Loan::record("q".into(),How::Shared,Some(id)),
                     branch: false,
                 },
-                when: None, may,
+                when:None, may:if may { Certainty::Possible(Fork {
+                    kind:ForkKind::If,source:[1,7],at:0,along:[1,2],entering:false,failure_only:false
+                }) } else {Certainty::Certain},
             };
             let c = caption([&end(3), &end(7), &end(3)]);
             let verb = if may { "may end" } else { "ends" };
@@ -245,7 +247,7 @@ mod tests {
                 from:Located::new((), Loan::record("s".into(),How::Shared,Some(id))),
                 to:Located::new((),By::Call(Callee::indirect())),
                 duration:Duration::Borrow{then:Then::OnlyHere,reborrow:false},
-            }),when:None,may:false,
+            }),when:None,may:Certainty::Certain,
         };
         let c=caption([&lend(1),&lend(3),&lend(3)]);
         assert_eq!(c.words(),"The call borrows s immutably until it returns.");
@@ -257,7 +259,7 @@ mod tests {
     }
     #[test]
     fn one_line_one_state_without_a_condition() {
-        let here=Fact::<()>::State(Stretch::Here(State::Empty {what:"s".into(),may:false}));
+        let here=Fact::<()>::State(Stretch::Here(State::Empty {what:"s".into(),may:Certainty::Certain}));
         let away=Fact::<()>::State(Stretch::Elsewhere);
         assert_eq!(caption([&here]).words(),"s has no value yet.");
         assert_eq!(caption([&away]).words(),"The code beside this belongs to another path.");

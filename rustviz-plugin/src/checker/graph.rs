@@ -34,12 +34,44 @@ pub(crate) struct Graph {
     pub order: Vec<Point>,
 }
 
-fn normal<'tcx>(body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
-    let term = body[block].terminator();
-    let mut out: Vec<_> = match &term.kind {
-        Term::FalseEdge { real_target, .. } | Term::FalseUnwind { real_target, .. } => vec![*real_target],
-        Term::Yield { resume, .. } => vec![*resume],
-        _ => term.successors().filter(|&target| !body[target].is_cleanup).collect(),
+/// Keep imaginary edges for rustc's initialization and move
+/// questions. No unwind handler or cancellation of a future
+/// supplies a second way of reaching a written operation.
+pub(super) fn checked(body:&Body<'_>, block:BasicBlock)->Vec<BasicBlock> {
+    let term=body[block].terminator();
+    let mut next=match &term.kind {
+        Term::Yield{resume,..}=>vec![*resume],
+        // Async drop has a distinct cancellation edge even on an
+        // ordinary Drop, and its target need not be a cleanup block.
+        Term::Drop{target,..}=>vec![*target],
+        _=>term.successors().filter(|&target|!body[target].is_cleanup).collect(),
+    };
+    // An external expansion can encode a panic with a SwitchInt
+    // instead of an Assert terminator. Its generated failure arm
+    // has no normal successor. A split written by the caller,
+    // including one whose arm diverges, remains a real choice.
+    if matches!(term.kind,Term::SwitchInt{..}) && generated(term.source_info.span) {
+        next.retain(|&bb| {
+            let stop=body[bb].terminator();
+            !(matches!(stop.kind,Term::Call{target:None,..}) &&
+                generated(stop.source_info.span) &&
+                stop.source_info.span.source_callsite()==term.source_info.span.source_callsite())
+        });
+    }
+    next.sort_unstable();
+    next.dedup();
+    next
+}
+
+fn generated(span:Span)->bool {
+    span.from_expansion() && span.ctxt().outer_expn_data().macro_def_id.is_some_and(|d|!d.is_local())
+}
+
+fn normal(body:&Body<'_>,block:BasicBlock)->Vec<BasicBlock> {
+    let term=body[block].terminator();
+    let mut out=match &term.kind {
+        Term::FalseEdge {real_target,..}|Term::FalseUnwind {real_target,..}=>vec![*real_target],
+        _=>checked(body,block),
     };
     // Exhaustive discriminant tests have a compiler-only default
     // block. Its fake read and unreachable terminator remain in the
@@ -54,8 +86,6 @@ fn normal<'tcx>(body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
             out.retain(|&bb|bb!=other);
         }
     }
-    out.sort_unstable();
-    out.dedup();
     out
 }
 

@@ -67,7 +67,12 @@ def paths(nodes,exits,sites,without=frozenset(),domain=None):
             elif e not in without:todo.append((src,on or live,hit,within))
     return results
 
-def proofs(w,gaps,note):
+def proofs(w,raw,gaps,note):
+    stopped={tuple(b['end']) for b in raw['blocks'] if b['diverges']}
+    def returns(n):
+        p,j,_,es,_=n
+        return (j is not None or None not in es or p>=len(w['locations'])
+                or tuple(w['locations'][p]) not in stopped)
     occ={}
     for slot,pins,rows,roles in w['paths']:
         for row,nodes in rows:
@@ -139,7 +144,9 @@ def proofs(w,gaps,note):
                     elif len(incoming)==1 and not analysis:at={'Along':next(iter(incoming))}
                     else:at={'Entering':[ident,point]}
                     if incoming:gate[key(at)].update(incoming)
-            shared=[at for at,edges in gate.items() if not paths(nodes,exits,set(),edges)]
+            continuing={i for i in exits if returns(nodes[i])}
+            chosen=continuing if paths(nodes,continuing,set()) else exits
+            shared=[at for at,edges in gate.items() if not paths(nodes,chosen,set(),edges)]
             if len(shared)>1:note('error multiple joined gaps',[row,shared])
             reached=shared[0] if shared else None
             for tag,sites in groups.items():
@@ -158,15 +165,28 @@ def proofs(w,gaps,note):
                     got=paths(nodes,exits,sites,domain=lanes[lane])
                     if True not in got:note('error missing on named lane',[slot,row,tag])
                     if False in got:note('avoiding path on named lane',[slot,row,tag])
+                # A plain release on every continuing visit is certain,
+                # even if a failure path has no such release. An operand
+                # seen only on a failing path needs that actual witness.
+                domain=lanes[lane] if lane else None
+                normal=paths(nodes,continuing,sites,domain=domain)
+                failure_only=bool(normal and True not in normal)
+                if failure_only:
+                    if True not in paths(nodes,set(exits)-continuing,sites,domain=domain):
+                        note('error missing diverging operand',[slot,row,tag])
+                    note('only on a failing path',[slot,row,tag])
+                elif normal and normal!=got:
+                    note('failure cannot weaken continuation',[slot,row,tag])
+                if normal:got=normal
                 if required[tag]!=sites:
-                    if False in paths(nodes,exits,required[tag],domain=lanes[lane] if lane else None):
+                    if False in paths(nodes,continuing if normal else exits,required[tag],domain=domain):
                         got.add(False)
                 possible=False in got
                 if len(sites)>1:note('several instructions '+str(possible),[slot,row,tag])
                 if possible:note('avoiding path',[slot,row,tag])
                 elif not lane:note('no avoiding path',[slot,row,tag])
                 for link in facts[tag]:
-                    out=(possible,lane,row,reached)
+                    out=(possible,lane,row,reached,failure_only)
                     if link in occ and occ[link]!=out:note('several meanings',[link,occ[link][:3],out[:3]])
                     occ[link]=out
     return occ
@@ -195,7 +215,7 @@ def check(f):
     tables={}
     for w in d['witnesses']:
         gaps=Gaps(w,raw[w['body']])
-        tables[w['body']]=(w,proofs(w,gaps,note),gaps)
+        tables[w['body']]=(w,proofs(w,raw[w['body']],gaps,note),gaps)
     ids=dict(d['marks']['elements'])
     for node in ET.fromstring(q['timeline_panel']).iter():
         mid=node.get('data-rv-id')
@@ -249,10 +269,12 @@ def check(f):
                 if link not in results:
                     note('error unaccounted event',[mid,link,words])
                     continue
-                may,when,row,exits=results[link]
+                may,when,row,exits,failure_only=results[link]
                 ref=[mid,link,words,row]
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
+                if ev['may'] and (not r.get('forks') or r['forks'][0]['failure_only']!=failure_only):
+                    note('error wrong reason for uncertainty',ref)
                 if 'Leaves' in ev['what']:
                     slot=ev['what']['Leaves']['what'].get('place')
                     if not slot or slot['projection']:

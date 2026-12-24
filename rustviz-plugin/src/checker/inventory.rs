@@ -69,8 +69,8 @@ impl Inventory {
             self.one(&format!("local.{:?}",v.storage));
             for (e,edge) in t.graph.edges.iter().enumerate() {
                 // Compare the outgoing state to the point's incoming join.
-                let prev = t.flow.value(&t.graph,place,At::Before(edge.from));
-                let next = t.flow.value(&t.graph,place,At::Along(e));
+                let prev = t.flow.certainty(&t.graph,place,At::Before(edge.from));
+                let next = t.flow.certainty(&t.graph,place,At::Along(e));
                 if prev != next { self.one("value_changes"); }
                 if full && (prev.stored || next.stored) {
                     values.push(json!([place,e,t.state(place,At::Along(e))]));
@@ -226,12 +226,12 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
         let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
-        let before=c.inputs.iter().map(|&at|(at,t.flow.value(&t.graph,c.place,at))).collect::<Vec<_>>();
+        let before=c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,c.place,at))).collect::<Vec<_>>();
         json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
             "member":c.member,"in_parts":c.in_parts,
-            "owner_inputs":c.inputs.iter().map(|&at|t.flow.value(&t.graph,t.vars[d.place].root(),at)).collect::<Vec<_>>(),
+            "owner_inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,t.vars[d.place].root(),at)).collect::<Vec<_>>(),
             "owner":c.owner.map(|(s,f)|(t.vars[s].key.source(),f)),"variants":c.variants,"guarded":c.guarded,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
@@ -248,7 +248,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         .map(|r|r.via.iter().map(|q|q.at).collect::<Vec<_>>()).collect::<Vec<_>>();
     let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
         let slot=t.steps[n].dest().unwrap();
-        let value=t.flow.value(&t.graph,slot,At::Along(e));
+        let value=t.flow.certainty(&t.graph,slot,At::Along(e));
         json!([n,e,slot,value,t.flow.live(slot,t.graph.edges[e].to)])
     })).collect::<Vec<_>>();
     let operations=t.source.ops.written.iter().map(|s|json!([s.before,s.after,s.arms,s.points,s.exits])).collect::<Vec<_>>();
@@ -259,5 +259,5 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
-        "temporaries":temporaries,"lifetimes":lifetimes})
+        "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
 }

@@ -345,29 +345,35 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
         let alternatives=alternatives(drop,vars);
         for (&jump,entries) in ways {
             let variants=tags.get(&(n,jump));
-            let incoming=|s|entries.iter().map(move |&at|flow.value(g,s,at));
+            let incoming=|s|entries.iter().map(move |&at|flow.certainty(g,s,at));
             let start=effects.len();
-            let mut record=|s:Slot,mut frequency:Frequency| {
+            let mut record=|s:Slot,lowered:Frequency| {
                 let present=incoming(s).any(|v|v.present);
-                let missing=incoming(s).any(|v|v.absent || (v.partial && !drop.destructors.contains_key(&s)));
+                let destructor=drop.destructors.contains_key(&s);
+                let missing=incoming(s).any(|v|v.absent || v.partial && !destructor);
+                let incomplete=!destructor && entries.iter().all(|&at|flow.incomplete(g,s,at));
                 let path=&vars[s].key.projection;
                 let selected=match (path.first(),variants) {
                     (Some(Part::Downcast(i)),Some(tags)) if !tags.contains(i)=>Frequency::Never,
                     (Some(Part::Downcast(_)),Some(tags)) if tags.len()==1 &&
                         !path[1..].iter().any(|p|matches!(p,Part::Downcast(_)))=>Frequency::Always,
-                    _ if alternatives || path.iter().any(|p|matches!(p,Part::Downcast(_)))=>Frequency::Sometimes,
+                    _ if alternatives=>Frequency::Sometimes,
+                    (Some(Part::Downcast(_)),Some(_))=>Frequency::Sometimes,
                     _=>Frequency::Always,
                 };
-                if frequency==Frequency::Sometimes && origins.contains_key(&n) {
-                    if !present || selected==Frequency::Never {frequency=Frequency::Never;}
-                    else if !missing {frequency=selected;}
-                }
+                // Lowering answers whether this destructor exists.
+                // Only the checked inputs at this exit can establish
+                // that it always has a value to act on.
+                let frequency=if lowered==Frequency::Never || !present || incomplete || selected==Frequency::Never {
+                    Frequency::Never
+                } else if missing || selected==Frequency::Sometimes {Frequency::Sometimes}
+                else {Frequency::Always};
                 let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
                     present && !missing && variants.is_some_and(|v|v.len()>1) &&
                     matches!(path.as_slice(),[Part::Downcast(_),Part::Field(_)]);
                 let mut lost=Vec::new();
-                if frequency==Frequency::Never && !drop.replaced && !present && selected!=Frequency::Never &&
-                    entries.iter().all(|&at| !flow.can_skip_move(g,s,at)) {
+                if frequency==Frequency::Never && !drop.replaced && selected!=Frequency::Never &&
+                    (incomplete || !present && entries.iter().all(|&at| !flow.can_skip_move(g,s,at))) {
                     for &at in entries {
                         for m in flow.moves(g,vars,s,at) {
                             if !lost.contains(&m) {lost.push(m);}
@@ -388,7 +394,18 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
             // and a subslice, or a choice of payloads. Attribute all of
             // them to the one local whose storage ends. A replacing
             // drop has no such effect on the local's scope.
-            if drop.replaced {continue;}
+            if drop.replaced {
+                // If the entire old value is intact, internal choices
+                // in its drop glue cannot make replacement optional.
+                if incoming(drop.place).all(Value::whole) {
+                    for c in &mut effects[start..] {
+                        if c.frequency!=Frequency::Never && c.place!=drop.place {
+                            c.owner=Some((drop.place,Frequency::Always));
+                        }
+                    }
+                }
+                continue;
+            }
             let parts=&mut effects[start..];
             let root=vars[drop.place].root();
             let split=parts.iter().any(|c|c.place!=root);
@@ -422,31 +439,62 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
 #[derive(Default)]
 pub(crate) struct ExitEffect {
     dropped: Option<rustviz_words::TypeName>,
-    conditional: bool,
+    conditional: Option<rustviz_words::Fork>,
+    dropped_on:Option<Trail>,
+    skipped_on:Option<Trail>,
     moved: BTreeSet<rustviz_words::Row>,
     bare: bool,
 }
 
 impl ExitEffect {
-    pub fn include(&mut self, effect:&rustviz_words::ScopeDrop, already_ended:bool) {
+    pub fn include(&mut self, effect:&rustviz_words::ScopeDrop, already_ended:bool,way:Trail) {
         use rustviz_words::ScopeDrop::*;
         match effect {
-            None => self.bare|=!already_ended,
-            Dropped { noun } => self.dropped=Some(noun.clone()),
-            IfPresent => self.conditional=true,
-            Moved { lines } => self.moved.extend(lines.as_slice()),
+            None => if !already_ended {self.bare=true; self.skipped_on.get_or_insert(way);},
+            Dropped { noun } => {self.dropped=Some(noun.clone());self.dropped_on.get_or_insert(way);}
+            IfPresent(f) => self.conditional=Some(*f),
+            Moved { lines } => {self.moved.extend(lines.as_slice()); self.skipped_on.get_or_insert(way);}
         }
     }
-    pub fn result(self)->rustviz_words::ScopeDrop {
+    pub fn result(self,routes:&Trails<'_>)->rustviz_words::ScopeDrop {
         use rustviz_words::{NonEmpty,ScopeDrop as E};
-        if self.conditional {return E::IfPresent;}
+        if let Some(f)=self.conditional {return E::IfPresent(f);}
         if let Some(noun)=self.dropped {
             return if self.moved.is_empty() && !self.bare {E::Dropped{noun}}
-                   else {E::IfPresent};
+                   else {E::IfPresent(routes.split(self.dropped_on.unwrap(),self.skipped_on.unwrap()).unwrap())};
         }
         if !self.bare {
             if let Some(lines)=NonEmpty::collect(self.moved) {return E::Moved {lines};}
         }
         E::None
+    }
+}
+
+impl Table {
+    /// A conditional payload need not be mentioned twice. Where
+    /// several unnamed parts remain they must agree on each checked
+    /// path, not merely both be classified as "sometimes".
+    pub fn common_fate(&self,columns:&BTreeSet<Slot>)->BTreeSet<usize> {
+        let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
+        for (id,c) in self.cleanup.iter().enumerate() {
+            if c.member && !columns.contains(&c.place) && self.vars[c.place].captured.is_none() &&
+                self.vars[c.subject().0].storage!=Storage::Capture {
+                groups.entry((c.at,c.jump)).or_default().push(id);
+            }
+        }
+        let mut joint=BTreeSet::new();
+        for ids in groups.into_values() {
+            let first=&self.cleanup[ids[0]];
+            if ids.len()==1 {
+                joint.insert(ids[0]);
+                continue;
+            }
+            if ids.iter().any(|&id|self.cleanup[id].frequency!=Frequency::Sometimes) {continue;}
+            let slots=ids.iter().map(|&id|self.cleanup[id].place).collect::<Vec<_>>();
+            if self.flow.together(&self.graph,&self.source,&slots,&first.inputs) {
+                joint.extend(ids);
+            }
+        }
+        joint
     }
 }

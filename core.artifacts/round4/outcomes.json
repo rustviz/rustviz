@@ -10412,5 +10412,191 @@
     17
    ]
   }
+ },
+ "written54h": {
+  "review": [
+   5615,
+   1501
+  ],
+  "undecided": [
+   1861,
+   672
+  ],
+  "confirmed": [
+   399748,
+   4705
+  ],
+  "raw": [
+   9853,
+   2487
+  ],
+  "matched": [
+   7834,
+   1940
+  ],
+  "frozen": [
+   7224,
+   1773
+  ],
+  "groups": {
+   "drop": [
+    262,
+    150
+   ],
+   "holder": [
+    290,
+    79
+   ],
+   "move": [
+    83,
+    36
+   ],
+   "reason": [
+    16,
+    12
+   ],
+   "state": [
+    796,
+    245
+   ],
+   "unread": [
+    360,
+    234
+   ],
+   "until": [
+    18,
+    7
+   ],
+   "when": [
+    36,
+    22
+   ]
+  },
+  "forms": {
+   "drop/dropped": [
+    86,
+    54
+   ],
+   "drop/notdropped": [
+    10,
+    6
+   ],
+   "drop/old": [
+    58,
+    34
+   ],
+   "drop/oldmaybe": [
+    17,
+    9
+   ],
+   "drop/scope": [
+    7,
+    4
+   ],
+   "drop/stillmaybe": [
+    84,
+    67
+   ],
+   "holder/borrowed": [
+    174,
+    52
+   ],
+   "holder/borrows": [
+    8,
+    5
+   ],
+   "holder/going": [
+    8,
+    4
+   ],
+   "holder/lend": [
+    75,
+    23
+   ],
+   "holder/points": [
+    25,
+    5
+   ],
+   "move/callergets": [
+    17,
+    15
+   ],
+   "move/moves": [
+    58,
+    23
+   ],
+   "move/newvalue": [
+    8,
+    3
+   ],
+   "reason/changes": [
+    4,
+    3
+   ],
+   "reason/reads": [
+    12,
+    12
+   ],
+   "state/limit": [
+    1,
+    1
+   ],
+   "state/mayhave": [
+    17,
+    12
+   ],
+   "state/moved": [
+    87,
+    40
+   ],
+   "state/none": [
+    6,
+    3
+   ],
+   "state/partly": [
+    186,
+    73
+   ],
+   "state/reserved": [
+    48,
+    17
+   ],
+   "state/value": [
+    451,
+    113
+   ],
+   "unread/": [
+    360,
+    234
+   ],
+   "until/ends": [
+    17,
+    6
+   ],
+   "until/stretches": [
+    1,
+    1
+   ],
+   "when/callergets": [
+    2,
+    1
+   ],
+   "when/dropped": [
+    5,
+    4
+   ],
+   "when/newvalue": [
+    5,
+    3
+   ],
+   "when/scope": [
+    23,
+    17
+   ],
+   "when/stillmaybe": [
+    1,
+    1
+   ]
+  }
  }
 }

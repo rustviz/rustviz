@@ -230,7 +230,7 @@ impl Table {
     pub fn in_scope(&self,s:Slot,at:At)->bool {
         if self.vars[s].static_def.is_some() {return !self.vars[s].static_address()}
         let root=self.vars[s].root();
-        let v=self.flow.value(&self.graph,root,at);
+        let v=self.flow.certainty(&self.graph,root,at);
         v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
     }
 
@@ -348,7 +348,7 @@ impl Table {
     pub fn state(&self, place: Slot, at: At) -> State {
         crate::checker::budget::Work::State.charge(1);
         let v = &self.vars[place];
-        let value = self.flow.value(&self.graph, place, at);
+        let value = self.flow.certainty(&self.graph, place, at);
         let history = self.reaching.get(&self.graph,at);
         let lost = if value.absent || value.partial {
             self.flow.moves(&self.graph,&self.vars,place,at).collect()
@@ -371,7 +371,7 @@ impl Table {
         let writable = readable && v.writable && unrestricted;
         let movable = readable && (v.ty.copy || v.can_move_out && unrestricted);
         let previous = v.parent.is_none_or(|s| {
-            let base = self.flow.value(&self.graph,s,at);
+            let base = self.flow.certainty(&self.graph,s,at);
             base.present && !base.absent
         });
         let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&

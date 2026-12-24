@@ -14,7 +14,16 @@ def controls(out, scratch):
     def test(file, before, ins, expected, edition=2024):
         path = Path("rustviz-plugin/tests") / (file + ".rs")
         code = path.read_text().splitlines()
-        rows = [i for i, s in enumerate(code) if s.strip() == before]
+        if before == "return answer;":
+            j = code.index("    match r {")
+            code[j] = "    let answer = match r {"
+            k = code.index("    }", j)
+            code[k : k + 1] = ["    };", "    return answer;"]
+        if before == "end of main":
+            assert code[-1] == "}"
+            rows = [len(code) - 1]
+        else:
+            rows = [i for i, s in enumerate(code) if s.strip() == before]
         assert len(rows) == 1, rows
         i = rows[0]
         code.insert(i, ins)
@@ -89,6 +98,39 @@ def controls(out, scratch):
                 "E0382" if edition == 2021 else None,
                 edition,
             )
+    for insert, expected in [
+        ("let _=1;", None),
+        ("drop(r);", "E0382"),
+        ("let _=&r;", "E0382"),
+    ]:
+        test(
+            "inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves",
+            "return answer;",
+            insert,
+            expected,
+        )
+    test("rare/condition_checked_before_cleanup", "}", "let _=&v;", "E0381")
+    for macro, error in [("assert", None), ("debug_assert", "E0381")]:
+        test(
+            "rare/argument_of_failing_operation",
+            "let x = &a[0];",
+            "let n: i32; " + macro + "!({ n=1; true }); std::hint::black_box(n);",
+            error,
+        )
+    for macro in ["assert", "assert_ne"]:
+        args = "ok" if macro == "assert" else "ok, false"
+        test(
+            "rare/argument_of_failing_operation",
+            "let x = &a[0];",
+            "let z=String::new(); "
+            + macro
+            + "!("
+            + args
+            + ', "{}", { drop(z); 1 }); drop(z);',
+            None,
+        )
+    for i in range(3):
+        test("or_pattern_three_places", "end of main", f"let _ = &t.{i};", "E0382")
     (out / "scope-controls.json").write_text(json.dumps(results, indent=2) + "\n")
     print(len(results), "controls agree")
 

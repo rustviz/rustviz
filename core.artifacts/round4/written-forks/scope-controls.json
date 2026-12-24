@@ -1,0 +1,361 @@
+[
+  {
+    "path": "rustviz-plugin/tests/rv3_issues/1763_box_in_field_move.rs",
+    "row": 4,
+    "before": "let x = h.inner.a;",
+    "added": "let _: &Box<P> = &h.inner;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_issues/1763_box_in_field_move.rs",
+    "row": 4,
+    "before": "let x = h.inner.a;",
+    "added": "let _: &String = &h.inner;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0308",
+        "message": "mismatched types",
+        "labels": [
+          [
+            4,
+            true,
+            "expected `&String`, found `&Box<P>`"
+          ],
+          [
+            4,
+            false,
+            "expected due to this"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_table_titles_1848.rs",
+    "row": 34,
+    "before": "drop(b.inner.x);",
+    "added": "let _: &Box<Pair> = &b.inner;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rv3_table_titles_1848.rs",
+    "row": 34,
+    "before": "drop(b.inner.x);",
+    "added": "let _: &String = &b.inner;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0308",
+        "message": "mismatched types",
+        "labels": [
+          [
+            34,
+            true,
+            "expected `&String`, found `&Box<Pair>`"
+          ],
+          [
+            34,
+            false,
+            "expected due to this"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "drop(h);",
+    "edition": 2021,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of moved value: `h`",
+        "labels": [
+          [
+            51,
+            false,
+            "`h` moved due to this call"
+          ],
+          [
+            53,
+            true,
+            "value used here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "let _ = &h;",
+    "edition": 2021,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `h`",
+        "labels": [
+          [
+            51,
+            false,
+            "`h` moved due to this call"
+          ],
+          [
+            53,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "drop(h);",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/closure_never_call_1562.rs",
+    "row": 53,
+    "before": "println!(\"{}\", s6);",
+    "added": "let _ = &h;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves.rs",
+    "row": 9,
+    "before": "return answer;",
+    "added": "let _=1;",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves.rs",
+    "row": 9,
+    "before": "return answer;",
+    "added": "drop(r);",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "use of moved value: `r`",
+        "labels": [
+          [
+            5,
+            false,
+            "`r` moved due to this method call"
+          ],
+          [
+            9,
+            true,
+            "value used here after move"
+          ],
+          [
+            1,
+            false,
+            "move occurs because `r` has type `Result<String, String>`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves.rs",
+    "row": 9,
+    "before": "return answer;",
+    "added": "let _=&r;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `r`",
+        "labels": [
+          [
+            5,
+            false,
+            "`r` moved due to this method call"
+          ],
+          [
+            9,
+            true,
+            "value borrowed here after move"
+          ],
+          [
+            1,
+            false,
+            "move occurs because `r` has type `Result<String, String>`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/rare/condition_checked_before_cleanup.rs",
+    "row": 7,
+    "before": "}",
+    "added": "let _=&v;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0381",
+        "message": "used binding `v` is possibly-uninitialized",
+        "labels": [
+          [
+            7,
+            true,
+            "`v` used here but it is possibly-uninitialized"
+          ],
+          [
+            6,
+            false,
+            "binding initialized here in some conditions"
+          ],
+          [
+            5,
+            false,
+            "binding declared here but left uninitialized"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/rare/argument_of_failing_operation.rs",
+    "row": 21,
+    "before": "let x = &a[0];",
+    "added": "let n: i32; assert!({ n=1; true }); std::hint::black_box(n);",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rare/argument_of_failing_operation.rs",
+    "row": 21,
+    "before": "let x = &a[0];",
+    "added": "let n: i32; debug_assert!({ n=1; true }); std::hint::black_box(n);",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0381",
+        "message": "used binding `n` is possibly-uninitialized",
+        "labels": [
+          [
+            21,
+            true,
+            "`n` used here but it is possibly-uninitialized"
+          ],
+          [
+            21,
+            false,
+            "binding initialized here in some conditions"
+          ],
+          [
+            21,
+            false,
+            "binding declared here but left uninitialized"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/rare/argument_of_failing_operation.rs",
+    "row": 21,
+    "before": "let x = &a[0];",
+    "added": "let z=String::new(); assert!(ok, \"{}\", { drop(z); 1 }); drop(z);",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/rare/argument_of_failing_operation.rs",
+    "row": 21,
+    "before": "let x = &a[0];",
+    "added": "let z=String::new(); assert_ne!(ok, false, \"{}\", { drop(z); 1 }); drop(z);",
+    "edition": 2024,
+    "errors": []
+  },
+  {
+    "path": "rustviz-plugin/tests/or_pattern_three_places.rs",
+    "row": 6,
+    "before": "end of main",
+    "added": "let _ = &t.0;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `t.0`",
+        "labels": [
+          [
+            4,
+            false,
+            "value moved here"
+          ],
+          [
+            6,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/or_pattern_three_places.rs",
+    "row": 6,
+    "before": "end of main",
+    "added": "let _ = &t.1;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `t.1`",
+        "labels": [
+          [
+            4,
+            false,
+            "value moved here"
+          ],
+          [
+            6,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "path": "rustviz-plugin/tests/or_pattern_three_places.rs",
+    "row": 6,
+    "before": "end of main",
+    "added": "let _ = &t.2;",
+    "edition": 2024,
+    "errors": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `t.2`",
+        "labels": [
+          [
+            4,
+            false,
+            "value moved here"
+          ],
+          [
+            6,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  }
+]

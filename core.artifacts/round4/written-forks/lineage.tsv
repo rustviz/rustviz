@@ -1,0 +1,28 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/plan.rs	263	254	0	9	0	33	287
+page/src/svg/page_texts.rs	141	140	0	1	0	1	141
+page/src/svg/single.rs	159	158	0	1	0	1	159
+src/checker/dataflow.rs	336	331	0	5	0	161	492
+src/checker/destruction.rs	434	415	0	19	0	66	481
+src/checker/destruction/paths.rs	225	223	0	2	0	8	231
+src/checker/graph.rs	186	182	0	4	0	32	214
+src/checker/inspect.rs	1612	1612	0	0	0	6	1618
+src/checker/intervals.rs	284	284	0	0	0	3	287
+src/checker/inventory.rs	252	246	0	6	0	6	252
+src/checker/limits.rs	369	366	0	3	0	3	369
+src/checker/routes.rs	273	272	0	1	0	1	273
+src/checker/source.rs	1138	1135	0	3	0	10	1145
+src/checker/source/forks.rs	0	0	0	0	0	239	239
+src/checker/temporaries.rs	45	44	0	1	0	8	52
+src/checker/tests.rs	593	585	0	8	0	8	593
+src/checker/tests/boundaries.rs	2043	2013	0	30	0	146	2159
+src/drawing/events.rs	310	297	0	13	0	27	324
+src/drawing/explain.rs	172	165	0	7	0	16	181
+src/drawing/ledger.rs	232	227	0	5	0	5	232
+src/drawing/plan.rs	450	443	0	7	0	7	450
+src/drawing/strands.rs	60	58	0	2	0	3	61
+src/drawing/structure.rs	365	364	0	1	0	1	365
+src/drawing/ways.rs	287	254	0	33	0	114	368
+words/src/fact.rs	152	145	0	7	0	79	224
+words/src/say.rs	253	240	0	13	0	15	255
+changed files	10634	10453	0	181	0	999	11452

@@ -694,6 +694,12 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         let term = block.terminator();
         let last = b.terminator_loc(bb);
         let mut meta = json!({"real":reachable.contains(&bb),"checked":checked.contains(&bb),"cleanup":block.is_cleanup,
+            "diverges":matches!(term.kind,TerminatorKind::Call{target:None,..}|TerminatorKind::Unreachable|
+                TerminatorKind::UnwindResume|TerminatorKind::UnwindTerminate(_)|TerminatorKind::CoroutineDrop),
+            "cancel":match &term.kind {
+                TerminatorKind::Yield{drop,..}|TerminatorKind::Drop{drop,..}=>drop.map(|b|b.index()),
+                _=>None,
+            },
             "checked_targets":term.successors().map(|bb|pos(bb.start_location())).collect::<Vec<_>>(),
             "end":pos(last),"targets":execution_edges(b,last).into_iter().map(pos).collect::<Vec<_>>()});
         if let TerminatorKind::Assert{expected:false,target,msg,..}=&term.kind{

@@ -100,7 +100,7 @@ fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
         SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
     };
     let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
-    Status::Lent(rustviz_words::Lending {loan,by,may:false,line:None})
+    Status::Lent(rustviz_words::Lending {loan,by,may:rustviz_words::Certainty::Certain,line:None})
 }
 
 pub(super) fn captured(t:&Table,s:Slot) -> Status {
@@ -123,7 +123,7 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
 
 pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
     let st=t.state(s,at);
-    if !st.value.whole() {return unavailable(t,s,&st,false);}
+    if !st.value.whole() {return unavailable(t,s,&st,false,at);}
     target(t,s,&st).unwrap_or_else(||held(t,s))
 }
 
@@ -140,15 +140,20 @@ pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<rustviz_words::Row> {
     lost.iter().map(|m|t.printed(m.row).unwrap()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
+fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At) -> Status {
     let value=state.value;
     if state.lost.is_empty() {
-        return Status::Empty { what:name(t,s),may:value.present };
+        let may=if value.present {
+            rustviz_words::Certainty::Possible(t.value_choice(s,&[position]).unwrap())
+        } else {rustviz_words::Certainty::Certain};
+        return Status::Empty {what:name(t,s),may};
     }
     let v=&t.vars[s];
     let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
     let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
-    let may=state.possible_move;
+    let may=if state.possible_move {
+        rustviz_words::Certainty::Possible(t.move_choice(s,&[position],&state.lost).unwrap())
+    } else {rustviz_words::Certainty::Certain};
     let what=if partial {
         let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
         NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
@@ -160,7 +165,7 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
 pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {
     let at=t.graph.point(place);
     let state=&interval.state;
-    if !state.value.whole() {return unavailable(t,s,state,interval.until_new);}
+    if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place);}
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
@@ -176,7 +181,11 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
             }
             Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable => {
                 let by=NonEmpty::collect(keepers(t,&group)).expect("a loan has an origin");
-                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may:interval.may, line });
+                let may=if interval.may {
+                    let f=group.iter().find_map(|l|t.loan_choice(place,l.loan)).unwrap();
+                    rustviz_words::Certainty::Possible(f)
+                } else {rustviz_words::Certainty::Certain};
+                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may, line });
             }
             _=>{}
         }

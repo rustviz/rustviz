@@ -67,7 +67,11 @@ def positions(raw,src,name,p):
             # A field of a captured object can be a separate column.
             # Require the prefix represented by this debug place and
             # validate the complete path against the user's source.
-            if not any("__".join([ident]+fields[:i])==x["name"] for i in range(len(fields)+1)):
+            # MIR debug identifiers omit the raw-identifier prefix.
+            # Remove it for that *one* comparison. Keep every r# in
+            # the full source-path and binding checks below.
+            debug=[piece.removeprefix("r#") for piece in [ident,*fields]]
+            if not any("__".join(debug[:i+1])==x["name"] for i in range(len(fields)+1)):
                 continue
             a,b=x['source']['span']
             if not re.search(r"(?<!\w)"+re.escape(ident)+r"(?!\w)",src[a:b].decode(errors="replace")):

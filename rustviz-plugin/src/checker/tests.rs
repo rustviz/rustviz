@@ -53,12 +53,12 @@ fn movement_is_not_an_initialization_reset() {
         let s = var(t,"s");
         let writes: Vec<_> = stores(t,s).collect();
         assert_eq!(writes.len(),2);
-        let before = |n| t.flow.value(&t.graph,s,At::Before(n));
+        let before = |n| t.flow.certainty(&t.graph,s,At::Before(n));
         assert!(!before(writes[0]).ever);
         let missing = before(writes[1]);
         assert!(missing.absent && !missing.present && missing.ever, "{missing:?}");
         for n in writes {
-            for &e in &t.graph.nodes[n].after { assert!(t.flow.value(&t.graph,s,At::Along(e)).whole()); }
+            for &e in &t.graph.nodes[n].after { assert!(t.flow.certainty(&t.graph,s,At::Along(e)).whole()); }
         }
         let drops: Vec<_> = t.destruction.values().filter(|d| d.place == s && d.frequency != Frequency::Never).collect();
         assert_eq!(drops.len(),1);
@@ -72,8 +72,8 @@ fn a_missing_field_restricts_its_parent_and_does_not_leave_drop_glue_for_a_numbe
         let (p,n) = (var(t,"p"),var(t,"n"));
         let take = stores(t,n).next().unwrap();
         let e = t.graph.nodes[take].after[0];
-        assert!(t.flow.value(&t.graph,p,At::Along(e)).partial);
-        assert!(t.flow.value(&t.graph,var(t,"p.name"),At::Along(e)).absent);
+        assert!(t.flow.certainty(&t.graph,p,At::Along(e)).partial);
+        assert!(t.flow.certainty(&t.graph,var(t,"p.name"),At::Along(e)).absent);
         assert!(t.destruction.values().all(|d| d.place != p || d.frequency == Frequency::Never));
         assert!(t.destruction.values().any(|d| d.place == n && d.frequency == Frequency::Always));
     });
@@ -111,13 +111,13 @@ fn a_maybe_moved_value_gets_a_conditional_drop_before_replacement() {
         let s = var(t,"s");
         let (n, old) = t.destruction.iter().find(|(_,d)| d.place == s && d.replaced).unwrap();
         assert_eq!(old.frequency, Frequency::Sometimes);
-        let v = t.flow.value(&t.graph,s,At::Before(*n));
+        let v = t.flow.certainty(&t.graph,s,At::Before(*n));
         assert!(v.present && v.absent);
         let (join, node) = t.graph.nodes.iter().enumerate().find(|(_,q)| q.before.len() == 2).unwrap();
-        let v = t.flow.value(&t.graph,s,At::Before(join));
+        let v = t.flow.certainty(&t.graph,s,At::Before(join));
         assert!(v.present && v.absent);
         let mut sides = node.before.iter().map(|&e| {
-            let v = t.flow.value(&t.graph,s,At::Along(e));
+            let v = t.flow.certainty(&t.graph,s,At::Along(e));
             (v.present,v.absent)
         }).collect::<Vec<_>>();
         sides.sort();
@@ -624,7 +624,7 @@ fn a_pattern_test_can_release_a_loan_on_one_way_only() {
             let marks=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
                 .filter(|(dot,_)|dot.row==row).map(|(_,m)|m).collect::<Vec<_>>();
             assert!(marks.iter().flat_map(|m|&m.causes).any(|r|
-                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {may:true,when:None,..}))),
+                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {may:rustviz_words::Certainty::Possible(_),when:None,..}))),
                 "{file} {marks:?}");
         });
     }

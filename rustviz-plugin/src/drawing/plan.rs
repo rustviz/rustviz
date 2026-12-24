@@ -56,10 +56,10 @@ fn state(i:&Interval, waiting:bool) -> l::State {
 fn ink(status:&rustviz_words::State) -> l::State {
     use rustviz_words::State::*;
     l::State::of(match status {
-        Empty {may:false,..} => "soon",
-        Empty {may:true,..} => "maybe",
+        Empty {may:rustviz_words::Certainty::Certain,..} => "soon",
+        Empty {may:rustviz_words::Certainty::Possible(_),..} => "maybe",
         Moved {whole:Some(_),..} => "partly",
-        Moved {may:true,..} => "maybe",
+        Moved {may:rustviz_words::Certainty::Possible(_),..} => "maybe",
         Moved {..} => "moved",
         Lent(l) if l.loan.how()==How::Mutable => "own+mut",
         Lent(_) | Reserved {..} | Guard {..} => "own+shared",
@@ -273,12 +273,12 @@ impl Plan {
     }
 
     fn add(&self,t:&Table,ways:&Occurrences,row:usize,mark:&mut Mark,reason:Reason) {
-        if matches!(reason.data,Fact::Event {may:true,what:Event::Destruction(
+        if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),what:Event::Destruction(
             rustviz_words::Destruction::Old{..}),..}) && !ways.replacement.contains_key(&(reason.fact,reason.jump)) {
             mark.omitted.insert(reason.fact);
         }
         if let Key::End(i)=reason.fact {
-            let after=if matches!(reason.data,Fact::Event {may:true,..}) {
+            let after=if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),..}) {
                 self.after_join(t,i,row,ways)
             } else {self.following(t,ways,i,row)};
             if let Some(after)=after {mark.following.insert(i,after);}
@@ -312,7 +312,7 @@ impl Plan {
                 let mut cut=Opening::Inside;
                 for r in a+1..=b {
                     let here=match t.source.ops.opening(&t.graph,r,&p.edges) {
-                        Opening::Here(at,_) if !t.flow.value(&t.graph,s,at).stored=>Opening::Away,
+                        Opening::Here(at,_) if !t.flow.certainty(&t.graph,s,at).stored=>Opening::Away,
                         // This path may wait while the other arm runs
                         // and then be the only one entering an empty block.
                         Opening::Inside|Opening::Here(_,false) if wait=>Opening::Away,
@@ -362,7 +362,7 @@ impl Plan {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 let reason=ways.place(t,self.pins[c][m].clone(),dot.row,jump);
-                if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains(&(reason.fact,jump))).is_some() {
+                if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains_key(&(reason.fact,jump))).is_some() {
                     mark.omitted.insert(reason.fact);
                 }
                 let duration=ways.duration(t,&self.column,dot.row,&reason);

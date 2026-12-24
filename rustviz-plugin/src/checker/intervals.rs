@@ -15,6 +15,9 @@ struct Proof {
 }
 
 impl Must {
+    pub(super) fn contains(&self,id:usize)->bool {
+        self.0.as_ref().is_some_and(|p|p.single.contains(&id))
+    }
     fn meet(&mut self,other:&Self) {
         let Some(incoming)=&other.0 else {return};
         let Some(ours)=&mut self.0 else {*self=other.clone();return};

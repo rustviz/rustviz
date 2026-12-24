@@ -25,7 +25,7 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
         }
     }
     let when=t.source.case(&site.arms,site.row);
-    Reason { site,data:Fact::Event {what,when,may:false} }
+    Reason { site,data:Fact::Event {what,when,may:rustviz_words::Certainty::Certain} }
 }
 
 /// The one table of appearances. A new fact or transfer kind requires a
@@ -73,14 +73,14 @@ pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
             Event::Leaves {then,..} => Dot(match then {
                 ScopeDrop::None=>"scope",
                 ScopeDrop::Dropped {..}=>"drop",
-                ScopeDrop::IfPresent=>"drop-if",
+                ScopeDrop::IfPresent(_)=>"drop-if",
                 ScopeDrop::Moved {..}=>"never",
             }),
             Event::Destruction(d) => Dot(match d {
                 Destruction::Part {frequency:Frequency::Always,..} => "drop",
-                Destruction::Part {frequency:Frequency::Conditional,..} => "drop-if",
+                Destruction::Part {frequency:Frequency::Conditional(_),..} => "drop-if",
                 Destruction::Old {frequency:Frequency::Always,..} => "old",
-                Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
+                Destruction::Old {frequency:Frequency::Conditional(_),..} => "old-if",
             }),
             Event::Address {..} => Dot("raw"),
             Event::UntilDrop {..} => Dot("lend"),
@@ -156,7 +156,7 @@ pub(crate) struct Directed {
 impl Directed {
     pub fn reason(&self) -> Reason {
         let what=Event::Transfer(self.transfer.clone());
-        Reason {site:self.site.clone(),data:Fact::Event {what,when:self.when,may:false}}
+        Reason {site:self.site.clone(),data:Fact::Event {what,when:self.when,may:rustviz_words::Certainty::Certain}}
     }
 }
 impl Entry {

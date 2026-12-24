@@ -107,6 +107,11 @@ def check(pair):
         if capture(raw[b],src,dict(q,projection=[]),name) or capture(raw[b],src,q,'wrong_'+name):
             bad.append(['missed wrong capture',b,mid,q,name])
             return
+        if 'r#' in name:
+            if capture(raw[b],src,q,name.replace('r#','')):
+                bad.append(['accepted missing raw prefix',b,mid,q,name])
+                return
+            stats['missing raw prefix rejected']+=1
         stats['projected capture '+kind]+=1
         stats['wrong capture rejected']+=1
         stats['environment rejected']+=1

@@ -55,7 +55,22 @@ def audit(key):
                     elif sorted({printed[x[1]] if printed else x[1] for x in w['moves']})!=effect['Moved']['lines']:note('error move rows')
                 else:
                     if w['replaced']:
-                        if effect['Old']['frequency']!=('Always' if mode=='Always' else 'Conditional'):note('error old')
+                        old=effect['Old']
+                        asserted=mode
+                        if w['owner']:
+                            # A complete replacement can have a
+                            # conditional test in its internal glue.
+                            # Require both the exact drop site and a
+                            # complete input on every way.
+                            owner,asserted=w['owner']
+                            if (owner!=w['whole'] or owner==target or old['of']['place']!=owner or
+                                not w['owner_inputs'] or
+                                not all(v['present'] and not v['absent'] and not v['partial'] for v in w['owner_inputs']) or
+                                not any(e['k']=='DropSite' and e['place']==owner and e['at']==table['locations'][r['at']]
+                                        for e in raw[b]['events']) or asserted!='Always'):
+                                note('error replaced owner')
+                            else:note('complete owner with internal glue')
+                        if old['frequency']!=('Always' if asserted=='Always' else 'Conditional'):note('error old')
                     elif kind=='Member':
                         p=effect['Part']
                         if not w['member'] or not target['projection'] or p['of']['place']!=target:

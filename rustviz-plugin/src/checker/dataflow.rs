@@ -140,11 +140,20 @@ pub(crate) struct Flow {
     reasons: Vec<Vec<(MoveOutIndex,Taken)>>,
     before: Vec<Values>,
     joined:BTreeMap<GapId,(Values,Vec<InForce>)>,
-    after: BTreeMap<Point, Values>,
+    after: BTreeMap<usize, Output>,
     live: Vec<Locals>,
     pub borrows: Vec<Vec<InForce>>,
     pub along: Vec<Vec<InForce>>,
     conflicts: Vec<BTreeSet<Slot>>,
+}
+
+/// The borrow checker's edge value, including predecessor blocks
+/// which an imaginary pattern edge can reach.
+struct Output {
+    values: Values,
+    point:Option<Point>,
+    block:usize,
+    loans:Vec<usize>,
 }
 
 impl Flow {
@@ -154,17 +163,24 @@ impl Flow {
             At::Entering(id,_)=>&self.joined[&id].0,
             At::Along(e) => {
                 let edge = g.edges[e];
-                self.after.get(&edge.from).unwrap_or(&self.before[edge.to])
+                if g.at(edge.to).statement_index==0 {
+                    &self.after[&g.at(edge.from).block.index()].values
+                } else {&self.before[edge.to]}
             }
         }
     }
-    pub fn value(&self, g: &Graph, slot: Slot, at: At) -> Value {
+    /// Initialization at this program point, including every path
+    /// rustc considered when checking the body. Neither constant
+    /// folding nor later drop elaboration establishes certainty.
+    pub fn certainty(&self, g: &Graph, slot: Slot, at: At) -> Value {
         // The lifetime and initialization of an item do not depend
         // on the StorageLive/Dead of the address used to access it.
         if self.permanent.contains(&slot) {
             return Value { stored:true,ever:true,present:true,absent:false,partial:false };
         }
-        let v = self.values(g, at);
+        self.status(slot,self.values(g,at))
+    }
+    fn status(&self,slot:Slot,v:&Values)->Value {
         let stored = v.stored.contains(self.roots[slot]);
         let Some(p) = &self.paths[slot] else { return Value { stored, ..Default::default() } };
         let ever = p.inits.iter().any(|&i| v.ever.contains(i));
@@ -173,6 +189,15 @@ impl Flow {
         let partial = p.exact && present && p.parts.iter().any(|&bit| v.missing.contains(bit));
         Value { stored, ever, present, absent, partial }
     }
+    /// Some strict subplace was moved on every way to this
+    /// point. There can be a drop of a sibling, but no whole
+    /// value of this place to hand to its drop glue.
+    pub fn incomplete(&self,g:&Graph,s:Slot,at:At)->bool {
+        let v=self.values(g,at);
+        self.paths[s].as_ref().is_some_and(|p|p.exact && p.parts.iter().any(|&i|
+            !v.has.contains(i) && v.missing.contains(i) && !v.taken.skipped.contains(i)))
+    }
+
     pub fn can_skip_move(&self,g:&Graph,slot:Slot,at:At)->bool {
         self.paths[slot].as_ref().is_some_and(|p|self.values(g,at).taken.skipped.contains(p.bit))
     }
@@ -281,14 +306,24 @@ pub(super) fn analyze<'tcx>(
     let mut exits = BTreeMap::new();
     let mut entering = Vec::new();
     let mut leaving = Vec::new();
-    for (n, node) in g.nodes.iter().enumerate() {
+    for node in &g.nodes {
         let at = node.at;
         before.push(values(at, false));
-        if at == b.terminator_loc(at.block) { exits.insert(n, values(at, true)); }
         borrows.seek_before_primary_effect(at);
         entering.push(borrows.get().iter().map(|i| InForce { id: i.index(), active: loans[i.index()].active(at, b) }).collect::<Vec<_>>());
         borrows.seek_after_primary_effect(at);
         leaving.push(borrows.get().clone());
+    }
+    for (bb,_) in b.basic_blocks.iter_enumerated() {
+        if bb!=mir::START_BLOCK && source.forks.incoming[bb.index()].is_empty() {continue;}
+        let loc=b.terminator_loc(bb);
+        let point=g.id(loc);
+        let loans=if let Some(n)=point {leaving[n].iter().map(|id|id.index()).collect()}
+            else {
+                borrows.seek_after_primary_effect(loc);
+                borrows.get().iter().map(|id|id.index()).collect()
+            };
+        exits.insert(bb.index(),Output {values:values(loc,true),point,block:bb.index(),loans});
     }
     // Liveness runs backwards. Read backwards too to avoid replaying a
     // whole block once per statement.
@@ -355,4 +390,132 @@ pub(super) fn analyze<'tcx>(
     let permanent=p.vars.iter().enumerate().filter_map(|(s,v)|
         (v.static_def.is_some() && v.parent.is_some()).then_some(s)).collect();
     Flow { permanent, reasons, paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
+}
+
+impl Table {
+    /// At a mixed input, follow only the still mixed predecessors.
+    /// A pair of opposite, single-valued inputs is the evidence for
+    /// uncertainty here. Keep the path from each input to this exact
+    /// point. A cut can select just a subset of the incoming ways.
+    fn witness(&self,inputs:&[At],test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
+        let flow=&self.flow;
+        let g=&self.graph;
+        let forks=&self.source.forks;
+        let mut ends=[None,None];
+        let mut links=Vec::<(usize,Option<usize>)>::new();
+        let mut queue=std::collections::VecDeque::new();
+        let mut visited=BTreeSet::new();
+        let mut enter=|bb:usize,tail:Option<usize>,answer:(bool,bool),links:&mut Vec<_>,queue:&mut std::collections::VecDeque<_>,ends:&mut [Option<usize>;2]| {
+            let id=links.len();
+            links.push((bb,tail));
+            match answer {
+                (true,false)=>{ends[0].get_or_insert(id);}
+                (false,true)=>{ends[1].get_or_insert(id);}
+                (true,true) if visited.insert(bb)=>queue.push_back(id),
+                _=>{}
+            }
+        };
+        for &at in inputs {
+            let n=g.point(at);
+            let bb=g.at(n).block.index();
+            if let At::Entering(id,_)=at {
+                let cut=&self.source.ops.cuts[id.0];
+                let prev=cut.ways.iter().map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied());
+                let last=links.len();
+                links.push((bb,None));
+                for loc in prev {
+                    let i=loc.block.index();
+                    if let Some(out)=flow.after.get(&i) {
+                        enter(i,Some(last),test(&out.values,Some(out)),&mut links,&mut queue,&mut ends);
+                    }
+                }
+            } else {
+                let start=if let At::Along(e)=at {g.at(g.edges[e].from).block.index()} else {bb};
+                let next=(start!=bb).then(||{links.push((bb,None));links.len()-1});
+                enter(start,next,test(flow.values(g,at),None),&mut links,&mut queue,&mut ends);
+            }
+        }
+        while let Some(i)=queue.pop_front() {
+            if ends.iter().all(Option::is_some) {break;}
+            budget::Work::Graph.charge(1);
+            for &prev in &forks.incoming[links[i].0] {
+                let output=&flow.after[&prev];
+                enter(prev,Some(i),test(&output.values,Some(output)),&mut links,&mut queue,&mut ends);
+            }
+        }
+        let trace=|mut end:Option<usize>| {
+            let mut path=vec![];
+            while let Some(id)=end {
+                let (block,tail)=links[id];
+                path.push(block);
+                end=tail;
+            }
+            path
+        };
+        forks.between(&trace(ends[0]),&trace(ends[1]))
+    }
+
+    pub fn value_choice(&self,s:Slot,inputs:&[At])->Option<rustviz_words::Fork> {
+        let path=self.flow.paths[s].as_ref()?;
+        std::iter::once(path.bit).chain(path.parts.iter().copied()).find_map(|i|
+            self.witness(inputs,|v,_|(v.has.contains(i),v.missing.contains(i))))
+            .or_else(||{
+                // A variant's contents are absent both after moving
+                // them and on an arm selecting a different variant.
+                // A move origin distinguishes these two outcomes.
+                let moves=inputs.iter().flat_map(|&at|self.flow.moves(&self.graph,&self.vars,s,at)).collect::<Vec<_>>();
+                self.move_choice(s,inputs,&moves)
+            })
+    }
+
+    pub fn move_choice(&self,s:Slot,inputs:&[At],moves:&[Taken])->Option<rustviz_words::Fork> {
+        moves.iter().find_map(|m| {
+            let part=if self.vars[s].key.contains(&self.vars[m.place].key) {m.place} else {s};
+            let path=self.flow.paths[part].as_ref()?;
+            let root=self.flow.roots[part].index();
+            let moved=|v:&Values|self.flow.reasons[root].iter().any(|&(id,cause)|cause.place==m.place && v.taken.moved.contains(id));
+            self.witness(inputs,|v,_|(moved(v),v.taken.skipped.contains(path.bit)))
+        })
+    }
+
+    pub fn loan_choice(&self,at:At,id:usize)->Option<rustviz_words::Fork> {
+        self.witness(&[at],|_,out| {
+            let Some(out)=out else {return (true,true);};
+            let active=out.loans.contains(&id);
+            // The issuing instruction is conclusive on an imaginary
+            // pattern arm too, even if that arm has no drawing nodes.
+            let certain=out.block==self.borrows[id].made.block.index() ||
+                out.point.is_some_and(|n|self.limits.certain[n].contains(id));
+            (active,!active || !certain)
+        })
+    }
+}
+
+impl Flow {
+    /// If the flags of two parts differ on even one predecessor,
+    /// their common owner cannot speak for both. For a mixed input
+    /// follow every predecessor until the flags are definite. Within
+    /// a block each write either fixes a flag or leaves it unchanged.
+    pub(super) fn together(&self,g:&Graph,source:&BodySource,slots:&[Slot],inputs:&[At])->bool {
+        let mut todo=vec![];
+        let mut visited=BTreeSet::new();
+        let mut compare=|bb:usize,v:&Values,todo:&mut Vec<usize>| {
+            let status=|s| {let r=self.status(s,v);(r.present,r.absent,r.partial)};
+            let value=status(slots[0]);
+            if !slots.iter().all(|&s|status(s)==value) || value.2 {return false;}
+            if value.0 && value.1 && visited.insert(bb) {todo.push(bb);}
+            true
+        };
+        for &at in inputs {
+            let n=match at {At::Before(n)=>n,At::Along(e)=>g.edges[e].from,At::Entering(..)=>return false};
+            if !compare(g.at(n).block.index(),self.values(g,at),&mut todo) {return false;}
+        }
+        while let Some(bb)=todo.pop() {
+            budget::Work::Graph.charge(1);
+            for &prev in &source.forks.incoming[bb] {
+                if !compare(prev,&self.after[&prev].values,&mut todo) {return false;}
+            }
+        }
+        true
+    }
 }

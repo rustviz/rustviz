@@ -157,7 +157,7 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
                               vars:&[Variable],drops:&BTreeMap<Point,Destruction>)->Tags {
     let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
     for (&n,d) in drops {
-        if source.cleanup.contains_key(&n) && vars[d.place].key.projection.is_empty() &&
+        if vars[d.place].key.projection.is_empty() &&
             d.parts.keys().any(|&s|matches!(vars[s].key.projection.first(),Some(Part::Downcast(_)))) {
             cases.entry(vars[d.place].key.local).or_default().insert(n);
         }
@@ -172,7 +172,13 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
         let variants=tags.iter().map(|t|t.1).collect();
         let mut walk=Dispatch{b,local,variants,flags:BTreeSet::new()}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
         for n in sites {
-            for (&jump,edges) in &source.cleanup[&n] {
+            let Some(ways)=source.cleanup.get(&n) else {
+                walk.seek_before_primary_effect(g.at(n));
+                let possible:BTreeSet<_>=tags.iter().filter_map(|&(i,d)|walk.get().0.contains_key(&d).then_some(i)).collect();
+                if !possible.is_empty() {result.insert((n,None),possible);}
+                continue;
+            };
+            for (&jump,edges) in ways {
                 let mut possible=BTreeSet::new();
                 for &at in edges {
                     let At::Along(e)=at else {unreachable!()};
