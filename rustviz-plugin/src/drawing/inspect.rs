@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
+    let mut audit=super::structure::Audit::default();
     let mut counts = BTreeMap::<String,usize>::new();
     let mut unknown=vec![];
     let mut skipped=vec![];
@@ -33,6 +34,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             }
         }
         let picture=p.draw(&t);
+        audit.body(&t,&p,&picture);
         for fact in &picture.unpaired { unknown.push((t.name.clone(),format!("missing endpoint {fact:?}"))); }
         for (r,&n) in &picture.hidden.by { *counts.entry(format!("hidden.{r:?}")).or_default()+=n; }
         let mut marks=vec![];
@@ -87,5 +89,6 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         }
     }
     working_on(None);
-    json!({"counts":counts,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
+    counts.extend(audit.totals);
+    json!({"counts":counts,"violations":audit.examples,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
 }

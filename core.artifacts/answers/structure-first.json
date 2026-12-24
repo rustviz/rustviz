@@ -1,0 +1,54 @@
+{
+  "causes": {
+    "1.operand": 712,
+    "1.parameter": 8397,
+    "1.result": 39128,
+    "3.orphan-dot": 7985,
+    "4.after-last-use": 31419,
+    "6.no-sign": 34692
+  },
+  "examples": {
+    "1.operand": [
+      "rustviz-plugin/tests/aggregate_alias_1657.rs",
+      "main (Input { at: 7, index: 1 }, Use { op: Borrow, slot: 1 }, Component { at: 9, of: 3 })"
+    ],
+    "1.parameter": [
+      "rustviz-plugin/tests/adapter_loops_on_mut_1066.rs",
+      "Two::add \"self\""
+    ],
+    "1.result": [
+      "rustviz-plugin/tests/adapter_loops_on_mut_1066.rs",
+      "Two::add (Input { at: 8, index: 1 }, Some(Call(11)))"
+    ],
+    "3.orphan-dot": [
+      "rustviz-plugin/tests/advanced_deref.rs",
+      "main (\"z\", 8)"
+    ],
+    "4.after-last-use": [
+      "rustviz-plugin/tests/adapter_loops_on_mut_1066.rs",
+      "Two::add (\"self\", 9, 12, 76)"
+    ],
+    "6.no-sign": [
+      "rustviz-plugin/tests/adapter_loops_on_mut_1066.rs",
+      "Two::add (11, \"iter_mut\", User)"
+    ]
+  },
+  "files": 4486,
+  "outside": {},
+  "programs": {
+    "1.operand": 281,
+    "1.parameter": 2919,
+    "1.result": 4198,
+    "3.orphan-dot": 2240,
+    "4.after-last-use": 2392,
+    "6.no-sign": 4059
+  },
+  "six": [
+    48237,
+    0,
+    7985,
+    31419,
+    0,
+    34692
+  ]
+}

@@ -112,7 +112,7 @@ fn state(i:&Interval, waiting:bool) -> l::State {
 
 /// A binding, a static or a debug capture owns the column. Projections
 /// still name the full place in their reasons.
-fn owner(t:&Table,s:Slot) -> Slot {
+pub(super) fn owner(t:&Table,s:Slot) -> Slot {
     let v = &t.vars[s];
     v.captured.unwrap_or_else(||v.root())
 }

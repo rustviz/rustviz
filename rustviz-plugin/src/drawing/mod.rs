@@ -9,3 +9,4 @@ pub(crate) use plan::*;
 mod inspect;
 pub(crate) use inspect::inspect;
 pub(crate) use ledger::{Fact,Reason,What};
+mod structure;
