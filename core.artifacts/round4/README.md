@@ -28,6 +28,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [One label for header and caption](labels/results.json) | 6460/2123 | 4381/1438 | 3538/1088 | 1796/655 | 5700/1131 |
 | [Forwarded parameters](parameter/results.json) | 6426/2123 | 4370/1438 | 3527/1088 | 1785/654 | 5676/1129 |
 | [Number declarations in order](numbers/results.json) | 6348/2115 | 4292/1429 | 3467/1075 | 1726/639 | 5664/1127 |
+| [Guard references](guards/results.json) | 6119/2051 | 4063/1357 | 3411/1064 | 1670/625 | 5483/1115 |
 
 ## Which way did the pattern go?
 
@@ -193,7 +194,7 @@ The rendering of `approx_async_135` showed three columns for `s`. The outer func
 
 [Checking the two stores independently](../tools/forwarded.py) finds [nine of these parameters in six inputs](parameter/forwarded.json). On all nine, the operand number in the return aggregate matches the field read, and the assignment receives precisely that field. The byte span of the name matches at all three places. For `&self` the capture names the four-byte identifier, the two bindings include the leading `&`. Changing any of the three places failed on each of the nine paths. The [column count](parameter/columns.json.gz) reports eight fewer outer arguments under written spans and one under expansion. The inner bindings keep their columns. 18 headers and 18 arrows go away in all, with 142 claims out and 18 in. The explicit return arrow for creation of the future remains on the function line.
 
-The nine new endpoint disputes from the previous change and two other destination objections are gone. Eight destruction objections persist with changed IDs. Undecided questions fell from 5,700 to 5,676. All 1,501 raw lifetime flags have proofs, all 63,740 operation markers still agree, and neither structure nor SVG checks found a new fault.
+The nine new endpoint disputes from the previous change and two other destination objections are gone. Eight destruction objections persist with changed IDs. Undecided questions fell from 5,700 to 5,676. All 1,501 raw lifetime flags have proofs, all 63,740 operation markers still agree, and the SVG checks found no new fault. **Correction.** I missed nine new flags from the structure check. All nine arrows above were reported as orphans in its second group.
 
 ## Which subscript?
 
@@ -201,4 +202,17 @@ The old HIR name cache shared one number between variables in separate scopes, t
 
 1. [By the compiler spans](../tools/subscripts.py), 50 labels were larger than the number of declarations in the file and five pairs were out of order. There is [one remaining flag](numbers/subscripts.json) and all 1,003 pairs are in order. In `p4_declarations` the macro `twice!(value)` writes two different locals from one token. Both have a real assignment. Rustc gives `value` type `String` and `value₂` type `usize`.
 2. [Checking 545,122 marks](numbers/labels.json) found one change beyond the subscript in the claim or column. The frame of the closure on L13 of `tooltip_competing_loan_ends_on_entry_to_a_second_test` has changed from `moved` to `moved₂`. The old label now names a String on L11. Rustc gives the closure to the second binding. The first test of this change stopped on the unexpected frame difference. I retained its raw output, then [checked both exceptions](../tools/check_subscripts.py) with [typed local and location evidence](numbers/subscript-proof.json).
-3. Review fell by 59, with operand destinations down 60 and states when a parameter arrives up one. 5,664 questions are undecided. Source markers, all three planted mistakes, all seven structure counts, name spans, SVG geometry and loan subjects agree.
+3. Review fell by 59, with operand destinations down 60 and states when a parameter arrives up one. 5,664 questions are undecided. Source markers, all three planted mistakes, name spans, SVG geometry and loan subjects agree. **Correction.** Structure group 2 still reports the same nine parameter arrows. The other six groups are clear.
+
+### Checking incoming arrows
+
+I missed nine orphan flags in six programs when I first reported the parameter and numbering changes. See the original structure counts in [parameters](parameter/results.json), [numbers](numbers/results.json) and [guards](guards/results.json). The audit could only match an incoming arrow to an argument at entry. These are stores inside a coroutine. Checking after the [numbering](numbers/forwarded.json) and [guard](guards/forwarded.json) changes again finds the exact nine paths between bodies, with all 27 changes of place rejected. [The pictures](numbers/written26-shots-ordered.png) also show why the label of the second closure matters.
+
+The drawing audit now requires the exact assignment from the environment field, an incoming arrow from the caller, the store as its cause and both its landing point and column. On the [same product](guards/structure-rechecked.json), all seven counts are zero on 4,486 programs. The test for this audit removes the arrow, changes its origin, changes its recipient, moves it to the other store, then duplicates it. All five failures are detected.
+
+## Whose borrow does the guard show?
+
+In `Some(ref x) if x.len() > 1`, Rust makes a pointer to the binding for the test. The test passes a reborrow of what `x` points to. [The left drawing](guards/written27-shots-guard.png) now has one transfer to `len`. The pointer used to get there no longer gets a second arrow to the call.
+
+- [Check](../tools/guard_transfers.py) all 302 reachable guard loans from the compiler's binding form. The [result](guards/guard-transfers.json) keeps all 20 that impose a restriction at a gap, and all 367 claims about actual uses through the pointer. Reversing the visibility test fails 302 times. For the other 282 guard loans the pointer is local to the operation. The outgoing claims include 152 uses of “This line”, 244 mentions of calls on various marks and 331 ends. [Call signs](guards/signs.json) stay at 33,535.
+- The new rule removes all 47 guard regressions in 20 programs from the switch to written operations. The count for the origin and destination of a borrow fell from 103 to 56. Loan release fell by nine. No group grew. In total 190 programs changed, with 707 claims out and 16 in. All 63,740 markers and 1,501 raw lifetime flags have their evidence. The [full list of changed objections](guards/disputes.json.gz) keeps even those whose mark number alone changed.

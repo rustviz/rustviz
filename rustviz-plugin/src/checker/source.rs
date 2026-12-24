@@ -77,6 +77,7 @@ pub(super) struct Declaration {
     pub row:usize,
     pub generated:Written,
     pub implicit:bool,
+    pub guard_of:Option<Local>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -620,11 +621,16 @@ impl Surface<'_> {
         cache:&crate::expr_visitor_utils::BindingNameCache)->Declaration {
         let span=decl.source_info.span;
         let mut spans=vec![span];
-        if let mir::LocalInfo::User(mir::BindingForm::Var(form))=decl.local_info() {
-            spans.extend(form.introductions.iter().map(|i|i.span));
-            spans.push(form.pat_span);
-        }
-        let binding=name.filter(|_|!decl.is_ref_for_guard()).and_then(|name|
+        let guard_of=match decl.local_info() {
+            mir::LocalInfo::User(mir::BindingForm::RefForGuard(bound))=>Some(*bound),
+            mir::LocalInfo::User(mir::BindingForm::Var(form))=>{
+                spans.extend(form.introductions.iter().map(|i|i.span));
+                spans.push(form.pat_span);
+                None
+            }
+            _=>None,
+        };
+        let binding=name.filter(|_|guard_of.is_none()).and_then(|name|
             self.bindings.iter().filter(|x| x.name==*name && spans.iter().any(|&s|contains(s,x.span)) &&
                 !cache.binding_names(&self.tcx,x.id.owner).forwarded.contains_key(&x.id))
             .min_by_key(|x| x.span.lo().0.abs_diff(span.lo().0)));
@@ -633,7 +639,7 @@ impl Surface<'_> {
         let generated=if implicit {
             spans.into_iter().map(Written::at).find(|&s|s!=Written::User).unwrap_or(Written::User)
         } else {Written::User};
-        Declaration {row:row(self.tcx,span),generated,implicit}
+        Declaration {row:row(self.tcx,span),generated,implicit,guard_of}
     }
 }
 

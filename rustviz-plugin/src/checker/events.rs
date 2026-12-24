@@ -113,6 +113,14 @@ impl Borrow {
 }
 
 impl Table {
+    /// A guard reads through a pointer to the tentative binding.
+    /// Its creation is compiler bookkeeping. A real use through it
+    /// has its own operand and remains on the binding's column.
+    pub fn internal_guard(&self,loan:usize)->bool {
+        let receiver=&self.vars[self.borrows[loan].into];
+        receiver.guard_of.is_some() && self.temporaries.hidden(receiver)
+    }
+
     /// The place includes the entire borrowed projection, even when a
     /// different place has the column affected by this restriction.
     pub fn loan(&self, id:usize) -> Option<rustviz_words::Loan> {

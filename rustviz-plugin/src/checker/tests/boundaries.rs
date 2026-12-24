@@ -1302,3 +1302,59 @@ fn numbering_remains_consecutive_across_sibling_arms_and_disjoint_loops() {
         });
     }
 }
+
+#[test]
+fn a_guard_passes_the_user_operand_to_len_once() {
+    use crate::drawing::{project,End};
+    in_body("edition2024/progen_1906_1127_13_event_on_dead_column","run",|t| {
+        let x=var(t,"x");
+        let hidden=t.borrows.iter().find(|b|t.vars[b.into].guard_of==Some(t.vars[x].key.local)).unwrap();
+        assert!(t.internal_guard(hidden.id));
+        assert!(t.source.ops.entrances(&t.graph).all(|at|
+            t.flow.loans(at).iter().all(|f|f.id!=hidden.id)));
+        let pic=project(t).draw(t).unwrap();
+        let calls=pic.arrows.iter().filter(|a|
+            matches!(a.to,End::Call(n) if t.steps[n].call.as_ref().unwrap().name=="len")
+        ).collect::<Vec<_>>();
+        let [call]=calls[..] else {panic!("{calls:#?}")};
+        let actual=&t.vars[t.operand(call.via[0]).slot];
+        assert_eq!(actual.key.projection,[Part::Deref,Part::Deref]);
+        assert_eq!(actual.name.text,"what x points to");
+        assert!(call.mark.text().words().contains("len reborrows what x points to"));
+        assert!(pic.columns.iter().flat_map(|c|&c.dots).all(|m|
+            !m.text().words().contains("len borrows x")));
+    });
+    with("edition2024/box_write_in_condition_1391",|t| {
+        let kept=t.borrows.iter().find(|b|t.vars[b.into].guard_of.is_some() &&
+            t.source.ops.entrances(&t.graph).any(|at|t.flow.loans(at).iter().any(|f|f.id==b.id))).unwrap();
+        assert!(!t.internal_guard(kept.id));
+        assert!(crate::drawing::project(t).slots.contains(&kept.into));
+    });
+}
+
+#[test]
+fn a_forwarded_parameter_still_needs_its_exact_arrow() {
+    use crate::drawing::End;
+    in_body("learner/async_question_never_run","add::{closure#0}",|t| {
+        let plan=crate::drawing::project(t);
+        let pic=plan.draw(t).unwrap();
+        let seen=plan.checked_structure(t,&pic);
+        assert_eq!(seen["parameters.forwarded"],2);
+        assert!(seen.keys().all(|k|!k.starts_with("structure.")),"{seen:?}");
+        let [i,j]=pic.arrows.iter().enumerate().filter_map(|(i,a)|
+            (a.from==End::Caller).then_some(i)).collect::<Vec<_>>()[..] else {panic!()};
+        for change in 0..5 {
+            let mut test=pic.clone();
+            match change {
+                0=>{test.arrows.remove(i);}
+                1=>test.arrows[i].from=test.arrows[i].to,
+                2=>test.arrows[i].to=test.arrows[j].to,
+                3=>test.arrows[i].at=test.arrows[j].at,
+                _=>test.arrows.push(test.arrows[i].clone()),
+            }
+            let bad=plan.checked_structure(t,&test);
+            let key=if change==4 {"structure.2.duplicate"} else {"structure.1.forwarded-parameter"};
+            assert!(bad.contains_key(key),"change {change}: {bad:?}");
+        }
+    });
+}

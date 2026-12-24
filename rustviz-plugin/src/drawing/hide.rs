@@ -18,12 +18,16 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
         if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
         }
-        if t.operand(i).op==Operation::Borrow && step.loan.is_some_and(|id|t.expansions.reads.contains_key(&id)) {
-            return Some(Temporary);
+        if t.operand(i).op==Operation::Borrow {
+            if let Some(id)=step.loan {
+                if t.internal_guard(id) {return Some(Check);}
+                if t.expansions.reads.contains_key(&id) {return Some(Temporary);}
+            }
         }
     }
     if let Key::End(i)=e.fact {
         let r=&t.relations.ends[i];
+        if t.internal_guard(r.loan) {return Some(Check);}
         if t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
         if !t.limits.ends[i].visible {return Some(Desugared);}
     }

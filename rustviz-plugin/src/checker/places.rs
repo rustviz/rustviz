@@ -55,6 +55,8 @@ pub(crate) struct Variable {
     /// Keep the MIR place for dataflow and the common source identity
     /// for the column. The pointer itself is compiler storage.
     pub written:Option<Slot>,
+    /// On the pointer itself, the local for which rustc made it.
+    #[serde(skip)] pub guard_of:Option<Local>,
     pub label: String,
     pub name: Name,
     #[serde(serialize_with = "type_data")] pub ty: Rc<Type>,
@@ -199,7 +201,7 @@ impl<'tcx> Places<'tcx> {
             let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
-                key, storage, written:None, name, label, ty, field: false, captured:None,
+                key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None,
                 static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
                 row:origin.row,generated:origin.generated, parent: None, span,
                 writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
@@ -348,8 +350,8 @@ impl<'tcx> Places<'tcx> {
             // RefForGuard records the exact binding even with equal
             // spellings in different arms. Only the implicit first
             // dereference disappears from the written place.
-            if let LocalInfo::User(mir::BindingForm::RefForGuard(bound)) =
-                *self.body.local_decls[current.local].local_info() {
+            v.guard_of=None;
+            if let Some(bound)=self.vars[current.local.index()].guard_of {
                 if let [Projection::Deref,rest @ ..] = current.projection.as_slice() {
                     let alias=self.intern(Place::from(bound).project_deeper(rest,tcx));
                     let target=&self.vars[alias];

@@ -1,0 +1,38 @@
+{
+  "files": 4706,
+  "counts": {
+    "header span": [
+      35659,
+      4700
+    ],
+    "header planted": [
+      35659,
+      4700
+    ],
+    "claim span": [
+      505222,
+      4700
+    ],
+    "claim planted": [
+      505222,
+      4700
+    ],
+    "column": [
+      495655,
+      4700
+    ],
+    "column planted": [
+      495655,
+      4700
+    ],
+    "special": [
+      10453,
+      800
+    ],
+    "temporary column": [
+      1511,
+      579
+    ]
+  },
+  "review": {}
+}

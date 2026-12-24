@@ -200,6 +200,31 @@ impl Audit {
             for (index,u) in step.uses.iter().enumerate() {
                 let input=Input {at:n,index};
                 let key=Key::Access(input);
+                // Independently recognize the initial assignment from
+                // an unnamed field of the environment. The outer
+                // argument and this binding have one incoming arrow.
+                if u.op==Operation::Store && step.form==Form::Assign && t.source.bindings.contains_key(&u.slot) {
+                    let mut operands=step.inputs();
+                    if let (Some(src),None)=(operands.next(),operands.next()) {
+                        let v=&t.vars[src.slot];
+                        if matches!(src.op,Operation::Move|Operation::Copy) &&
+                            v.storage==Storage::Capture && v.captured.is_none() && v.root()==1 &&
+                            matches!(v.key.projection.as_slice(),[rustviz_words::Part::Field(_)]) {
+                            let arrow=transfers.remove(&key);
+                            if !t.source.parameters.contains(&n) || hidden.contains(&key) ||
+                                !arrow.is_some_and(|a| a.from==End::Caller && a.at==n &&
+                                    matches!(a.to,End::Dot(c,_) if picture.columns[c].slot==u.slot) &&
+                                    a.mark.causes.iter().any(|r| r.fact==key &&
+                                        matches!(r.appearance(),Appearance::Transfer("param",_,
+                                            rustviz_words::Passage::Parameter {from:Tip::Caller,to,..})
+                                            if to.at==Tip::Column(u.slot,n)))) {
+                                self.flag(t,"1.forwarded-parameter",(input,u,src));
+                            } else {
+                                *self.totals.entry("parameters.forwarded".into()).or_default()+=1;
+                            }
+                        }
+                    }
+                }
                 if hidden.contains(&key) { continue; }
                 if u.op==Operation::Store && (step.call.is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
                     && step.form!=Form::Diverge &&
@@ -240,5 +265,14 @@ impl Audit {
             }
         }
         for (f,_) in transfers { self.flag(t,"2.orphan",f); }
+    }
+}
+
+#[cfg(test)]
+impl Plan {
+    pub(crate) fn checked_structure(&self,t:&Table,picture:&Picture)->BTreeMap<String,usize> {
+        let mut check=Audit::default();
+        check.body(t,self,picture);
+        check.totals
     }
 }

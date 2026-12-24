@@ -1,0 +1,1066 @@
+[
+  {
+    "file": "approx_async_135",
+    "key": [
+      [
+        256,
+        257
+      ],
+      "s"
+    ],
+    "keys": [
+      [
+        3,
+        1,
+        "[]"
+      ],
+      [
+        5,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        5,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [
+          null
+        ],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:s@b3_p0",
+          0
+        ],
+        [
+          "hdr:s@b5_p1",
+          2
+        ],
+        [
+          "hdr:s\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>s@b3_p0@L5:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:s",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>s@L5:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "inline__temporary_intervals_calls_in_an_async_fn_have_no_receipts",
+    "key": [
+      [
+        92,
+        93
+      ],
+      "c"
+    ],
+    "keys": [
+      [
+        5,
+        1,
+        "[]"
+      ],
+      [
+        7,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        7,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": true
+        },
+        "type": "bool"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [
+          null
+        ],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": false,
+          "plain": true
+        },
+        "type": "bool"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:c@b5_p0",
+          0
+        ],
+        [
+          "hdr:c@b7_p1",
+          2
+        ],
+        [
+          "hdr:c\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>c@b5_p0@L5:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:c",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>c@L5:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "learner__async_borrow_across_await",
+    "key": [
+      [
+        15,
+        19
+      ],
+      "name"
+    ],
+    "keys": [
+      [
+        3,
+        1,
+        "[]"
+      ],
+      [
+        5,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        5,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 str"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [
+          null
+        ],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 str"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:name@b3_p0",
+          0
+        ],
+        [
+          "hdr:name@b5_p1",
+          2
+        ],
+        [
+          "hdr:name\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>name@b3_p0@L1:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:name@b5_p0",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>name@b5_p0@L1:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "learner__async_borrow_across_await",
+    "key": [
+      [
+        138,
+        143
+      ],
+      "names"
+    ],
+    "keys": [
+      [
+        6,
+        1,
+        "[]"
+      ],
+      [
+        8,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        8,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::vec::Vec<std::string::String>"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [
+          null
+        ],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::vec::Vec<std::string::String>"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:names@b6_p0",
+          0
+        ],
+        [
+          "hdr:names@b8_p1",
+          2
+        ],
+        [
+          "hdr:names\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>names@b6_p0@L7:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:names@b8_p0",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>names@b8_p0@L7:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "learner__async_question_never_run",
+    "key": [
+      [
+        21,
+        25
+      ],
+      "text"
+    ],
+    "keys": [
+      [
+        3,
+        1,
+        "[]"
+      ],
+      [
+        5,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        5,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 str"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [
+          null
+        ],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 str"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:text@b3_p0",
+          0
+        ],
+        [
+          "hdr:text@b5_p1",
+          2
+        ],
+        [
+          "hdr:text\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>text@b3_p0@L1:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:text",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>text@L1:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "learner__async_question_never_run",
+    "key": [
+      [
+        179,
+        183
+      ],
+      "left"
+    ],
+    "keys": [
+      [
+        6,
+        1,
+        "[]"
+      ],
+      [
+        8,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        8,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          2
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [
+          null
+        ],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:left@b6_p0",
+          0
+        ],
+        [
+          "hdr:left@b8_p1",
+          2
+        ],
+        [
+          "hdr:left\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>left@b6_p0@L7:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:left@b8_p0",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>left@b8_p0@L7:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "learner__async_question_never_run",
+    "key": [
+      [
+        193,
+        198
+      ],
+      "right"
+    ],
+    "keys": [
+      [
+        6,
+        2,
+        "[]"
+      ],
+      [
+        8,
+        1,
+        "[{'field': 1}]"
+      ],
+      [
+        8,
+        4,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          2
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [],
+        "k": "Move",
+        "move_out": [
+          1
+        ],
+        "op": "Aggregate",
+        "ordinal": 1,
+        "place": {
+          "local": 2,
+          "projection": []
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      },
+      {
+        "at": [
+          0,
+          4
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [
+          null
+        ],
+        "k": "Move",
+        "move_out": [
+          1
+        ],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 1
+            }
+          ]
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:right@b6_p0",
+          0
+        ],
+        [
+          "hdr:right@b8_p1",
+          2
+        ],
+        [
+          "hdr:right\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>right@b6_p0@L7:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:right",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>right@L7:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "p4_note_review",
+    "key": [
+      [
+        962,
+        966
+      ],
+      "self"
+    ],
+    "keys": [
+      [
+        16,
+        1,
+        "[]"
+      ],
+      [
+        18,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        18,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 Job"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": true,
+        "fields": [
+          null
+        ],
+        "k": "Copy",
+        "move_out": [],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "type": "&'?5 Job"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:self@b16_p0",
+          0
+        ],
+        [
+          "hdr:self@b18_p1",
+          2
+        ],
+        [
+          "hdr:self\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>self@b16_p0@L53:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:self@b18_p0",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>self@b18_p0@L53:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  },
+  {
+    "file": "shapes__cr_p06_async",
+    "key": [
+      [
+        131,
+        132
+      ],
+      "s"
+    ],
+    "keys": [
+      [
+        3,
+        1,
+        "[]"
+      ],
+      [
+        5,
+        1,
+        "[{'field': 0}]"
+      ],
+      [
+        5,
+        3,
+        "[]"
+      ]
+    ],
+    "trace": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Aggregate",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "checked_c9": false,
+        "copy_type": false,
+        "fields": [
+          null
+        ],
+        "k": "Move",
+        "move_out": [
+          0
+        ],
+        "op": "Use",
+        "ordinal": 0,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "repr": {
+          "glue": true,
+          "plain": false
+        },
+        "type": "std::string::String"
+      }
+    ],
+    "rejected": 3,
+    "before": [
+      [
+        [
+          "hdr:s@b3_p0",
+          0
+        ],
+        [
+          "hdr:s@b5_p1",
+          2
+        ],
+        [
+          "hdr:s\u2082",
+          1
+        ]
+      ],
+      [
+        [
+          "caller>s@b3_p0@L3:arrow:init_ref_param",
+          0
+        ]
+      ]
+    ],
+    "now": [
+      [
+        [
+          "hdr:s@b5_p0",
+          2
+        ]
+      ],
+      [
+        [
+          "caller>s@b5_p0@L3:arrow:init_ref_param",
+          2
+        ]
+      ]
+    ]
+  }
+]

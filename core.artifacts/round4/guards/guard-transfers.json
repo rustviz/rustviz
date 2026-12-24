@@ -1,0 +1,37 @@
+{
+  "counts": {
+    "unchanged uses through the pointer": [
+      367,
+      171
+    ],
+    "reversed visibility detected": [
+      302,
+      215
+    ],
+    "internal": [
+      282,
+      198
+    ],
+    "removed ThisLine": [
+      152,
+      116
+    ],
+    "removed end": [
+      331,
+      133
+    ],
+    "removed Call": [
+      244,
+      87
+    ],
+    "survives a gap": [
+      20,
+      17
+    ],
+    "former regression": [
+      47,
+      20
+    ]
+  },
+  "failures": {}
+}
