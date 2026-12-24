@@ -1,0 +1,8 @@
+unchanged accepted
+in_arm accepted
+before_62 rejected before_62.rs:62:1: error: expected pattern, found `let`
+before_62.rs:62:7: error: expected one of `=>`, `if`, or `|`, found `=`: expected one of `=>`, `if`, or `|`, help: use a fat arrow to start a match arm: `=>`
+before_62.rs:62:9: error: `match` arm body without braces: this statement is not surrounded by a body
+error: aborting due to 3 previous errors
+before_63 rejected before_63.rs:63:9: error[E0382]: borrow of partially moved value: `m`: value borrowed here after partial move
+error: aborting due to 1 previous error

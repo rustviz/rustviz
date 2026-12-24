@@ -1,0 +1,62 @@
+{
+  "programs": 4486,
+  "before": 33549,
+  "after": 33539,
+  "cases": {
+    "lost name or projection Give": [
+      6,
+      6
+    ],
+    "lost name or projection Lend": [
+      3,
+      3
+    ],
+    "lost Temporary Lend": [
+      1,
+      1
+    ]
+  },
+  "examples": {
+    "lost name or projection Give": [
+      "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+      4,
+      13,
+      [
+        [
+          "name or projection",
+          "Give",
+          "n\u2082>even@L7:arrow:copy"
+        ],
+        [
+          "name or projection",
+          "Give",
+          "n\u2082>even@L7:fn:copy"
+        ]
+      ]
+    ],
+    "lost Temporary Lend": [
+      "inline__temporary_intervals_later_argument_can_skip_the_call",
+      4,
+      31,
+      [
+        [
+          "Temporary",
+          "Lend",
+          "the_temporary_String@b4_p1@L4:call:pass_by_static_reference"
+        ]
+      ]
+    ],
+    "lost name or projection Lend": [
+      "learner__jumps_loop_as_argument",
+      4,
+      44,
+      [
+        [
+          "name or projection",
+          "Lend",
+          "name\u2082@L9:call:pass_by_static_reference"
+        ]
+      ]
+    ]
+  }
+}

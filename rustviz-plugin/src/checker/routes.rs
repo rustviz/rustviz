@@ -47,6 +47,9 @@ impl Uses {
 pub(crate) struct Routes {
     pub uses: Vec<Uses>,
     pub paths: BTreeMap<Input,Route>,
+    /// A pending operand can survive a nested block in a later
+    /// argument. Each resumption identifies its store and its gap.
+    pub pending:BTreeMap<Point,Vec<Way>>,
     /// Where a freshly written value goes, including call results.
     pub result: Vec<Option<Sink>>,
     pub destination: Vec<Option<Point>>,
@@ -68,6 +71,52 @@ struct Index<'a> {
     steps: &'a [Step],
     temporaries: &'a Temporaries,
     uses: Vec<Uses>,
+    /// Candidate uses of this store, including resumed operands and
+    /// stopping at destruction or reassignment. One slot may have several
+    /// definitions on different ways through the same operation.
+    readers:Vec<Vec<Input>>,
+}
+
+/// Follow the definition, including subplaces split out of aggregates.
+/// This is the same frontier for an operand, a loan and a call receipt.
+fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],temps:&Temporaries,uses:&[Uses])
+    -> (Vec<Vec<Input>>,BTreeMap<Point,Vec<Way>>) {
+    let mut readers=vec![vec![];steps.len()];
+    let mut pending=BTreeMap::<Point,Vec<Way>>::new();
+    for (s,access) in uses.iter().enumerate() {
+        if !temps.hidden(&vars[s]) || access.inputs.is_empty() {continue}
+        for &n in &access.stores {
+            if steps[n].dest()!=Some(s) {continue}
+            // Reaching a gap ends a leg. The two kinds of independent
+            // temporary (drop or sole holder) have already stopped the
+            // route at the store. A pending operand with no column of
+            // its own resumes only if it is still present and live.
+            g.through([n],Direction::Forward,|e| {
+                if !ops.separates(e) {return true;}
+                let value=flow.value(g,s,At::Along(e));
+                if !value.stored || !value.whole() || !flow.live(s,g.edges[e].to) {return false;}
+                pending.entry(n).or_default().push(e);
+                true
+            },|q| {
+                if q==n || steps[q].check() {return true;}
+                let mut stop=false;
+                for (index,u) in steps[q].uses.iter().enumerate() {
+                    if vars[u.slot].root()!=s {continue}
+                    match u.op {
+                        Operation::Begin|Operation::Close|Operation::Store if u.slot==s=>stop=true,
+                        Operation::Drop if access.drops.contains(&q)=>stop=true,
+                        Operation::Copy|Operation::Move|Operation::Borrow=>{
+                            readers[n].push(Input {at:q,index});
+                            stop|=u.op==Operation::Move && u.slot==s;
+                        }
+                        _=>{}
+                    }
+                }
+                !stop
+            });
+        }
+    }
+    (readers,pending)
 }
 
 impl Index<'_> {
@@ -88,7 +137,7 @@ impl Index<'_> {
                     .filter(|u|matches!(u.op,Operation::Move|Operation::Copy)).count();
                 if let Some(part)=step.components.get(ordinal) {
                     path.splice(0..0,part.iter().cloned());
-                    if let Some(next)=self.channel(dst,&mut path) {
+                    if let Some(next)=self.channel(n,dst,&mut path) {
                         if !via.contains(&next) {input=next;continue;}
                     }
                 }
@@ -96,7 +145,7 @@ impl Index<'_> {
             }
             if !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
             if dst==0 {return Sink::Caller;}
-            let Some(next)=self.channel(dst,&mut path) else {return self.stored(dst)};
+            let Some(next)=self.channel(n,dst,&mut path) else {return self.stored(dst)};
             if via.contains(&next) {return Sink::Place(dst);}
             input=next;
         }
@@ -110,17 +159,16 @@ impl Index<'_> {
             Sink::Value(slot)
         } else { Sink::Place(slot) }
     }
-    fn through(&self,slot:Slot) -> Option<Input> {self.channel(slot,&mut vec![])}
+    fn through(&self,n:Point,slot:Slot) -> Option<Input> {self.channel(n,slot,&mut vec![])}
 
-    fn channel(&self,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
+    fn channel(&self,store:Point,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
         let v=&self.vars[slot];
         if !self.temporaries.hidden(v) || v.parent.is_some() {return None;}
-        let uses=&self.uses[slot];
         // Looking at a discriminant or a length does not consume a
         // component. Follow its unique transfer, including a reborrow
         // of a projection through an intermediate reference.
         let mut take=None;
-        for &input in &uses.inputs {
+        for &input in &self.readers[store] {
             let op=self.steps[input.at].uses[input.index];
             let read=&self.vars[op.slot].key.projection;
             let (consumed,wrapped)=match op.op {
@@ -142,7 +190,7 @@ impl Index<'_> {
 
 }
 
-pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
+pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
                       temporaries:&Temporaries) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
     for (n, step) in steps.iter().enumerate() {
@@ -178,7 +226,8 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
             }
         });
     }
-    let idx = Index { vars, steps, uses, temporaries };
+    let (readers,pending)=readers(g,ops,flow,vars,steps,temporaries,&uses);
+    let idx = Index { vars, steps, uses, temporaries, readers };
     let mut paths = BTreeMap::new();
     for u in &idx.uses {
         for &input in &u.inputs {
@@ -189,12 +238,12 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
     }
     let destination: Vec<_>=steps.iter().enumerate().map(|(n,a)| {
         let dst=a.dest()?;
-        Some(idx.through(dst).map_or(n,|i| paths[&i].via.last().unwrap().at))
+        Some(idx.through(n,dst).map_or(n,|i| paths[&i].via.last().unwrap().at))
     }).collect();
-    let result: Vec<_> = steps.iter().map(|a| {
+    let result: Vec<_> = steps.iter().enumerate().map(|(n,a)| {
         let dst = a.dest()?;
         if dst == 0 { return Some(Sink::Caller); }
-        Some(idx.through(dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
+        Some(idx.through(n,dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
     }).collect();
     let mut forwarded = BTreeSet::new();
     for (input,path) in &paths {
@@ -210,5 +259,5 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
             forwarded.insert(destination[n].unwrap());
         }
     }
-    Routes { uses:idx.uses, paths, result, destination, forwarded }
+    Routes { uses:idx.uses, paths, pending, result, destination, forwarded }
 }

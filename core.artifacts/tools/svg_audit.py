@@ -93,11 +93,41 @@ def audit(page):
                 if state is None or 'Line' not in cause['fact']:miss('untyped-state',mid)
                 elif isinstance(state,dict):inside=state.get('Inside')
             else:miss('state-identity',mid)
+        if k=='bracket':
+            if len(claims)!=1:counts['raw.bracket-count']+=1
+            if len(parts)!=1 or len(parts[0][1]['causes'])!=1:miss('bracket-proof',mid)
+            else:
+                body,part=parts[0]
+                reason=part['causes'][0]
+                if 'Strand' not in reason['fact'] or 'State' not in reason['data']:miss('bracket-identity',mid)
+                else:
+                    state=reason['data']['State']
+                    if isinstance(state,dict):inside=state.get('Inside')
+                    if inside:
+                        if any(inside[k]!=reason['fact']['Strand'][k] for k in ('above','below')):miss('bracket-span',mid)
+                        if any('pointer-events: none' not in child.get('style','') for n in nodes for child in n):
+                            miss('bracket-pointer',mid)
+        junction=None
+        if k=='dot' and len(parts)==1 and len(parts[0][1]['causes'])==1:
+            cause=parts[0][1]['causes'][0]
+            key=cause['fact'].get('Junction')
+            junction=cause['data'].get('Junction')
+            if key is not None or junction is not None:
+                if key is None or junction is None:
+                    miss('untyped-junction',mid)
+                else:
+                    counts['junctions']+=1
+                    a,b=junction['incoming'],junction['outgoing']
+                    valid={'Start':a==0 and b>=1, 'End':a>=1 and b==0,
+                           'State':a==b==1, 'Join':a>=2 and b>=1, 'Fork':a==1 and b>=2}
+                    if not valid[key['change']]:miss('wrong-junction',mid)
+                    if claims:miss('junction-state',mid)
         if inside is not None:
             a,b=inside['above'],inside['below']
-            counts['inside-expression']+=1
+            counts['inside-expression' if k=='line' else 'inside-strand']+=1
             if b<a or body not in insertions or any(a<r<=b for r in insertions[body]):miss('silent-over-statement',mid)
             if claims or mark['state']['waits']:miss('silent-state',mid)
+        if inside is not None or junction is not None:
             if any(n.get('data-tooltip-text') or 'tooltip-trigger' in n.get('class','') or
                    n.get('pointer-events')!='none' or any('pointer-events: stroke' in child.get('style','')
                    for child in n.iter()) for n in nodes):miss('silent-hover',mid)
@@ -105,12 +135,7 @@ def audit(page):
             if missing:miss('no-text-'+k,mid)
             if not claims:miss('silent-'+k,mid)
             if k=='line' and len(claims)!=1:miss('states',mid)
-        if k=='bracket':
-            if len(claims)!=1:miss('bracket-count',mid)
-            if len(parts)!=1 or len(parts[0][1]['causes'])!=1:miss('bracket-proof',mid)
-            else:
-                reason=parts[0][1]['causes'][0]
-                if 'Strand' not in reason['fact'] or 'State' not in reason['data']:miss('bracket-identity',mid)
+            if k=='bracket' and len(claims)!=1:miss('bracket-count',mid)
         if k in ('line','bracket'):
             if any('when' in c for c in claims):miss('condition',mid)
             if any((c['claim']=='OtherPathBeside')!=mark['state']['waits'] for c in claims):

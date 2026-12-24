@@ -1,0 +1,43 @@
+[
+  {
+    "key": "if_let_temp_exit_fork_1360",
+    "row": 111,
+    "previous": "same function unreachable",
+    "probe_in_mir": [
+      "_14 = __here() -> [return: bb16, unwind: bb31];"
+    ],
+    "unresolved_name_rejected": true,
+    "result": "unreachable call"
+  },
+  {
+    "key": "no_crash__panel_string_over_two_lines",
+    "row": 4,
+    "previous": "same function",
+    "probe_in_mir": [
+      "_1 = const \"one\\nlet () = __here();         two\";"
+    ],
+    "unresolved_name_rejected": false,
+    "result": "characters only"
+  },
+  {
+    "key": "no_crash__panel_string_over_two_lines",
+    "row": 6,
+    "previous": "same function",
+    "probe_in_mir": [
+      "_4 = const \"a \\\"quoted\\\"\\nlet () = __here();         word\";",
+      "0x10 \u2502 29 20 3d 20 5f 5f 68 65 72 65 28 29 3b 20 20 20 \u2502 ) = __here();"
+    ],
+    "unresolved_name_rejected": false,
+    "result": "characters only"
+  },
+  {
+    "key": "no_crash__panel_string_over_two_lines",
+    "row": 8,
+    "previous": "same function",
+    "probe_in_mir": [
+      "_18 = const b\"\\xc0\\x1c let () = __here();         \\xc0\\x01\\n\\x00\";"
+    ],
+    "unresolved_name_rejected": false,
+    "result": "characters only"
+  }
+]

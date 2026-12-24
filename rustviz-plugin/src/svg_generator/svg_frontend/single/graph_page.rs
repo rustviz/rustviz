@@ -159,7 +159,10 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
             let rv=rs.rctx.drawing.slot(Rv::new(rv_attrs::BRACKET).state(&state)
                 .var_for(hash,name,&rs.rctx.column_ids).rows(place(a),place(z)).standing_for(Some(section.line.mark())));
             let hit=rail_section(b.points,y(a),y(z));
-            rails.push_str(&format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}><path data-hash=\"{hash}\" d=\"{hit}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n"));
+            let (attr,events)=if matches!(section.line.stretch,rustviz_words::Stretch::Inside {..}) {
+                ("pointer-events=\"none\"","none")
+            } else {("class=\"tooltip-trigger\" data-tooltip-text=\"\"","stroke")};
+            rails.push_str(&format!("        <g {attr}{rv}><path data-hash=\"{hash}\" d=\"{hit}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: {events};\"/></g>\n"));
         }
     }
     rs.painted.ticks.extend(d.dots.iter().filter(|dot| dot.spur).map(|dot| Tick {

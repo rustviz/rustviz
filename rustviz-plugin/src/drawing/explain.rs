@@ -12,7 +12,7 @@ pub(super) fn noun(v: &Variable) -> String {
 pub(super) fn name(t:&Table,s:Slot) -> Name { t.vars[s].name.clone() }
 pub(super) fn point_to(v:&Variable) -> Name {
     let mut what = v.name.clone();
-    what.text = format!("what {} points to",v.label);
+    what.text = format!("what {} points to",v.name.text);
     what
 }
 
@@ -48,7 +48,7 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
 
 pub(crate) fn call_name(t:&Table,n:Point) -> String {
     let call = t.steps[n].call.as_ref().expect("call endpoint");
-    if t.source.sites[n].generated==Written::For { return "the loop".into(); }
+    if t.source.loop_call(n) { return "the loop".into(); }
     if call.macro_def.is_some() { return call.written.clone(); }
     call.name.clone()
 }
@@ -78,7 +78,7 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
         for &s in &l.by {
             let v = &t.vars[s];
             if v.storage == Storage::Return { caller = true; }
-            else if v.temporary() && Written::at(v.span)==Written::For { loop_used = true; }
+            else if v.temporary() && v.generated==Written::For { loop_used = true; }
             else { keys.insert(s); }
         }
     }
@@ -129,7 +129,7 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
 }
 
 pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
-    lost.iter().map(|m| t.source.sites[m.at].row).collect::<BTreeSet<_>>().into_iter().collect()
+    lost.iter().map(|m| t.source.row(m.at)).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
@@ -149,7 +149,7 @@ fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
 }
 
 pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
-    let at=match place {At::Before(n)=>n,At::Along(e)=>t.graph.edges[e].to};
+    let at=place.point(&t.graph);
     let state=&interval.state;
     if !state.value.whole() {return unavailable(t,s,state,place,interval.until_new);}
     let group:Vec<_>=interval.group(t).collect();

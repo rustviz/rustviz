@@ -2,6 +2,7 @@
 //! No graph is contracted, no entry is hidden, no SVG is built.
 use super::*;
 pub(crate) mod anchors;
+pub(crate) mod borders;
 use crate::portable;
 use serde_json::{json, Value as Json};
 
@@ -203,7 +204,20 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "moves":c.lost.iter().map(|m|(m.at,t.source.sites[m.at].row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
     }).collect::<Vec<_>>();
+    // The page audit independently walks the normal edges from each
+    // release, and checks the frontier of every multi-step operand route.
+    let edges=t.graph.edges.iter().map(|e|[e.from,e.to]).collect::<Vec<_>>();
+    let cuts=t.source.ops.cuts.iter().map(|c|json!([c.first,c.last,c.points,c.ways,c.analysis.len()])).collect::<Vec<_>>();
+    let routes=t.routes.paths.values().filter(|r|r.via.len()>1)
+        .map(|r|r.via.iter().map(|q|q.at).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
+        let slot=t.steps[n].dest().unwrap();
+        let value=t.flow.value(&t.graph,slot,At::Along(e));
+        json!([n,e,slot,value,t.flow.live(slot,t.graph.edges[e].to)])
+    })).collect::<Vec<_>>();
+    let operations=t.source.ops.written.iter().map(|s|json!([s.before,s.after,s.arms,s.points,s.exits])).collect::<Vec<_>>();
     json!({"body":t.def.index.as_u32(),"locations":locations,"releases":releases,
+        "arms":t.source.arms,"cuts":cuts,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "temporaries":temporaries,"lifetimes":lifetimes})
 }

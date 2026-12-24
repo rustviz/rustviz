@@ -208,7 +208,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
                     } else { SavedOrigin::Unknown };
                 let suspension = if at.is_some() { Suspension::Yield } else { Suspension::Unknown };
                 saved.push(Saved { origin, suspension, variant: variant.index(), field: field.index(), at, place,
-                    name: layout.field_names[field].map(|n| n.to_string()), row: tcx.row_of(info.span.source_callsite()).0 });
+                    name: layout.field_names[field].map(|n| n.to_string()), row: source::row(tcx,info.span) });
             }
             // expand_async_drops inserts Yield points after borrow
             // checking. They suspend with the drop future in the layout.
@@ -296,38 +296,9 @@ pub(crate) struct Cleanup {
     pub lost: Vec<Taken>,
 }
 
-type Entrances = BTreeMap<Option<Point>,BTreeSet<At>>;
-
-/// Propagate the last edges before a shared tail, stopping at source
-/// operations. The points on a tail are scope ends and silent checks.
-/// Moving the inputs through a merge preserves the jump that took them
-/// there, including the distinct fallthrough with no jump.
-fn entrances(g:&Graph,source:&BodySource) -> BTreeMap<Point,Entrances> {
-    let shared=source.tails.iter().map(|&(n,_)|n).collect::<BTreeSet<_>>();
-    let mut at=BTreeMap::<Point,Entrances>::new();
-    for &n in &g.order {
-        if !shared.contains(&n) {continue;}
-        let mut ways=Entrances::new();
-        for &e in &g.nodes[n].before {
-            let edge=g.edges[e];
-            if edge.again {continue;}
-            if let Some(earlier)=at.get(&edge.from) {
-                for (jump,entries) in earlier {
-                    ways.entry(*jump).or_default().extend(entries);
-                }
-            } else {
-                let jump=source.sites[edge.from].jump.map(|_|edge.from);
-                ways.entry(jump).or_default().insert(At::Along(e));
-            }
-        }
-        if !ways.is_empty() {at.insert(n,ways);}
-    }
-    at
-}
-
 pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
                           reaching:&Reaching,drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
-    let origins=entrances(g,source);
+    let origins=&source.cleanup;
     let mut effects=vec![];
     for (&n,drop) in drops {
         let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);

@@ -1,0 +1,53 @@
+{
+  "counts": {
+    "back arrows": [
+      6691,
+      2068
+    ],
+    "compiler end": [
+      24091,
+      2628
+    ],
+    "end occurrences": [
+      24091,
+      2628
+    ],
+    "marks": [
+      20971,
+      2628
+    ],
+    "reasonless": [
+      613,
+      345
+    ]
+  },
+  "examples": {
+    "compiler end": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die",
+      "compiler end",
+      0,
+      8,
+      [
+        [
+          11,
+          0
+        ],
+        [
+          13,
+          0
+        ]
+      ]
+    ],
+    "reasonless": [
+      "advanced_deref2",
+      "y>x@L3:arrow:mutable_die",
+      "reasonless",
+      [
+        0
+      ],
+      null,
+      null
+    ]
+  }
+}

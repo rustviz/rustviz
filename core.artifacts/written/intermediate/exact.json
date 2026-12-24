@@ -1,0 +1,142 @@
+{
+  "dashed": [
+    12100,
+    2397
+  ],
+  "error elsewhere": [
+    41952,
+    4116
+  ],
+  "exact state": [
+    837,
+    258
+  ],
+  "exact unexplained-read": [
+    1,
+    1
+  ],
+  "exact word": [
+    8,
+    4
+  ],
+  "other error": [
+    188429,
+    4347
+  ],
+  "point bound": [
+    146082,
+    4447
+  ],
+  "point different body": [
+    820,
+    123
+  ],
+  "point different declaration": [
+    629,
+    118
+  ],
+  "q matched": [
+    145873,
+    4447
+  ],
+  "q no solid line": [
+    27372,
+    2660
+  ],
+  "q other binding": [
+    382,
+    103
+  ],
+  "q unreachable": [
+    4517,
+    849
+  ],
+  "raw state": [
+    1823,
+    396
+  ],
+  "raw unexplained-read": [
+    78,
+    37
+  ],
+  "raw word": [
+    235,
+    68
+  ],
+  "solid": [
+    166329,
+    4460
+  ],
+  "state agree bound": [
+    356139,
+    4447
+  ],
+  "state agree different body": [
+    1014,
+    97
+  ],
+  "state agree different declaration": [
+    767,
+    86
+  ],
+  "state different body": [
+    480,
+    74
+  ],
+  "state different declaration": [
+    506,
+    83
+  ],
+  "state one input of join": [
+    2,
+    1
+  ],
+  "state point also disagrees": [
+    38,
+    17
+  ],
+  "state probe met itself in loop": [
+    795,
+    239
+  ],
+  "state same row ScopeEnd": [
+    2,
+    1
+  ],
+  "unexplained-read different body": [
+    58,
+    25
+  ],
+  "unexplained-read different declaration": [
+    19,
+    11
+  ],
+  "unexplained-read one input of join": [
+    1,
+    1
+  ],
+  "without words": [
+    16690,
+    2157
+  ],
+  "word agree bound": [
+    46286,
+    3284
+  ],
+  "word agree different declaration": [
+    83,
+    31
+  ],
+  "word different declaration": [
+    227,
+    64
+  ],
+  "word same row ScopeEnd": [
+    1,
+    1
+  ],
+  "word word disagrees with chosen instruction": [
+    7,
+    3
+  ]
+}

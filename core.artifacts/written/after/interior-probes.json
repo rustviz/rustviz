@@ -1,0 +1,73 @@
+{
+  "cases": {
+    "refused": [
+      7298,
+      2294
+    ],
+    "accepted": [
+      490,
+      138
+    ],
+    "accepted, unreachable": [
+      12,
+      10
+    ]
+  },
+  "examples": {
+    "refused": [
+      "aggregate_hold_end_1941",
+      152,
+      [
+        [
+          20,
+          "a@b20_p10@L151-152:line:full_privilege"
+        ],
+        [
+          20,
+          "value@L151-152:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.0@L151-152:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.1@L151-152:line:partial_privilege"
+        ]
+      ],
+      false,
+      false,
+      "expected pattern, found `let`"
+    ],
+    "accepted": [
+      "book__c13_11_sort_by_key_fnmut",
+      5,
+      [
+        [
+          3,
+          "list@L4-7:line:full_privilege"
+        ],
+        [
+          3,
+          "num_sort_operations@b3_p0@L4-7:line:full_privilege"
+        ]
+      ],
+      true,
+      false,
+      null
+    ],
+    "accepted, unreachable": [
+      "if_let_temp_exit_fork_1360",
+      111,
+      [
+        [
+          12,
+          "n@b12_p8@L110-111:line:partial_privilege"
+        ]
+      ],
+      true,
+      true,
+      null
+    ]
+  }
+}

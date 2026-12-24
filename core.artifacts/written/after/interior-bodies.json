@@ -1,0 +1,73 @@
+{
+  "cases": {
+    "another body": [
+      498,
+      138
+    ],
+    "same function unreachable": [
+      1,
+      1
+    ],
+    "same function": [
+      3,
+      1
+    ]
+  },
+  "examples": {
+    "another body": [
+      "another body",
+      "book__c13_11_sort_by_key_fnmut",
+      5,
+      [
+        "main"
+      ],
+      [
+        "main::{closure#0}"
+      ],
+      [
+        [
+          3,
+          "list@L4-7:line:full_privilege"
+        ],
+        [
+          3,
+          "num_sort_operations@b3_p0@L4-7:line:full_privilege"
+        ]
+      ]
+    ],
+    "same function unreachable": [
+      "same function unreachable",
+      "if_let_temp_exit_fork_1360",
+      111,
+      [
+        "both_exit"
+      ],
+      [
+        "both_exit"
+      ],
+      [
+        [
+          12,
+          "n@b12_p8@L110-111:line:partial_privilege"
+        ]
+      ]
+    ],
+    "same function": [
+      "same function",
+      "no_crash__panel_string_over_two_lines",
+      4,
+      [
+        "main"
+      ],
+      [
+        "main"
+      ],
+      [
+        [
+          3,
+          "text@L3-4:line:partial_privilege"
+        ]
+      ]
+    ]
+  }
+}

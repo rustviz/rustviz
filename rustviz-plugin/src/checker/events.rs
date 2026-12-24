@@ -64,39 +64,6 @@ pub(crate) struct Call {
     pub operator: bool,
 }
 
-pub(crate) fn expansion(span: Span) -> Option<(String, Option<DefId>)> {
-    use rustc_span::hygiene::ExpnKind;
-    let mut inner = span;
-    let mut outer = None;
-    while inner.from_expansion() {
-        let expn = inner.ctxt().outer_expn_data();
-        if let ExpnKind::Macro(rustc_span::MacroKind::Bang, name) = expn.kind {
-            outer = Some((format!("{name}!"), expn.macro_def_id));
-        }
-        if expn.call_site == inner { break; }
-        inner = expn.call_site;
-    }
-    outer
-}
-
-fn call<'tcx>(tcx: TyCtxt<'tcx>, f: &mir::Operand<'tcx>, span: Span, operator: bool) -> Call {
-    let callee = f.const_fn_def().map(|v| v.0);
-    let item = callee.and_then(|d| tcx.opt_item_name(d)).map(|n| n.to_string());
-    let raw = tcx.sess.source_map().span_to_snippet(span).ok().unwrap_or_default();
-    let stem = raw.split(['(', '<', ' ', '\n', '\t']).next().unwrap_or_default().trim_end_matches("::");
-    let (invoked, macro_def) = expansion(span).map_or((None, None), |(n, d)| (Some(n), d));
-    let path = !stem.is_empty() && stem.chars().all(|c| c.is_alphanumeric() || matches!(c, ':' | '_' | '#'));
-    let name = match item {
-        Some(n) if path && stem.rsplit("::").next() == Some(n.as_str()) => stem.to_string(),
-        Some(n) => n,
-        None if path => stem.to_string(),
-        None => "the call".into(),
-    };
-    let signature = callee.map_or_else(Vec::new, |d| signature::read(tcx,d));
-    Call { signature, written: invoked.unwrap_or_else(|| name.clone()), name, callee, macro_def, span,
-           generated: span.from_expansion(), operator }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Source { Reference, Parameter, Constant }
 
@@ -277,11 +244,11 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Term::Drop { replace: true, .. } => Form::Replace,
                 Term::Drop { .. } => Form::Destroy,
                 Term::Call { func, fn_span, call_source, target, .. } => {
-                    step.call = Some(call(tcx, func, *fn_span, matches!(call_source, mir::CallSource::OverloadedOperator)));
+                    step.call = Some(source::call(tcx, func, *fn_span, matches!(call_source, mir::CallSource::OverloadedOperator)));
                     if target.is_some() { Form::Call } else { Form::Diverge }
                 }
                 Term::TailCall { func, fn_span, .. } => {
-                    step.call = Some(call(tcx, func, *fn_span, false));
+                    step.call = Some(source::call(tcx, func, *fn_span, false));
                     Form::Return
                 }
                 Term::Return => Form::Return,
@@ -315,7 +282,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
         if steps.len() < g.nodes.len() {
             steps.push(step);
         } else {
-            let row = tcx.row_of(b.source_info(at).span.source_callsite()).0;
+            let row = source::row(tcx,b.source_info(at).span);
             detached.push(Detached { at, cleanup: b[at.block].is_cleanup, row, step });
         }
     }

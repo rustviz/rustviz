@@ -635,3 +635,106 @@ Unmodified table clean, detected 3 of 3 planted errors
 Non-unit final expressions checked separately in copies, cases/programs {'value rejected': (5266, 2332), 'value now unit': (52, 35), 'never no successor': (112, 60), 'value no successor': (61, 34)}
 2026-12-24T04:35:29Z #39 step 3 mark18, all 49816 operations checked on both sides. 61080 regular anchors +2660 unit tail markers at exact point AND exact incoming edge set, 1938 +97 absent in both in library mode, 15 test-only in two programs also compiled in test mode. All 5491 non-unit tails checked individually. 3/3 planted found, E0502 sibling, E0382 move. See outbox/markers.md. Switching product in one commit next, strict remains unchanged.
 2026-12-24T04:35:29Z Prove written boundaries with independent statement, result and incoming edge markers
+2026-12-24T04:35:29Z 772ada8437d509a651b77650bbdcf6f44b1cbea8 Prove written boundaries with independent statement, result and incoming edge markers
+2026-12-24T04:47:54Z op1 {'calls.hidden': 23026, 'calls.signed': 33658, 'junctions': 15709, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T04:47:58Z op1 raw 3 groups (cases/programs) state 1823/396, unexplained-read 78/37, word 235/68
+op1 exact 3 groups (cases/programs) state 837/258, unexplained-read 1/1, word 8/4
+op1 q 4 groups (cases/programs) matched 145873/4447, no solid line 27372/2660, other binding 382/103, unreachable 4517/849
+op1 point 3 groups (cases/programs) bound 146082/4447, different body 820/123, different declaration 629/118
+op1 state 6 groups (cases/programs) different body 480/74, different declaration 506/83, one input of join 2/1, point also disagrees 38/17, probe met itself in loop 795/239, same row ScopeEnd 2/1
+op1 unexplained-read 3 groups (cases/programs) different body 58/25, different declaration 19/11, one input of join 1/1
+op1 word 3 groups (cases/programs) different declaration 227/64, same row ScopeEnd 1/1, word disagrees with chosen instruction 7/3
+2026-12-24T04:47:59Z structure9 to op1 disposition (cases/programs) state agrees 50/21, state newly found 2/1, state persists 833/257, unexplained-read newly found 1/1, unexplained-read no conflict 9/9, word no conflict 7/6, word persists 8/4
+2026-12-24T04:48:03Z op1 questions on named part or referent 1662 (cases/programs) column itself 10462/1720, agree mut 699/233, agree read 699/233, part 505/170, other or unresolved binding 485/70, agree assign 230/91, referent 211/80, no source expression 201/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
+2026-12-24T04:48:06Z op1 limits at insertion probes pieces/programs shown 11824/1842, same body 11822/1841, file not asked 2/1
+2026-12-24T04:48:11Z op-mini SVGs 99 0 issue groups (cases/programs) 
+2026-12-24T04:48:12Z op-mini end witnesses on 99 files, 0 error groups. Cases/programs back arrows 342/58, compiler end 1188/72, end occurrences 1188/72, marks 1056/72, reasonless 54/22
+2026-12-24T04:51:47Z Switch in progress per #39 (no intermediate product commit). op1 structure 0 on 4486 incl 15709 geometric junctions, op-mini SVG 0 on 99 including alias_d_other (no early second), swap m1->m2/m2->m1 and h dropped on L14. New 1 unexplained read and 2 state disagreements in one program mixed_init_review_1902 L20 exposed analysis-only predecessor into a proper subset of a join. Fixed in intermediate op2 using rustc JoinSemiLattice. 130 active unit tests, 3 ignored. The marker proof for correcting the L62 assertion is core.artifacts/written/arm-gap.txt. Running op2-pages for structural checks, strict and sample due after switch.
+2026-12-24T04:53:07Z op2-pages SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T04:53:16Z op2-pages end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6691/2068, compiler end 24091/2628, end occurrences 24091/2628, marks 20971/2628, reasonless 613/345
+2026-12-24T04:53:21Z op2-pages borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T04:53:26Z op2-pages unnamed places 4706 files, 0 error groups. Cases/programs drop matched twice 1055/530, lifetime hidden 765/535, named place 1083/559, same type and row 28/27, sole keeper at boundary 47/36, visible place 1102/565
+2026-12-24T04:53:34Z op2-pages cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17552/4106, confirmed by second compiler dump 13287/3934, exit Always 1394/633, field 672/264, exit Never 537/263, on parent 289/189, confirmed destructor call 219/119, exit Sometimes 130/69, Sometimes to Always 66/49, Sometimes to Never 66/55, confirmed through lowered pointer 40/28, confirmed through coroutine field 5/2, confirmed through captured field 2/2
+2026-12-24T04:53:43Z op2-pages interior checks cases/programs blank pieces 17735/2336, positive span 17735/2336, silent-over-statement trials 2336/2336, silent-state trials 2336/2336, silent-hover trials 2336/2336, silent-line trials 2334/2334 missed 0
+2026-12-24T04:54:20Z op2-pages rustc probes inside blank sections, rows/programs refused 7298/2294, accepted 490/138, accepted, unreachable 12/10
+2026-12-24T04:54:53Z op2-pages accepted insertion in MIR rows/programs another body 498/138, same function unreachable 1/1, same function 3/1
+3500 14.7 {'source boundaries': 42912, 'before': 33828, 'after': 27943, 'body preserved': 8057, 'edges agree': 41386, 'after tail': 1939, 'agrees': 41386, 'matched marker': 41386, 'empty': 685, 'absent in both': 1526, 'no anchor': 1526, 'edge split by marker': 2, 'edge-specific marker': 2}
+4000 17.4 {'source boundaries': 52600, 'before': 41611, 'after': 34425, 'body preserved': 9885, 'edges agree': 50873, 'after tail': 2403, 'agrees': 50873, 'matched marker': 50873, 'empty': 880, 'absent in both': 1727, 'no anchor': 1727, 'edge split by marker': 2, 'edge-specific marker': 2, 'test mode only before': 15, 'test mode only after': 15}
+4500 19.3 {'source boundaries': 59045, 'before': 46647, 'after': 38791, 'body preserved': 11073, 'edges agree': 57212, 'after tail': 2652, 'agrees': 57212, 'matched marker': 57212, 'empty': 987, 'absent in both': 1833, 'no anchor': 1833, 'edge split by marker': 2, 'edge-specific marker': 2, 'test mode only before': 15, 'test mode only after': 15}
+2026-12-24T04:55:22Z mark19 marker checks 4706 files, cases/programs source boundaries 63018/4706, edges agree 61080/4706, agrees 61080/4706, matched marker 61080/4706, before 49816/4706, after 41568/4554, body preserved 11903/4706, after tail 2757/1651, absent in both 1938/1098, no anchor 1938/1098, empty 1067/654, test mode only before 15/2, test mode only after 15/2, edge split by marker 4/4, edge-specific marker 4/4
+Final expressions, cases/programs {'value': [5379, 2356], 'preserved': [4922, 1651], 'unit block expr': [2697, 1637], 'edges agree': [2660, 1622], 'agrees': [2660, 1622], 'never': [112, 60], 'agrees absent': [97, 61], 'unit expression': [60, 27]}
+Unmodified table clean, detected 3 of 3 planted errors
+Non-unit final expressions checked separately in copies, cases/programs {'value rejected': (5266, 2332), 'value now unit': (52, 35), 'never no successor': (112, 60), 'value no successor': (61, 34)}
+2026-12-24T04:58:26Z op-mini3 SVGs 289 0 issue groups (cases/programs) 
+2026-12-24T05:01:01Z op3 {'calls.hidden': 23016, 'calls.signed': 33668, 'junctions': 15712, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T05:01:05Z op3 raw 3 groups (cases/programs) state 1819/394, unexplained-read 77/36, word 234/67
+op3 exact 2 groups (cases/programs) state 833/256, word 7/3
+op3 q 4 groups (cases/programs) matched 145873/4447, no solid line 27372/2660, other binding 382/103, unreachable 4517/849
+op3 point 3 groups (cases/programs) bound 146082/4447, different body 820/123, different declaration 629/118
+op3 state 4 groups (cases/programs) different body 480/74, different declaration 506/83, point also disagrees 38/17, probe met itself in loop 795/239
+op3 unexplained-read 2 groups (cases/programs) different body 58/25, different declaration 19/11
+op3 word 2 groups (cases/programs) different declaration 227/64, word disagrees with chosen instruction 7/3
+2026-12-24T05:01:06Z op1 to op3 disposition (cases/programs) state agrees 4/2, state persists 833/256, unexplained-read no conflict 1/1, word no conflict 1/1, word persists 7/3
+2026-12-24T05:01:10Z op3 questions on named part or referent 1662 (cases/programs) column itself 10462/1720, agree mut 699/233, agree read 699/233, part 505/170, other or unresolved binding 485/70, agree assign 230/91, referent 211/80, no source expression 201/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
+2026-12-24T05:01:13Z op3 limits at insertion probes pieces/programs shown 11824/1842, same body 11822/1841, file not asked 2/1
+2026-12-24T05:02:49Z written1 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T05:02:53Z written1 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6691/2068, compiler end 24091/2628, end occurrences 24091/2628, marks 20971/2628, reasonless 613/345
+2026-12-24T05:02:58Z written1 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T05:03:03Z written1 unnamed places 4706 files, 2 error groups. Cases/programs drop matched twice 1055/530, error column without lifetime 194/155, error name without lifetime 194/155, lifetime hidden 765/535, named place 1277/667, same type and row 28/27, sole keeper at boundary 47/36, visible place 1296/673
+2026-12-24T05:03:14Z written1 cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17552/4106, confirmed by second compiler dump 13287/3934, exit Always 1394/633, field 672/264, exit Never 537/263, on parent 289/189, confirmed destructor call 219/119, exit Sometimes 130/69, Sometimes to Always 66/49, Sometimes to Never 66/55, confirmed through lowered pointer 40/28, confirmed through coroutine field 5/2, confirmed through captured field 2/2
+2026-12-24T05:03:23Z written1 interior checks cases/programs blank pieces 17735/2336, positive span 17735/2336, silent-over-statement trials 2336/2336, silent-state trials 2336/2336, silent-hover trials 2336/2336, silent-line trials 2334/2334 missed 0
+2026-12-24T05:03:45Z written1 rustc probes inside blank sections, rows/programs refused 7298/2294, accepted 490/138, accepted, unreachable 12/10
+2026-12-24T05:03:58Z written1 accepted insertion in MIR rows/programs another body 498/138, same function unreachable 1/1, same function 3/1
+2026-12-24T05:04:01Z written1 compiled insertions on 8754 rows with displayed limits, pieces/programs same body 12108/1930, probe failure 2/1
+scope0 to op3 transition cases/programs matched -> matched 145867/4447, matched -> no solid line 28/4, no solid line -> matched 6/5, no solid line -> no solid line 27074/2653, other binding -> no solid line 270/25, other binding -> other binding 382/103, unreachable -> unreachable 4517/849
+scope0 to op3 lost cases/programs waiting 28/4
+scope0 to op3 gained cases/programs waiting 6/5
+scope0 to op3 cause cases/programs after last piece 20767/2154, before first piece 7/5, no binding in marker 1657/66, no piece for this name 926/261, only whole has pieces 1306/170, waiting 2709/877
+written1 strand geometry 4706 programs, cases/programs sections 10313/2555, outlines 7298/2555, damaged 7298/2555, exact target 2922/988, overlap with target 4798/987, divided 1542/962, raw no hit 767/360, inside-expression 767/360
+4486 33549 33549 {}
+written1 written places 4706 programs, cases/programs additional analysis edge 2/2, exit to gap 77760/4185, exit to no gap 7433/1443, inside operation 92121/4635, multiple Arrow 440/215, multiple Call 21/20, multiple Dot 913/221, multiple Function 213/123, needs two or more conditions 1587/221, operations 49794/4706, partial join 47/43, resumed operands 1885/417, statement state 158439/4677, through live operand 18/13, visible end 24091/2628
+written1 checks of possible same-body insertions {'unreachable call': 1, 'characters only': 3}
+written1 geometry mutations, one per eligible file and kind {'silent-dot': 4704, 'untyped-junction': 2828, 'wrong-junction': 2828, 'junction-state': 2828, 'silent-hover': 2828, 'silent-over-statement': 360, 'bracket-pointer': 360, 'missed': 0}
+written1 conditions marks/programs {'all': [1587, 221], 'same phrase': [92, 34], '1 distinct': [92, 34], 'different': [1495, 216], '2 distinct': [1347, 216], '3 distinct': [148, 27]}
+written1 raw lifetime flags 388 verified 372 unresolved 16 failures 180 marks/programs {'same named binding': [218, 171], 'detected missing dereference': [218, 171], 'detected missing binding': [218, 171], 'dereferenced name': [367, 171]}
+steve build: waiting for another build in this session
+2026-12-24T05:10:19Z #39 pre-measurement checks (op3, written1). Guard audit found references named "what n points to" alongside the temporary name in 18 headers, now fixed at the name's source before measuring. Guard aliases and their projected fields need distinct proof from the 388 lifetime flags, which stay recorded. Plugin 135 passed / 3 ignored. Redrawing written2 and applying the frozen judge, no changes to the judge or translator.
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+2026-12-24T05:11:58Z written2 truth-all {'confirmed': [399342, 4705], 'contradicted': [6720, 2203], 'undecided': [7357, 1504]} unread {'unread/': [133, 74]} 20 groups (cases/programs) act 1115/678, arrow 469/246, condition 103/32, dest 591/106, drop 92/73, ended 9/7, holder 137/58, how 59/18, kept 291/159, left out 11/5, mode 505/401, one end 719/392, part 177/111, paths 510/131, place 504/180, scope 120/79, state 406/254, stretch 156/41, type 389/55, until 357/107
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+steve build: waiting for another build in this session
+written1 raw lifetime flags 388 verified 388 unresolved 0 failures 124 marks/programs {'same named binding': [218, 171], 'detected missing dereference': [218, 171], 'detected missing binding': [218, 171], 'dereferenced name': [367, 171], 'temporary across a gap': [7, 7], 'keeper name': [39, 7]}
+Traceback (most recent call last):
+  File "/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/core.artifacts/tools/guard_identity.py", line 118, in <module>
+    assert not bad and not raw-proven
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+2026-12-24T05:13:16Z written2 all [6720, 2203] 0 groups (cases/programs) 
+written2 measurement [2044, 923] 5 groups (cases/programs) read and write on one mark 849/540, kind 13 names no unused holder 586/329, no longer live at entry of arm 386/141, compiler raw pointer type 220/17, different declaration 3/2
+written2 review [4676, 1589] 15 groups (cases/programs) release of a loan 937/328, destination of an operand 934/193, operand classified as read 630/495, passage endpoints 602/272, origin and destination of a borrow 462/205, destruction and remaining value 284/198, state at insertion on line 260/87, state when a parameter arrives 211/127, target and holders of a loan 123/55, placement of scope exit 99/78, move building 46/29, duration of a loan 36/13, branch condition 33/25, reason changes 11/10, holder going 8/4
+2026-12-24T05:13:20Z Separate instruction proofs (original raw and matched counts also kept) written2 all [6720, 2203] 0 groups (cases/programs) 
+written2 measurement [2865, 1381] 9 groups (cases/programs) read and write on one mark 849/540, kind 13 names no unused holder 586/329, discriminant and move on one mark 502/398, no longer live at entry of arm 386/141, compiler raw pointer type 220/17, reference made for a guard 189/125, judge names predecessor 120/24, untracked reference instruction 10/3, different declaration 3/2
+written2 review [3855, 1252] 15 groups (cases/programs) destination of an operand 934/193, release of a loan 817/313, passage endpoints 602/272, destruction and remaining value 284/198, origin and destination of a borrow 263/81, state at insertion on line 260/87, state when a parameter arrives 211/127, operand classified as read 128/101, target and holders of a loan 123/55, placement of scope exit 99/78, move building 46/29, duration of a loan 36/13, branch condition 33/25, reason changes 11/10, holder going 8/4
+2026-12-24T05:13:22Z #40 The 100 questions, seed fixed before the switch in 5cac923d, are ready in outbox/questions.md (written2). Please read your ten. Verdicts will be separate.
+2026-12-24T05:13:27Z written2 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T05:13:32Z written2 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6691/2068, compiler end 24091/2628, end occurrences 24091/2628, marks 20971/2628, reasonless 613/345
+2026-12-24T05:13:37Z written2 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T05:13:42Z written2 unnamed places 4706 files, 2 error groups. Cases/programs drop matched twice 1055/530, error column without lifetime 194/155, error name without lifetime 194/155, lifetime hidden 765/535, named place 1277/667, same type and row 28/27, sole keeper at boundary 47/36, visible place 1296/673
+2026-12-24T05:13:55Z written2 cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17552/4106, confirmed by second compiler dump 13287/3934, exit Always 1394/633, field 672/264, exit Never 537/263, on parent 289/189, confirmed destructor call 219/119, exit Sometimes 130/69, Sometimes to Always 66/49, Sometimes to Never 66/55, confirmed through lowered pointer 40/28, confirmed through coroutine field 5/2, confirmed through captured field 2/2
+2026-12-24T05:14:04Z written2 interior checks cases/programs blank pieces 17735/2336, positive span 17735/2336, silent-over-statement trials 2336/2336, silent-state trials 2336/2336, silent-hover trials 2336/2336, silent-line trials 2334/2334 missed 0
+2026-12-24T05:14:27Z written2 rustc probes inside blank sections, rows/programs refused 7298/2294, accepted 490/138, accepted, unreachable 12/10
+2026-12-24T05:14:40Z written2 accepted insertion in MIR rows/programs another body 498/138, same function unreachable 1/1, same function 3/1
+2026-12-24T05:14:42Z written2 compiled insertions on 8754 rows with displayed limits, pieces/programs same body 12108/1930, probe failure 2/1
+written2 strand geometry 4706 programs, cases/programs sections 10313/2555, outlines 7298/2555, damaged 7298/2555, exact target 2922/988, overlap with target 4798/987, divided 1542/962, raw no hit 767/360, inside-expression 767/360
+4486 33549 33549 {}
+written2 written places 4706 programs, cases/programs additional analysis edge 2/2, exit to gap 77760/4185, exit to no gap 7433/1443, inside operation 92121/4635, multiple Arrow 440/215, multiple Call 21/20, multiple Dot 913/221, multiple Function 213/123, needs two or more conditions 1587/221, operations 49794/4706, partial join 47/43, resumed operands 1885/417, statement state 158439/4677, through live operand 18/13, visible end 24091/2628
+written2 geometry mutations, one per eligible file and kind {'silent-dot': 4704, 'untyped-junction': 2828, 'wrong-junction': 2828, 'junction-state': 2828, 'silent-hover': 2828, 'silent-over-statement': 360, 'bracket-pointer': 360, 'missed': 0}
+written2 checks of possible same-body insertions {'unreachable call': 1, 'characters only': 3}
+written2 conditions marks/programs {'all': [1587, 221], 'same phrase': [92, 34], '1 distinct': [92, 34], 'different': [1495, 216], '2 distinct': [1347, 216], '3 distinct': [148, 27]}
+written2 raw lifetime flags 388 verified 388 unresolved 0 failures 0 marks/programs {'same named binding': [218, 171], 'detected missing dereference': [218, 171], 'detected missing binding': [218, 171], 'dereferenced name': [367, 171], 'temporary across a gap': [18, 17], 'keeper name': [152, 17]}
+2026-12-24T05:15:17Z #41 Guard proof complete. Written1 first pass incorrectly required fields to share a column with the whole, treated all pointer keepers as impossible. Separate proof requires each projection to share with its own named field and any visible pointer to prove sole keeper and bear its compiler type. All 388 raw flags verified. Rerun on written1 found 18 bad keeper headers in 17 programs. Fixed before the strict run. Written2 verified 388 of 388, 0 failures, 18 keeper references including 152 name uses, planted missing dereference and missing named target each caught on all 218 linked columns. Forecast table at core.artifacts/strict/forecast.md. Also move building 40->46. Analysing increases and forecast errors separately. No judge changes.
+written2 4706 Counter({'before': 49816, 'driver': 49801, 'rendered': 49794, 'test mode only before': 15}) 8 programs with a difference
+2026-12-24T05:16:35Z Project claims and value routes at the compiler boundaries of written operations

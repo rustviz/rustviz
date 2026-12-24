@@ -1,0 +1,124 @@
+{
+  "differences": [
+    [
+      "assert_macro_args_817",
+      {
+        "before": 13,
+        "driver": 13,
+        "rendered": 11,
+        "test mode only before": 0
+      },
+      {
+        "clear_string": [
+          1,
+          null
+        ],
+        "compare_strings": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "hide_items_814",
+      {
+        "before": 6,
+        "driver": 6,
+        "rendered": 5,
+        "test mode only before": 0
+      },
+      {
+        "Greeter::name": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "hide_marker_fn",
+      {
+        "before": 3,
+        "driver": 3,
+        "rendered": 2,
+        "test mode only before": 0
+      },
+      {
+        "helper": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "inline__corpus_txfix27_line_numbers_are_the_panels",
+      {
+        "before": 9,
+        "driver": 9,
+        "rendered": 8,
+        "test mode only before": 0
+      },
+      {
+        "helper": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "ref_static_lender",
+      {
+        "before": 9,
+        "driver": 9,
+        "rendered": 8,
+        "test mode only before": 0
+      },
+      {
+        "pick": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "ref_static_lender_branches",
+      {
+        "before": 14,
+        "driver": 14,
+        "rendered": 13,
+        "test mode only before": 0
+      },
+      {
+        "pick": [
+          1,
+          null
+        ]
+      }
+    ],
+    [
+      "rv3_1954_inline_calls",
+      {
+        "before": 33,
+        "driver": 28,
+        "rendered": 28,
+        "test mode only before": 5
+      },
+      {}
+    ],
+    [
+      "rv3_1957_shared_payload_swap",
+      {
+        "before": 87,
+        "driver": 77,
+        "rendered": 77,
+        "test mode only before": 10
+      },
+      {}
+    ]
+  ],
+  "totals": {
+    "before": 49816,
+    "driver": 49801,
+    "rendered": 49794,
+    "test mode only before": 15
+  }
+}

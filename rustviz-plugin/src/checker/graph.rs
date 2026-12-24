@@ -74,8 +74,7 @@ impl Graph {
             for statement_index in 0..=body[block].statements.len() {
                 let at = Location { block, statement_index };
                 let span = body.source_info(at).span;
-                let site = span.source_callsite();
-                let row = if site.is_dummy() { 0 } else { tcx.row_of(site).0 };
+                let row = source::row(tcx,span);
                 nodes.push(Node { at, span, row, before: vec![], after: vec![] });
             }
         }

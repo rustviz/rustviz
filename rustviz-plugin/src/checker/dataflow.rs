@@ -44,13 +44,27 @@ pub(crate) struct InForce {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum At { Before(Point), Along(Way) }
+pub(crate) enum At {
+    Before(Point),
+    Along(Way),
+    /// A proper subset of the analysis predecessors of a join.
+    Entering(GapId,Point),
+}
+impl At {
+    pub fn point(self,g:&Graph)->Point {
+        match self {Self::Before(n)|Self::Entering(_,n)=>n,Self::Along(e)=>g.edges[e].to}
+    }
+    pub fn way(self)->Option<Way> {
+        match self {Self::Along(e)=>Some(e),_=>None}
+    }
+}
 
 /// Results for a body. Bit sets keep large sparse programs affordable.
 pub(crate) struct Flow {
     paths: Vec<Option<Path>>,
     roots: Vec<Local>,
     before: Vec<Values>,
+    joined:BTreeMap<GapId,(Values,Vec<InForce>)>,
     after: BTreeMap<Point, Values>,
     live: Vec<Locals>,
     pub borrows: Vec<Vec<InForce>>,
@@ -62,6 +76,7 @@ impl Flow {
     fn values(&self, g: &Graph, at: At) -> &Values {
         match at {
             At::Before(n) => &self.before[n],
+            At::Entering(id,_)=>&self.joined[&id].0,
             At::Along(e) => {
                 let edge = g.edges[e];
                 self.after.get(&edge.from).unwrap_or(&self.before[edge.to])
@@ -80,7 +95,7 @@ impl Flow {
     }
     pub fn live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
     pub fn loans(&self, at: At) -> &[InForce] {
-        match at { At::Before(n) => &self.borrows[n], At::Along(e) => &self.along[e] }
+        match at { At::Before(n) => &self.borrows[n], At::Along(e) => &self.along[e], At::Entering(id,_)=>&self.joined[&id].1 }
     }
     pub fn conflicts(&self, slot: Slot, loan: usize) -> bool {
         self.conflicts[loan].contains(&slot)
@@ -98,7 +113,7 @@ fn after<'a, 'tcx, A: Analysis<'tcx>>(cursor: &mut ResultsCursor<'a, 'tcx, A>, b
 
 pub(super) fn analyze<'tcx>(
     tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-    p: &Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>,
+    p: &Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>, ops:&Operations,
 ) -> Flow {
     let b = &raw.body;
     let roots = p.raw.iter().map(|q| q.local).collect();
@@ -178,6 +193,28 @@ pub(super) fn analyze<'tcx>(
             sent.then(|| InForce { id: l.id, active: !l.two_phase || l.active(g.at(e.from), b) && l.made != g.at(e.from) })
         }).collect()
     }).collect();
+    let mut joined=BTreeMap::new();
+    for (id,n,cut) in ops.joins(g) {
+        use rustc_mir_dataflow::JoinSemiLattice;
+        let mut prev=g.nodes[n].before.iter().filter(|w|cut.ways.contains(w))
+            .map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied());
+        let first=prev.next().unwrap();
+        let mut value=values(first,true);
+        borrows.seek_after_primary_effect(first);
+        let mut issued=borrows.get().clone();
+        for loc in prev {
+            let v=values(loc,true);
+            value.has.join(&v.has);
+            value.missing.join(&v.missing);
+            value.ever.join(&v.ever);
+            value.stored.join(&v.stored);
+            borrows.seek_after_primary_effect(loc);
+            issued.join(borrows.get());
+        }
+        let force=entering[n].iter().copied().filter(|f|
+            issued.contains(rustc_borrowck::consumers::BorrowIndex::from_usize(f.id))).collect();
+        joined.insert(id,(value,force));
+    }
     let mut family = vec![vec![]; b.local_decls.len()];
     for (s, place) in p.raw.iter().enumerate() { family[place.local.index()].push(s); }
     let conflicts = loans.iter().map(|l| {
@@ -198,5 +235,5 @@ pub(super) fn analyze<'tcx>(
             places_conflict(tcx, b, q, p.raw[s], PlaceConflictBias::Overlap)
         ).collect()
     }).collect();
-    Flow { paths, roots, before, after: exits, live, borrows: entering, along, conflicts }
+    Flow { paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
 }

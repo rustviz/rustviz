@@ -1,0 +1,19 @@
+f5ecb4e7
+checker/destruction.rs
+checker/events.rs
+checker/expansions.rs
+checker/graph.rs
+checker/intervals.rs
+checker/limits.rs
+checker/places.rs
+checker/source.rs
+checker/source/boundaries.rs
+drawing/events.rs
+drawing/explain.rs
+drawing/hide.rs
+drawing/ledger.rs
+drawing/plan.rs
+2 in source, 12 outside, 14 total
+current
+checker/source.rs
+1 in source, 0 outside, 1 total

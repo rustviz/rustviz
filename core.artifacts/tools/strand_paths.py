@@ -50,6 +50,7 @@ def inspect(key):
         if k.startswith('error '):issues.append([key,k,x])
     rails=defaultdict(list)
     parts=defaultdict(list)
+    silent=set()
     labels=defaultdict(list)
     def state(el):
         i=el.get('data-rv-id')
@@ -70,7 +71,16 @@ def inspect(key):
             path=vertices(hit.get('d'))
             parts[h].append((i,path))
             note('sections',i)
-            if not 'pointer-events: stroke' in hit.get('style',''):note('error no hit',i)
+            if not 'pointer-events: stroke' in hit.get('style',''):
+                note('raw no hit',i)
+                obj=checks['list'][ids[i]]
+                [(_,mark)]=obj['reason']['parts']
+                [cause]=mark['causes']
+                proof=cause['data']['State']
+                if isinstance(proof,dict) and 'Inside' in proof and el.get('pointer-events')=='none' and 'pointer-events: none' in hit.get('style','') and not page['claims'][i]:
+                    silent.add(i)
+                    note('inside-expression',i)
+                else:note('error no hit',i)
             if path[0][1]!=y.get(a) or path[-1][1]!=y.get(b):
                 note('error row',[i,[a,b],[y.get(a),y.get(b)],path])
             if path[0]==path[-1]:note('zero length',i)
@@ -84,6 +94,7 @@ def inspect(key):
     for h,pieces in parts.items():
         if h not in rails:note('error no outline',h)
         for i,path in pieces:
+            if i in silent:continue
             [sentence]=page['claims'][i]
             c=sentence['claim']
             if not isinstance(c,dict) or 'IsReference' not in c:continue

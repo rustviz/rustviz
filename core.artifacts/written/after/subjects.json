@@ -1,0 +1,46 @@
+{
+  "column itself": [
+    10462,
+    1720
+  ],
+  "agree mut": [
+    699,
+    233
+  ],
+  "agree read": [
+    699,
+    233
+  ],
+  "part": [
+    505,
+    170
+  ],
+  "other or unresolved binding": [
+    485,
+    70
+  ],
+  "agree assign": [
+    230,
+    91
+  ],
+  "referent": [
+    211,
+    80
+  ],
+  "no source expression": [
+    201,
+    75
+  ],
+  "other refusal Mutable mut E0501": [
+    17,
+    9
+  ],
+  "other refusal Mutable read E0501": [
+    17,
+    9
+  ],
+  "no comparison": [
+    1,
+    1
+  ]
+}

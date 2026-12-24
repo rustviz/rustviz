@@ -1,0 +1,94 @@
+{
+  "after matched": [
+    145873,
+    4447
+  ],
+  "after no solid line": [
+    27372,
+    2660
+  ],
+  "after other binding": [
+    382,
+    103
+  ],
+  "after unreachable": [
+    4517,
+    849
+  ],
+  "before matched": [
+    145895,
+    4447
+  ],
+  "before no solid line": [
+    27080,
+    2654
+  ],
+  "before other binding": [
+    652,
+    128
+  ],
+  "before unreachable": [
+    4517,
+    849
+  ],
+  "cause after last piece": [
+    20767,
+    2154
+  ],
+  "cause before first piece": [
+    7,
+    5
+  ],
+  "cause no binding in marker": [
+    1657,
+    66
+  ],
+  "cause no piece for this name": [
+    926,
+    261
+  ],
+  "cause only whole has pieces": [
+    1306,
+    170
+  ],
+  "cause waiting": [
+    2709,
+    877
+  ],
+  "gained waiting": [
+    6,
+    5
+  ],
+  "lost waiting": [
+    28,
+    4
+  ],
+  "transition matched -> matched": [
+    145867,
+    4447
+  ],
+  "transition matched -> no solid line": [
+    28,
+    4
+  ],
+  "transition no solid line -> matched": [
+    6,
+    5
+  ],
+  "transition no solid line -> no solid line": [
+    27074,
+    2653
+  ],
+  "transition other binding -> no solid line": [
+    270,
+    25
+  ],
+  "transition other binding -> other binding": [
+    382,
+    103
+  ],
+  "transition unreachable -> unreachable": [
+    4517,
+    849
+  ]
+}

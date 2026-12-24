@@ -1,0 +1,154 @@
+{
+  "cases": {
+    "sections": [
+      10313,
+      2555
+    ],
+    "outlines": [
+      7298,
+      2555
+    ],
+    "damaged": [
+      7298,
+      2555
+    ],
+    "exact target": [
+      2922,
+      988
+    ],
+    "overlap with target": [
+      4798,
+      987
+    ],
+    "divided": [
+      1542,
+      962
+    ],
+    "raw no hit": [
+      767,
+      360
+    ],
+    "inside-expression": [
+      767,
+      360
+    ]
+  },
+  "examples": {
+    "sections": [
+      "adapter_loops_on_mut_1066",
+      "self@b8_p0@L7-11:bracket:partial_privilege"
+    ],
+    "outlines": [
+      "adapter_loops_on_mut_1066",
+      [
+        "4",
+        [
+          [
+            90.0,
+            245.0
+          ],
+          [
+            105.0,
+            269.0
+          ],
+          [
+            105.0,
+            341.0
+          ],
+          [
+            90.0,
+            365.0
+          ]
+        ]
+      ]
+    ],
+    "damaged": [
+      "adapter_loops_on_mut_1066",
+      "4"
+    ],
+    "exact target": [
+      "advanced_deref",
+      "y@L4-6:bracket:partial_privilege"
+    ],
+    "overlap with target": [
+      "advanced_deref",
+      "y@L4-6:bracket:partial_privilege"
+    ],
+    "divided": [
+      "advanced_deref",
+      [
+        [
+          [
+            230.0,
+            155.0
+          ],
+          [
+            245.0,
+            185.0
+          ],
+          [
+            245.0,
+            275.0
+          ],
+          [
+            230.0,
+            305.0
+          ]
+        ],
+        [
+          [
+            "y@L4-6:bracket:partial_privilege",
+            [
+              [
+                230.0,
+                155.0
+              ],
+              [
+                245.0,
+                185.0
+              ],
+              [
+                245.0,
+                215.0
+              ]
+            ]
+          ],
+          [
+            "y@L6-8:bracket:partial_privilege",
+            [
+              [
+                245.0,
+                215.0
+              ],
+              [
+                245.0,
+                275.0
+              ]
+            ]
+          ],
+          [
+            "y@L8-9:bracket:partial_privilege",
+            [
+              [
+                245.0,
+                275.0
+              ],
+              [
+                230.0,
+                305.0
+              ]
+            ]
+          ]
+        ]
+      ]
+    ],
+    "raw no hit": [
+      "aggregate_operand_loans_1657",
+      "source@L37-38:bracket:partial_privilege"
+    ],
+    "inside-expression": [
+      "aggregate_operand_loans_1657",
+      "source@L37-38:bracket:partial_privilege"
+    ]
+  }
+}

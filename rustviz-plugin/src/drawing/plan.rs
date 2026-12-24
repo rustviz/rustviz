@@ -15,6 +15,9 @@ impl Mark {
     pub(crate) fn text(&self) -> Caption {
         rustviz_words::caption(self.causes.iter().map(|r| &r.data))
     }
+    pub(crate) fn junction(&self)->bool {
+        matches!(&self.causes[..],[Reason {data:Fact::Junction {..},..}])
+    }
     fn add(&mut self, reason:Reason) {
         if !self.causes.contains(&reason) { self.causes.push(reason); }
     }
@@ -28,6 +31,10 @@ pub(crate) struct Line {
     pub stretch:Stretch,
 }
 impl Line {
+    pub fn point(&self)->At {
+        let Key::Line(_,at)=self.site.fact else {unreachable!("line key required")};
+        at
+    }
     pub fn mark(&self)->Mark {
         Mark { causes:vec![Reason {site:self.site.clone(),data:Fact::State(self.stretch.clone())}] }
     }
@@ -104,6 +111,7 @@ fn paint(i:&Interval, waiting:bool,restriction:Option<Mode>) -> l::State {
 pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
     loop {
         let v=&t.vars[s];
+        if let Some(bound)=v.written {s=bound;continue;}
         if v.field || v.captured==Some(s) {return s;}
         let Some(parent)=v.parent else {return s;};
         s=parent;
@@ -118,16 +126,15 @@ pub(crate) fn family(t:&Table,s:Slot) -> Slot {
 fn graph(t:&Table) -> l::Graph {
     let mut g = l::Graph { body:t.def.index.as_u32() as usize, name:t.name.clone(),
         tails:t.source.tails.clone(), ..Default::default() };
-    for (n,site) in t.source.sites.iter().enumerate() {
-        let kind = match site.position {
+    for (n,row,position,loop_end,jumps) in t.source.graph_rows() {
+        let kind = match position {
             Position::Code => Kind::Code,
             Position::ScopeEnd => Kind::ScopeEnd,
             Position::Meet => Kind::Meet,
             Position::Silent => Kind::Silent,
         };
-        let row = site.row.clamp(t.source.first.max(1),t.source.last.max(1));
-        g.nodes.push(l::Node { row,loop_end:site.loop_end,kind,label:format!("{:?}",t.graph.at(n)) });
-        if site.jump.is_some() { g.jumps.push(n); }
+        g.nodes.push(l::Node { row,loop_end,kind,label:format!("{:?}",t.graph.at(n)) });
+        if jumps { g.jumps.push(n); }
     }
     g.source = (t.source.first.max(1)..=t.source.last.max(1)).map(|r|(r,r,String::new())).collect();
     g.start = g.nodes.len();
@@ -155,7 +162,7 @@ pub(crate) fn project(t:&Table) -> Plan {
     slots.sort_by_key(|&s| {
         let parent=family(t,s);
         let root=&t.vars[parent];
-        (root.row,root.span.lo(),parent,s!=parent,s)
+        (t.source.order(root),parent,s!=parent,s)
     });
     crate::bound_cells(slots.len(),t.steps.len());
     let mut ids = BTreeMap::new();
@@ -231,21 +238,14 @@ impl Plan {
 
     fn boundary(&self,t:&Table,c:usize,at:At,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
         let s=self.slots[c];
-        let (n,way)=match at {
-            At::Before(n)=>(n,None),
-            At::Along(e)=>(t.graph.edges[e].to,Some(e)),
-        };
+        let (n,way)=(at.point(&t.graph),at.way());
         let site=Evidence::new(t,Key::Line(s,at),n,way);
         if wait {return (Line {site,stretch:Stretch::Elsewhere},l::Ink::Wait)}
+        if let Some((above,below))=span {
+            return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
+        }
         let interval=t.interval(s,at,&self.intervals[c]);
         let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
-        if let Some((above,below))=span {
-            if interval.mode().is_some() && interval.state.value.whole() &&
-                !t.source.gaps.range(above+1..).next().is_some_and(|&r| r<=below) {
-                let stretch=Stretch::Inside{above,below};
-                return (Line {site,stretch},l::Ink::Here(paint(&interval,waiting,None)));
-            }
-        }
         let status=explain::edge(t,s,at,&interval);
         (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(state(&interval,waiting)))
     }
@@ -266,34 +266,37 @@ impl Plan {
                 let own=Self::on_piece(t,p,e);
                 let wait=l::waits(d,p.from,a,b);
                 if wait || a>=b {
-                    parts.push((a,b,own,wait,None));
+                    parts.push((a,b,own,if wait {Opening::Away} else {Opening::Inside}));
                     continue;
                 }
                 let mut start=a;
-                let mut cut=None;
+                let mut cut=Opening::Inside;
                 for r in a+1..=b {
-                    let point=t.source.insertions.get(&r).copied().filter(|&n|
-                        t.flow.value(&t.graph,s,At::Before(n)).stored);
-                    let on=point.is_some_and(|n|t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k)));
-                    if r>a+1 && (cut!=point || t.source.gaps.contains(&r)!=t.source.gaps.contains(&(r-1))) {
-                        parts.push((start,r-1,own,false,cut));
+                    let here=match t.source.ops.opening(&t.graph,r,&p.edges) {
+                        Opening::Here(at,_) if !t.flow.value(&t.graph,s,at).stored=>Opening::Away,
+                        other=>other,
+                    };
+                    if r>a+1 && cut!=here {
+                        parts.push((start,r-1,own,cut));
                         start=r-1;
                     }
-                    cut=point;
-                    if on {through.insert(r);}
+                    cut=here;
+                    if matches!(here,Opening::Here(_,true)) {through.insert(r);}
                 }
-                parts.push((start,b,own,false,cut));
+                parts.push((start,b,own,cut));
             }
             spans.push(parts);
         }
         let mut lines=Vec::new();
         for (p,parts) in d.pieces.iter_mut().zip(spans) {
-            let (text,ink)=parts.into_iter().map(|(a,b,own,wait,point)| {
+            let (text,ink)=parts.into_iter().map(|(a,b,own,cut)| {
                 p.rows.extend([a,b]);
-                let Some(n)=point else {return self.boundary(t,c,own,wait,Some((a,b)));};
-                let other=through.range(a+1..=b).next().is_some() && !t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k));
-                if other {self.boundary(t,c,own,true,None)}
-                else {self.boundary(t,c,At::Before(n),false,None)}
+                match cut {
+                    Opening::Inside=>self.boundary(t,c,own,false,Some((a,b))),
+                    Opening::Here(at,on) if on || through.range(a+1..=b).next().is_none()=>
+                        self.boundary(t,c,at,false,None),
+                    _=>self.boundary(t,c,own,true,None),
+                }
             }).unzip();
             d.ink.push(ink);
             lines.push(text);
@@ -316,16 +319,19 @@ impl Plan {
         let spans=stretches(d,p);
         let &(a,b)=if above {spans.last()} else {spans.first()}?;
         let edge=d.leaves.entering(p,a,b);
-        let (mut line,_)=self.boundary(t,c,Self::on_piece(t,p,edge),false,None);
-        line.site.fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
-        line.site.row=dot.row;
-        Some(Reason {site:line.site,data:Fact::State(line.stretch)})
+        let (at,way)=match t.graph.edges.get(edge) {
+            Some(e)=>(if above {e.to} else {e.from},Some(edge)),
+            None=>(0,None), // parameter edge
+        };
+        let fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
+        let site=Evidence {row:dot.row,..Evidence::new(t,fact,at,way)};
+        Some(Reason {site,data:Fact::Junction {incoming:into.len(),outgoing:out.len()}})
     }
 
     fn shown(&self,t:&Table,c:usize,mut d:l::Drawn) -> Shown {
         let s=self.slots[c];
         let mut site=Evidence::new(t,Key::Header(s),0,None);
-        site.row=t.vars[s].row;
+        site.row=t.source.heading(&t.vars[s]);
         site.arms.clear();
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
             Reason {site:site.clone(),data:Fact::Rule(rule)}).collect()};
@@ -377,7 +383,7 @@ impl Plan {
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
             Tip::Expression => Ok(End::Expression {
-                row:fact.row, early:t.source.sites[fact.at].jump==Some(Jump::Residual),
+                row:fact.row, early:t.source.residual(fact.at),
             }),
         };
         let mut arrows=Vec::<Arrow>::new();

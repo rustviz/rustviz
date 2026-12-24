@@ -1,0 +1,156 @@
+{
+  "files": 4706,
+  "cases": {
+    "source boundaries": [
+      63018,
+      4706
+    ],
+    "edges agree": [
+      61080,
+      4706
+    ],
+    "agrees": [
+      61080,
+      4706
+    ],
+    "matched marker": [
+      61080,
+      4706
+    ],
+    "before": [
+      49816,
+      4706
+    ],
+    "after": [
+      41568,
+      4554
+    ],
+    "body preserved": [
+      11903,
+      4706
+    ],
+    "after tail": [
+      2757,
+      1651
+    ],
+    "absent in both": [
+      1938,
+      1098
+    ],
+    "no anchor": [
+      1938,
+      1098
+    ],
+    "empty": [
+      1067,
+      654
+    ],
+    "test mode only before": [
+      15,
+      2
+    ],
+    "test mode only after": [
+      15,
+      2
+    ],
+    "edge split by marker": [
+      4,
+      4
+    ],
+    "edge-specific marker": [
+      4,
+      4
+    ]
+  },
+  "examples": {
+    "after tail": [
+      "adapter_loops_on_mut_1066",
+      [
+        239,
+        338,
+        [
+          249,
+          332
+        ],
+        [
+          51
+        ]
+      ]
+    ],
+    "no anchor": [
+      "approx_loop_nested_853",
+      [
+        679,
+        [
+          [
+            "after",
+            [
+              576,
+              680,
+              668,
+              674,
+              "statement"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "edge-specific marker": [
+      "loop_maybe_init_in_arm_1495",
+      [
+        "match_arm_loop",
+        731,
+        17,
+        [
+          15
+        ],
+        [
+          15,
+          45
+        ]
+      ]
+    ],
+    "test mode only before": [
+      "rv3_1954_inline_calls",
+      [
+        1346,
+        [
+          1340,
+          1602,
+          1346,
+          1381,
+          "statement"
+        ],
+        [
+          [
+            "runtime_checks",
+            [
+              0
+            ]
+          ]
+        ]
+      ]
+    ],
+    "test mode only after": [
+      "rv3_1954_inline_calls",
+      [
+        1386,
+        [
+          1340,
+          1602,
+          1346,
+          1381,
+          "statement"
+        ],
+        [
+          [
+            "runtime_checks",
+            [
+              53
+            ]
+          ]
+        ]
+      ]
+    ]
+  }
+}

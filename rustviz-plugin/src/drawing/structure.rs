@@ -32,9 +32,10 @@ impl Audit {
                 if dot.marks.is_empty() {
                     *self.totals.entry("junctions".into()).or_default()+=1;
                 }
-                let junction=|change| {
+                let junction=|change,incoming,outgoing| {
                     let from=d.pieces.iter().filter(|p|p.from==dot.node).collect::<Vec<_>>();
                     let to=d.pieces.iter().filter(|p|p.to==dot.node).collect::<Vec<_>>();
+                    if incoming!=to.len() || outgoing!=from.len() {return false;}
                     match change {
                         Change::Fork=>from.len()>1,
                         Change::Join=>to.len()>1,
@@ -44,11 +45,14 @@ impl Audit {
                             (from[0].state!=to[0].state || from[0].lane!=to[0].lane),
                     }
                 };
-                if !m.causes.iter().any(|r|match r.fact {
-                    Key::Junction{slot,node,change}=>slot==s && node==dot.node && junction(change),
-                    Key::Line(..)|Key::Header(_)|Key::Strand{..}=>false,
-                    _=>!dot.marks.is_empty(),
-                }) {
+                if m.causes.is_empty() || m.junction()!=dot.marks.is_empty()
+                    || m.text().is_empty()!=m.junction() || !m.causes.iter().all(|r|match (r.fact,&r.data) {
+                        (Key::Junction{slot,node,change},rustviz_words::Fact::Junction {incoming,outgoing})=>
+                            m.junction() && slot==s && node==dot.node && junction(change,*incoming,*outgoing),
+                        (Key::Junction{..}|Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>false,
+                        (_,rustviz_words::Fact::Junction {..})=>false,
+                        _=>!dot.marks.is_empty(),
+                    }) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
                 }
                 for r in &m.causes { events.insert((s,r.fact)); }
@@ -69,6 +73,7 @@ impl Audit {
                         }
                         Stretch::Here(State::Lent{..}|State::Guard{..}|State::Reserved{..}) if !insertion=>
                             self.flag(t,"5.limit-inside-expression",(&v.label,a,b)),
+                        Stretch::Here(_) if !insertion=>self.flag(t,"5.state-inside-expression",(&v.label,a,b)),
                         Stretch::Here(_)|Stretch::Elsewhere if length!=1=>
                             self.flag(t,"5.states",(&v.label,a,b)),
                         _=>{}
@@ -93,7 +98,12 @@ impl Audit {
             for part in &col.strand {
                 use rustviz_words::{State,Stretch};
                 *self.totals.entry("strand sections".into()).or_default()+=1;
-                if part.points.is_empty() || part.line.mark().text().len()!=1 || part.above>=part.below {
+                let range=part.above+1..=part.below;
+                let gaps=t.source.gaps.range(range).next().is_some();
+                let inside=matches!(part.line.stretch,Stretch::Inside {above,below}
+                    if (above,below)==(part.above,part.below) && !gaps);
+                if part.points.is_empty() || part.line.mark().text().len()!=usize::from(!inside) ||
+                    part.above>=part.below || !gaps && matches!(part.line.stretch,Stretch::Here(_)) {
                     self.flag(t,"5.strand",(&v.label,part.above,part.below));
                 }
                 if let Stretch::Here(State::Reference{to,..})=&part.line.stretch {

@@ -1,0 +1,2435 @@
+{
+  "population": 3855,
+  "seed": 20261225,
+  "items": [
+    {
+      "number": 1,
+      "source": "rustviz-plugin/tests/learner/closures_move_vec.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "learner__closures_move_vec",
+        "banned@b4_p1@L4:dot:borrow+parameter",
+        "state",
+        "value",
+        "state",
+        "rustc rejects `let _ = &banned;` behind L4 (E0382)",
+        [
+          "Holds",
+          [
+            "Access",
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "banned owns a Vec. deref reborrows banned immutably."
+      ],
+      "line": 4
+    },
+    {
+      "number": 2,
+      "source": "rustviz-plugin/tests/learner/threads_arc_clone_loop.rs",
+      "record": [
+        "review",
+        "origin and destination of a borrow",
+        "learner__threads_arc_clone_loop",
+        "waiters@L9:call:pass_by_mutable_reference",
+        "holder",
+        "lend",
+        "stretch",
+        "the borrow of waiters goes on behind L9",
+        [
+          "BorrowMade",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "push borrows waiters mutably until it returns."
+      ],
+      "line": 9
+    },
+    {
+      "number": 3,
+      "source": "rustviz-plugin/tests/p4_note_anchors.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "p4_note_anchors",
+        "pair.0@L8-9:line:partial_privilege",
+        "holder",
+        "borrowed",
+        "left out",
+        "L8-9: inferred keeps the borrow of pair.0 too, and isn't named; rustc: borrow later used by `&$left`",
+        [
+          "Borrowed",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "pair.0 is borrowed immutably by explicit and written. You can read pair.0 here but not change or move it."
+      ],
+      "line": 8
+    },
+    {
+      "number": 4,
+      "source": "rustviz-plugin/tests/learner/closures_compose.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "learner__closures_compose",
+        "second@b7_p1@L6:dot:borrow+parameter",
+        "state",
+        "value",
+        "state",
+        "second moved out",
+        [
+          "Holds",
+          [
+            "Access",
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "second owns a value. call reborrows second immutably until it returns."
+      ],
+      "line": 6
+    },
+    {
+      "number": 5,
+      "source": "rustviz-plugin/tests/p4_owner_segments_review.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "p4_owner_segments_review",
+        "r@b19_p1>held@L96:arrow:static_die",
+        "until",
+        "ends",
+        "how",
+        "rustc's loan of held is mutable, not immutable",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "r isn’t used on this branch, so the immutable borrow of held ends here."
+      ],
+      "line": 96
+    },
+    {
+      "number": 6,
+      "source": "rustviz-plugin/tests/inline/temporary_intervals_using_the_item_after_first_keeps_the_array_borrowe.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__temporary_intervals_using_the_item_after_first_keeps_the_array_borrowe",
+        "c>the_temporary_[String;_2]@b3_p0@L3:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "c goes into array, nowhere: it is only borrowed, not to the temporary [String; 2]",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "c moves to the temporary [String; 2]."
+      ],
+      "line": 3
+    },
+    {
+      "number": 7,
+      "source": "rustviz-plugin/tests/inline/drop_order_retained_field_then_inner_then_outer.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "inline__drop_order_retained_field_then_inner_then_outer",
+        "b@L3:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of b moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Cleanup",
+            "Scope"
+          ]
+        ]
+      ],
+      "caption": [
+        "b goes out of scope. Its Box is dropped here."
+      ],
+      "line": 3
+    },
+    {
+      "number": 8,
+      "source": "rustviz-plugin/tests/ref_end_on_other_path_1425.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "ref_end_on_other_path_1425",
+        "x1>s1@L14:arrow:static_die",
+        "until",
+        "ends",
+        "how",
+        "rustc's loan of s1 is mutable, not immutable",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "x1 isn’t used on this branch, so the immutable borrow of s1 ends here."
+      ],
+      "line": 14
+    },
+    {
+      "number": 9,
+      "source": "rustviz-plugin/tests/pattern_fixes_1169_1181_1177.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "pattern_fixes_1169_1181_1177",
+        "u@L21:dot:move",
+        "move",
+        "moves",
+        "dest",
+        "u goes into , nowhere: it is only borrowed, not to the temporary (String, String)",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "u moves to the temporary (String, String)."
+      ],
+      "line": 21
+    },
+    {
+      "number": 10,
+      "source": "rustviz-plugin/tests/assign_branch_struct_fields_1483.rs",
+      "record": [
+        "review",
+        "duration of a loan",
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "until",
+        "stretches",
+        "until",
+        "on L97 this borrow is over already",
+        [
+          "MayComeFrom",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "k borrows b immutably. b stays borrowed until k is dropped on L97."
+      ],
+      "line": 86
+    },
+    {
+      "number": 11,
+      "source": "rustviz-plugin/tests/p4_owner_segments_review.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "p4_owner_segments_review",
+        "s>drop@L56:fn:move#2",
+        "when",
+        "moves",
+        "paths",
+        "s moves on only some of the ways over L56",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When inner is false, s moves into drop."
+      ],
+      "line": 56
+    },
+    {
+      "number": 12,
+      "source": "rustviz-plugin/tests/edition2024/progen_1906_1127_44_event_on_dead_column.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "edition2024__progen_1906_1127_44_event_on_dead_column",
+        "v@L10:dot:return",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L10 to L12 rustc still has this loan of v",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "The immutable borrow of v ends here."
+      ],
+      "line": 10
+    },
+    {
+      "number": 13,
+      "source": "rustviz-plugin/tests/inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first",
+        "a@L5:dot:move+return",
+        "move",
+        "moves",
+        "dest",
+        "the value inside Some goes to x, not to x",
+        [
+          "Moves",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "The value inside Some moves to x. The immutable borrow of the value inside Some ends here. The immutable borrow of the value inside Some ends here."
+      ],
+      "line": 5
+    },
+    {
+      "number": 14,
+      "source": "rustviz-plugin/tests/ref_static_lender_mut.rs",
+      "record": [
+        "review",
+        "operand classified as read",
+        "ref_static_lender_mut",
+        "r@L9:dot:acquire+test",
+        "reason",
+        "reads",
+        "act",
+        "what r points to is written on L9",
+        [
+          "Reads",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "This line reads what r points to. This line changes COUNTER through r."
+      ],
+      "line": 9
+    },
+    {
+      "number": 15,
+      "source": "rustviz-plugin/tests/known_bugs/1626_repoint_return_let_else.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "known_bugs__1626_repoint_return_let_else",
+        "the_temporary_Args@L8:dot:owner_go_out_of_scope",
+        "drop",
+        "scope",
+        "scope",
+        "the temporary Args's scope ends on L10, not on L8",
+        [
+          "OutOfScope",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary Args goes out of scope. Its Args is dropped here."
+      ],
+      "line": 8
+    },
+    {
+      "number": 16,
+      "source": "rustviz-plugin/tests/inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "inline__brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves",
+        "r@L9:dot:owner_go_out_of_scope",
+        "drop",
+        "stillmaybe",
+        "drop",
+        "r has no value on any way: nothing is dropped",
+        [
+          "DroppedIfThere",
+          [
+            "Cleanup",
+            "Scope"
+          ]
+        ]
+      ],
+      "caption": [
+        "r goes out of scope. If it still has its value, that is dropped here."
+      ],
+      "line": 9
+    },
+    {
+      "number": 17,
+      "source": "rustviz-plugin/tests/edition2024/chain_assigns_ref_no_else_603.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "edition2024__chain_assigns_ref_no_else_603",
+        "r@b4_p1>t@L10:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L10 to L12 rustc still has this loan of t",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "The immutable borrow of t ends here."
+      ],
+      "line": 10
+    },
+    {
+      "number": 18,
+      "source": "rustviz-plugin/tests/edition2024/temporary_let_chain_partly_moved.rs",
+      "record": [
+        "review",
+        "branch condition",
+        "edition2024__temporary_let_chain_partly_moved",
+        "the_temporary_Result<String,_String>@b5_p1@L18:dot:owner_go_out_of_scope#2",
+        "when",
+        "stillmaybe",
+        "drop",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped",
+        [
+          "DroppedIfThere",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "When n &gt; 0 &amp;&amp; let Ok(u) = res() is true, the temporary Result&lt;String, String&gt; goes out of scope; if it still has its value, that is dropped here."
+      ],
+      "line": 18
+    },
+    {
+      "number": 19,
+      "source": "rustviz-plugin/tests/shared_borrow_of_ref_var_925.rs",
+      "record": [
+        "review",
+        "origin and destination of a borrow",
+        "shared_borrow_of_ref_var_925",
+        "gx>s@L42:arrow:static_borrow",
+        "holder",
+        "lend",
+        "holder",
+        "s gets no borrow of gx by its type",
+        [
+          "BorrowMade",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "s borrows gx immutably."
+      ],
+      "line": 42
+    },
+    {
+      "number": 20,
+      "source": "rustviz-plugin/tests/edition2024/temporary_let_chain_scrutinee.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "edition2024__temporary_let_chain_scrutinee",
+        "label>the_temporary_String@L19:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from label to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary String gets a String."
+      ],
+      "line": 19
+    },
+    {
+      "number": 21,
+      "source": "rustviz-plugin/tests/shapes/str8_loop_repoint_bottom_read_top.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "shapes__str8_loop_repoint_bottom_read_top",
+        "w>b@b6_p1@L29:arrow:mutable_die",
+        "when",
+        "ends",
+        "until",
+        "no borrow of b is in force on L29: it ended before",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "After the last pass, w isn’t used after this, so the mutable borrow of b ends here."
+      ],
+      "line": 29
+    },
+    {
+      "number": 22,
+      "source": "rustviz-plugin/tests/loop_break_call_arg.rs",
+      "record": [
+        "review",
+        "origin and destination of a borrow",
+        "loop_break_call_arg",
+        "re@L31:dot:borrow+return",
+        "when",
+        "lend",
+        "stretch",
+        "the borrow of what re points to goes on behind L31",
+        [
+          "BorrowMade",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "When c is true, look reborrows what re points to immutably until it returns. When c is false, re isn’t used on this branch, so the immutable borrow of e ends here. re isn’t used after this, so the immutable borrow of e ends here."
+      ],
+      "line": 31
+    },
+    {
+      "number": 23,
+      "source": "rustviz-plugin/tests/p4_indexed_review.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "p4_indexed_review",
+        "a@b32_p4@L105:dot:borrow",
+        "holder",
+        "borrowed",
+        "ended",
+        "shelf isn't used any more; shared keeps the borrow of a; rustc: borrow later used by `shared`",
+        [
+          "Borrowed",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "shared borrows a immutably. a stays borrowed until shelf is dropped on L113."
+      ],
+      "line": 105
+    },
+    {
+      "number": 24,
+      "source": "rustviz-plugin/tests/inline/temporary_receipts_result_and_staging_on_one_row_have_one_producer.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__temporary_receipts_result_and_staging_on_one_row_have_one_producer",
+        "value>the_temporary_String@L4:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "value goes into consume, not to the temporary String",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "value moves to the temporary String."
+      ],
+      "line": 4
+    },
+    {
+      "number": 25,
+      "source": "rustviz-plugin/tests/box_partial_move_890.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "box_partial_move_890",
+        "bp@L40:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of bp moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "bp goes out of scope. Its Box is dropped here."
+      ],
+      "line": 40
+    },
+    {
+      "number": 26,
+      "source": "rustviz-plugin/tests/learner/methods_hit_current_player.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "learner__methods_hit_current_player",
+        "n@L13:dot:duplicate+owner_go_out_of_scope",
+        "drop",
+        "scope",
+        "scope",
+        "n's scope ends on L14, not on L13",
+        [
+          "OutOfScope",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "n is copied into the new usize. n goes out of scope."
+      ],
+      "line": 13
+    },
+    {
+      "number": 27,
+      "source": "rustviz-plugin/tests/reborrow_end_in_arm_then_fn_1532.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "reborrow_end_in_arm_then_fn_1532",
+        "m2@L4:dot:return",
+        "when",
+        "ends",
+        "condition",
+        "no way with this condition comes here",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "When b is true, m2 isn’t used on this branch, so the mutable borrow of what m points to ends here."
+      ],
+      "line": 4
+    },
+    {
+      "number": 28,
+      "source": "rustviz-plugin/tests/ref_end_on_other_path_1425.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "ref_end_on_other_path_1425",
+        "x4@L58:dot:return",
+        "until",
+        "ends",
+        "until",
+        "on L58 the borrow of s4 is kept by m4, not by x4",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "x4 isn’t used on this branch, so the immutable borrow of s4 ends here."
+      ],
+      "line": 58
+    },
+    {
+      "number": 29,
+      "source": "rustviz-plugin/tests/known_bugs/1588_field_repoint_in_arm.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "known_bugs__1588_field_repoint_in_arm",
+        "h@b11_p3>s@b11_p3@L51:arrow:static_die",
+        "until",
+        "ends",
+        "place",
+        "rustc has no loan of s on L51",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "h isn’t used on this branch, so the immutable borrow of s ends here."
+      ],
+      "line": 51
+    },
+    {
+      "number": 30,
+      "source": "rustviz-plugin/tests/struct_update_unbound.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "struct_update_unbound",
+        "p.name>the_temporary_P@b7_p0@L12:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "p.name goes into , not to the temporary P",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "p.name moves to the temporary P."
+      ],
+      "line": 12
+    },
+    {
+      "number": 31,
+      "source": "rustviz-plugin/tests/borrow_end_nll.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "borrow_end_nll",
+        "m1>w@L72:arrow:mutable_die",
+        "until",
+        "ends",
+        "until",
+        "on L72 the borrow of w is kept by m2, not by m1",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "m1 isn’t used after this, so the mutable borrow of w ends here."
+      ],
+      "line": 72
+    },
+    {
+      "number": 32,
+      "source": "rustviz-plugin/tests/try_in_tuple_scrutinee_arm.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "try_in_tuple_scrutinee_arm",
+        "y>the_temporary_(Option<String>,_Option<String>)@b3_p0@L8:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "y goes into , nowhere: it is only borrowed, not to the temporary (Option<String>, Option<String>)",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "y moves to the temporary (Option&lt;String&gt;, Option&lt;String&gt;)."
+      ],
+      "line": 8
+    },
+    {
+      "number": 33,
+      "source": "rustviz-plugin/tests/known_bugs/1699_try_projected_place.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "known_bugs__1699_try_projected_place",
+        "maybe_nested@L55:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of maybe_nested moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "maybe_nested goes out of scope. Its Box is dropped here."
+      ],
+      "line": 55
+    },
+    {
+      "number": 34,
+      "source": "rustviz-plugin/tests/learner/threads_scope_finds_winner.rs",
+      "record": [
+        "review",
+        "origin and destination of a borrow",
+        "learner__threads_scope_finds_winner",
+        "tickets@b4_p0@L7:call:pass_by_static_reference",
+        "holder",
+        "lend",
+        "stretch",
+        "the borrow of tickets goes on behind L7",
+        [
+          "BorrowMade",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "thread::scope borrows tickets immutably until it returns."
+      ],
+      "line": 7
+    },
+    {
+      "number": 35,
+      "source": "rustviz-plugin/tests/known_bugs/1580_repoint_nested_arm_dead_loan.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "known_bugs__1580_repoint_nested_arm_dead_loan",
+        "r@b7_p4@L64:dot:return",
+        "until",
+        "ends",
+        "place",
+        "rustc has no loan of s on L64",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "r isn’t used on this branch, so the immutable borrow of s ends here."
+      ],
+      "line": 64
+    },
+    {
+      "number": 36,
+      "source": "rustviz-plugin/tests/mut_ref_passed_as_shared_1329.rs",
+      "record": [
+        "review",
+        "operand classified as read",
+        "mut_ref_passed_as_shared_1329",
+        "r@b15_p0@L21:dot:acquire+return+test",
+        "reason",
+        "reads",
+        "act",
+        "what r points to is written on L21",
+        [
+          "Reads",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "This line reads what r points to. This line changes e through r. r isn’t used after this, so the mutable borrow of e ends here."
+      ],
+      "line": 21
+    },
+    {
+      "number": 37,
+      "source": "rustviz-plugin/tests/break_field_out_1280.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "break_field_out_1280",
+        "returned>the_temporary_String@b21_p5@L97:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from returned to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary String gets a String."
+      ],
+      "line": 97
+    },
+    {
+      "number": 38,
+      "source": "rustviz-plugin/tests/struct_parts_follow_moves_1154_1168.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "struct_parts_follow_moves_1154_1168",
+        "q3>the_temporary_(Q,_i32)@L21:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "q3 goes into , not to the temporary (Q, i32)",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "q3 moves to the temporary (Q, i32)."
+      ],
+      "line": 21
+    },
+    {
+      "number": 39,
+      "source": "rustviz-plugin/tests/ext_temp_in_some_or_array_1357.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "ext_temp_in_some_or_array_1357",
+        "String::from>the_temporary_String@b5_p1@L19:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from String::from to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary String gets a String."
+      ],
+      "line": 19
+    },
+    {
+      "number": 40,
+      "source": "rustviz-plugin/tests/ref_reassigned_other_ref_dead_1439.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "ref_reassigned_other_ref_dead_1439",
+        "s5@L67:dot:return",
+        "until",
+        "ends",
+        "kept",
+        "behind L67 the borrow of s5 is still in force: x5 keeps it; rustc: borrow later used by `x5`",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "The immutable borrow of s5 ends here."
+      ],
+      "line": 67
+    },
+    {
+      "number": 41,
+      "source": "rustviz-plugin/tests/learner/closures_compose.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "learner__closures_compose",
+        "first@b7_p1@L6:dot:borrow+parameter",
+        "state",
+        "value",
+        "state",
+        "first moved out",
+        [
+          "Holds",
+          [
+            "Access",
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "first owns a value. call reborrows first immutably until it returns."
+      ],
+      "line": 6
+    },
+    {
+      "number": 42,
+      "source": "rustviz-plugin/tests/assign_branch_reborrow_holder_1482.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "assign_branch_reborrow_holder_1482",
+        "vec!>w@b5_p0@L59:fn:move",
+        "move",
+        "newvalue",
+        "act",
+        "w gets no value on L59",
+        [
+          "GetsNew",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "w gets a Vec."
+      ],
+      "line": 59
+    },
+    {
+      "number": 43,
+      "source": "rustviz-plugin/tests/let_else_temp_fork_1481.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "let_else_temp_fork_1481",
+        "the_temporary_Option<(String,_String)>@b14_p4@L58:dot:owner_go_out_of_scope",
+        "drop",
+        "scope",
+        "scope",
+        "the temporary Option<(String, String)>'s scope ends on L61, not on L58",
+        [
+          "OutOfScope",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary Option&lt;(String, String)&gt; goes out of scope. Its Option&lt;(String, String)&gt; is dropped here."
+      ],
+      "line": 58
+    },
+    {
+      "number": 44,
+      "source": "rustviz-plugin/tests/scrutinee_temp_wording_794.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "scrutinee_temp_wording_794",
+        "f>x@b6_p0@L31:arrow:move",
+        "move",
+        "moves",
+        "act",
+        "nothing is done with f on L31",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "f moves to x."
+      ],
+      "line": 31
+    },
+    {
+      "number": 45,
+      "source": "rustviz-plugin/tests/shapes/cr_o18_loop_later.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "shapes__cr_o18_loop_later",
+        "b@L9:dot:borrow+return",
+        "when",
+        "ends",
+        "until",
+        "no borrow of b is in force on L9: it ended before",
+        [
+          "BorrowEnds",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "When i == 0 is true, r borrows b immutably; the immutable borrow of b ends here. After the last pass, r isn’t used after this, so the immutable borrow of b ends here."
+      ],
+      "line": 9
+    },
+    {
+      "number": 46,
+      "source": "rustviz-plugin/tests/exit_maybe_init_1436.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "exit_maybe_init_1436",
+        "String::from>the_temporary_String@b13_p0@L108:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from String::from to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When c is true, the temporary String gets a String."
+      ],
+      "line": 108
+    },
+    {
+      "number": 47,
+      "source": "rustviz-plugin/tests/box_partial_move_890.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "box_partial_move_890",
+        "bq@L40:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of bq moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "bq goes out of scope. Its Box is dropped here."
+      ],
+      "line": 40
+    },
+    {
+      "number": 48,
+      "source": "rustviz-plugin/tests/inline/geometry_routes_guard_rail_borrowed_match.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "inline__geometry_routes_guard_rail_borrowed_match",
+        "item@L6:dot:owner_go_out_of_scope+return",
+        "drop",
+        "scope",
+        "scope",
+        "item's scope ends on L12, not on L6",
+        [
+          "OutOfScope",
+          [
+            "Access",
+            "Cleanup",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "The immutable borrow of item ends here. item goes out of scope. Its Option is dropped here."
+      ],
+      "line": 6
+    },
+    {
+      "number": 49,
+      "source": "rustviz-plugin/tests/rv3_temporary_review.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "rv3_temporary_review",
+        "caller>f@b31_p0@L58:arrow:init_ref_param",
+        "move",
+        "param",
+        "type",
+        "f is a `fn() -> !`, not a function pointer",
+        [
+          "Passed",
+          [
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "The caller passes a function pointer as f."
+      ],
+      "line": 58
+    },
+    {
+      "number": 50,
+      "source": "rustviz-plugin/tests/assign_branch_struct_fields_1483.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "holder",
+        "borrowed",
+        "place",
+        "on a path here a's borrow is held by r, not by h; rustc: borrow later used by `r`",
+        [
+          "Borrowed",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "r borrows a immutably. a stays borrowed until h is dropped on L37."
+      ],
+      "line": 25
+    },
+    {
+      "number": 51,
+      "source": "rustviz-plugin/tests/manually_drop_maybe_moved_1147.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "manually_drop_maybe_moved_1147",
+        "u@L89:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of u moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "u goes out of scope. Its S is dropped here."
+      ],
+      "line": 89
+    },
+    {
+      "number": 52,
+      "source": "rustviz-plugin/tests/inline/tooltip_receiver_interval_split_question.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "inline__tooltip_receiver_interval_split_question",
+        "val@L3:dot:acquire+move+return",
+        "when",
+        "ends",
+        "scope",
+        "the program has no variable `val`: the compiler made it",
+        [
+          "BorrowEnds",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "When ? succeeds, val gets a mutable reference; val moves into push; val isn’t used after this, so the mutable borrow of o ends here."
+      ],
+      "line": 3
+    },
+    {
+      "number": 53,
+      "source": "rustviz-plugin/tests/edition2024/opaque_fork_end_1884.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "edition2024__opaque_fork_end_1884",
+        "caller>route@L7:arrow:init_ref_param",
+        "move",
+        "param",
+        "type",
+        "route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer",
+        [
+          "Passed",
+          [
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "The caller passes a function pointer as route."
+      ],
+      "line": 7
+    },
+    {
+      "number": 54,
+      "source": "rustviz-plugin/tests/or_pattern_while_let_different_places.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "or_pattern_while_let_different_places",
+        "u.1@L3-4:line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L3-4: on the ways a program can take u.1 has its value",
+        [
+          "MayLack",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "u.1 may have no value yet."
+      ],
+      "line": 3
+    },
+    {
+      "number": 55,
+      "source": "rustviz-plugin/tests/learner/refcell_match_on_borrow.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "learner__refcell_match_on_borrow",
+        "queue@L5:dot:borrow",
+        "holder",
+        "borrowed",
+        "holder",
+        "n has no borrow of queue on L5",
+        [
+          "Borrowed",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "borrow borrows queue immutably. queue stays borrowed until n is dropped on L8."
+      ],
+      "line": 5
+    },
+    {
+      "number": 56,
+      "source": "rustviz-plugin/tests/learner/closures_compose.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "learner__closures_compose",
+        "second@b3_p0>caller@L6:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name caller: nothing in it goes from second to caller",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "second moves into the closure."
+      ],
+      "line": 6
+    },
+    {
+      "number": 57,
+      "source": "rustviz-plugin/tests/rv3_temporary_review.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "rv3_temporary_review",
+        "x@b11_p0>the_temporary_String@b11_p0@L21:arrow:mutable_die",
+        "arrow",
+        "oneend",
+        "one end",
+        "it doesn't name the_temporary_String: nothing in it goes from x to the_temporary_String",
+        [
+          "",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "x isn’t used after this, so the mutable borrow of the temporary String ends here."
+      ],
+      "line": 21
+    },
+    {
+      "number": 58,
+      "source": "rustviz-plugin/tests/let_temp_dropped_at_panic.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "let_temp_dropped_at_panic",
+        "r>the_temporary_String@L7:arrow:static_die",
+        "arrow",
+        "oneend",
+        "one end",
+        "it doesn't name the_temporary_String: nothing in it goes from r to the_temporary_String",
+        [
+          "",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "When x == 0 is true, r isn’t used on this branch, so the immutable borrow of the temporary String ends here."
+      ],
+      "line": 7
+    },
+    {
+      "number": 59,
+      "source": "rustviz-plugin/tests/rv3_issues/1711_struct_array_elem_and_box_content_moved.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "rv3_issues__1711_struct_array_elem_and_box_content_moved",
+        "p.q@L7:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of p.q moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "Its Box is dropped here."
+      ],
+      "line": 7
+    },
+    {
+      "number": 60,
+      "source": "rustviz-plugin/tests/scrutinee_literal_temps_954.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "scrutinee_literal_temps_954",
+        "the_temporary_Q@b11_p1.name>the_temporary_(Option<String>,_String)@b11_p1@L33:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "field name of the temporary Q goes into , nowhere: it is only borrowed, not to the temporary (Option<String>, String)",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "field name of the temporary Q moves to the temporary (Option&lt;String&gt;, String)."
+      ],
+      "line": 33
+    },
+    {
+      "number": 61,
+      "source": "rustviz-plugin/tests/or_pattern_tuple_scrutinee_nested.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "or_pattern_tuple_scrutinee_nested",
+        "the_temporary_(String,_(String,_String))@b6_p3.1.1@L30-31:line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L30-31: on the ways a program can take field 1 of field 1 of the temporary (String, (String, String)) has its value",
+        [
+          "MayLack",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "field 1 of field 1 of the temporary (String, (String, String)) may have no value yet."
+      ],
+      "line": 30
+    },
+    {
+      "number": 62,
+      "source": "rustviz-plugin/tests/inline/opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o.rs",
+      "record": [
+        "review",
+        "branch condition",
+        "inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o",
+        "x@L3:dot:move",
+        "when",
+        "building",
+        "condition",
+        "nothing is done with x on L3; it is true the other way round",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When b is true, x moves into the new Option."
+      ],
+      "line": 3
+    },
+    {
+      "number": 63,
+      "source": "rustviz-plugin/tests/inline/opt_middle_name.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "inline__opt_middle_name",
+        "full_name>the_temporary_String@b9_p0@L26:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from full_name to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary String gets a String."
+      ],
+      "line": 26
+    },
+    {
+      "number": 64,
+      "source": "rustviz-plugin/tests/inline/leaving_arms_value_skips_a_match_arm_that_returns.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__leaving_arms_value_skips_a_match_arm_that_returns",
+        "engine@L9:dot:acquire",
+        "move",
+        "newvalue",
+        "act",
+        "engine gets no value on L9",
+        [
+          "GetsNew",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "engine gets a String."
+      ],
+      "line": 9
+    },
+    {
+      "number": 65,
+      "source": "rustviz-plugin/tests/inline/drop_glyphs_two_fields_of_a_tuple_remain.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__drop_glyphs_two_fields_of_a_tuple_remain",
+        "b@L6:dot:move",
+        "move",
+        "moves",
+        "dest",
+        "b goes into array, nowhere: it is only borrowed, not to the temporary [String; 3]",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "b moves to the temporary [String; 3]."
+      ],
+      "line": 6
+    },
+    {
+      "number": 66,
+      "source": "rustviz-plugin/tests/known_bugs/1694_nested_overlapping_loans.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "known_bugs__1694_nested_overlapping_loans",
+        "v17@L20:dot:borrow+return",
+        "until",
+        "ends",
+        "kept",
+        "behind L20 the borrow of v17 is still in force: other17 keeps it; rustc: borrow later used by `other17`",
+        [
+          "BorrowEnds",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "deref borrows v17 immutably. The immutable borrow of v17 ends here."
+      ],
+      "line": 20
+    },
+    {
+      "number": 67,
+      "source": "ref/read-programs/c1__iter_zip_scores.rs",
+      "record": [
+        "review",
+        "operand classified as read",
+        "c1__iter_zip_scores",
+        "bonus@b4_p1@L11:dot:acquire+test",
+        "reason",
+        "reads",
+        "act",
+        "bonus is lent mutably on L11",
+        [
+          "Reads",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "This line reads bonus. This line changes bonus."
+      ],
+      "line": 11
+    },
+    {
+      "number": 68,
+      "source": "ref/read-programs/e3__labels_break_value.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "e3__labels_break_value",
+        "product@b4_p1@L24:dot:owner_go_out_of_scope",
+        "drop",
+        "scope",
+        "scope",
+        "product's scope ends on L25, not on L24",
+        [
+          "OutOfScope",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "product goes out of scope."
+      ],
+      "line": 24
+    },
+    {
+      "number": 69,
+      "source": "rustviz-plugin/tests/literal_holds_refs_1433.rs",
+      "record": [
+        "review",
+        "duration of a loan",
+        "literal_holds_refs_1433",
+        "e@L23:dot:borrow",
+        "until",
+        "stretches",
+        "kept",
+        "behind L23 the borrow is still in force: a hidden value, x keeps it",
+        [
+          "MayComeFrom",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The loop borrows e immutably. e stays borrowed until x is dropped on L23."
+      ],
+      "line": 23
+    },
+    {
+      "number": 70,
+      "source": "rustviz-plugin/tests/vfix14a2_nc5_break_if_value.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "vfix14a2_nc5_break_if_value",
+        "a@L10:dot:move+owner_go_out_of_scope",
+        "when",
+        "moves",
+        "paths",
+        "a moves on only some of the ways over L10",
+        [
+          "Moves",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "When d is true, a moves to n. When c is true, a goes out of scope; if it still has its value, that is dropped here."
+      ],
+      "line": 10
+    },
+    {
+      "number": 71,
+      "source": "rustviz-plugin/tests/non_ascii_names_1160.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "non_ascii_names_1160",
+        "String::from>名前@L12:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name 名前: nothing in it goes from String::from to 名前",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "名前 gets a String."
+      ],
+      "line": 12
+    },
+    {
+      "number": 72,
+      "source": "rustviz-plugin/tests/geometry_1907/rv3_1907_1127_05_line_through_fork.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "geometry_1907__rv3_1907_1127_05_line_through_fork",
+        "s3@L8-9:line:partial_privilege",
+        "state",
+        "value",
+        "type",
+        "L8-9: s3 is a `()`, not a unit value",
+        [
+          "Holds",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "s3 holds a unit value."
+      ],
+      "line": 8
+    },
+    {
+      "number": 73,
+      "source": "rustviz-plugin/tests/let_pattern_literal_unbound_moves.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "let_pattern_literal_unbound_moves",
+        "u@L22:dot:move",
+        "move",
+        "moves",
+        "dest",
+        "u goes into array, nowhere: it is only borrowed, not to the temporary [String; 3]",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "u moves to the temporary [String; 3]."
+      ],
+      "line": 22
+    },
+    {
+      "number": 74,
+      "source": "rustviz-plugin/tests/learner/slices_double_ends.rs",
+      "record": [
+        "review",
+        "operand classified as read",
+        "learner__slices_double_ends",
+        "only@L6:dot:acquire+return+test",
+        "reason",
+        "reads",
+        "act",
+        "what only points to is written on L6",
+        [
+          "Reads",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "This line reads what only points to. This line changes an element of what values points to through only. only isn’t used after this, so the mutable borrow of an element of what values points to ends here."
+      ],
+      "line": 6
+    },
+    {
+      "number": 75,
+      "source": "rustviz-plugin/tests/p4_owner_segments_review.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "p4_owner_segments_review",
+        "l>left@L72:arrow:mutable_die",
+        "until",
+        "ends",
+        "until",
+        "no borrow of left is in force on L72: it ended before",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "l isn’t used on this branch, so the mutable borrow of left ends here."
+      ],
+      "line": 72
+    },
+    {
+      "number": 76,
+      "source": "rustviz-plugin/tests/known_bugs/1796_dead_loan_maybe_repoint.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "known_bugs__1796_dead_loan_maybe_repoint",
+        "x@L6:dot:borrow+return",
+        "until",
+        "ends",
+        "how",
+        "rustc's loan of x is mutable, not immutable",
+        [
+          "BorrowEnds",
+          [
+            "Access",
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "push borrows x mutably until it returns. The immutable borrow of x ends here."
+      ],
+      "line": 6
+    },
+    {
+      "number": 77,
+      "source": "rustviz-plugin/tests/rv3_issues/1809_nested_box_move_out.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "rv3_issues__1809_nested_box_move_out",
+        "boxed@L5:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of boxed moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "boxed goes out of scope. Its Box is dropped here."
+      ],
+      "line": 5
+    },
+    {
+      "number": 78,
+      "source": "rustviz-plugin/tests/one_line_diamond_1306_1308_1309.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "one_line_diamond_1306_1308_1309",
+        "e@L48:dot:acquire+drop",
+        "when",
+        "newvalue",
+        "paths",
+        "e gets it on only some of the ways over L48",
+        [
+          "GetsNew",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "When d is false, e gets a String; the old value of e is dropped here."
+      ],
+      "line": 48
+    },
+    {
+      "number": 79,
+      "source": "rustviz-plugin/tests/edition2024/opaque_fork_end_1884.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "edition2024__opaque_fork_end_1884",
+        "route@L16-17:line:partial_privilege",
+        "state",
+        "value",
+        "type",
+        "L16-17: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer",
+        [
+          "Holds",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "route holds a function pointer."
+      ],
+      "line": 16
+    },
+    {
+      "number": 80,
+      "source": "rustviz-plugin/tests/inline/ref_last_line.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "inline__ref_last_line",
+        "last@L3-4:line:full_privilege",
+        "holder",
+        "borrows",
+        "holder",
+        "L3-4: last borrows what line points to on no path here",
+        [
+          "IsBorrowing",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "last holds an Option that borrows what text points to and what line points to."
+      ],
+      "line": 3
+    },
+    {
+      "number": 81,
+      "source": "rustviz-plugin/tests/or_pattern_let_struct_different_places.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "or_pattern_let_struct_different_places",
+        "t.1@L5-6:line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L5-6: on the ways a program can take t.1 has its value",
+        [
+          "MayLack",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "t.1 may have no value yet."
+      ],
+      "line": 5
+    },
+    {
+      "number": 82,
+      "source": "rustviz-plugin/tests/learner/closures_counter_returned_twice.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "learner__closures_counter_returned_twice",
+        "count@b3_p0>caller@L3:arrow:copy",
+        "arrow",
+        "oneend",
+        "one end",
+        "it doesn't name caller: nothing in it goes from count to caller",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "count is copied into the closure."
+      ],
+      "line": 3
+    },
+    {
+      "number": 83,
+      "source": "rustviz-plugin/tests/rv3_issues/1787_box_emptied_return_if.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "rv3_issues__1787_box_emptied_return_if",
+        "b@L8:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of b moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "b goes out of scope. Its Box is dropped here."
+      ],
+      "line": 8
+    },
+    {
+      "number": 84,
+      "source": "rustviz-plugin/tests/edition2024/dead_else_review_1873.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "edition2024__dead_else_review_1873",
+        "saved@b17_p0@L94-95:line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L94-95: on the ways a program can take saved has its value",
+        [
+          "MayLack",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "saved may have no value yet."
+      ],
+      "line": 94
+    },
+    {
+      "number": 85,
+      "source": "rustviz-plugin/tests/ref_end_on_other_path_1425.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "ref_end_on_other_path_1425",
+        "x5>s5@L70:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L70 to L74 rustc still has this loan of s5",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "x5 isn’t used after this, so the immutable borrow of s5 ends here."
+      ],
+      "line": 70
+    },
+    {
+      "number": 86,
+      "source": "rustviz-plugin/tests/ctor_literals_768.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "ctor_literals_768",
+        "s@L29-30:line:partial_privilege",
+        "state",
+        "readonly",
+        "until",
+        "L29-30: this borrow of s ends on L41, not on L43",
+        [
+          "Restricted",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "s is borrowed immutably by b. Until L43, you can read s but not change or move it."
+      ],
+      "line": 29
+    },
+    {
+      "number": 87,
+      "source": "rustviz-plugin/tests/inline/geometry_routes_match_position_jump_around_loop.rs",
+      "record": [
+        "review",
+        "destruction and remaining value",
+        "inline__geometry_routes_match_position_jump_around_loop",
+        "node@L13:dot:owner_go_out_of_scope",
+        "drop",
+        "dropped",
+        "part",
+        "a part of node moved out before: only the rest is dropped",
+        [
+          "ItsDropped",
+          [
+            "Access",
+            "Cleanup"
+          ]
+        ]
+      ],
+      "caption": [
+        "node goes out of scope. Its Box is dropped here."
+      ],
+      "line": 13
+    },
+    {
+      "number": 88,
+      "source": "rustviz-plugin/tests/p4_owner_segments_review.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "p4_owner_segments_review",
+        "s>drop@L56:fn:move",
+        "when",
+        "moves",
+        "paths",
+        "s moves on only some of the ways over L56",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When inner is true, s moves into drop."
+      ],
+      "line": 56
+    },
+    {
+      "number": 89,
+      "source": "rustviz-plugin/tests/one_line_nested_if_return_1534.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "one_line_nested_if_return_1534",
+        "s2@b6_p3>drop@L22:arrow:move",
+        "when",
+        "moves",
+        "paths",
+        "s2 moves on only some of the ways over L22",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When s2.is_empty() is true, s2 moves into drop."
+      ],
+      "line": 22
+    },
+    {
+      "number": 90,
+      "source": "rustviz-plugin/tests/boxed_closure_borrow_1104.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "boxed_closure_borrow_1104",
+        "v@L53:dot:borrow",
+        "holder",
+        "borrowed",
+        "ended",
+        "m isn't used any more; r keeps the borrow of v",
+        [
+          "Borrowed",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "r borrows v immutably. v stays borrowed until m is dropped on L57."
+      ],
+      "line": 53
+    },
+    {
+      "number": 91,
+      "source": "rustviz-plugin/tests/inline/geometry_routes_staged_exit_plain.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "inline__geometry_routes_staged_exit_plain",
+        "x>v@L3:arrow:move",
+        "when",
+        "moves",
+        "paths",
+        "x moves on only some of the ways over L3",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "When left is true, x moves to v."
+      ],
+      "line": 3
+    },
+    {
+      "number": 92,
+      "source": "rustviz-plugin/tests/known_bugs/1653_or_pattern_unreachable.rs",
+      "record": [
+        "review",
+        "state at insertion on line",
+        "known_bugs__1653_or_pattern_unreachable",
+        "else_pair.1@L37-38:line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L37-38: on the ways a program can take else_pair.1 has its value",
+        [
+          "MayLack",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "else_pair.1 may have no value yet."
+      ],
+      "line": 37
+    },
+    {
+      "number": 93,
+      "source": "ref/read-programs/c2__iter_word_count.rs",
+      "record": [
+        "review",
+        "target and holders of a loan",
+        "c2__iter_word_count",
+        "pairs@L11-12:line:full_privilege",
+        "holder",
+        "borrows",
+        "holder",
+        "L11-12: pairs borrows what word points to on no path here",
+        [
+          "IsBorrowing",
+          [
+            "Line"
+          ]
+        ]
+      ],
+      "caption": [
+        "pairs holds a Vec that borrows text and what word points to."
+      ],
+      "line": 11
+    },
+    {
+      "number": 94,
+      "source": "rustviz-plugin/tests/learner/lets_chain_borrow_and_copy.rs",
+      "record": [
+        "review",
+        "release of a loan",
+        "learner__lets_chain_borrow_and_copy",
+        "name>form.name@L8:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L8 to L9 rustc still has this loan of form.name",
+        [
+          "BorrowEnds",
+          [
+            "End"
+          ]
+        ]
+      ],
+      "caption": [
+        "name isn’t used on this branch, so the immutable borrow of form.name ends here."
+      ],
+      "line": 8
+    },
+    {
+      "number": 95,
+      "source": "rustviz-plugin/tests/s1_lifecycle_paths.rs",
+      "record": [
+        "review",
+        "placement of scope exit",
+        "s1_lifecycle_paths",
+        "o@L63:dot:owner_go_out_of_scope",
+        "when",
+        "scope",
+        "scope",
+        "o's scope ends on L63, not on L63",
+        [
+          "OutOfScope",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "After the last pass, o goes out of scope."
+      ],
+      "line": 63
+    },
+    {
+      "number": 96,
+      "source": "rustviz-plugin/tests/for_moved_mut_binding_1511.rs",
+      "record": [
+        "review",
+        "duration of a loan",
+        "for_moved_mut_binding_1511",
+        "b@L30:dot:borrow",
+        "until",
+        "stretches",
+        "kept",
+        "behind L30 the borrow is still in force: a hidden value, h keeps it",
+        [
+          "MayComeFrom",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The loop borrows b mutably. b stays borrowed until h is dropped on L30."
+      ],
+      "line": 30
+    },
+    {
+      "number": 97,
+      "source": "rustviz-plugin/tests/learner/match_result_replaces_parameter.rs",
+      "record": [
+        "review",
+        "passage endpoints",
+        "learner__match_result_replaces_parameter",
+        "shorten>the_temporary_String@L17:arrow:move",
+        "arrow",
+        "arrow",
+        "arrow",
+        "it doesn't name the_temporary_String: nothing in it goes from shorten to the_temporary_String",
+        [
+          "",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "The temporary String gets a String."
+      ],
+      "line": 17
+    },
+    {
+      "number": 98,
+      "source": "rustviz-plugin/tests/fnonce_call_value_tail_1526.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "fnonce_call_value_tail_1526",
+        "s7@b10_p1@L38:dot:move+parameter",
+        "state",
+        "value",
+        "state",
+        "rustc rejects `let _ = &s7;` behind L38 (E0382)",
+        [
+          "Holds",
+          [
+            "Access",
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "s7 owns a String. s7 moves to the caller."
+      ],
+      "line": 38
+    },
+    {
+      "number": 99,
+      "source": "rustviz-plugin/tests/rv3_issues/1678_closure_shared_capture_read_before_call_b.rs",
+      "record": [
+        "review",
+        "state when a parameter arrives",
+        "rv3_issues__1678_closure_shared_capture_read_before_call_b",
+        "owned@b4_p1@L4:dot:move+parameter",
+        "state",
+        "value",
+        "state",
+        "rustc rejects `let _ = &owned;` behind L4 (E0382)",
+        [
+          "Holds",
+          [
+            "Access",
+            "Entry"
+          ]
+        ]
+      ],
+      "caption": [
+        "owned owns a String. owned moves into drop."
+      ],
+      "line": 4
+    },
+    {
+      "number": 100,
+      "source": "rustviz-plugin/tests/edition2024/tuple_let_chain_971.rs",
+      "record": [
+        "review",
+        "destination of an operand",
+        "edition2024__tuple_let_chain_971",
+        "g>the_temporary_(String,_String)@b4_p1@L16:arrow:move",
+        "move",
+        "moves",
+        "dest",
+        "g goes into , to y, not to the temporary (String, String)",
+        [
+          "Moves",
+          [
+            "Access"
+          ]
+        ]
+      ],
+      "caption": [
+        "g moves to the temporary (String, String)."
+      ],
+      "line": 16
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "state agrees": [
+    4,
+    2,
+    [
+      "rustviz-plugin/tests/mixed_init_review_1902.rs",
+      "imaginary_move",
+      20,
+      "s",
+      "read"
+    ]
+  ],
+  "state persists": [
+    833,
+    256,
+    [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      "main",
+      152,
+      "store.items",
+      "move"
+    ]
+  ],
+  "unexplained-read no conflict": [
+    1,
+    1,
+    [
+      "rustviz-plugin/tests/mixed_init_review_1902.rs",
+      "imaginary_move",
+      20,
+      "s",
+      "read"
+    ]
+  ],
+  "word no conflict": [
+    1,
+    1,
+    [
+      "rustviz-plugin/tests/inline/geometry_routes_ports_inner_and_outer_merges_are_connected.rs",
+      "f",
+      15,
+      "s",
+      "read"
+    ]
+  ],
+  "word persists": [
+    7,
+    3,
+    [
+      "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+      "main",
+      13,
+      "r",
+      "assign"
+    ]
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "same named binding": [
+      218,
+      171
+    ],
+    "detected missing dereference": [
+      218,
+      171
+    ],
+    "detected missing binding": [
+      218,
+      171
+    ],
+    "dereferenced name": [
+      367,
+      171
+    ],
+    "temporary across a gap": [
+      18,
+      17
+    ],
+    "keeper name": [
+      152,
+      17
+    ]
+  },
+  "raw": 388,
+  "verified": 388,
+  "unresolved": [],
+  "failures": []
+}

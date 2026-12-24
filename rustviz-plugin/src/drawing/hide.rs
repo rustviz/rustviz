@@ -25,7 +25,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     if let Key::End(i)=e.fact {
         let r=&t.relations.ends[i];
         if t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
-        if t.expansions.terminal(r) {return Some(Desugared);}
+        if !t.limits.ends[i].visible {return Some(Desugared);}
     }
     if let Key::Saved(i) = e.fact {
         if t.saved[i].origin!=SavedOrigin::Local { return Some(Check); }
@@ -49,8 +49,7 @@ fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
     use Reason::*;
     let v=&t.vars[place];
     if v.temporary() {
-        if matches!(t.source.sites[n].generated,Written::For|Written::Try|Written::Await) ||
-            matches!(Written::at(t.vars[v.root()].span),Written::For|Written::Try|Written::Await) {
+        if t.source.implicit(n,&t.vars[v.root()]) {
             return Some(Desugared);
         }
         if t.temporaries.hidden(v) { return Some(Temporary); }

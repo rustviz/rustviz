@@ -1,0 +1,55 @@
+{
+  "cases": {
+    "shown": [
+      11824,
+      1842
+    ],
+    "same body": [
+      11822,
+      1841
+    ],
+    "file not asked": [
+      2,
+      1
+    ]
+  },
+  "examples": {
+    "file not asked": [
+      "file not asked",
+      "rustviz-plugin/tests/no_crash/type_ever_larger.rs",
+      "main",
+      "name",
+      6,
+      7,
+      9,
+      null,
+      {
+        "Borrowed": {
+          "by": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "nest",
+              "var": "nest"
+            }
+          ],
+          "how": "Shared",
+          "line": 8,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "name",
+            "var": "name"
+          }
+        }
+      },
+      []
+    ]
+  }
+}

@@ -36,11 +36,13 @@ pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Secti
         let Some(&(below,_))=cuts.peek() else {break};
         if active.is_empty() {continue;}
         let all=||active.iter().map(|&(i,j)|&lines[i][j]);
-        let point=|l:&Line|l.site.way.map_or(At::Before(l.site.at),At::Along);
-        let mut points=all().filter(|l|l.stretch!=Stretch::Elsewhere).map(point).collect::<BTreeSet<_>>();
+        let point=Line::point;
+        let mut points=all().filter(|l|matches!(l.stretch,Stretch::Here(_))).map(point).collect::<BTreeSet<_>>();
         let stretch=if points.is_empty() {
             points.extend(all().map(point));
-            Stretch::Elsewhere
+            if all().any(|l|matches!(l.stretch,Stretch::Inside {..})) {
+                Stretch::Inside {above,below}
+            } else {Stretch::Elsewhere}
         } else {
             let mut states=points.iter().map(|&at|explain::reference(t,s,at));
             let first=states.next().unwrap();
@@ -57,9 +59,8 @@ pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Secti
             prev.points.extend(points);
             prev.line.site.fact=key(prev.above);
         } else {
-            let (n,e)=match *points.first().unwrap() {
-                At::Before(n)=>(n,None),At::Along(e)=>(t.graph.edges[e].to,Some(e)),
-            };
+            let first=points.first().unwrap();
+            let (n,e)=(first.point(&t.graph),first.way());
             let site=Evidence::new(t,key(above),n,e);
             out.push(Section {above,below,line:Line {site,stretch},points});
         }

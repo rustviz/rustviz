@@ -52,7 +52,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             let text=mark.text();
             let inside=matches!(&mark.causes[..],[r] if matches!(r.data,rustviz_words::Fact::State(
                 rustviz_words::Stretch::Inside{above,below}) if above==first && below==last && kind=="line"));
-            if text.is_empty()!=inside { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
+            if text.is_empty()!=(inside || kind=="dot" && mark.junction()) { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
             for w in text.wordings() {
                 *counts.entry(format!("kind.{}",w.number())).or_default()+=1;
                 *counts.entry(format!("word.{}",w.id())).or_default()+=1;
@@ -75,7 +75,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
                     if full {
                         let r=&m.site;
                         let slot=col.slot;
-                        let st=t.state(slot,r.way.map_or(checker::At::Before(r.at),checker::At::Along));
+                        let st=t.state(slot,m.point());
                         positions.push(json!([first,last,slot,t.vars[slot].label,t.vars[slot].row,r.at,r.way,
                             [st.readable,st.writable,st.movable,st.assignable],serde_json::to_value(m.mark().text()).unwrap()[0],piece.edges]));
                     }

@@ -1,0 +1,87 @@
+{
+  "state agrees": [
+    50,
+    21,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      "read"
+    ]
+  ],
+  "state newly found": [
+    2,
+    1,
+    [
+      "rustviz-plugin/tests/mixed_init_review_1902.rs",
+      "imaginary_move",
+      20,
+      "s",
+      [
+        "imaginary_move",
+        2
+      ],
+      "read"
+    ]
+  ],
+  "state persists": [
+    833,
+    257,
+    [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      "main",
+      152,
+      "store.items",
+      "move"
+    ]
+  ],
+  "unexplained-read newly found": [
+    1,
+    1,
+    [
+      "rustviz-plugin/tests/mixed_init_review_1902.rs",
+      "imaginary_move",
+      20,
+      "s",
+      [
+        "imaginary_move",
+        2
+      ],
+      "read"
+    ]
+  ],
+  "unexplained-read no conflict": [
+    9,
+    9,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      "read"
+    ]
+  ],
+  "word no conflict": [
+    7,
+    6,
+    [
+      "rustviz-plugin/tests/loop_break_join_1296.rs",
+      "nested_break",
+      49,
+      "s",
+      "read"
+    ]
+  ],
+  "word persists": [
+    8,
+    4,
+    [
+      "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+      "main",
+      13,
+      "r",
+      "assign"
+    ]
+  ]
+}

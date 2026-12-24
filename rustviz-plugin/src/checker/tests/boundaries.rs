@@ -294,7 +294,14 @@ fn the_insertion_after_a_tail_uses_the_joined_state_before_cleanup() {
         let [((61,62),arm),((62,63),line)]=active[..] else {panic!("{active:?}")};
         let e=arm.site.way.unwrap();
         assert!(t.state(m,At::Along(e)).readable);
-        assert!(matches!(arm.stretch,Stretch::Here(State::Held{..})));
+        // Inserting a read in the empty arm on L61 succeeds. Before
+        // L62 the same let is a parse error, and at L63 it gives E0382
+        // (core.artifacts/tools/arm_gap.py). Only the last is a position
+        // between rows at which to describe m. Keep the incoming proof.
+        assert!(t.state(m,At::Along(e)).value.whole());
+        assert!(!t.source.gaps.contains(&62));
+        assert!(matches!(arm.stretch,Stretch::Inside {above:61,below:62}));
+        assert!(arm.mark().text().is_empty());
         assert_eq!(line.site.way,None);
         assert!(matches!(line.stretch, Stretch::Here(State::Moved {may:true,whole:Some(_),..})));
     });
@@ -686,5 +693,124 @@ fn an_exit_leaves_only_scopes_inside_its_target() {
             matches!(r.data,Fact::Event{what:Event::Destruction(_)|Event::Leaves{..},..})))
             .map(|(dot,_)|dot.row).collect::<Vec<_>>();
         assert_eq!(end,[9]);
+    });
+}
+
+#[test]
+fn a_written_join_includes_analysis_only_moves_and_excludes_sibling_arms() {
+    in_body("mixed_init_review_1902","imaginary_move",|t| {
+        let s=var(t,"s");
+        let n=t.source.insertions[&20];
+        let mut through=t.source.ops.entrances(&t.graph).filter(|at|at.point(&t.graph)==n);
+        let At::Entering(id,_) = through.next().unwrap() else {panic!("missing compiler join")};
+        let gap=&t.source.ops.cuts[id.0];
+        assert_eq!(gap.ways.len(),1);
+        assert_eq!(gap.analysis.len(),1);
+        let real=At::Along(*gap.ways.first().unwrap());
+        assert!(t.state(s,real).readable);
+        let position=At::Entering(id,n);
+        let at=t.state(s,position);
+        assert!(at.value.present && at.value.absent && !at.readable);
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let c=p.columns.iter().find(|c|c.slot==s).unwrap();
+        assert!(c.lines.iter().flatten().any(|l|
+            l.point()==position && matches!(l.stretch,rustviz_words::Stretch::Here(_))));
+    });
+}
+
+#[test]
+fn only_an_exit_to_a_written_gap_shows_the_end() {
+    use crate::drawing::{project,Key};
+    crate::body_failure_tests::with_tcx_at(concat!(env!("CARGO_MANIFEST_DIR"),"/fixtures/written_exits.rs"),|tcx| {
+        let d=inventory::owners(tcx).into_iter().find(|&d|tcx.def_path_str(d)=="check").unwrap();
+        let t=&read(tcx,d);
+        let r=var(t,"r");
+        let loan=t.steps[stores(t,r).next().unwrap()].loan.unwrap();
+        let p=project(t).draw(t).unwrap();
+        let drawn=p.columns.iter().flat_map(|c|&c.dots).flat_map(|m|&m.causes)
+            .filter_map(|q|if let Key::End(i)=q.fact {Some(i)} else {None}).collect::<BTreeSet<_>>();
+        let mut seen=BTreeMap::new();
+        for (i,release) in t.relations.ends.iter().enumerate().filter(|(_,r)|r.loan==loan) {
+            let row=t.source.row(release.at);
+            assert_eq!(drawn.contains(&i),t.source.release(release));
+            seen.insert(row,drawn.contains(&i));
+        }
+        assert_eq!(seen,BTreeMap::from([(6,false),(7,true),(8,true)]));
+    });
+}
+
+#[test]
+fn a_tuple_assignment_moves_from_each_binding_to_the_other() {
+    use crate::drawing::{project,End,What};
+    in_body("borrow_end_nll","swapped",|t| {
+        let (a,b)=(var(t,"m1"),var(t,"m2"));
+        let p=project(t).draw(t).unwrap();
+        assert!(p.columns.iter().all(|c|!t.vars[c.slot].temporary()));
+        let mut moves=BTreeSet::new();
+        let mut operations=BTreeSet::new();
+        for arrow in p.arrows.iter().filter(|x|t.source.row(x.at)==70) {
+            let (End::Dot(i,_),End::Dot(j,_))=(arrow.from,arrow.to) else {panic!("unbound swap")};
+            assert_eq!(arrow.what,What::Move);
+            moves.insert((p.columns[i].slot,p.columns[j].slot));
+            assert!(arrow.via.len()>=4);
+            for arg in &arrow.via {operations.insert(t.source.sites[arg.at].statement.unwrap());}
+        }
+        assert_eq!(moves,BTreeSet::from([(a,b),(b,a)]));
+        assert_eq!(operations.len(),1);
+    });
+}
+
+#[test]
+fn the_name_in_a_guard_has_one_column_and_preserves_the_actual_place() {
+    use crate::drawing::{project,End,What};
+    with("learner/match_if_let_guard_fails",|t|{
+        let p=project(t).draw(t).unwrap();
+        let call=t.steps.iter().position(|s|s.call.as_ref().is_some_and(|f|f.name=="lookup")).unwrap();
+        let x=p.arrows.iter().find(|x|x.to==End::Call(call)).unwrap();
+        let End::Dot(c,_)=x.from else {panic!("argument without binding")};
+        let q=&t.vars[t.operand(x.via[0]).slot];
+        assert_eq!(x.what,What::Copy);
+        assert_eq!(q.name.text,"id");
+        assert_eq!(q.key.projection,[Part::Deref]);
+        assert_eq!(q.written,Some(p.columns[c].slot));
+        assert_eq!(q.name.place,Some(q.key.source()));
+        assert!(!p.columns.iter().any(|v|v.slot==q.root()));
+    });
+}
+
+#[test]
+fn an_argument_waits_for_a_nested_block_only_while_live() {
+    use crate::drawing::{project,End};
+    in_body("inline/temporary_intervals_later_argument_can_skip_the_call","example",|t|{
+        let p=project(t).draw(t).unwrap();
+        let calls=p.arrows.iter().filter_map(|a|match a.to {
+            End::Call(n) if t.steps[n].call.as_ref()?.name=="send"=>Some(n),
+            _=>None,
+        }).collect::<BTreeSet<_>>();
+        assert_eq!(calls.len(),2);
+        assert!(!t.routes.pending.is_empty());
+        for (&store,edges) in &t.routes.pending {
+            let slot=t.steps[store].dest().unwrap();
+            for &e in edges {
+                assert!(t.source.ops.separates(e));
+                assert!(t.flow.value(&t.graph,slot,At::Along(e)).whole());
+                assert!(t.flow.live(slot,t.graph.edges[e].to));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_guard_reference_kept_across_a_statement_is_named_as_itself() {
+    use rustviz_words::{Rule,Declaration,Fact};
+    with("edition2024/box_write_in_condition_1391",|t|{
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let c=p.columns.iter().find(|c|t.vars[c.slot].temporary() && t.vars[c.slot].label=="n").unwrap();
+        assert_eq!(c.header.causes.len(),1);
+        let Fact::Rule(Rule::Declaration {what,rule:Declaration::ImmutableReference {target}})=
+            &c.header.causes[0].data else {panic!()};
+        assert_eq!(what.text,"the temporary &i32");
+        assert_eq!(target.text,"what the temporary &i32 points to");
+        assert_eq!(what.place,Some(t.vars[c.slot].key.source()));
     });
 }

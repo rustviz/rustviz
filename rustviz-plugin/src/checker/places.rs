@@ -50,10 +50,16 @@ pub(crate) struct Type {
 pub(crate) struct Variable {
     pub key: PlaceId,
     pub storage: Storage,
+    /// The same written binding can have two places: the arm local
+    /// and the pointee of rustc's reference while checking the guard.
+    /// Keep the MIR place for dataflow and the common source identity
+    /// for the column. The pointer itself is compiler storage.
+    pub written:Option<Slot>,
     pub label: String,
     pub name: Name,
     #[serde(serialize_with = "type_data")] pub ty: Rc<Type>,
     pub row: usize,
+    pub generated: Written,
     pub parent: Option<Slot>,
     pub writable: bool,
     pub requires_mut: Option<bool>,
@@ -167,6 +173,7 @@ impl<'tcx> Places<'tcx> {
         }
         for (local, decl) in body.local_decls.iter_enumerated() {
             let span = decl.source_info.span;
+            let origin=source::declaration(tcx,decl);
             let key = PlaceId::root(local);
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
@@ -175,7 +182,7 @@ impl<'tcx> Places<'tcx> {
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
                 (Storage::Static, tcx.item_name(def_id).to_string())
             } else if let Some(id) = names.get(&local).filter(|_| decl.is_user_variable() || arg) {
-                let storage = if span.from_expansion() { Storage::Generated }
+                let storage = if origin.implicit { Storage::Generated }
                     else if arg { Storage::Argument } else { Storage::Binding };
                 (storage, id.clone())
             } else if arg && local.index() == 1 && tcx.is_closure_like(body.source.def_id()) {
@@ -187,9 +194,9 @@ impl<'tcx> Places<'tcx> {
             let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
-                key, storage, name, label, ty, field: false, captured:None,
+                key, storage, written:None, name, label, ty, field: false, captured:None,
                 static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
-                row: tcx.row_of(span.source_callsite()).0, parent: None, span,
+                row:origin.row,generated:origin.generated, parent: None, span,
                 writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
                 can_move_out: true, behind_ref: None,
             });
@@ -315,6 +322,22 @@ impl<'tcx> Places<'tcx> {
                 Projection::UnwrapUnsafeBinder(t) => Part::UnwrapUnsafeBinder(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
             };
             v.key.projection.push(part);
+            // RefForGuard records the exact binding even with equal
+            // spellings in different arms. Only the implicit first
+            // dereference disappears from the written place.
+            if let LocalInfo::User(mir::BindingForm::RefForGuard(bound)) =
+                *self.body.local_decls[current.local].local_info() {
+                if let [Projection::Deref,rest @ ..] = current.projection.as_slice() {
+                    let alias=self.intern(Place::from(bound).project_deeper(rest,tcx));
+                    let target=&self.vars[alias];
+                    v.written=Some(alias);
+                    v.name=target.name.clone();
+                    v.label=target.label.clone();
+                    v.storage=target.storage;
+                    v.field=false;
+                    v.behind_ref=target.behind_ref;
+                }
+            }
             v.name.place = Some(v.key.source());
             v.ty = ty;
             slot = self.add(current, v);

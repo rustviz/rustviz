@@ -39,9 +39,8 @@ pub(crate) struct Evidence {
 }
 impl Evidence {
     pub fn new(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Self {
-        let site = &t.source.sites[at];
-        let arms = way.map_or(&site.arms,|w| &t.source.edges[w]).clone();
-        Self { fact, at, way, arms, row:site.row }
+        let (row,arms)=t.source.event(at,way);
+        Self {fact,at,way,arms,row}
     }
     pub fn crossing(t:&Table,fact:Key,way:Way) -> Self {
         Self {row:t.source.entrance(&t.graph,way),
@@ -77,11 +76,7 @@ impl Reason {
     /// and which row the contraction left for this event.
     pub(super) fn placed(mut self,t:&Table,row:usize,jump:Option<Point>) -> Self {
         if let Fact::Event {when,..}=&mut self.data {
-            if let Some(n)=jump {
-                self.site.arms=t.source.sites[n].arms.clone();
-            }
-            *when=t.source.case(&self.site.arms,row)
-                .or_else(||t.source.case(&self.site.arms,jump.map_or(self.site.row,|n|t.source.sites[n].row)));
+            *when=t.source.occurrence(&mut self.site.arms,row,self.site.row,jump);
         }
         self
     }
@@ -93,7 +88,7 @@ impl Reason {
             Fact::Rule(_) => Rule,
             Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
             Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
-            Fact::State(_) if matches!(self.fact,Key::Junction {..}) => Dot("change"),
+            Fact::Junction {..} => Dot("change"),
             Fact::State(_) => Line,
             Fact::Event {what,..} => match what {
                 Event::Transfer(p) => match p {

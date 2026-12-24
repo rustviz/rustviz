@@ -206,7 +206,9 @@ pub(crate) fn register(
         };
         drawing.timelines.insert(hash,Timeline { resource_access_point:rap });
         drawing.fn_source_lines.insert(hash,start);
-        drawing.column_places.insert(hash,vec![v.key.clone()]);
+        let mut places=vec![v.key.clone()];
+        places.extend(t.vars.iter().filter(|p|p.written==Some(s)).map(|p|p.key.clone()));
+        drawing.column_places.insert(hash,places);
     }
     let key=|d:DefId|(d.krate.as_u32(),d.index.as_u32());
     for (n,step) in t.steps.iter().enumerate() {

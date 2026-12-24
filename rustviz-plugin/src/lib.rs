@@ -153,7 +153,7 @@ impl RustcPlugin for RVPlugin {
       compiler_args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
                             format!("-Zdump-mir-dir={path}")]);
     }
-    let mut callbacks = RVCallbacks { args: plugin_args };
+    let mut callbacks = RVCallbacks { args: plugin_args, blocks:vec![] };
     rustc_driver::run_compiler(&compiler_args, &mut callbacks);
     Ok(())
   }
@@ -161,6 +161,7 @@ impl RustcPlugin for RVPlugin {
 
 struct RVCallbacks {
   args: RVPluginArgs,
+  blocks: Vec<serde_json::Value>,
 }
 
 impl rustc_driver::Callbacks for RVCallbacks {
@@ -177,6 +178,15 @@ impl rustc_driver::Callbacks for RVCallbacks {
         rustc_session::lint::Level::Allow);
     }
 
+    fn after_crate_root_parsing(
+        &mut self, _: &rustc_interface::interface::Compiler, krate: &mut rustc_ast::Crate
+    ) -> rustc_driver::Compilation {
+        if std::env::var("RV3_BORDERS").as_deref()==Ok("syntax") {
+            self.blocks=checker::inventory::borders::syntax(krate);
+        }
+        rustc_driver::Compilation::Continue
+    }
+
     // A separate resolver-only pass for the insertion tests. Even
     // `let _ = x` can extend a lifetime. Never ask for its borrowck MIR.
     fn after_expansion<'tcx>(
@@ -184,6 +194,21 @@ impl rustc_driver::Callbacks for RVCallbacks {
       _compiler: &rustc_interface::interface::Compiler,
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
+      if std::env::var("RV3_BORDERS").as_deref()==Ok("expanded") {
+        let (_,krate)=&*tcx.resolver_for_lowering().borrow();
+        println!("{}",serde_json::to_string(&checker::inventory::borders::syntax(krate)).unwrap());
+        return rustc_driver::Compilation::Stop;
+      }
+      if std::env::var("RV3_BORDERS").as_deref()==Ok("syntax") {
+        // The initial parse has the unexpanded statements. Expansion
+        // also parses the blocks passed as arguments to a macro.
+        let (_,krate)=&*tcx.resolver_for_lowering().borrow();
+        let seen=self.blocks.iter().filter_map(|b|b[0][0].as_u64()).collect::<std::collections::BTreeSet<_>>();
+        self.blocks.extend(checker::inventory::borders::syntax(krate).into_iter()
+            .filter(|b|!seen.contains(&b[0][0].as_u64().unwrap())));
+        println!("{}",serde_json::to_string(&self.blocks).unwrap());
+        return rustc_driver::Compilation::Stop;
+      }
       if std::env::var("RV3_SURVEY").as_deref() != Ok("resolve") {
         return rustc_driver::Compilation::Continue;
       }

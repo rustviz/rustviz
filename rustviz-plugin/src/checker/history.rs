@@ -122,11 +122,13 @@ impl History {
 pub(crate) struct Reaching {
     entered: Vec<Rc<History>>,
     left: Vec<Rc<History>>,
+    joined:BTreeMap<GapId,History>,
 }
 impl Reaching {
     pub fn get(&self, graph: &Graph, at: At) -> &History {
         match at {
             At::Before(n) => &self.entered[n],
+            At::Entering(id,_)=>&self.joined[&id],
             At::Along(e) => &self.left[graph.edges[e].from],
         }
     }
@@ -233,7 +235,7 @@ impl Transfers<'_> {
     }
 }
 
-pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Borrow], rel: &Relations) -> Reaching {
+pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Borrow], rel: &Relations, ops:&Operations) -> Reaching {
     let tr = Transfers { vars, steps, loans, rel, slots: vars.iter().enumerate().map(|(s, v)| (&v.key,s)).collect() };
     let mut entered = vec![Rc::new(History::default()); g.nodes.len()];
     let mut start = History::default();
@@ -247,5 +249,12 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
         entered[n] = state.clone();
         tr.apply(n, state);
     });
-    Reaching { entered, left }
+    let joined=ops.joins(g).map(|(id,n,cut)| {
+        let mut h=History::default();
+        for &w in &g.nodes[n].before {
+            if cut.ways.contains(&w) {h.join(&left[g.edges[w].from]);}
+        }
+        (id,h)
+    }).collect();
+    Reaching { entered, left, joined }
 }

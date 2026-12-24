@@ -91,19 +91,21 @@ impl Table {
     /// predecessors has rustc's *joined* answer. In particular this
     /// is not the state of an arbitrary one of its incoming edges.
     pub fn interval<'a>(&self, slot: Slot, at: At, on: &'a [Interval]) -> std::borrow::Cow<'a,Interval> {
-        let n=match at {
+        let n=at.point(&self.graph);
+        let included=match at {
             At::Along(e)=>return std::borrow::Cow::Borrowed(&on[e]),
-            At::Before(n)=>n,
+            At::Before(_)=>None,
+            At::Entering(id,_)=>Some(&self.source.ops.cuts[id.0].ways),
         };
-        let before=&self.graph.nodes[n].before;
-        let state=self.state(slot,At::Before(n));
+        let before=self.graph.nodes[n].before.iter().filter(|e|included.is_none_or(|set|set.contains(e)));
+        let state=self.state(slot,at);
         let restriction=state.restriction(self,slot);
         let may=restriction.is_some() && !state.limits.iter().any(|l| Some(Restriction::of(self,l))==restriction &&
-            before.iter().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
+            before.clone().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
                 .is_some_and(|s|s.contains(&l.loan))));
-        let until=before.iter().find_map(|&e| on[e].until.filter(|_|on[e].restriction==restriction));
-        let until_new=!state.value.whole() && before.iter().any(|&e|on[e].until_new);
-        let needed=before.iter().any(|&e|on[e].needed);
+        let until=before.clone().find_map(|&e| on[e].until.filter(|_|on[e].restriction==restriction));
+        let until_new=!state.value.whole() && before.clone().any(|&e|on[e].until_new);
+        let needed=before.clone().any(|&e|on[e].needed);
         std::borrow::Cow::Owned(Interval { state,restriction,may,until,until_new,needed })
     }
 
@@ -142,7 +144,7 @@ impl Table {
                 if let Some(limit)=restriction {
                     let same = node.after.iter().filter(|&&e| intervals[e].restriction==restriction).count();
                     if same==0 {
-                        a.last = Last::Row(limit,self.source.sites[n].row);
+                        a.last = Last::Row(limit,self.source.row(n));
                     } else if same!=node.after.len() ||
                         node.after.iter().any(|&e| limit.mode==Mode::Shared &&
                             (!intervals[e].state.readable || !intervals[e].state.direct_read_known)) {

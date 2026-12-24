@@ -44,7 +44,7 @@ fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
 fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
     let mut then=Then::Made;
     let by=match r.to {
-        Sink::Call(n) if t.source.sites[n].generated==Written::For => By::ForLoop,
+        Sink::Call(n) if t.source.loop_call(n) => By::ForLoop,
         Sink::Call(n) => {
             let by=By::Call(call_name(t,n));
             if t.limits.read_during.contains(&b.id) && b.two_phase && b.activation.is_some() &&
@@ -92,7 +92,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
                 let reason=&t.limits.ends[i];
                 if reason.by_drop && t.relations.ends[i].certain {
                     if let [holder]=reason.last[..] {
-                        let line=t.source.sites[t.relations.ends[i].at].row;
+                        let line=t.source.row(t.relations.ends[i].at);
                         e.event(t,Event::UntilDrop {loan,holder:Keeper(name(t,holder)),line});
                     }
                 }
@@ -228,7 +228,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
         [l] if reason.unused_after && !reason.by_drop && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
         _ => None,
     };
-    let branch=!r.certain && !t.expansions.continues(&t.graph,r.at);
+    let branch=reason.branch;
     let edge=r.edge.filter(|_|!r.certain);
     let site=edge.map_or_else(||e.site(t),|w|Evidence::crossing(t,e.fact,w));
     let at=site.at;

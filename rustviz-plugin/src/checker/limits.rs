@@ -40,6 +40,8 @@ pub(crate) struct EndReason {
     pub last: Vec<Slot>,
     pub unused_after: bool,
     pub by_drop: bool,
+    pub visible: bool,
+    pub branch: bool,
 }
 
 pub(crate) struct Limits {
@@ -60,7 +62,7 @@ fn binder(v: &Variable) -> bool {
 
 pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
                       flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>, routes:&Routes,
-                      temporaries:&Temporaries) -> Limits {
+                      temporaries:&Temporaries,source:&BodySource) -> Limits {
     // Follow each origin along the MIR. Keep the binding at a handoff
     // through unnamed values, e.g. a formatting argument's reference.
     type Carriers = BTreeMap<usize,BTreeSet<Slot>>;
@@ -100,7 +102,9 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
         let by_drop = drops.get(&r.at).is_some_and(|d| d.frequency != Frequency::Never &&
             rel.kept[r.at].iter().any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
-        ends.push(EndReason { last, unused_after, by_drop });
+        let visible=source.release(r);
+        let branch=!r.certain && source.divides(g,r.at);
+        ends.push(EndReason {last,unused_after,by_drop,visible,branch});
         if !borrows[id].tracked { continue; }
         g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
             future[n].entry(id).or_default().insert(i);
@@ -122,9 +126,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
     for loan in borrows {
         let Some(at)=g.id(loan.made) else { continue };
         let Some(Sink::Call(n))=routes.result[at] else { continue };
-        let call=steps[n].call.as_ref().unwrap();
-        let same=|to:Point| n==to || call.macro_def.is_some() && steps[to].call.as_ref().is_some_and(|other|
-            call.macro_def==other.macro_def && call.span.source_callsite()==other.span.source_callsite());
+        let same=|to:Point| n==to || source.together(n,to) && steps[to].call.is_some();
         let ends=&endpoints[loan.id];
         if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {
             contained.insert(loan.id,n);
@@ -142,7 +144,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             for k in &rel.kept[n] {
                 let v=&vars[k.by];
                 if binder(v) || v.storage==Storage::Return || v.temporary() &&
-                    (!temporaries.hidden(v) || Written::at(v.span)==Written::For) {
+                    (!temporaries.hidden(v) || v.generated==Written::For) {
                     here.entry(k.loan).or_default().insert(k.by);
                 }
             }
@@ -159,7 +161,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
 
 impl Table {
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
-        let n = match at { At::Before(n) => n, At::Along(e) => self.graph.edges[e].to };
+        let n=at.point(&self.graph);
         self.flow.loans(at).iter().filter_map(move |force| {
             let loan = force.id;
             if !self.flow.conflicts(place, loan) { return None; }

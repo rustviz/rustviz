@@ -17,7 +17,7 @@ impl Temporaries {
     }
 }
 
-pub(super) fn analyze(vars:&[Variable], source:&BodySource, drops:&BTreeMap<Point,Destruction>,
+pub(super) fn analyze(g:&Graph,vars:&[Variable], source:&BodySource, drops:&BTreeMap<Point,Destruction>,
                       borrows:&[Borrow], flow:&Flow, relations:&Relations) -> Temporaries {
     let mut needed=Temporaries::default();
     for (&at,drop) in drops {
@@ -27,8 +27,9 @@ pub(super) fn analyze(vars:&[Variable], source:&BodySource, drops:&BTreeMap<Poin
             needed.0.entry(root).or_insert(Lifetime::Drop {at});
         }
     }
-    for &at in &source.boundaries {
-        for force in &flow.borrows[at] {
+    for entrance in source.ops.entrances(g) {
+        let at=entrance.point(g);
+        for force in flow.loans(entrance) {
             let loan=force.id;
             let b=&borrows[loan];
             if b.guard.is_some() || vars[b.place].temporary() {continue}

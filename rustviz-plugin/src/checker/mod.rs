@@ -74,14 +74,14 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     for path in &moves.move_paths { p.intern(path.place); }
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
-    let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves);
-    let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let source = source::read(tcx,def,b,&graph,&p.vars,&steps);
-    let temporaries = temporaries::analyze(&p.vars,&source,&destruction,&borrows,&flow,&relations);
-    let routes = routes::analyze(&p.vars,&steps,&destruction,&temporaries);
-    let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
+    let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves,&source.ops);
+    let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
+    let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);
+    let routes = routes::analyze(&graph,&source.ops,&flow,&p.vars,&steps,&destruction,&temporaries);
+    let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations,&source.ops);
     let cleanup=destruction::occurrences(&graph,&source,&p.vars,&flow,&reaching,&destruction);
-    let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries);
+    let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
     let mut table=Table { cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
     table.expansions=expansions::analyze(&table);
