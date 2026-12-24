@@ -85,11 +85,8 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
             let (by,duration)=borrow(t,b,r);
             let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
             e.event(t,Event::Transfer(Passage::Lend {
-                from:Located::new(from,loan.clone()),to:Located::new(at,by),duration,
+                from:Located::new(from,loan),to:Located::new(at,by),duration,
             }));
-            if let Some((s,line))=t.until_drop(n,id) {
-                e.event(t,Event::UntilDrop {loan,holder:keeper(t,s),line:t.printed(line).unwrap()});
-            }
         }
         Operation::Address => {
             // A raw address can be passed or packed immediately. A
@@ -155,7 +152,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         }
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
-        let address=t.reaching.get(&t.graph,At::Before(n)).target(&base.key);
+        let address=t.referent(v.root(),At::Before(n)).one();
         let (what,through)=if let Some(target)=address.filter(|&q|
             v.key.projection.len()==1 && !t.temporaries.hidden(&t.vars[q])) {
             (name(t,target),Some(base.name.clone()))
@@ -167,19 +164,19 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
 }
 
 fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
-    let s=c.place;
+    let (s,frequency)=c.subject();
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
     let event=if d.replaced {
-        let frequency=match c.frequency {
+        let frequency=match frequency {
             Frequency::Never=>return e,
             Frequency::Always=>Rate::Always,
             Frequency::Sometimes=>Rate::Conditional,
         };
         Event::Destruction(Disposal::Old {of:name(t,s),frequency})
     } else {
-        let then=match c.frequency {
+        let then=match frequency {
             Frequency::Always=>ScopeDrop::Dropped {noun:noun(v)},
             Frequency::Sometimes=>ScopeDrop::IfPresent,
             Frequency::Never=>{

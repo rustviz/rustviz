@@ -106,6 +106,14 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
     fn apply_call_return_effect(&self,state:&mut Paths,_:BasicBlock,dest:mir::CallReturnPlaces<'_, 'tcx>) {
         dest.for_each(|p|if let Some(l)=p.as_local() {self.forget(state,l);});
     }
+    fn apply_primary_terminator_effect<'mir>(&self,_:&mut Paths,term:&'mir mir::Terminator<'tcx>,_:Location)->mir::TerminatorEdges<'mir,'tcx> {
+        // Imaginary predecessors affect borrow checking but cannot select
+        // a destructor. They have already gone from the lowered body.
+        match term.kind {
+            Term::FalseEdge {real_target,..}|Term::FalseUnwind {real_target,..}=>mir::TerminatorEdges::Single(real_target),
+            _=>term.edges(),
+        }
+    }
     fn get_switch_int_data(&self,bb:BasicBlock,d:&Operand<'tcx>)->Option<Test> {
         if subject(self.b,bb)==Some(self.local) {return Some(Test::Tag);}
         let l=d.place()?.as_local()?;
@@ -125,18 +133,7 @@ pub(super) struct Impossible {
     pub edges:BTreeSet<(BasicBlock,BasicBlock)>,
 }
 
-/// Only ask for discriminants that rustc tests as part of an actual
-/// drop. Only the compiler's extra locals can be its drop flags.
-pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
-                             levels:&BTreeMap<Point,Vec<BasicBlock>>) -> Impossible {
-    let mut result=Impossible::default();
-    let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
-    for (&n,region) in levels {
-        for &bb in region {
-            if let Some(l)=subject(b,bb) {cases.entry(l).or_default().insert(n);}
-        }
-    }
-    if cases.is_empty() {return result;}
+fn stable(b:&Body<'_>,cases:&mut BTreeMap<Local,BTreeSet<Point>>) {
     // A write through a pointer can change the tag at any time.
     // Borrowing a field cannot change the tag of its enclosing value.
     for data in b.basic_blocks.iter() {
@@ -149,6 +146,73 @@ pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
             }
         }
     }
+}
+
+/// A shared tail merges the discriminants, although its callers may
+/// know different ones. Query the very same test on the incoming edge
+/// *before* the merge. Only an untouched local can supply this proof.
+pub(super) type Tags=BTreeMap<(Point,Option<Point>),BTreeSet<usize>>;
+
+pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,
+                              vars:&[Variable],drops:&BTreeMap<Point,Destruction>)->Tags {
+    let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
+    for (&n,d) in drops {
+        if source.cleanup.contains_key(&n) && vars[d.place].key.projection.is_empty() &&
+            d.parts.keys().any(|&s|matches!(vars[s].key.projection.first(),Some(Part::Downcast(_)))) {
+            cases.entry(vars[d.place].key.local).or_default().insert(n);
+        }
+    }
+    let mut result=Tags::new();
+    if cases.is_empty() {return result;}
+    stable(b,&mut cases);
+    for (local,sites) in cases {
+        let ty::Adt(adt,_)=*b.local_decls[local].ty.kind() else {continue};
+        if !adt.is_enum() {continue;}
+        let tags=adt.discriminants(tcx).map(|(i,d)|(i.index(),d.val)).collect::<Vec<_>>();
+        let variants=tags.iter().map(|t|t.1).collect();
+        let mut walk=Dispatch{b,local,variants,flags:BTreeSet::new()}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
+        for n in sites {
+            for (&jump,edges) in &source.cleanup[&n] {
+                let mut possible=BTreeSet::new();
+                for &at in edges {
+                    let At::Along(e)=at else {unreachable!()};
+                    let edge=g.edges[e];
+                    let from=g.at(edge.from);
+                    walk.seek_after_primary_effect(from);
+                    let mut state=walk.get().clone();
+                    if from==b.terminator_loc(from.block) {
+                        let term=b[from.block].terminator();
+                        if let Term::SwitchInt {ref discr,ref targets}=term.kind {
+                            if let Some(test)=walk.analysis().get_switch_int_data(from.block,discr) {
+                                test.on(&mut state,|v|targets.target_for_value(v)==g.at(edge.to).block);
+                            }
+                        }
+                        if let mir::TerminatorEdges::AssignOnReturn {place,..}=term.edges() {
+                            walk.analysis().apply_call_return_effect(&mut state,from.block,place);
+                        }
+                    }
+                    possible.extend(tags.iter().filter_map(|&(i,d)|state.0.contains_key(&d).then_some(i)));
+                }
+                if !possible.is_empty() {result.insert((n,jump),possible);}
+            }
+        }
+    }
+    result
+}
+
+/// Only ask for discriminants that rustc tests as part of an actual
+/// drop. Only the compiler's extra locals can be its drop flags.
+pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
+                             levels:&BTreeMap<Point,Vec<BasicBlock>>) -> Impossible {
+    let mut result=Impossible::default();
+    let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
+    for (&n,region) in levels {
+        for &bb in region {
+            if let Some(l)=subject(b,bb) {cases.entry(l).or_default().insert(n);}
+        }
+    }
+    if cases.is_empty() {return result;}
+    stable(b,&mut cases);
     for (local,sites) in cases {
         let ty::Adt(adt,_)=*b.local_decls[local].ty.kind() else {continue};
         if !adt.is_enum() {continue}

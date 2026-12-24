@@ -45,25 +45,26 @@ def introduction(w,r,row,j):
             if arm['lane'] and where in (arm['row'],arm['end']):
                 return arm['lane']
 
-def paths(nodes,exits,sites,without=frozenset()):
-    # BFS states include two bits, the encounter with the line and the
-    # observation of this event. Thus never enumerate complete paths.
+def paths(nodes,exits,sites,without=frozenset(),domain=None):
+    # Independent backward search. Require separate witnesses that
+    # the column, the named lane and the event were encountered.
     seen=set()
-    todo=[(i,False,False) for i in exits if any(e not in without for e in nodes[i][3])]
+    todo=[(i,False,False,domain is None) for i in exits if any(e not in without for e in nodes[i][3])]
     results=set()
     while todo:
         step=todo.pop()
         if step in seen:continue
         seen.add(step)
-        n,live,hit=step
+        n,live,hit,within=step
         _,_,ins,_,pins=nodes[n]
         hit |= n in sites
         live |= bool(pins)
-        if not ins and live:results.add(hit)
+        within = within or n in domain
+        if not ins and live and within:results.add(hit)
         for src,e,on in ins:
             if src is None:
-                if on or live:results.add(hit)
-            elif e not in without:todo.append((src,on or live,hit))
+                if (on or live) and within:results.add(hit)
+            elif e not in without:todo.append((src,on or live,hit,within))
     return results
 
 def proofs(w,gaps,note):
@@ -71,8 +72,10 @@ def proofs(w,gaps,note):
     for slot,pins,rows,roles in w['paths']:
         for row,nodes in rows:
             exits={i:es for i,(_,_,_,es,_) in enumerate(nodes) if es}
+            lanes=defaultdict(set)
             groups=defaultdict(set)
             facts=defaultdict(set)
+            required=defaultdict(set)
             for i,(p,j,ins,es,ids) in enumerate(nodes):
                 for prev,e,on in ins:
                     if e<len(w['edges']):
@@ -81,14 +84,37 @@ def proofs(w,gaps,note):
                         if prev is not None:
                             q=nodes[prev][0]
                             if q<len(w['locations']) and q!=a:note('error input source',[q,e,a])
+                at = p if j is None else j
+                if at<len(w['decisions']):
+                    for a in reversed(w['decisions'][at][1]):
+                        arm=w['arms'][a]
+                        if arm['lane'] and row in (arm['row'],arm['end']):
+                            lanes[arm['lane']].add(i)
+                            break
                 for m in ids:
                     r=pins[m]
                     if roles and roles[m]=='gives':continue
                     if 'Event' not in r['data']:continue
                     if 'UntilDrop' in r['data']['Event']['what']:continue
                     when=introduction(w,r,row,j)
+                    if when:lanes[when].add(i)
                     tag=identity(r,w),when
                     groups[tag].add(i)
+                    effect=r['fact'].get('Cleanup')
+                    c=w['cleanup'][effect] if effect is not None else None
+                    # The MIR drop may itself branch. Verify the second
+                    # discriminant, the exact projection and a set flag on
+                    # every input before allowing this independent bypass.
+                    if c and c.get('guarded'):
+                        path=c['place']['projection']
+                        tags=set(c['variants'])
+                        if not (len(path)==2 and 'field' in path[1] and path[0].get('downcast') in tags
+                                and len(tags)>1 and c['original']==c['frequency']=='Sometimes'
+                                and not c['replaced'] and c['inputs'] and c['blocks'] and not c['owner']
+                                and all(v['present'] and not v['absent'] and not v['partial'] for _,v in c['inputs'])):
+                            note('error invalid guarded payload',[p,c])
+                        else:note('variant bypass',[p,c])
+                    else:required[tag].add(i)
                     facts[tag].add((key(r['fact']),j))
             gate=defaultdict(set)
             # One edge can also lead to a gap on another row. Construct
@@ -118,7 +144,13 @@ def proofs(w,gaps,note):
                 if lane:
                     note('lane '+lane,[slot,row,tag])
                     if False in got:note('lane limits domain',[slot,row,tag])
-                possible=not lane and False in got
+                    got=paths(nodes,exits,sites,domain=lanes[lane])
+                    if True not in got:note('error missing on named lane',[slot,row,tag])
+                    if False in got:note('avoiding path on named lane',[slot,row,tag])
+                if required[tag]!=sites:
+                    if False in paths(nodes,exits,required[tag],domain=lanes[lane] if lane else None):
+                        got.add(False)
+                possible=False in got
                 if len(sites)>1:note('several instructions '+str(possible),[slot,row,tag])
                 if possible:note('avoiding path',[slot,row,tag])
                 elif not lane:note('no avoiding path',[slot,row,tag])

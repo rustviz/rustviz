@@ -117,7 +117,7 @@ pub(super) fn held(t:&Table,s:Slot) -> Status {
 
 fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
     let how=t.vars[s].ty.reference?;
-    let dst=st.target.filter(|&p|!t.vars[p].temporary())?;
+    let dst=st.target.one().filter(|&p|!t.vars[p].temporary())?;
     Some(Status::Reference {what:name(t,s),how,to:name(t,dst)})
 }
 

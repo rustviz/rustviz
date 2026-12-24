@@ -1,0 +1,24 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+src/checker/destruction.rs	371	359	0	12	0	50	409
+src/checker/destruction/paths.rs	164	164	0	0	0	61	225
+src/checker/inspect.rs	1612	1610	0	2	0	2	1612
+src/checker/intervals.rs	235	232	0	3	0	9	241
+src/checker/inventory.rs	246	245	0	1	0	5	250
+src/checker/limits.rs	330	325	0	5	0	38	363
+src/checker/loans.rs	228	191	4	33	0	18	209
+src/checker/mod.rs	118	117	0	1	0	2	119
+src/checker/names.rs	186	186	0	0	0	10	196
+src/checker/origins.rs	0	0	0	0	494	62	556
+src/checker/places.rs	530	527	0	3	0	3	530
+src/checker/session.rs	268	265	0	3	0	3	268
+src/checker/tests.rs	593	589	0	4	0	4	593
+src/checker/tests/boundaries.rs	1705	1705	0	0	7	156	1868
+src/drawing/events.rs	288	280	1	7	0	5	285
+src/drawing/explain.rs	172	171	0	1	0	1	172
+src/drawing/plan.rs	414	409	0	5	0	12	421
+src/drawing/structure.rs	363	360	0	3	0	5	365
+src/drawing/ways.rs	213	194	0	19	0	91	285
+src/lib.rs	875	874	0	1	0	0	874
+src/loan_flow.rs	512	0	496	16	0	0	0
+words/src/lib.rs	173	172	0	1	0	1	173
+changed files	9596	8975	501	120	501	538	10014

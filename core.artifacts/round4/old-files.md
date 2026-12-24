@@ -116,3 +116,7 @@ The existing body visitor now handles written paths, direct calls, operators, ov
 ### 50e
 
 The drawing inspector takes source slices and anchors as data. It and the compiler-only census share one checker table traversal. [Against a16339f9](holder-exits/lineage.tsv) the changed Rust files have 8 matching lines at different paths, 160 removed or rewritten and 405 added or rewritten, net +245. The [boundary report](holder-exits/boundaries.tsv) counts 134 compiler references, down from 144. There are 66 in lib, 57 in plugin, 7 in the bins and 4 in loan_flow. The drawing inspector went from 10 to zero. String literals went from 215 to 214.
+
+### 51h
+
+Origin propagation and the inspector now share a checker table of live reads and destructor uses. The old loan_flow entry disappeared. The boundary went from 134 to 130 compiler references, 66 in lib, 57 in plugin and 7 in the bins, with 214 strings unchanged. [Changed files since ed75840b](origins-and-lanes/lineage.tsv) have 501 matching lines at different paths, 120 removed or rewritten and 538 added or rewritten, net +418.

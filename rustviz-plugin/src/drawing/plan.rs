@@ -281,7 +281,7 @@ impl Plan {
                 let e=d.leaves.entering(p,a,b);
                 let own=Self::on_piece(t,p,e);
                 let wait=l::waits(d,p.from,a,b);
-                if wait || a>=b {
+                if a>=b {
                     parts.push((a,b,own,if wait {Opening::Away} else {Opening::Inside}));
                     continue;
                 }
@@ -290,6 +290,10 @@ impl Plan {
                 for r in a+1..=b {
                     let here=match t.source.ops.opening(&t.graph,r,&p.edges) {
                         Opening::Here(at,_) if !t.flow.value(&t.graph,s,at).stored=>Opening::Away,
+                        // This path may wait while the other arm runs
+                        // and then be the only one entering an empty block.
+                        Opening::Here(at,true) if wait && t.graph.nodes[t.graph.point(at)].before.len()==1=>Opening::Here(at,true),
+                        _ if wait=>Opening::Away,
                         other=>other,
                     };
                     if r>a+1 && cut!=here {
@@ -331,7 +335,10 @@ impl Plan {
         for dot in &mut d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
-                self.add(t,ways,dot.row,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
+                let reason=ways.place(t,self.pins[c][m].clone(),dot.row,jump);
+                let duration=ways.duration(t,&self.column,dot.row,&reason);
+                self.add(t,ways,dot.row,&mut mark,reason);
+                if let Some(limit)=duration {self.add(t,ways,dot.row,&mut mark,limit);}
             }
             mark.causes.sort_by_key(|r| {
                 if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after);}
@@ -360,9 +367,9 @@ impl Plan {
         let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
         let mut ways=Occurrences::default();
         for (c,d) in drawn.iter().enumerate() {
-            for dot in &d.dots {
-                for &(pin,_) in &dot.marks {
-                    ways.placed(&self.pins[c][pin],ModelRow(dot.row));
+            for (id,dot) in d.dots.iter().enumerate() {
+                for &(pin,jump) in &dot.marks {
+                    ways.placed(t,&self.pins[c][pin],ModelRow(dot.row),id,jump);
                 }
             }
             for (&row,steps) in &d.visits {

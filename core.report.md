@@ -146,3 +146,7 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## Scope ends, holder lifetimes and written operations
 
 [50e](core.artifacts/round4/holder-exits/README.md) has zero style, triangle and dangling-condition warnings in the 49-rule run. Total findings fell from 1,921 to 586. Drop-state findings rose from 29 to 66. The first cut for a holder after its last use hides 618 move explanations and 25 borrow explanations previously visible. The independent checks keep those losses. Strict review is 5,328, undecided 1,626 and confirmed 399,140. Seven predictions disagree out of 40,157. The 37 additional fixtures had 860 predictions with no disagreement.
+
+## Loan origins and paths to cleanup
+
+[51h](core.artifacts/round4/origins-and-lanes/README.md) recovered all 25 borrow explanations and 615 of the 618 move explanations lost in 50e. The 49-rule total fell from 586 to 567. Contradictory drop hovers rose from 8 to 29 and the strict review rose from 5,328 to 5,708. The path evidence includes 133 compiled insertions. It shows why the page needs the borrow checker's certainty even when later compiler passes discard a path.

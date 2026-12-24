@@ -8,6 +8,18 @@ use std::collections::HashMap;
 
 pub(crate) use rustviz_page::code::{display_text, SCOPE_MARK};
 
+/// Print field and variant identifiers the same way as bindings. A
+/// bare symbol has lost the edition information for reserved words.
+/// Tuple fields can have no identifier span.
+pub(super) fn definition(tcx:TyCtxt<'_>,id:rustc_hir::def_id::DefId,symbol:rustc_span::Symbol)->String {
+    let span=tcx.def_ident_span(id).unwrap_or(rustc_span::DUMMY_SP);
+    rustc_span::Ident::new(symbol,span).to_string()
+}
+
+pub(super) fn member(tcx:TyCtxt<'_>,field:&rustc_middle::ty::FieldDef)->String {
+    definition(tcx,field.did,field.name)
+}
+
 /// The identifier a binding's column name (`s`, `s₂`, `s` + marks) was
 /// written as.
 pub fn written_name(name: &str) -> &str {

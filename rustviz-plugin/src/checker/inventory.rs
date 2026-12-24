@@ -230,6 +230,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
+            "owner":c.owner.map(|(s,f)|(t.vars[s].key.source(),f)),"variants":c.variants,"guarded":c.guarded,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
@@ -237,6 +238,9 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     // The page audit independently walks the normal edges from each
     // release, and checks the frontier of every multi-step operand route.
     let edges=t.graph.edges.iter().map(|e|[e.from,e.to]).collect::<Vec<_>>();
+    let checked_inputs=t.source.ops.cuts.iter().enumerate().filter(|(_,c)|!c.analysis.is_empty())
+        .map(|(i,c)|(i,c.analysis.iter().map(|l|[l.block.index(),l.statement_index]).collect::<Vec<_>>()))
+        .collect::<BTreeMap<_,_>>();
     let cuts=t.source.ops.cuts.iter().map(|c|json!([c.first,c.last,c.points,c.ways,c.analysis.len()])).collect::<Vec<_>>();
     let routes=t.routes.paths.values().filter(|r|r.via.len()>1)
         .map(|r|r.via.iter().map(|q|q.at).collect::<Vec<_>>()).collect::<Vec<_>>();
@@ -251,7 +255,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
     let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
     json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"ties":ties,"active":active,
-        "arms":t.source.arms,"cuts":cuts,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
+        "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "temporaries":temporaries,"lifetimes":lifetimes})
 }

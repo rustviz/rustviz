@@ -103,8 +103,10 @@ impl Audit {
                 for (m,(a,b)) in words.iter().zip(spans) {
                     let insertion=(a+1..=b).any(|r|t.source.gaps.contains(&r));
                     let length=m.mark().text().len();
-                    if let Stretch::Here(_)=m.stretch {
-                        if t.state(s,m.point()).spent() {
+                    if let Stretch::Here(ref state)=m.stretch {
+                        let raw=t.state(s,m.point());
+                        let missing=matches!(state,State::Moved{..}|State::Empty{..});
+                        if !raw.blocked.is_empty() && (raw.value.whole() || !missing) {
                             self.flag(t,"4.spent-gap",(&v.label,a,b,m.point()));
                         }
                     }
@@ -156,7 +158,7 @@ impl Audit {
                 if let Stretch::Here(State::Reference{to,..})=&part.line.stretch {
                     for &at in &part.points {
                         let st=t.state(s,at);
-                        if !st.value.whole() || st.target.is_none_or(|p| t.vars[p].name!=*to) {
+                        if !st.value.whole() || st.target.one().is_none_or(|p| t.vars[p].name!=*to) {
                             self.flag(t,"7.strand-target",(&v.label,part.above,part.below,at));
                         }
                     }

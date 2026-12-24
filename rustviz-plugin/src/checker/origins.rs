@@ -22,28 +22,77 @@ use rustc_middle::mir::Local;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::rc::Rc;
 
-pub(crate) type Origin = <RustcFacts as FactTypes>::Origin;
-pub(crate) type Point = <RustcFacts as FactTypes>::Point;
+pub(super) type Origin = <RustcFacts as FactTypes>::Origin;
+pub(super) type Point = <RustcFacts as FactTypes>::Point;
 /// The loans of each lifetime that has any.
-pub(crate) type Held = BTreeMap<Origin, BTreeSet<BorrowIndex>>;
+pub(super) type Held = BTreeMap<Origin, BTreeSet<BorrowIndex>>;
 
 /// A table for each point that has one.
 #[derive(PartialEq, Debug)]
 pub(crate) struct ByPoint<T>(Vec<Option<Rc<T>>>);
 impl<T> ByPoint<T> {
-  pub(crate) fn get(&self, at: &Point) -> Option<&T> { self.0.get(at.index())?.as_deref() }
+  pub(super) fn get(&self, at: &Point) -> Option<&T> { self.0.get(at.index())?.as_deref() }
   #[cfg(test)]
   pub(crate) fn values(&self) -> impl Iterator<Item = &T> { self.0.iter().flatten().map(|t| &**t) }
 }
 
 pub(crate) struct LoanFlow {
-  pub(crate) origin_contains_loan_at: ByPoint<Held>,
+  pub(super) origin_contains_loan_at: ByPoint<Held>,
   /// The loans in a lifetime that is live, sorted.
   pub(crate) loan_live_at: ByPoint<Vec<BorrowIndex>>,
   /// Sorted, as the next.
-  pub(crate) var_live_on_entry: ByPoint<Vec<Local>>,
-  pub(crate) var_drop_live_on_entry: ByPoint<Vec<Local>>,
+  pub(super) var_live_on_entry: ByPoint<Vec<Local>>,
+  pub(super) var_drop_live_on_entry: ByPoint<Vec<Local>>,
 }
+
+/// The origins required by a later read can differ from those needed
+/// only to run a destructor. Keep the distinction through the join.
+pub(super) struct Uses {
+    read: BTreeMap<Local, Vec<Origin>>,
+    drop: BTreeMap<Local, Vec<Origin>>,
+}
+
+impl Uses {
+    pub fn new(input: &PoloniusInput) -> Self {
+        let group = |rows: &[(Local,Origin)]| {
+            let mut map=BTreeMap::<_,Vec<_>>::new();
+            for &(local,region) in rows { map.entry(local).or_default().push(region); }
+            map
+        };
+        Self {read:group(&input.use_of_var_derefs_origin),drop:group(&input.drop_of_var_derefs_origin)}
+    }
+}
+
+pub(super) struct Live<'a> {
+    pub slot: usize,
+    pub region: usize,
+    pub for_drop: bool,
+    contents: Option<&'a BTreeSet<BorrowIndex>>,
+}
+impl Live<'_> {
+    pub fn contains(&self) -> impl Iterator<Item=usize> + '_ {
+        self.contents.into_iter().flatten().map(|l| l.index())
+    }
+}
+
+impl LoanFlow {
+    /// Each live origin of a variable, even an origin which currently
+    /// contains no loan. NLL can still constrain it. Yield read after
+    /// drop so that a direct use takes priority if both are present.
+    pub(super) fn live<'a>(&'a self, at: Point, vars: &'a Uses) -> impl Iterator<Item=Live<'a>> {
+        let held=self.origin_contains_loan_at.get(&at);
+        [(self.var_drop_live_on_entry.get(&at), &vars.drop, true),
+         (self.var_live_on_entry.get(&at), &vars.read, false)].into_iter().flat_map(
+             move |(locals,origins,for_drop)| {
+                 locals.into_iter().flatten().flat_map(move |local|
+                     origins.get(local).into_iter().flatten().map(move |r| Live {
+                         slot:local.index(),region:r.index(),for_drop,
+                         contents:held.and_then(|map|map.get(r)),
+                     }))
+             })
+    }
+}
+
 /// Rows of (key, value) pairs, the values of a key together.
 struct Index<T> { from: Vec<u32>, all: Vec<T> }
 impl<T: Copy + Ord> Index<T> {
@@ -89,7 +138,7 @@ impl Order {
     let mut queue: BinaryHeap<(u32, u32)> = (0..n as u32).map(|p| (key(p), p)).collect();
     while let Some((_, p)) = queue.pop() {
       if !std::mem::take(&mut waits[p as usize]) { continue; }
-      crate::checker::budget::Work::Loans.charge(1);
+      super::budget::Work::Loans.charge(1);
       if step(p as usize) { for &q in to.of(p as usize) { if !std::mem::replace(&mut waits[q as usize], true) { queue.push((key(q), q)); } } }
     }
   }
@@ -117,11 +166,11 @@ fn same<T: PartialEq>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
   match (a, b) { (None, None) => true, (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b, _ => false }
 }
 
-pub(crate) type Pair = (Origin, Origin);
+pub(super) type Pair = (Origin, Origin);
 
 /// Each constraint between two lifetimes, wherever it holds. (rustc writes one
 /// that holds everywhere down again for every point: read once here.)
-pub(crate) fn anywhere(base: &[(Origin, Origin, Point)]) -> impl Iterator<Item = Pair> + '_ {
+pub(super) fn anywhere(base: &[(Origin, Origin, Point)]) -> impl Iterator<Item = Pair> + '_ {
   base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).map(|run| (run[0].0, run[0].1))
 }
 
@@ -131,7 +180,7 @@ const EVERYWHERE: Point = Point::MAX;
 /// The pairs that are there at every one of the `n` points, and the others.
 /// (rustc writes a constraint that holds everywhere down for one point after
 /// the other. One written differently counts as local: slower, not wrong.)
-pub(crate) fn everywhere(base: &[(Origin, Origin, Point)], n: usize) -> (BTreeSet<Pair>, Vec<(Origin, Origin, Point)>) {
+pub(super) fn everywhere(base: &[(Origin, Origin, Point)], n: usize) -> (BTreeSet<Pair>, Vec<(Origin, Origin, Point)>) {
   let (mut all, mut rest) = (BTreeSet::new(), vec![]);
   for run in base.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
     let whole = run[0].2 == EVERYWHERE || n > 1 && run.len() == n && run.windows(2).all(|w| w[0].2 < w[1].2);
@@ -143,7 +192,7 @@ pub(crate) fn everywhere(base: &[(Origin, Origin, Point)], n: usize) -> (BTreeSe
 
 /// Writes each constraint that holds everywhere down once. (A function of 200
 /// lines has seven million lines of them, and some hundred constraints.)
-pub(crate) fn once(input: &mut PoloniusInput) {
+pub(super) fn once(input: &mut PoloniusInput) {
   let (all, mut rest) = everywhere(&input.subset_base, points(input));
   rest.extend(all.into_iter().map(|(a, b)| (a, b, EVERYWHERE)));
   rest.shrink_to_fit();
@@ -230,7 +279,7 @@ impl<'a> Added<'a> {
       }
       seen
     }).collect();
-    crate::checker::budget::Work::Reach.charge(pairs.len() + steps);
+    super::budget::Work::Reach.charge(pairs.len() + steps);
     added
   }
   /// The ends of the pairs that this lifetime reaches by what holds in the
@@ -260,7 +309,7 @@ impl<'a> Added<'a> {
     for (&a, &here) in alive.iter().zip(&at) {
       let ways = self.from(a, here);
       if ways.is_empty() { continue; }
-      crate::checker::budget::Work::Reach.charge(alive.len() + ways.len() * self.whole.words);
+      super::budget::Work::Reach.charge(alive.len() + ways.len() * self.whole.words);
       let mut row = vec![0u64; self.whole.words];
       for p in ways.iter().filter_map(|&i| self.ends[i].1) { row[p / 64] |= 1 << (p % 64); for (x, y) in row.iter_mut().zip(self.whole.row(p)) { *x |= y; } }
       for (&b, &there) in alive.iter().zip(&at) {
@@ -281,14 +330,14 @@ fn bits(w: usize, mut word: u64) -> impl Iterator<Item = usize> {
   std::iter::from_fn(move || { if word == 0 { return None; } let i = word.trailing_zeros(); word &= word - 1; Some(w * 64 + i as usize) })
 }
 
-pub(crate) fn solve(input: &PoloniusInput) -> LoanFlow {
+pub(super) fn solve(input: &PoloniusInput) -> LoanFlow {
   with_labels(input, &[])
 }
 
 /// Follow additional origin labels through exactly the same constraints.
 /// A label can't change liveness, introduce an invalidation, or enter
 /// borrowck's conflict set.
-pub(crate) fn with_labels(input: &PoloniusInput, labels: &[(Origin, BorrowIndex, Point)]) -> LoanFlow {
+pub(super) fn with_labels(input: &PoloniusInput, labels: &[(Origin, BorrowIndex, Point)]) -> LoanFlow {
   let n = points(input);
   let next = Index::new(n, input.cfg_edge.iter().map(|e| (e.0.index(), e.1.index() as u32)));
   let before = Index::new(n, input.cfg_edge.iter().map(|e| (e.1.index(), e.0.index() as u32)));

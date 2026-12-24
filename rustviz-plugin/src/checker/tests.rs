@@ -318,7 +318,7 @@ fn a_signature_is_not_a_direct_address() {
         assert_eq!(call.signature[0].inputs,[1,2]);
         assert_eq!(call.signature[0].lifetime.as_deref(),Some("'a"));
         let held = t.state(result, At::Along(t.graph.nodes[n].after[0]));
-        assert!(held.target.is_none());
+        assert!(held.target.one().is_none());
         let owners: BTreeSet<_> = held.carries.iter().map(|&l| &*t.vars[t.borrows[l].place].label).collect();
         assert!(owners.contains("string1") && owners.contains("string2"),"{owners:?}");
     });
@@ -517,7 +517,7 @@ fn invalidating_one_alternative_does_not_make_the_other_address_certain() {
         let r=var(t,"r");
         let n=t.steps.iter().position(|s| s.call.as_ref().is_some_and(|c| c.name=="push")).unwrap();
         let e=t.graph.nodes[n].after[0];
-        assert_eq!(t.state(r,At::Along(e)).target,None);
+        assert_eq!(t.state(r,At::Along(e)).target.one(),None);
     });
 }
 
@@ -557,7 +557,7 @@ fn a_caller_reference_is_a_reaching_definition_at_the_join() {
         assert_eq!(origin.iter().filter(|s| s.points_to.is_some()).count(),1);
         let state = t.state(r,at);
         assert!(state.value.whole());
-        assert_eq!(state.target,None);
+        assert_eq!(state.target.one(),None);
     });
 }
 
@@ -574,7 +574,7 @@ fn writing_a_reference_does_not_invalidate_the_old_pointee() {
         let state = t.state(old,At::Before(n));
         assert!(state.readable, "{state:?}");
         assert!(state.blocked.is_empty());
-        assert_eq!(state.target,None);
+        assert_eq!(state.target.one(),None);
     });
 }
 

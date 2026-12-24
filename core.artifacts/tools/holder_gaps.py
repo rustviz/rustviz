@@ -55,8 +55,12 @@ def compare(root, case, sources, tmp):
         map(int, re.search(r"row\(s\) \[([0-9, ]+)\]", case["why"])[1].split(","))
     )
     label = case["mark"][5:].split("@")[0]
+    suffix = re.search(r"@b([0-9]+)_p([0-9]+)@", case["mark"])
+    owner = int(suffix[1]) if suffix else None
     report = dict(finding=case, rows=rows, evidence=[])
     for w in d["witnesses"]:
+        if owner is not None and w["body"] != owner:
+            continue
         raw = next(z for z in d["rustc"] if z["body"] == w["body"])
         locations = w["locations"]
         instructions = collections.defaultdict(list)
@@ -95,6 +99,8 @@ def compare(root, case, sources, tmp):
     assert not compile_copy(tmp / "unchanged.rs", src)
     trials = {}
     for w in d["witnesses"]:
+        if owner is not None and w["body"] != owner:
+            continue
         for physical in w["insertions"]:
             below = d["rows"].get(physical)
             if below is None or not rows[0] < below <= rows[-1] + 2:

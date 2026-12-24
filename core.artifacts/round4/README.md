@@ -408,3 +408,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ### 50e
 
 [One state for stroke and sentence, one outcome for exit and triangle](holder-exits/README.md). The raw 49-rule count fell from 1,921 to 586. There are 66 drop-state warnings, up from 29. The first cut for a spent holder lost 618 explanations of moves and 25 of borrows. A separate MIR check now accounts for all 2,728 disputed operator and indirect call transfers.
+
+### 51h
+
+[Origin ties and separate exits](origins-and-lanes/README.md) recover all 25 lost borrow explanations and 615 of the lost 618 move explanations. The raw 49-rule count fell to 567. The strict review rose from 5,328 to 5,708. Of 49 remaining drop contradictions, 41 compare the borrow checker with a later compiler graph.

@@ -103,7 +103,7 @@ pub enum Part {
 }
 
 /// Fixed introductions for the two exits of ? and the two paths of for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Case {
     Success,
     Early,

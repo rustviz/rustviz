@@ -114,7 +114,10 @@ impl Future {
 }
 
 impl State {
-    pub fn spent(&self) -> bool { !self.blocked.is_empty() }
+    /// A moved field can leave its origin in the entry for a parent
+    /// that still has other fields. A read of the parent is already
+    /// refused for the move. There is no whole holder to expire.
+    pub fn spent(&self) -> bool { self.value.whole() && !self.blocked.is_empty() }
 
     fn restriction(&self, t:&Table, slot:Slot) -> Option<Restriction> {
         self.limits.iter().map(|l|Restriction::of(t,l)).max_by_key(|r| {
@@ -237,9 +240,12 @@ impl Table {
             let future = &future[edge.to];
             let a = &mut intervals[i];
             let live=self.flow.live(slot,edge.to);
-            a.needed = future.store || live;
+            // A live reborrow is a use of the lender even where
+            // MaybeLiveLocals has no further read of its MIR local.
+            let in_use = live || !a.state.limits.is_empty();
+            a.needed = future.store || in_use;
             a.tenure=if a.state.spent() ||
-                (!live && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
+                (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
                 Tenure::Spent
             } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
             else { Tenure::Within };

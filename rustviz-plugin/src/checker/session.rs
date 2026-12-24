@@ -5,7 +5,7 @@ use super::{
     budget::{self, Function, WhyLeftOut},
     mutability,
 };
-use crate::loan_flow::{self, LoanFlow};
+use super::origins::{self, LoanFlow};
 use rustc_borrowck::consumers::{self, BodyWithBorrowckFacts, ConsumerOptions, PoloniusInput};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::{
@@ -70,7 +70,7 @@ fn remember<'tcx>(
     let root = budget::owner(tcx, def);
     let mutable = mutability::record(tcx, &facts.body, caught);
     if let Some(f) = facts.input_facts.as_deref_mut() {
-        loan_flow::once(f)
+        origins::once(f)
     }
     // SAFETY: pin the allocation, never replace it and expose it only
     // through `facts` with this compiler's lifetime. The session guard
@@ -175,7 +175,7 @@ pub(crate) fn uses_mut(body: &mir::Body<'_>, local: Local) -> Option<bool> {
 /// Altering even one use or one drop changes liveness. Only the exact
 /// input recorded for this body can share the corresponding solve.
 pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<LoanFlow> {
-    let solve = || Rc::new(loan_flow::solve(input));
+    let solve = || Rc::new(origins::solve(input));
     INPUTS.with_borrow(|s| {
         let original = def.as_local().and_then(|d| s.bodies.get(&d)).filter(|b| {
             b.raw

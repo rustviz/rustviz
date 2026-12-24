@@ -79,12 +79,55 @@ impl Paths {
     }
 }
 
+/// A fixed introduction narrows the paths quantified over. It does
+/// not establish that an event happens on all those paths. A test
+/// after a successful ? can still choose whether to leave the scope.
+#[derive(Clone,Default)]
+struct Visits {
+    any: Paths,
+    within: BTreeMap<Case, Paths>,
+}
+impl Visits {
+    fn include(&mut self, other:&Self) {
+        self.any.include(&other.any);
+        for (&lane,paths) in &other.within {
+            self.within.entry(lane).or_default().include(paths);
+        }
+    }
+
+    fn lane(&mut self, lane:Option<Case>) {
+        if let Some(lane)=lane {
+            self.within.insert(lane,self.any.clone());
+        }
+    }
+
+    fn present(&mut self) {
+        self.any.present();
+        for paths in self.within.values_mut() { paths.present(); }
+    }
+
+    fn record(&mut self, id:usize) {
+        for paths in self.within.values_mut().chain([&mut self.any]) {
+            if let Some(events)=&mut paths.common { events.insert(Encounter::Event(id)); }
+        }
+    }
+
+    fn certain(&self, id:usize, lane:Option<Case>) -> bool {
+        let paths=lane.map_or(&self.any,|k|&self.within[&k]);
+        paths.common.as_ref().is_some_and(|events|events.contains(&Encounter::Event(id)))
+    }
+}
+
 #[derive(Clone,Default)]
 pub(super) struct Occurrences {
     /// Rows of actual dots by compiler release, after contraction.
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
+    drops:BTreeMap<Point,BTreeSet<ModelRow>>,
     pub possible:BTreeSet<(Key,Option<Point>)>,
     exits:BTreeMap<(Key,Option<Point>),ScopeDrop>,
+    /// The line may end on all ways through a row, but two different
+    /// dots on that row need not have the same disposition of the value.
+    outlets:BTreeMap<(Key,Option<Point>),usize>,
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
@@ -95,10 +138,37 @@ pub(super) struct Occurrences {
     pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
 }
 impl Occurrences {
-    pub fn placed(&mut self,reason:&Reason,row:ModelRow) {
-        if let Key::End(i)=reason.fact {
-            self.ends.entry(i).or_default().insert(row);
+    pub fn placed(&mut self,t:&Table,reason:&Reason,row:ModelRow,dot:usize,jump:Option<Point>) {
+        if matches!(reason.data,Fact::Event{what:Event::Leaves{..},..}) {
+            self.outlets.insert((reason.fact,jump),dot);
         }
+        match reason.fact {
+            Key::End(i)=>{ self.ends.entry(i).or_default().insert(row); }
+            Key::Cleanup(i) if t.cleanup[i].frequency!=Frequency::Never=>{
+                self.drops.entry(t.cleanup[i].at).or_default().insert(row);
+            }
+            _=>{}
+        }
+    }
+
+    /// The same destructor in MIR can be reached by several exits.
+    /// Use the actual mark after distributing those exits. An invisible
+    /// carrier (the loop) has only a release mark on the lender.
+    pub fn duration(&self,t:&Table,column:&[Option<usize>],row:usize,reason:&Reason)->Option<Reason> {
+        let Fact::Event{what:Event::Transfer(Passage::Lend{from,..}),when,may}= &reason.data else {return None;};
+        let id=t.steps[reason.at].loan?;
+        let (s,i)=t.carrier_drop(reason.at,id)?;
+        let end=t.relations.ends[i].at;
+        let rows=if column[s].is_none() {
+            self.ends.get(&i)?
+        } else {
+            self.drops.get(&end)?
+        };
+        if rows.len()!=1 {return None;}
+        let line=t.printed(rows.first()?.0)?;
+        if line<t.printed(row)? {return None;}
+        let what=Event::UntilDrop {loan:from.value.clone(),holder:super::explain::keeper(t,s),line};
+        Some(Reason{site:reason.site.clone(),data:Fact::Event{what,when:*when,may:*may}})
     }
 
     /// A number must lead to the corresponding end on every arm.
@@ -115,22 +185,25 @@ impl Occurrences {
     pub fn row(&mut self,t:&Table,row:usize,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
         let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
         let mut occurrences=vec![];
-        let mut at:Vec<Paths>=Vec::with_capacity(steps.len());
-        let mut all=Paths::default();
-        let mut exits=BTreeMap::<usize,ExitEffect>::new();
+        let mut at:Vec<Visits>=Vec::with_capacity(steps.len());
+        let mut all=Visits::default();
+        let mut exits=BTreeMap::<(usize,usize),ExitEffect>::new();
         let mut writes=BTreeMap::new();
         let mut replaced=BTreeSet::new();
         let mut prior=Vec::new();
 
         for step in steps {
-            let mut here=Paths::default();
+            let mut here=Visits::default();
             for &(prev,e,live) in &step.inputs {
-                let mut ways=prev.map(|i|at[i].clone()).unwrap_or(Paths {absent:true,common:None});
+                let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:true,common:None}, ..Visits::default()});
                 if live {ways.present();}
-                if prev.is_some() {ways.cross(t,row,e);}
+                if prev.is_some() {ways.any.cross(t,row,e);}
                 here.include(&ways);
             }
-            if step.inputs.is_empty() {here.absent=true;}
+            if step.inputs.is_empty() {here.any.absent=true;}
+            if let Some(site)=t.source.sites.get(step.jump.unwrap_or(step.point)) {
+                here.lane(t.source.case(&site.arms,row));
+            }
             if !step.pins.is_empty() {here.present();}
             for &pin in &step.pins {
                 // A return arrow and the holder's copy both use the
@@ -166,24 +239,29 @@ impl Occurrences {
                     }
                     _=>{}
                 }
-                let seen=here.common.as_mut().unwrap();
+                here.lane(lane);
+                let seen=here.any.common.as_mut().unwrap();
                 if matches!(r.fact,Key::End(_)) {
                     seen.retain(|x|!matches!(x,Encounter::Gap(_)));
                 }
                 if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
-                    exits.entry(id).or_default().include(then,seen.contains(&Encounter::Event(id)));
+                    let dot=self.outlets[&(r.fact,step.jump)];
+                    exits.entry((id,dot)).or_default().include(then,seen.contains(&Encounter::Event(id)));
                 }
-                seen.insert(Encounter::Event(id));
+                // An open drop can select a different variant after
+                // this instruction. Only unconditional occurrences
+                // contribute to the intersection over ways.
+                if !matches!(r.fact,Key::Cleanup(i) if t.cleanup[i].guarded) {here.record(id);}
                 occurrences.push((r,step.jump,id));
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
-                if let Some(e)=exit {end.cross(t,row,e);}
+                if let Some(e)=exit {end.any.cross(t,row,e);}
                 all.include(&end);
             }
             at.push(here);
         }
-        let joined=all.common.iter().flatten().find_map(|x|match x {
+        let joined=all.any.common.iter().flatten().find_map(|x|match x {
             Encounter::Gap(at)=>Some(*at), _=>None,
         });
         // Several writes can have one receipt. "If it does" is true
@@ -191,7 +269,7 @@ impl Occurrences {
         let mut linked=BTreeSet::new();
         for (old,jump,write,place) in prior {
             let Some(&id)=writes.get(&write) else {continue};
-            if !all.common.as_ref().is_some_and(|a|a.contains(&Encounter::Event(id))) &&
+            if !all.certain(id,classes[id].1) &&
                 writes.iter().all(|(&site,&k)|k!=id || replaced.contains(&(site,place))) {
                 self.replacement.insert((old,jump),(id,true));
                 linked.insert(id);
@@ -199,11 +277,11 @@ impl Occurrences {
         }
         let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result())).collect();
         for (r,jump,id) in occurrences {
-            if let Some(end)=exits.get(&id) {
-                self.exits.insert((r.fact,jump),end.clone());
+            if let Some(&dot)=self.outlets.get(&(r.fact,jump)) {
+                self.exits.insert((r.fact,jump),exits[&(id,dot)].clone());
             }
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
-            if classes[id].1.is_some() || all.common.as_ref().is_some_and(|a|a.contains(&Encounter::Event(id))) {continue;}
+            if all.certain(id,classes[id].1) {continue;}
             self.possible.insert((r.fact,jump));
             if let (Key::End(i),Some(at))=(r.fact,joined) {self.joined.insert(i,at);}
         }

@@ -1,5 +1,5 @@
 // The references trade targets, and rustc ties their lifetimes.
-// "a is borrowed mutably by y." "b is borrowed mutably by x."
+// A later use of either binding keeps both loans in force.
 // Neither String is free between the two pushes.
 fn main() {
     let mut a = String::new();

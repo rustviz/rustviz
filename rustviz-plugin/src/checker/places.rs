@@ -379,7 +379,7 @@ impl<'tcx> Places<'tcx> {
                         Field(index, variant) => {
                             fields.push(index.index());
                             let field=match *place.ty_before_projection(i).kind() {
-                                ty::Adt(def,_) => def.variant(variant).fields[index].name.to_string(),
+                                ty::Adt(def,_) => names::member(tcx,&def.variant(variant).fields[index]),
                                 ty::Tuple(_) => index.index().to_string(),
                                 _ => unreachable!(),
                             };
@@ -469,7 +469,7 @@ impl<'tcx> Places<'tcx> {
                             Some(i) => Some(def.variant(i)),
                             None => (!def.is_enum()).then(|| def.non_enum_variant()),
                         };
-                        if let Some(data) = variant.and_then(|a| a.fields.get(field)) { label = data.name.to_string(); }
+                        if let Some(data) = variant.and_then(|a| a.fields.get(field)) { label = names::member(tcx,data); }
                     }
                     v.field = !v.key.projection.iter().any(|p| matches!(p, Part::Downcast(_) | Part::Index(_) | Part::ConstantIndex { .. } | Part::Subslice { .. }));
                     v.label = format!("{}.{label}", v.label);
@@ -499,7 +499,7 @@ impl<'tcx> Places<'tcx> {
                 Projection::Downcast(_, i) => {
                     if let ty::Adt(def, _) = *base_ty.ty.kind() {
                         if let Some(variant) = def.variants().get(i) {
-                            v.name.text = format!("the value inside {}", variant.name);
+                            v.name.text = format!("the value inside {}", names::definition(tcx,variant.def_id,variant.name));
                         }
                     }
                     Part::Downcast(i.index())

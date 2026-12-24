@@ -1,0 +1,28 @@
+{
+  "counts": {
+    "elements.arrow": 299,
+    "elements.bracket": 34,
+    "elements.call": 89,
+    "elements.dot": 565,
+    "elements.fn": 123,
+    "elements.line": 849,
+    "inside-expression": 133,
+    "inside-strand": 3,
+    "raw.bracket-count": 3,
+    "raw.no-text-bracket": 3,
+    "raw.no-text-line": 133,
+    "raw.silent-bracket": 3,
+    "raw.silent-line": 133,
+    "raw.states": 133,
+    "verified.guard-start": 10,
+    "wanted.arrow": 308,
+    "wanted.bracket": 34,
+    "wanted.call": 97,
+    "wanted.dot": 877,
+    "wanted.fn": 123,
+    "wanted.line": 849
+  },
+  "examples": {},
+  "files": 43,
+  "programs": {}
+}

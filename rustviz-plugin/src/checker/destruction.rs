@@ -301,49 +301,89 @@ pub(crate) struct Cleanup {
     pub inputs: Vec<At>,
     pub frequency: Frequency,
     pub lost: Vec<Taken>,
+    /// Different arms of an enum ladder can implement the same
+    /// destruction. Keep each block as evidence of that one outcome.
+    pub owner: Option<(Slot,Frequency)>,
+    pub variants: Option<BTreeSet<usize>>,
+    /// The drop is certain if this payload exists. It is the existence
+    /// of the payload that is still conditional on a discriminant test.
+    pub guarded: bool,
 }
 
-pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
+impl Cleanup {
+    pub fn subject(&self)->(Slot,Frequency) {
+        self.owner.unwrap_or((self.place,if self.guarded {Frequency::Always} else {self.frequency}))
+    }
+}
+
+/// Rustc sometimes uses whole-value drop glue for the other variants
+/// and open drop glue for a variant that lost its payload. If each such
+/// variant has just one droppable part, those instructions are alternatives,
+/// not siblings. A ladder dropping several surviving fields keeps each one.
+fn alternatives(d:&Destruction,vars:&[Variable])->bool {
+    if !d.parts.contains_key(&d.place) || d.parts.len()<2 || !d.destructors.is_empty() {return false;}
+    let mut seen=BTreeSet::new();
+    d.parts.keys().filter(|&&s|s!=d.place).all(|&s| {
+        let key=&vars[d.place].key;
+        key.contains(&vars[s].key) && matches!(&vars[s].key.projection[key.projection.len()..],
+            [Part::Downcast(i),Part::Field(_)] if seen.insert(*i))
+    })
+}
+
+pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
                           drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
+    let tags=paths::incoming(tcx,b,g,source,vars,drops);
     let origins=&source.cleanup;
     let mut effects=vec![];
     for (&n,drop) in drops {
         let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
         let ways=origins.get(&n).unwrap_or(&single);
-        let mut record=|s:Slot,mut frequency:Frequency,jump:Option<Point>,entries:&BTreeSet<At>| {
-            let mut present=false;
-            let mut missing=false;
-            for &at in entries {
-                let v=flow.value(g,s,at);
-                present|=v.present;
-                missing|=v.absent || (v.partial && !drop.destructors.contains_key(&s));
-            }
-            if frequency==Frequency::Sometimes && origins.contains_key(&n) {
-                // Being initialized does not select a variant. Some
-                // parts of a live enum need not exist at all.
-                let variant=vars[s].key.projection.iter().any(|p| matches!(p,Part::Downcast(_)));
-                if !present {frequency=Frequency::Never;}
-                else if !missing && !variant {frequency=Frequency::Always;}
-            }
-            let mut lost=Vec::new();
-            if frequency==Frequency::Never && !drop.replaced && !present {
+        let alternatives=alternatives(drop,vars);
+        for (&jump,entries) in ways {
+            let variants=tags.get(&(n,jump));
+            let whole=|s|entries.iter().all(|&at|flow.value(g,s,at).whole());
+            let owner=alternatives.then(||(drop.place,if whole(drop.place) {Frequency::Always} else {drop.frequency}));
+            let mut record=|s:Slot,mut frequency:Frequency| {
+                let mut present=false;
+                let mut missing=false;
                 for &at in entries {
-                    for m in flow.moves(g,vars,s,at) {
-                        if !lost.contains(&m) {lost.push(m);}
+                    let v=flow.value(g,s,at);
+                    present|=v.present;
+                    missing|=v.absent || (v.partial && !drop.destructors.contains_key(&s));
+                }
+                let path=&vars[s].key.projection;
+                let selected=match (path.first(),variants) {
+                    (Some(Part::Downcast(i)),Some(tags)) if !tags.contains(i)=>Frequency::Never,
+                    (Some(Part::Downcast(_)),Some(tags)) if tags.len()==1 &&
+                        !path[1..].iter().any(|p|matches!(p,Part::Downcast(_)))=>Frequency::Always,
+                    _ if alternatives || path.iter().any(|p|matches!(p,Part::Downcast(_)))=>Frequency::Sometimes,
+                    _=>Frequency::Always,
+                };
+                if frequency==Frequency::Sometimes && origins.contains_key(&n) {
+                    if !present || selected==Frequency::Never {frequency=Frequency::Never;}
+                    else if !missing {frequency=selected;}
+                }
+                let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
+                    present && !missing && variants.is_some_and(|v|v.len()>1) &&
+                    matches!(path.as_slice(),[Part::Downcast(_),Part::Field(_)]);
+                let mut lost=Vec::new();
+                if frequency==Frequency::Never && !drop.replaced && !present && selected!=Frequency::Never &&
+                    entries.iter().all(|&at| !flow.can_skip_move(g,s,at)) {
+                    for &at in entries {
+                        for m in flow.moves(g,vars,s,at) {
+                            if !lost.contains(&m) {lost.push(m);}
+                        }
                     }
                 }
-            }
-            effects.push(Cleanup { at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost });
-        };
-        for (&jump,entries) in ways {
-            if drop.blocks.is_empty() {
-                record(drop.place,drop.frequency,jump,entries);
-            }
+                effects.push(Cleanup {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
+                    variants:variants.cloned(),guarded,owner:owner.filter(|_|frequency!=Frequency::Never)});
+            };
+            if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
             // A surviving owner has a drop of its own even when its
             // contents are gone. It covers its contents, never siblings.
             for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
                 if drop.destructors.keys().any(|&p| p!=s && vars[p].key.contains(&vars[s].key)) {continue;}
-                record(s,part.frequency,jump,entries);
+                record(s,part.frequency);
             }
         }
     }

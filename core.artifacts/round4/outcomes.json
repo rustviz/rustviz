@@ -9866,5 +9866,187 @@
     18
    ]
   }
+ },
+ "written51h": {
+  "review": [
+   5708,
+   1490
+  ],
+  "undecided": [
+   1627,
+   624
+  ],
+  "confirmed": [
+   400889,
+   4705
+  ],
+  "raw": [
+   9956,
+   2497
+  ],
+  "matched": [
+   7934,
+   1953
+  ],
+  "frozen": [
+   7322,
+   1786
+  ],
+  "groups": {
+   "drop": [
+    189,
+    96
+   ],
+   "holder": [
+    295,
+    80
+   ],
+   "move": [
+    156,
+    56
+   ],
+   "reason": [
+    16,
+    12
+   ],
+   "state": [
+    557,
+    240
+   ],
+   "unread": [
+    360,
+    234
+   ],
+   "until": [
+    18,
+    7
+   ],
+   "when": [
+    36,
+    21
+   ]
+  },
+  "forms": {
+   "drop/dropped": [
+    70,
+    46
+   ],
+   "drop/notdropped": [
+    1,
+    1
+   ],
+   "drop/old": [
+    65,
+    36
+   ],
+   "drop/oldmaybe": [
+    10,
+    7
+   ],
+   "drop/scope": [
+    25,
+    12
+   ],
+   "drop/stillmaybe": [
+    18,
+    14
+   ],
+   "holder/borrowed": [
+    174,
+    52
+   ],
+   "holder/borrows": [
+    9,
+    6
+   ],
+   "holder/going": [
+    10,
+    5
+   ],
+   "holder/lend": [
+    77,
+    24
+   ],
+   "holder/points": [
+    25,
+    5
+   ],
+   "move/callergets": [
+    17,
+    15
+   ],
+   "move/moves": [
+    58,
+    23
+   ],
+   "move/newvalue": [
+    81,
+    34
+   ],
+   "reason/changes": [
+    4,
+    3
+   ],
+   "reason/reads": [
+    12,
+    12
+   ],
+   "state/limit": [
+    1,
+    1
+   ],
+   "state/mayhave": [
+    11,
+    6
+   ],
+   "state/moved": [
+    87,
+    40
+   ],
+   "state/none": [
+    6,
+    3
+   ],
+   "state/partly": [
+    186,
+    73
+   ],
+   "state/reserved": [
+    48,
+    17
+   ],
+   "state/value": [
+    218,
+    114
+   ],
+   "unread/": [
+    360,
+    234
+   ],
+   "until/ends": [
+    17,
+    6
+   ],
+   "until/stretches": [
+    1,
+    1
+   ],
+   "when/callergets": [
+    2,
+    1
+   ],
+   "when/dropped": [
+    4,
+    4
+   ],
+   "when/newvalue": [
+    6,
+    3
+   ],
+   "when/scope": [
+    24,
+    18
+   ]
+  }
  }
 }

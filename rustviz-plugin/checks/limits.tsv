@@ -54,6 +54,7 @@ src/checker/loans.rs	0	0
 src/checker/mod.rs	0	0
 src/checker/mutability.rs	0	2
 src/checker/names.rs	0	0
+src/checker/origins.rs	0	0
 src/checker/places.rs	0	9
 src/checker/routes.rs	0	0
 src/checker/rows.rs	0	0
@@ -73,7 +74,6 @@ src/drawing/strands.rs	0	0
 src/drawing/structure.rs	0	4
 src/drawing/ways.rs	0	0
 src/lib.rs	66	17
-src/loan_flow.rs	4	0
 src/plugin.rs	57	11
 src/rustviz_library/mod.rs	0	0
 src/rustviz_library/rv.rs	0	0

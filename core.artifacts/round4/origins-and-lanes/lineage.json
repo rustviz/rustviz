@@ -1,0 +1,24 @@
+{
+  "start": "ed75840b",
+  "totals": {
+    "before": 9596,
+    "same path": 8975,
+    "moved out": 501,
+    "removed or rewritten": 120,
+    "moved in": 501,
+    "added or rewritten": 538,
+    "after": 10014
+  },
+  "destinations": {
+    "src/checker/loans.rs": {
+      "src/checker/origins.rs": 4
+    },
+    "src/drawing/events.rs": {
+      "src/checker/origins.rs": 1
+    },
+    "src/loan_flow.rs": {
+      "src/checker/origins.rs": 489,
+      "src/checker/tests/boundaries.rs": 7
+    }
+  }
+}

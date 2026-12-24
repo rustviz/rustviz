@@ -41,7 +41,6 @@ pub(crate) mod checker;
 pub(crate) mod drawing;
 pub(crate) mod rustviz_library;
 use checker::{budget::{self,TooLarge,WhyLeftOut},session};
-mod loan_flow;
 
 
 pub struct RVPlugin;

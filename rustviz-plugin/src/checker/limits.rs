@@ -23,6 +23,21 @@ pub(crate) enum SharedAccess {
     LentTo(rustviz_words::NonEmpty<Slot>),
 }
 
+/// A unique address is a claim about this use of the reference.
+/// A stored address alone cannot exclude a second lender kept in
+/// force through the same outer lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Referent {
+    Known(Slot),
+    Several,
+    Unknown,
+}
+impl Referent {
+    pub fn one(self) -> Option<Slot> {
+        if let Self::Known(s)=self {Some(s)} else {None}
+    }
+}
+
 /// The state *and* the evidence needed to say why. No changes to an
 /// expression, its type, or the captures in the surrounding function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -36,7 +51,7 @@ pub(crate) struct State {
     /// Stored references whose original path has since been rebound.
     former: BTreeSet<usize>,
     pub blocked: Vec<(usize, Point)>,
-    pub target: Option<Slot>,
+    pub target: Referent,
     pub writable: bool,
     pub readable: bool,
     pub movable: bool,
@@ -233,10 +248,11 @@ impl Table {
         (r.certain && exits.iter().all(|&j|self.relations.ends[j].at==r.at)).then_some(i)
     }
 
-    pub fn until_drop(&self,n:Point,loan:usize)->Option<(Slot,usize)> {
+    /// Every continuation must end this restriction at the same
+    /// destructor. Placement can still give it several printed rows.
+    pub fn carrier_drop(&self,n:Point,loan:usize)->Option<(Slot,usize)> {
         let i=self.common_end(n,loan)?;
-        let s=self.limits.ends[i].drop?;
-        Some((s,self.source.row(self.relations.ends[i].at)))
+        Some((self.limits.ends[i].drop?,i))
     }
 
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
@@ -259,12 +275,31 @@ impl Table {
         })
     }
 
+    pub fn referent(&self, s:Slot, at:At) -> Referent {
+        let v=&self.vars[s];
+        let history=self.reaching.get(&self.graph,at);
+        let stored=history.target(&v.key);
+        if let Some(outer)=v.ty.outer {
+            let n=self.graph.point(at);
+            let mut lender=stored;
+            for k in self.relations.reasons(n) {
+                if k.by!=v.root() || self.relations.chains[k.chain].region!=outer {continue;}
+                let issued=&self.borrows[k.loan];
+                if issued.source!=Source::Reference || !issued.tracked {continue;}
+                if lender.is_some_and(|p|p!=issued.place) {return Referent::Several;}
+                lender=Some(issued.place);
+            }
+        }
+        stored.map_or(Referent::Unknown,Referent::Known)
+    }
+
     /// Live origins of the stored value that can still be named.
     /// A reference needs one source. Losing the name of an alternative
     /// never makes the remaining one the unique source. An aggregate
     /// can keep several loans alive independently.
     pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
         let v=&self.vars[s];
+        if state.target==Referent::Several {return vec![]}
         let mut names=Vec::<rustviz_words::Loan>::new();
         for &id in &state.carries {
             let b=&self.borrows[id];
@@ -342,6 +377,6 @@ impl Table {
             self.flow.can_skip_move(&self.graph,part,at)
         });
         State { value, lost, possible_move, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
-            target: history.target(&v.key), writable, readable, movable, assignable }
+            target: self.referent(place,at), writable, readable, movable, assignable }
     }
 }

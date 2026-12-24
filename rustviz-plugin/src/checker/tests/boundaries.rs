@@ -1789,3 +1789,176 @@ fn repeated_pattern_moves_share_ink_and_keep_every_operand() {
         assert!(grouped>=4);
     });
 }
+
+
+#[test]
+fn overrun_on_one_input_ends_a_holder_until_another_store() {
+    in_body("rare/holder_join_and_restart","revisit",|t| {
+        let it=var(t,"it");
+        let intervals=t.intervals(it);
+        let joins=t.graph.nodes.iter().enumerate().filter(|(_,node)| {
+            node.before.iter().any(|&e|intervals[e].state.spent()) &&
+                node.before.iter().any(|&e|intervals[e].state.readable)
+        }).collect::<Vec<_>>();
+        assert!(!joins.is_empty());
+        for (n,_) in joins {
+            assert!(!t.state(it,At::Before(n)).readable);
+            assert_eq!(t.interval(it,At::Before(n),&intervals).tenure,Tenure::Spent);
+        }
+        let reset=stores(t,it).last().unwrap();
+        assert!(t.state(it,At::Before(reset)).spent());
+        let next=&intervals[t.graph.nodes[reset].after[0]];
+        assert!(next.state.readable && next.state.blocked.is_empty());
+        assert_eq!(next.tenure,Tenure::Within);
+    });
+}
+
+#[test]
+fn moving_a_holder_is_still_a_move_when_its_lender_changes() {
+    with("learner/y20",|t| {
+        let r=var(t,"r");
+        let intervals=t.intervals(r);
+        let moved=intervals.iter().filter(|a|!a.state.lost.is_empty() && !a.state.blocked.is_empty()).collect::<Vec<_>>();
+        assert!(!moved.is_empty());
+        for a in moved {
+            assert!(!a.state.value.whole());
+            assert_eq!(a.tenure,Tenure::Within);
+        }
+    });
+}
+
+#[test]
+fn one_lifetime_can_keep_more_than_the_stored_address_borrowed() {
+    for fixture in ["rare/swap_ties_lifetimes","rare/swap_by_mutable_borrow"] {
+        with(fixture,|t| {
+            let (x,y)=(var(t,"x"),var(t,"y"));
+            let at=At::Before(t.source.insertions[&10]);
+            for lender in [var(t,"a"),var(t,"b")] {
+                let owners=t.state(lender,at).limits.into_iter().flat_map(|l|l.by).collect::<BTreeSet<_>>();
+                assert_eq!(owners,BTreeSet::from([x,y]),"{} {}",fixture,t.vars[lender].label);
+            }
+            for target in [x,y] {
+                let state=t.state(target,at);
+                assert_eq!(state.target,Referent::Several);
+                assert!(state.readable);
+                assert!(t.lenders(target,t.graph.point(at),&state).is_empty());
+            }
+        });
+    }
+}
+
+#[test]
+fn a_none_exit_cannot_drop_the_some_payload() {
+    in_body("rare/option_arm_cleanup","run",|t| {
+        let p=var(t,"p");
+        let exits=t.cleanup.iter().filter(|c|t.vars[c.place].root()==p && c.jump.is_some())
+            .map(|c|(t.source.row(c.jump.unwrap()),c)).collect::<BTreeMap<_,_>>();
+        assert_eq!(exits[&4].at,exits[&7].at);
+        assert_eq!(exits[&4].frequency,Frequency::Sometimes);
+        assert!(exits[&4].guarded);
+        assert_eq!(exits[&7].variants,Some(BTreeSet::from([0])));
+        assert_eq!(exits[&7].frequency,Frequency::Never);
+        assert!(exits[&7].lost.is_empty());
+    });
+}
+
+#[test]
+fn enum_drop_glue_has_one_outcome_per_question_mark() {
+    in_body("rare/two_question_exits","run",|t| {
+        let owner=var(t,"t");
+        for (row,f) in [(6,Frequency::Always),(13,Frequency::Sometimes)] {
+            let entries=t.cleanup.iter().filter(|c|t.vars[c.place].root()==owner &&
+                c.jump.is_some_and(|j|t.source.row(j)==row)).collect::<Vec<_>>();
+            assert_eq!(entries.len(),3);
+            assert!(entries.iter().all(|c|c.subject()==(owner,f)));
+        }
+    });
+}
+
+#[test]
+fn uninitialized_is_not_a_move() {
+    with("deferred_init_then_moved",|t| {
+        let s=var(t,"s");
+        let end=t.cleanup.iter().find(|c|c.place==s && !t.destruction[&c.at].replaced).unwrap();
+        assert_eq!(end.frequency,Frequency::Never);
+        assert!(t.flow.moves(&t.graph,&t.vars,s,end.inputs[0]).any(|m|m.row==11),"{end:?}");
+        assert!(end.lost.is_empty());
+    });
+}
+
+#[test]
+fn an_empty_else_has_its_own_opening_before_the_join() {
+    use rustviz_words::{Stretch, State};
+    in_body("rare/box_branch_field","run",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"t.a")).unwrap();
+        let mut active=BTreeMap::new();
+        for (piece,lines) in col.drawn.pieces.iter().zip(&col.lines) {
+            for line in lines {
+                if let Stretch::Here(state)=&line.stretch {
+                    let n=t.graph.point(line.point());
+                    if let Some((&row,_))=t.source.insertions.iter().find(|(_,p)|**p==n) {
+                        if !(7..=9).contains(&row) {continue;}
+                        if row==9 {
+                            // This piece starts after the join.
+                            let mut reaching=BTreeSet::new();
+                            t.graph.visit([n],Direction::Backward,false,|at|{
+                                reaching.insert(at);
+                                true
+                            });
+                            assert!([7,8].iter().all(|r|reaching.contains(&t.source.insertions[r])));
+                        } else {
+                            assert!(t.graph.nodes[n].before.iter().any(|e|piece.edges.contains(e)),"L{row}");
+                        }
+                        assert!(active.insert(row,state).is_none());
+                    }
+                }
+            }
+        }
+        assert!(matches!(active[&7],State::Moved {may:false,..}));
+        assert!(matches!(active[&8],State::Held {..}));
+        assert!(matches!(active[&9],State::Moved {may:true,..}));
+    });
+}
+
+#[test]
+fn paths_and_captures_keep_reserved_field_names() {
+    for function in ["direct","captured::{closure#0}"] {
+        in_body("rare/raw_fields",function,|t| {
+            assert!(t.vars.iter().any(|v|v.name.text=="the.r#type"),"{function} {:?}",t.vars.iter().map(|v|&v.name.text).collect::<Vec<_>>());
+            assert!(!t.vars.iter().any(|v|v.name.text=="the.type"));
+        });
+    }
+}
+
+#[test]
+fn two_scope_ends_on_one_row_do_not_share_a_drop_flag() {
+    use crate::drawing::graph_lines::lines::Falls;
+    in_body("inline/ends_tests_binding_used_by_the_body_still_ends_apart","f",|t| {
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let col=p.columns.iter().find(|c|c.slot==var(t,"x")).unwrap();
+        let mut seen=vec![];
+        for (d,m) in col.drawn.dots.iter().zip(&col.dots) {
+            if d.row!=5 {continue;}
+            let f=m.causes.iter().find_map(|r|match r.fact {
+                rustviz_page::plan::Key::Cleanup(i)=>Some(t.cleanup[i].frequency),
+                _=>None,
+            }).unwrap();
+            let caption=m.text().words();
+            match f {
+                Frequency::Never=>{
+                    assert_eq!(d.falls,Falls::Never);
+                    assert_eq!(caption,"x goes out of scope. Its value moved on L4, so nothing is dropped here.");
+                }
+                Frequency::Always=>{
+                    assert_eq!(d.falls,Falls::Always);
+                    assert_eq!(caption,"x goes out of scope. Its String is dropped here.");
+                }
+                Frequency::Sometimes=>panic!("{caption}"),
+            }
+            seen.push(f);
+        }
+        seen.sort();
+        assert_eq!(seen,[Frequency::Never,Frequency::Always]);
+    });
+}

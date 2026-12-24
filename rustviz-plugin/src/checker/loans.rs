@@ -3,7 +3,7 @@
 //! Polonius input also tells us what would invalidate a loan if a new use
 //! extended it beyond its present end.
 use super::*;
-use crate::loan_flow::Origin;
+use super::origins::Origin;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Kept {
@@ -122,63 +122,44 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     }).collect();
     let full = if labels.is_empty() {
         crate::checker::session::full_polonius(raw.body.source.def_id(), input)
-    } else { Rc::new(crate::loan_flow::with_labels(input, &labels)) };
+    } else { Rc::new(super::origins::with_labels(input, &labels)) };
     for &(point, id) in &input.loan_invalidated_at {
         if let Some(n) = g.id(table.to_location(point)) { rel.invalidates[n].push(id.index()); }
     }
     for &(id, point) in &input.loan_killed_at {
         if let Some(n) = g.id(table.to_location(point)) { rel.kills[n].push(id.index()); }
     }
-    let mut by_drop = BTreeMap::<Local, Vec<Origin>>::new();
-    for &(l, r) in &input.drop_of_var_derefs_origin { by_drop.entry(l).or_default().push(r); }
-    let mut by_use = BTreeMap::<Local, Vec<Origin>>::new();
-    for &(l, r) in &input.use_of_var_derefs_origin { by_use.entry(l).or_default().push(r); }
+    let uses=origins::Uses::new(input);
     let mut constraints = Subsets { edges: BTreeMap::new(), rows: BTreeMap::new() };
-    for (a, b) in crate::loan_flow::anywhere(&input.subset_base) {
+    for (a, b) in super::origins::anywhere(&input.subset_base) {
         constraints.edges.entry(a.index()).or_default().push(b.index());
     }
 
     let mut ids = BTreeMap::new();
     for (n, step) in steps.iter().enumerate() {
         let point = table.start_index(g.at(n));
-        let contents = full.origin_contains_loan_at.get(&point);
-        let mut kept = BTreeMap::new();
-        let liveness = [
-            (full.var_drop_live_on_entry.get(&point), &by_drop, true),
-            (full.var_live_on_entry.get(&point), &by_use, false),
-        ];
-        for (live, origins, for_drop) in liveness {
-            let (Some(live), Some(contents)) = (live, contents) else { continue };
-            for &local in live {
-                let Some(regions) = origins.get(&local) else { continue };
-                for region in regions {
-                    if let Some(ids) = contents.get(region) {
-                        for id in ids {
-                            let loan = id.index();
-                            if loans[loan].how.is_some() && (!loans[loan].tracked || flow.borrows[n].iter().any(|b| b.id == loan)) {
-                                kept.insert((loan, local.index()), (for_drop,region.index()));
-                            }
-                        }
-                    }
+        let live=full.live(point,&uses).collect::<Vec<_>>();
+        let mut kept=BTreeMap::new();
+        for use_of in &live {
+            for loan in use_of.contains() {
+                let issued=&loans[loan];
+                if issued.how.is_some() && (!issued.tracked || flow.borrows[n].iter().any(|b|b.id==loan)) {
+                    kept.insert((loan,use_of.slot),(use_of.for_drop,use_of.region));
                 }
             }
         }
-        // Rustc's NLL subtyping constraints survive reassignment.
-        // In particular, exchanging two &mut values can tie their
-        // regions together but leave a value live in only one of them.
-        // Account for loans in force with no live value carrier. The
-        // proof is an outlives chain to an origin live at this point.
+        // A loan can have both a live carrier and a different binding
+        // that keeps it in force by an outlives constraint. Query the
+        // pair (loan, binding), never stop after finding one carrier.
         let mut tied=BTreeMap::new();
         for force in &flow.borrows[n] {
             let loan=force.id;
-            if loans[loan].how.is_none() || kept.range((loan,0)..=(loan,usize::MAX)).next().is_some() {continue}
+            if loans[loan].how.is_none() {continue}
             let reaches=constraints.from(loans[loan].region);
-            for (live,origins,for_drop) in liveness {
-                for &local in live.into_iter().flatten() {
-                    let Some(regions)=origins.get(&local) else {continue};
-                    if let Some(r)=regions.iter().find(|r|reaches.contains_key(&r.index())) {
-                        tied.insert((loan,local.index()),(for_drop,r.index()));
-                    }
+            for u in &live {
+                let key=(loan,u.slot);
+                if !kept.contains_key(&key) && reaches.contains_key(&u.region) {
+                    tied.insert(key,(u.for_drop,u.region));
                 }
             }
         }

@@ -411,7 +411,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     if let (Some(input), Some(table)) = (&raw.input_facts, &raw.location_table) {
         if !input.var_dropped_at.is_empty() {
             have_live = true;
-            let complete = crate::loan_flow::solve(input);
+            let complete = super::origins::solve(input);
             let locations = || {
                 b.basic_blocks.indices().flat_map(|block| {
                     (0..=b[block].statements.len()).map(move |statement_index| Location {
@@ -434,7 +434,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 reduced
                     .cfg_edge
                     .retain(|&(_, to)| !b[table.to_location(to).block].is_cleanup);
-                let normal = crate::loan_flow::solve(&reduced);
+                let normal = super::origins::solve(&reduced);
                 for at in locations() {
                     let point = table.start_index(at);
                     let Some(ls) = complete.loan_live_at.get(&point) else {
