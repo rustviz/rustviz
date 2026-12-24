@@ -1,0 +1,232 @@
+{
+  "cases": {
+    "drop matched twice": [
+      844,
+      418
+    ],
+    "error column without lifetime": [
+      1811,
+      995
+    ],
+    "error name without lifetime": [
+      1936,
+      1046
+    ],
+    "lifetime hidden": [
+      1205,
+      764
+    ],
+    "named place": [
+      2785,
+      1361
+    ],
+    "old spelling": [
+      15600,
+      1361
+    ],
+    "same type and row": [
+      24,
+      23
+    ],
+    "sole keeper at boundary": [
+      5,
+      3
+    ],
+    "visible place": [
+      2660,
+      1310
+    ]
+  },
+  "examples": {
+    "lifetime hidden": [
+      "lifetime hidden",
+      "adapter_loops_on_mut_1066",
+      8,
+      "13",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      {
+        "Keeper": {
+          "at": 66,
+          "chain": 31,
+          "loan": 0
+        }
+      },
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::Iter<'_, i32>>"
+    ],
+    "old spelling": [
+      "old spelling",
+      "aggregate_hold_end_1941",
+      "(temporary)@b12_p0@L49:dot:acquire+owner_go_out_of_scope+test",
+      {
+        "place": {
+          "local": 14,
+          "projection": []
+        },
+        "text": "the temporary on L49"
+      }
+    ],
+    "visible place": [
+      "visible place",
+      "aggregate_hold_end_1941",
+      12,
+      "14",
+      [
+        "Temporary",
+        49,
+        2,
+        0,
+        false
+      ],
+      "usize",
+      [
+        "(temporary)@b12_p0@L49:dot:acquire+owner_go_out_of_scope+test"
+      ],
+      [
+        30
+      ]
+    ],
+    "named place": [
+      "named place",
+      "aggregate_hold_end_1941",
+      12,
+      "14",
+      [
+        "Temporary",
+        49,
+        2,
+        0,
+        false
+      ],
+      "usize",
+      [
+        "(temporary)@b12_p0@L49:dot:acquire+owner_go_out_of_scope+test"
+      ],
+      [
+        30
+      ]
+    ],
+    "error column without lifetime": [
+      "error column without lifetime",
+      "aggregate_hold_end_1941",
+      12,
+      "14",
+      [
+        "Temporary",
+        49,
+        2,
+        0,
+        false
+      ],
+      "usize",
+      [
+        "(temporary)@b12_p0@L49:dot:acquire+owner_go_out_of_scope+test"
+      ],
+      [
+        30
+      ]
+    ],
+    "error name without lifetime": [
+      "error name without lifetime",
+      "aggregate_hold_end_1941",
+      12,
+      "14",
+      [
+        "Temporary",
+        49,
+        2,
+        0,
+        false
+      ],
+      "usize",
+      [
+        "(temporary)@b12_p0@L49:dot:acquire+owner_go_out_of_scope+test"
+      ],
+      [
+        30
+      ]
+    ],
+    "drop matched twice": [
+      "drop matched twice",
+      "approx_method_chain_687",
+      4,
+      "29",
+      [
+        "Temporary",
+        15,
+        1,
+        1,
+        false
+      ],
+      "std::cell::Ref<'_, std::vec::Vec<i32>>",
+      [
+        "(temporary)@L15:call:pass_by_static_reference",
+        "(temporary)@L15:dot:acquire+borrow+owner_go_out_of_scope+return"
+      ],
+      [
+        8
+      ],
+      [
+        true,
+        {
+          "blocks": [
+            18
+          ],
+          "destructor": false,
+          "frequency": "Always",
+          "parts": [
+            29
+          ],
+          "place": 29,
+          "replaced": false
+        }
+      ]
+    ],
+    "sole keeper at boundary": [
+      "sole keeper at boundary",
+      "branch_destructure_lenders_1405",
+      6,
+      "33",
+      [
+        "Temporary",
+        16,
+        2,
+        0,
+        false
+      ],
+      "(&std::string::String, i32)",
+      [
+        "(temporary).0>b@L16:arrow:copy",
+        "(temporary).0@L16:dot:duplicate"
+      ],
+      [
+        10,
+        11,
+        12
+      ],
+      {
+        "Keeper": {
+          "at": 104,
+          "chain": 102,
+          "loan": 4
+        }
+      }
+    ],
+    "same type and row": [
+      "same type and row",
+      "chain_writes_1082",
+      6,
+      24,
+      "std::vec::Vec<std::string::String>",
+      [
+        "45",
+        "51"
+      ]
+    ]
+  }
+}

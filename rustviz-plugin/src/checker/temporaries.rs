@@ -1,0 +1,42 @@
+//! The lifetime of an unnamed place in the source. Operand counts
+//! describe a route through the MIR, not a reason to draw a column.
+use super::*;
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub(crate) enum Lifetime {
+    Drop { at:Point },
+    Keeper { at:Point,loan:usize,chain:usize },
+}
+
+#[derive(Default, Debug, Serialize)]
+pub(crate) struct Temporaries(pub BTreeMap<Slot,Lifetime>);
+
+impl Temporaries {
+    pub fn hidden(&self,v:&Variable) -> bool {
+        v.temporary() && !self.0.contains_key(&v.root())
+    }
+}
+
+pub(super) fn analyze(vars:&[Variable], source:&BodySource, drops:&BTreeMap<Point,Destruction>,
+                      borrows:&[Borrow], flow:&Flow, relations:&Relations) -> Temporaries {
+    let mut needed=Temporaries::default();
+    for (&at,drop) in drops {
+        let root=vars[drop.place].root();
+        let v=&vars[root];
+        if v.temporary() && v.ty.needs_drop && drop.frequency!=Frequency::Never {
+            needed.0.entry(root).or_insert(Lifetime::Drop {at});
+        }
+    }
+    for &at in &source.boundaries {
+        for force in &flow.borrows[at] {
+            let loan=force.id;
+            let b=&borrows[loan];
+            if b.guard.is_some() || vars[b.place].temporary() {continue}
+            let mut keepers=relations.kept[at].iter().filter(|k|k.loan==loan);
+            let Some(holder)=keepers.next() else {continue};
+            if !vars[holder.by].temporary() || keepers.next().is_some() {continue}
+            needed.0.entry(holder.by).or_insert(Lifetime::Keeper {at,loan,chain:holder.chain});
+        }
+    }
+    needed
+}

@@ -418,3 +418,26 @@ fn replacing_the_binding_and_replacing_its_referent_are_different_operations() {
         assert_eq!(reason.what().text,"what r points to");
     });
 }
+
+#[test]
+fn an_unnamed_place_needs_a_real_drop_or_a_restriction_across_statements() {
+    in_body("inline/scope_conditions_fields_after_matching_a_borrow_of_the_owner","held",|t|{
+        let o=var(t,"o");
+        let loan=t.borrows.iter().find(|l|l.tracked&&l.place==o).unwrap();
+        assert!(t.routes.uses[loan.into].inputs.len()>1);
+        assert!(t.temporaries.hidden(&t.vars[loan.into]));
+    });
+    in_body("inline/temporary_intervals_array_is_borrowed_through_the_unsizing_coercion","run",|t|{
+        let (&s,&Lifetime::Drop{at})=t.temporaries.0.first_key_value().unwrap() else {panic!()};
+        assert!(t.vars[s].ty.needs_drop && !t.destruction[&at].blocks.is_empty());
+        assert_eq!(t.destruction[&at].place,s);
+        assert!(!t.temporaries.hidden(&t.vars[s]));
+    });
+    in_body("adapter_loops_on_mut_1066","Two::add",|t|{
+        let (&s,&Lifetime::Keeper{at,loan,chain})=t.temporaries.0.iter().find(|(_,l)|matches!(l,Lifetime::Keeper{..})).unwrap() else {panic!()};
+        assert!(t.source.boundaries.contains(&at));
+        assert_eq!(t.relations.holders(at,loan).collect::<Vec<_>>(),vec![s]);
+        assert_eq!(t.relations.chains[chain].loan,loan);
+        assert!(!t.relations.chains[chain].via.is_empty());
+    });
+}

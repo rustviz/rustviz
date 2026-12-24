@@ -68,6 +68,8 @@ pub(crate) struct BodySource {
     pub bindings: BTreeMap<Slot,Binding>,
     pub sites: Vec<Site>,
     pub insertions: BTreeMap<usize,Point>,
+    /// Statement boundaries, including consecutive statements on one line.
+    pub boundaries: BTreeSet<Point>,
     pub arms: Vec<Arm>,
     pub edges: Vec<Vec<usize>>,
     pub tails: Vec<(Point,Point)>,
@@ -410,6 +412,6 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                 true
             });
     }
-    let insertions=boundaries::locate(&syntax.gaps,g,steps,&mut sites,&tails);
-    BodySource { span, first, last, insertions, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
+    let (insertions,boundaries)=boundaries::locate(&syntax.gaps,g,steps,&mut sites,&tails);
+    BodySource { span, first, last, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
 }

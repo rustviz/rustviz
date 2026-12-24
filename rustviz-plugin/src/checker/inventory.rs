@@ -183,6 +183,15 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             let a=&t.routes.uses[s];
             (s,(v.storage,v.row,a.inputs.len(),a.drops.len(),t.single(s)))
         }).collect::<BTreeMap<_,_>>();
+    let lifetimes=t.temporaries.0.iter().map(|(&s,l)| {
+        let proof=match *l {
+            Lifetime::Drop {at}=>json!([t.vars[s].ty.needs_drop,t.destruction[&at]]),
+            Lifetime::Keeper {at,loan,chain}=>json!([t.source.boundaries.contains(&at),
+                t.flow.loans(At::Before(at)),t.relations.holders(at,loan).collect::<Vec<_>>(),
+                t.relations.chains[chain]]),
+        };
+        (s,(l,proof))
+    }).collect::<BTreeMap<_,_>>();
     json!({"body":t.def.index.as_u32(),"locations":locations,"releases":releases,
-        "temporaries":temporaries})
+        "temporaries":temporaries,"lifetimes":lifetimes})
 }

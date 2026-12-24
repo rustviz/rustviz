@@ -25,13 +25,15 @@ impl Surface<'_> {
             let region=span.source_callsite();
             if !contains(b.span,region) {continue;}
             let last=self.start(region);
-            if above<last {
+            // Even adjacent statements on one line have a boundary.
+            // Only a nonempty range can receive an insertion probe.
+            if above<=last {
                 self.gaps.push(Gap {first:above+1,last,region,side:Side::Before});
             }
             above=above.max(self.end(region));
         }
         let last=self.end(b.span);
-        if above<last {
+        if above<=last {
             let (region,side)=match tail {
                 None=>(b.span,Side::Unit),
                 // Inserting a statement after a unit-valued tail would
@@ -47,7 +49,8 @@ impl Surface<'_> {
 /// Take the cut of the graph at each lexical boundary. Several ways can
 /// enter one point. If there are multiple distinct destinations (e.g.
 /// expansion or inlining), there is no single answer at that boundary.
-pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],tails:&[(Point,Point)])->BTreeMap<usize,Point> {
+pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],tails:&[(Point,Point)])
+    -> (BTreeMap<usize,Point>,BTreeSet<Point>) {
     let mut instructions=BTreeMap::<_,Vec<Point>>::new();
     for (n,node) in graph.nodes.iter().enumerate() {
         let s=node.span.source_callsite();
@@ -55,6 +58,7 @@ pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],ta
     }
     let leaving:BTreeSet<_>=tails.iter().map(|t|t.0).collect();
     let mut places=BTreeMap::new();
+    let mut boundaries=BTreeSet::new();
     for &Gap{first,last,region,side} in gaps {
         if region.is_dummy() || region.is_empty() {continue}
         let span=|n:Point| graph.nodes[n].span.source_callsite();
@@ -89,11 +93,12 @@ pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],ta
         if matches!(side,Side::After) && found.iter().any(|&q|sites[q].row==last) {
             found.retain(|&q|sites[q].row==last);
         }
+        boundaries.extend(&found);
         if found.len()==1 {
             let point=*found.first().unwrap();
             if matches!(side,Side::Unit) {sites[point].row=last;}
             for r in first..=last {places.insert(r,point);}
         }
     }
-    places
+    (places,boundaries)
 }
