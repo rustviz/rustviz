@@ -194,10 +194,10 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     }).collect::<BTreeMap<_,_>>();
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
-        let part=d.destructor.as_ref().or_else(||d.parts.get(&c.place));
+        let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
         let before=c.inputs.iter().map(|&at|(at,t.flow.value(&t.graph,c.place,at))).collect::<Vec<_>>();
         json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
-            "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructor.is_some(),
+            "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|(m.at,t.source.sites[m.at].row)).collect::<Vec<_>>(),

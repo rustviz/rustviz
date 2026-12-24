@@ -488,7 +488,7 @@ fn open_drop_still_deallocates_the_box_after_its_value_was_moved() {
         let (_,d)=t.destruction.iter().find(|(_,d)|d.place==b).unwrap();
         assert_eq!(d.frequency,Frequency::Always);
         assert!(d.parts.is_empty());
-        let method=d.destructor.as_ref().unwrap();
+        let method=d.destructors.get(&d.place).unwrap();
         assert_eq!(method.frequency,Frequency::Always);
         assert!(!method.blocks.is_empty());
     });

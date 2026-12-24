@@ -62,11 +62,22 @@ def audit(key):
                     if w['destructor']:
                         if any(q['place']==target or (q.get('pointer')or{}).get('place')==target for q in methods):
                             note('confirmed destructor call')
-                        else:note('check destructor call')
+                        else:note('error destructor call')
                     elif any(z.get('place')==target for z in drops):note('confirmed by second compiler dump')
                     elif any((z.get('pointer') or {}).get('place')==target for z in drops):
                         note('confirmed through lowered pointer')
-                    else:note('check block remapping')
+                    elif any(z.get('saved') and z['at']==table['locations'][r['at']] and
+                            target=={'local':z['saved']['local'],'projection':[]} and
+                            z['place']['projection']==['deref',{'downcast':z['saved']['state']},{'field':z['saved']['field']}]
+                            for z in drops):note('confirmed through coroutine field')
+                    elif any(z['at']==table['locations'][r['at']] and target['local']==1 and
+                            z['place']['projection']==['deref',*target['projection']] and
+                            len(target['projection'])>0 and 'field' in target['projection'][0] and
+                            (raw[b]['vars'][1].get('frame') or {}).get('body')==b and
+                            target['projection'][0]['field'] in raw[b]['vars'][1]['frame']['resources'] and
+                            any(x['place']==target for x in raw[b]['vars'][1]['names']) for z in drops):
+                        note('confirmed through captured field')
+                    else:note('error block remapping')
                 if w['jump']!=None:note('exit '+mode)
                 if mode!=w['original']:note(w['original']+' to '+mode)
                 if not w['inputs']:note('error no entrance')

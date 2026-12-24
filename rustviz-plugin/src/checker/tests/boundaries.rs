@@ -565,11 +565,42 @@ fn a_destructor_is_distinct_from_the_conditional_drop_of_its_contents() {
         assert_eq!(actions.len(),2);
         for action in actions {
             let d=&t.destruction[&action.at];
-            let method=d.destructor.as_ref().unwrap();
+            let method=d.destructors.get(&d.place).unwrap();
             assert_eq!(method.frequency,Frequency::Always);
             assert_eq!(action.frequency,Frequency::Always);
             assert!(d.parts.values().any(|p| p.frequency==Frequency::Sometimes &&
                 p.blocks.iter().all(|block|!method.blocks.contains(block))));
         }
+    });
+}
+
+#[test]
+fn a_lowered_pointer_retains_its_field_and_the_owners_siblings() {
+    in_body("box_payload_reassign_893","main",|t| {
+        let bp=var(t,"bp");
+        let replaced=t.cleanup.iter().filter(|c| t.vars[c.place].root()==bp &&
+            t.destruction[&c.at].replaced && c.frequency!=Frequency::Never)
+            .map(|c|t.vars[c.place].key.projection.clone()).collect::<Vec<_>>();
+        assert_eq!(replaced,[vec![Part::Deref,Part::Field(1)]]);
+    });
+    in_body("known_bugs/1711_struct_inner_moves","run",|t| {
+        let p=var(t,"p");
+        let mut actions=t.cleanup.iter().filter(|c| t.vars[c.place].root()==p && c.frequency==Frequency::Always)
+            .map(|c|(t.vars[c.place].key.projection.clone(),t.destruction[&c.at].destructors.contains_key(&c.place)))
+            .collect::<Vec<_>>();
+        actions.sort();
+        assert!(actions.iter().all(|(k,_)|!k.is_empty()),"{actions:?}");
+        assert!(actions.contains(&(vec![Part::Field(1)],true)),"{actions:?}");
+        assert!(actions.contains(&(vec![Part::Field(2)],false)),"{actions:?}");
+        assert!(actions.iter().any(|(k,method)|k.starts_with(&[Part::Field(0)]) && !method),"{actions:?}");
+    });
+}
+
+#[test]
+fn a_captured_string_remains_the_same_place_in_the_coroutine_frame() {
+    in_body("learner/async_move_block_and_borrow","save::{closure#0}",|t| {
+        let path=var(t,"path");
+        assert!(t.cleanup.iter().any(|c|c.place==path && c.frequency==Frequency::Always));
+        assert!(t.destruction.values().all(|d|d.unmapped.is_empty()));
     });
 }

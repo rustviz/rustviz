@@ -18,6 +18,9 @@ impl Audit {
     }
 
     pub fn body(&mut self,t:&Table,p:&Plan,picture:&Picture) {
+        for (&n,d) in &t.destruction {
+            if !d.unmapped.is_empty() {self.flag(t,"7.unmapped-drop",(n,&d.unmapped));}
+        }
         let mut events = BTreeSet::new();
         let mut transfers = BTreeMap::new();
         let mut calls = BTreeSet::new();

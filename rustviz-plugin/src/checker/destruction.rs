@@ -18,7 +18,8 @@ pub(crate) struct Destruction {
     pub blocks: Vec<usize>,
     /// The explicit call on the owner, distinct from drop glue for
     /// its contents. Each has an independent set of flags.
-    pub destructor: Option<PartDrop>,
+    pub destructors: BTreeMap<Slot,PartDrop>,
+    pub unmapped: Vec<usize>,
 }
 
 /// A field can have a different drop flag from its siblings.
@@ -48,6 +49,100 @@ pub(crate) struct Saved {
     pub name: Option<String>,
 }
 
+/// An elaborated drop can address a part of the original place through
+/// a fresh pointer. Follow only definitions of fresh locals which uniquely
+/// dominate their use. The borrow-checker's original locals end the walk.
+struct Lowering<'a,'tcx> {
+    tcx: TyCtxt<'tcx>,
+    original: &'a Body<'tcx>,
+    body: &'a Body<'tcx>,
+    defs: BTreeMap<Local,Option<Location>>,
+    sources: &'a BTreeMap<usize,usize>,
+}
+
+impl<'a,'tcx> Lowering<'a,'tcx> {
+    fn new(tcx:TyCtxt<'tcx>,original:&'a Body<'tcx>,body:&'a Body<'tcx>,sources:&'a BTreeMap<usize,usize>) -> Self {
+        let mut defs=BTreeMap::new();
+        for (block,data) in mir::traversal::preorder(body) {
+            for (statement_index,stmt) in data.statements.iter().enumerate() {
+                let mir::StatementKind::Assign(pair)=&stmt.kind else {continue};
+                let Some(l)=pair.0.as_local() else {continue};
+                if l.index()>=original.local_decls.len() {
+                    defs.entry(l).and_modify(|d|*d=None).or_insert(Some(Location{block,statement_index}));
+                }
+            }
+        }
+        Self {tcx,original,body,defs,sources}
+    }
+
+    /// StateTransform replaces saved locals with variant fields and
+    /// captured variables with fields of the environment passed by Pin.
+    fn in_frame(&self,q:Place<'tcx>) -> Option<Place<'tcx>> {
+        use mir::ProjectionElem as P;
+        let [P::Deref,tail @ ..]=&q.projection[..] else {return None};
+        let ty=self.body.local_decls[q.local].ty.builtin_deref(true)?;
+        if !matches!(*ty.kind(),ty::Coroutine(id,_) if id==self.original.source.def_id()) {return None;}
+        let (local,projection)=match tail {
+            [P::Downcast(_,v),P::Field(i,_),tail @ ..] => {
+                let layout=self.body.coroutine_layout_raw()?;
+                let field=*layout.variant_fields.get(*v)?.get(*i)?;
+                let scope=layout.field_tys[field].source_info.scope;
+                (*self.sources.get(&scope.index())?,tail)
+            }
+            [P::Field(..),..] => (1,tail),
+            _ => return None,
+        };
+        Some(Place::from(Local::from_usize(local)).project_deeper(projection,self.tcx))
+    }
+
+    // Lowering reveals opaque return types, including the future
+    // produced by an async call, and erases region variables.
+    fn same_type(&self,original:Ty<'tcx>,lowered:Ty<'tcx>) -> bool {
+        let expected=self.tcx.erase_and_anonymize_regions(lowered);
+        self.tcx.erase_and_anonymize_regions(original)==expected ||
+        self.tcx.try_normalize_erasing_regions(self.body.typing_env(self.tcx),ty::Unnormalized::new(original))
+            .is_ok_and(|normal|normal==expected)
+    }
+
+    fn original(&self,mut q:Place<'tcx>,mut at:Location) -> Option<Place<'tcx>> {
+        use mir::{Operand as O,ProjectionElem as P,Rvalue as R};
+        let tcx=self.tcx;
+        let ty=q.ty(self.body,tcx).ty;
+        loop {
+            if let Some(p)=self.in_frame(q) {q=p;break;}
+            if q.local.index()<self.original.local_decls.len() {
+                if !self.same_type(self.original.local_decls[q.local].ty,self.body.local_decls[q.local].ty) {return None;}
+                break;
+            }
+            let from=(*self.defs.get(&q.local)?)?;
+            if from.block==at.block {
+                if from.statement_index>=at.statement_index {return None;}
+            } else if !self.body.basic_blocks.dominators().dominates(from.block,at.block) {return None;}
+            let stmt=&self.body[from.block].statements[from.statement_index];
+            let mir::StatementKind::Assign(pair)=&stmt.kind else {return None};
+            let tail=&q.projection[..];
+            q=match pair.1 {
+                R::Ref(_,_,p) if matches!(tail.first(),Some(P::Deref)) => p.project_deeper(&tail[1..],tcx),
+                R::Use(O::Copy(p)|O::Move(p)) => p.project_deeper(tail,tcx),
+                // Deref of Box<T> becomes a pointer projected from
+                // the Box's representation. Keep the rest of the
+                // projection, e.g. (*p).second after (*p).first moved.
+                R::Cast(mir::CastKind::Transmute,O::Copy(p),dest) if matches!(tail.first(),Some(P::Deref)) => {
+                    let [path @ ..,P::Field(a,_),P::Field(b,_)]=&p.projection[..] else {return None};
+                    if a.index()!=0 || b.index()!=0 {return None;}
+                    let owner=Place{local:p.local,projection:tcx.mk_place_elems(path)};
+                    let inner=owner.ty(self.body,tcx).ty.boxed_ty()?;
+                    if dest!=Ty::new_imm_ptr(tcx,inner) {return None;}
+                    owner.project_deeper(tail,tcx)
+                }
+                _=>return None,
+            };
+            at=from;
+        }
+        self.same_type(q.ty(self.original,tcx).ty,ty).then_some(q)
+    }
+}
+
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
                          p: &mut Places<'tcx>) -> (BTreeMap<Point, Destruction>, Vec<Saved>) {
     let mut result = BTreeMap::new();
@@ -55,7 +150,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         if node.at == b.terminator_loc(node.at.block) {
             if let Term::Drop { place, replace, .. } = b[node.at.block].terminator().kind {
                 result.insert(n, Destruction { place: p.intern(place), replaced: replace,
-                    destructor:None, frequency: Frequency::Never, parts: BTreeMap::new(), blocks: vec![] });
+                    destructors:BTreeMap::new(), unmapped:vec![], frequency: Frequency::Never, parts: BTreeMap::new(), blocks: vec![] });
             }
         }
     }
@@ -122,6 +217,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
             }
         }
     }
+    let lowering=Lowering::new(tcx,b,&lowered,&locals);
     let mut levels: BTreeMap<Point, Vec<BasicBlock>> = BTreeMap::new();
     // Even unreachable landing pads may contain drops. A triangle is
     // evidence of destruction only on a normal path.
@@ -133,22 +229,25 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         let record = result.get_mut(&n).unwrap();
         // Open drops can end in a call to Drop::drop. For a Box whose
         // contents moved, this is the only destruction still required.
-        if let Term::Call { ref func,.. } = term.kind {
+        if let Term::Call { ref func,ref args,.. } = term.kind {
             let destructor = tcx.lang_items().drop_trait().and_then(|d|tcx.associated_item_def_ids(d).first().copied());
             if func.const_fn_def().is_some_and(|(id,_)|Some(id)==destructor) {
                 record.blocks.push(bb.index());
-                record.destructor.get_or_insert_with(PartDrop::default).blocks.push(bb.index());
+                let owner=args.first().and_then(|a|a.node.place())
+                    .map(|q|q.project_deeper(&[mir::ProjectionElem::Deref],tcx))
+                    .and_then(|q|lowering.original(q,lowered.terminator_loc(bb)));
+                let Some(q)=owner else {record.unmapped.push(bb.index());continue};
+                let slot=p.intern(q);
+                record.destructors.entry(slot).or_default().blocks.push(bb.index());
             }
         }
         let Term::Drop { place, .. } = term.kind else { continue };
         record.blocks.push(bb.index());
-        // A packed field or dereference of a Box can be moved into a
-        // freshly generated local before destruction. Its source identity
-        // remains the one that was tagged, never that of the fresh local.
-        let part = if place.local.index() < b.local_decls.len() &&
-                     lowered.local_decls[place.local].ty == b.local_decls[place.local].ty {
-            p.intern(place)
-        } else { record.place };
+        let Some(q)=lowering.original(place,lowered.terminator_loc(bb)) else {
+            record.unmapped.push(bb.index());
+            continue;
+        };
+        let part=p.intern(q);
         record.parts.entry(part).or_default().blocks.push(bb.index());
     }
 
@@ -177,7 +276,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
             } else { Frequency::Always }
         };
         record.frequency=frequency(&record.blocks);
-        for part in record.parts.values_mut().chain(record.destructor.iter_mut()) {
+        for part in record.parts.values_mut().chain(record.destructors.values_mut()) {
             part.frequency=if part.blocks==record.blocks {record.frequency} else {frequency(&part.blocks)};
         }
     }
@@ -239,7 +338,7 @@ pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flo
             for &at in entries {
                 let v=flow.value(g,s,at);
                 present|=v.present;
-                missing|=v.absent || (v.partial && drop.destructor.is_none());
+                missing|=v.absent || (v.partial && !drop.destructors.contains_key(&s));
             }
             if frequency==Frequency::Sometimes && origins.contains_key(&n) {
                 // Being initialized does not select a variant. Some
@@ -259,12 +358,14 @@ pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flo
             effects.push(Cleanup { at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost });
         };
         for (&jump,entries) in ways {
-            if let Some(method)=&drop.destructor {
-                record(drop.place,method.frequency,jump,entries);
-            } else if drop.parts.is_empty() {
+            if drop.blocks.is_empty() {
                 record(drop.place,drop.frequency,jump,entries);
-            } else {
-                for (&s,part) in &drop.parts {record(s,part.frequency,jump,entries);}
+            }
+            // A surviving owner has a drop of its own even when its
+            // contents are gone. It covers its contents, never siblings.
+            for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
+                if drop.destructors.keys().any(|&p| p!=s && vars[p].key.contains(&vars[s].key)) {continue;}
+                record(s,part.frequency,jump,entries);
             }
         }
     }
