@@ -1595,3 +1595,53 @@ fn borrowing_a_container_still_limits_it_when_its_elements_are_references() {
         });
     }
 }
+
+#[test]
+fn the_closure_has_the_permissions_of_its_capture() {
+    use rustviz_words::{Stretch,State};
+    in_body("learner/threads_scope_move_in_loop","main::{closure#0}",|t| {
+        let s=var(t,"cities");
+        assert_eq!(t.vars[s].capture,Some(How::Shared));
+        let at=At::Before(t.source.insertions[&8]);
+        let st=t.state(s,at);
+        assert!(st.readable && !st.movable && !st.writable && !st.assignable);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+        let gap=col.lines.iter().flatten().find(|l|l.point()==at).unwrap();
+        let Stretch::Here(State::Lent(limit))=&gap.stretch else {panic!("{gap:?}")};
+        assert_eq!(limit.loan.what().text,"cities");
+        assert_eq!(limit.by.as_slice()[0].0.text,"the closure");
+        assert_eq!(limit.line,None);
+    });
+    let nested="shapes/v13b_f06_nested_closures_move_ref";
+    in_body(nested,"main::{closure#0}",|t| {
+        let s=var(t,"name");
+        assert_eq!(t.vars[s].capture,None);
+        let at=At::Before(t.source.insertions[&8]);
+        let st=t.state(s,at);
+        let Some(SharedAccess::LentTo(by))=st.shared else {panic!("{st:?}")};
+        assert_eq!(by.as_slice(),[var(t,"shout")]);
+    });
+    in_body(nested,"main::{closure#1}",|t| {
+        let s=var(t,"count");
+        assert_eq!(t.vars[s].capture,Some(How::Mutable));
+        let at=At::Before(t.source.insertions[&12]);
+        let st=t.state(s,at);
+        assert!(st.shared.is_none() && st.readable && st.movable && st.writable && st.assignable,"{st:?}");
+    });
+}
+
+#[test]
+fn a_reservation_limits_even_a_gap_without_a_read() {
+    use rustviz_words::{Stretch,State};
+    in_body("reference_two_phase_reservation_1861","nested",|t|{
+        let s=var(t,"r");
+        let at=At::Before(t.source.insertions[&12]);
+        let st=t.state(s,at);
+        assert!(st.readable && st.assignable && !st.writable && !st.movable);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+        assert!(col.lines.iter().flatten().any(|l|l.point()==at &&
+            matches!(l.stretch,Stretch::Here(State::Reserved{..}))));
+    });
+}

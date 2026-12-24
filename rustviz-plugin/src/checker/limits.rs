@@ -15,6 +15,14 @@ pub(crate) struct Limit {
     pub end: Option<usize>,
 }
 
+/// The borrow of a capture is made in a different body. Shared
+/// reborrows through a shared receiver have no local BorrowIndex.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum SharedAccess {
+    Environment,
+    LentTo(rustviz_words::NonEmpty<Slot>),
+}
+
 /// The state *and* the evidence needed to say why. No changes to an
 /// expression, its type, or the captures in the surrounding function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -24,6 +32,7 @@ pub(crate) struct State {
     pub possible_move: bool,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
+    pub shared: Option<SharedAccess>,
     /// Stored references whose original path has since been rebound.
     former: BTreeSet<usize>,
     pub blocked: Vec<(usize, Point)>,
@@ -265,6 +274,27 @@ impl Table {
         names
     }
 
+    fn shared_access(&self, place:Slot, at:At) -> Option<SharedAccess> {
+        let v=&self.vars[place];
+        if v.captured!=Some(place) {return None}
+        if v.capture==Some(How::Shared) {return Some(SharedAccess::Environment)}
+        // With an owned capture behind &self, name only a real loan
+        // still reaching a live binding on this way into the gap.
+        if v.capture.is_some() || v.behind_ref!=Some(How::Shared) {return None}
+        let history=self.reaching.get(&self.graph,at);
+        let mut names=BTreeSet::new();
+        for k in &self.relations.kept[at.point(&self.graph)] {
+            let b=&self.borrows[k.loan];
+            let holder=&self.vars[k.by];
+            if b.place==place && b.source==Source::Reference && b.how==Some(How::Shared)
+                && !b.tracked && binder(holder) && history.contents(&holder.key)
+                    .any(|r|r.loan==b.id && r.current && r.invalidated.is_none()) {
+                names.insert(k.by);
+            }
+        }
+        rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo)
+    }
+
     pub fn state(&self, place: Slot, at: At) -> State {
         crate::work::work(crate::work::Work::State,1);
         let v = &self.vars[place];
@@ -286,13 +316,15 @@ impl Table {
         // the local BorrowSet. Only a conflict or an invalidation of that
         // origin can prevent a read, not the absence of a local loan ID.
         let readable = value.whole() && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
-        let writable = readable && v.writable && limits.is_empty();
-        let movable = readable && (v.ty.copy || v.can_move_out && limits.is_empty());
+        let shared=self.shared_access(place,at);
+        let unrestricted=limits.is_empty() && shared.is_none();
+        let writable = readable && v.writable && unrestricted;
+        let movable = readable && (v.ty.copy || v.can_move_out && unrestricted);
         let previous = v.parent.is_none_or(|s| {
             let base = self.flow.value(&self.graph,s,at);
             base.present && !base.absent
         });
-        let assignable = value.stored && previous && (v.writable || !value.ever && v.parent.is_none()) &&
+        let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
         let possible_move=lost.iter().any(|m| {
@@ -301,7 +333,7 @@ impl Table {
             let part=if v.key.contains(&self.vars[m.place].key) {m.place} else {place};
             self.flow.can_skip_move(&self.graph,part,at)
         });
-        State { value, lost, possible_move, limits, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        State { value, lost, possible_move, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: history.target(&v.key), writable, readable, movable, assignable }
     }
 }

@@ -5,7 +5,7 @@ Read `$RUNDIR/dirs/task/00-task.md` in full, then `inbox/design.md`, `wordings.m
 ## Current work
 
 <!-- now -->
-In work at written37, 172 lib passed, three ignored, 4,706 drawn. 6,578 raw, 2,335 repaired objections in 981 files, 1,694 undecided in 675, 403,191 confirmed, one combined compilation type_names_itself fails. Independent reader 6,278. Reverse permissions 99,191 uses, no contradiction, 114 other replies. 113 of 744 missing borrow explanations left. Read notes 57–61. Implement 61 in checker/drawing, plus reserved line inside arguments from 59. Round written38 with-states 38 37 captures "…" includes silent, permissions and the reader now. Report both counts, unresolved and raw, all 37 names. RUNDIR/read57 and reader60 snapshots. Next 45–46 deadlines including lack of end marks (RUNDIR/future37 + control37 are drafts for the entrance case), calls, types, hidden panel references, then other 57 by size including 58 overrun holders. Seventh independent judge proof separate, draft RUNDIR/rule7. Notes 54–55 ask to count every skipped rule. No sample yet.
+In work at written38, 174 lib passed, three ignored, 4,706 drawn. Review6 6,874 raw, 2,618 in review (+283), 1,828 undecided, 403,157 confirmed. Independent reader 6,272. All 744 silent borrow refusals now explained in SVG, 25/99,739 reverse questions accepted, all 25 change actual captures in rustc MIR (core.artifacts/round4/captures). Read notes 57–65. Next 63–65 remove closure notes, dead files and inventory outbox/old-files.md, ratchet use of rustc and text, every hover parsed. RUNDIR/frame39 prepared not applied. Then 45–46 deadlines including missing end marks (RUNDIR/future37 and control37 draft only for the entrance case), calls, types, 62 deref, hidden row numbers, other 57/63 including 58. Then page/checker/words package boundary. RUNDIR/round written39 with-states 39 38 frames '…' (~7 minutes) includes silent, permissions, capture control and reader. Seventh judge proof draft RUNDIR/rule7. 54–55 every skipped rule. No sample yet.
 <!-- end now -->
 
 ## Where the answers come from
@@ -139,3 +139,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T10:46:16Z Baseline op36b under silent-before. 744 silent borrow refusals, all correctly prohibited in permission flags.
 2026-12-24T10:52:34Z written37. 113 missed restrictions still in 14 programs. Coordinator note 59 asks for both directions.
 2026-12-24T10:58:21Z op37 tested 99191 actual operations, 70 other refusals and 44 errors elsewhere. Reader snapshot and counts per note 60.
+2026-12-24T11:08:40Z written38 complete. Next remove unapproved closure text, inventory old code and constrain compiler and hover access.

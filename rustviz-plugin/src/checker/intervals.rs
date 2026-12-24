@@ -49,7 +49,7 @@ impl Restriction {
 }
 
 impl Interval {
-    pub fn mode(&self) -> Option<Mode> {self.restriction.map(|r|r.mode)}
+    pub fn mode(&self) -> Option<Mode> {self.restriction.map(|r|r.mode).or(self.state.shared.as_ref().map(|_|Mode::Shared))}
     pub fn group<'a>(&'a self,t:&'a Table) -> impl Iterator<Item=&'a Limit> {
         self.state.limits.iter().filter(|l| Some(Restriction::of(t,l))==self.restriction)
     }

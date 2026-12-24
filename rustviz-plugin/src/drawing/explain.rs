@@ -96,6 +96,22 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
     names
 }
 
+fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
+    let by=match access {
+        SharedAccess::Environment=>NonEmpty::one(Keeper("the closure".into())),
+        SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
+    };
+    let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
+    Status::Lent(rustviz_words::Lending {loan,by,may:false,line:None})
+}
+
+pub(super) fn captured(t:&Table,s:Slot) -> Status {
+    match t.state(s,At::Before(0)).shared {
+        Some(a)=>shared(t,s,&a),
+        None=>held(t,s),
+    }
+}
+
 pub(super) fn held(t:&Table,s:Slot) -> Status {
     let v=&t.vars[s];
     Status::Held { what:name(t,s),owns:v.ty.needs_drop,noun:noun(v) }
@@ -155,7 +171,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
             Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {
                 if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
-                    if t.steps[n].call.is_some() && t.limits.read_during.contains(&first.loan) {
+                    if t.steps[n].call.is_some() {
                         return Status::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
                     }
                 }
@@ -166,6 +182,9 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
             }
             _=>{}
         }
+    }
+    if state.readable {
+        if let Some(access)=&state.shared {return shared(t,s,access)}
     }
     resource(t,s,state,at)
 }

@@ -70,6 +70,9 @@ pub(crate) struct Variable {
     pub field: bool,
     /// Closures carry the debug binding on a projection of the environment.
     pub captured: Option<Slot>,
+    /// Access to the captured binding in this body. A move closure
+    /// can itself have a shared receiver without having borrowed it.
+    pub capture: Option<How>,
     #[serde(skip)] pub static_def: Option<DefId>,
     #[serde(skip)] pub span: Span,
 }
@@ -205,7 +208,7 @@ impl<'tcx> Places<'tcx> {
             let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
-                key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None,
+                key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None, capture:None,
                 static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
                 row:origin.row,generated:origin.generated, parent: None, span,
                 writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
@@ -228,6 +231,11 @@ impl<'tcx> Places<'tcx> {
                 _ => None,
             }) {
                 v.writable &= upvar.mutability.is_mut();
+                v.capture=match upvar.info.capture_kind {
+                    ty::UpvarCapture::ByRef(ty::BorrowKind::Immutable)=>Some(How::Shared),
+                    ty::UpvarCapture::ByRef(_)=>Some(How::Mutable),
+                    ty::UpvarCapture::ByUse|ty::UpvarCapture::ByValue=>None,
+                };
                 // Debug info joins captured fields with two underscores.
                 // The projected HIR place keeps the actual field names.
                 let root=upvar.get_root_variable();
