@@ -19,3 +19,5 @@ The [per-file limits](boundaries.tsv) fell from 314 to 291 compiler references o
 [All 494,093 translated assertions](judge-inputs.json) from 480,625 original claims reproduce the previous input. [The comparison](../../tools/same_translated.py) requires the same programs and compares every retranslated file byte for byte before reusing the [44b verdicts](../group-arrows/results.json). The strict totals are therefore unchanged. The previous exclusion of `type_names_itself` in the combined judge still applies.
 
 [The 37-rule reader](reader.md) ran again on the new output and flagged 6,151 cases in 2,094 programs, with 3,989 compiler probes and 11 skipped. Its largest group remains 3,967 compiler method names. The source panel still has a separate issue. In `string_from_utf8_names_1631` the full absolute call is visible but lacks the function highlight. The typed call identity is needed there.
+
+Clippy completed on the three libraries. It emitted 46 warnings for the plugin, including the unused call span that the code panel still needs. The page raised none.
