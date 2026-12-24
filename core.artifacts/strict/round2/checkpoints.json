@@ -1,0 +1,1654 @@
+{
+  "119282fd": {
+    "raw": {
+      "confirmed": [
+        439157,
+        4704
+      ],
+      "contradicted": [
+        10398,
+        2648
+      ],
+      "undecided": [
+        16178,
+        2419
+      ]
+    },
+    "first": {
+      "all": [
+        10398,
+        2648
+      ],
+      "review": [
+        8257,
+        2253
+      ],
+      "measurement": [
+        2141,
+        951
+      ],
+      "review release of a loan": [
+        1449,
+        411
+      ],
+      "review origin and destination of a borrow": [
+        1340,
+        364
+      ],
+      "review operand classified as read": [
+        938,
+        726
+      ],
+      "measurement read and write on one mark": [
+        833,
+        530
+      ],
+      "review target and holders of a loan": [
+        748,
+        344
+      ],
+      "measurement kind 13 names no unused holder": [
+        692,
+        375
+      ],
+      "review destruction and remaining value": [
+        676,
+        403
+      ],
+      "review destination of an operand": [
+        664,
+        170
+      ],
+      "review passage endpoints": [
+        629,
+        345
+      ],
+      "review state at geometric junction": [
+        628,
+        357
+      ],
+      "review state at insertion on line": [
+        445,
+        236
+      ],
+      "measurement no longer live at entry of arm": [
+        387,
+        142
+      ],
+      "review placement of scope exit": [
+        366,
+        208
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        209,
+        125
+      ],
+      "review branch condition": [
+        89,
+        54
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        25,
+        12
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ],
+      "review move result": [
+        3,
+        1
+      ]
+    },
+    "frozen": {
+      "all": [
+        10398,
+        2648
+      ],
+      "review": [
+        5910,
+        1869
+      ],
+      "measurement": [
+        4488,
+        1647
+      ],
+      "review release of a loan": [
+        994,
+        342
+      ],
+      "measurement read and write on one mark": [
+        833,
+        530
+      ],
+      "measurement discriminant and move on one mark": [
+        757,
+        594
+      ],
+      "review target and holders of a loan": [
+        748,
+        344
+      ],
+      "measurement kind 13 names no unused holder": [
+        692,
+        375
+      ],
+      "review destruction and remaining value": [
+        676,
+        403
+      ],
+      "review destination of an operand": [
+        664,
+        170
+      ],
+      "review passage endpoints": [
+        629,
+        345
+      ],
+      "review state at geometric junction": [
+        628,
+        357
+      ],
+      "measurement direct guard store to the named holder": [
+        580,
+        95
+      ],
+      "measurement untracked reference instruction": [
+        551,
+        205
+      ],
+      "review state at insertion on line": [
+        445,
+        236
+      ],
+      "measurement no longer live at entry of arm": [
+        387,
+        142
+      ],
+      "review placement of scope exit": [
+        366,
+        208
+      ],
+      "measurement reference made for a guard": [
+        338,
+        127
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        209,
+        125
+      ],
+      "review origin and destination of a borrow": [
+        205,
+        60
+      ],
+      "review operand classified as read": [
+        181,
+        142
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review branch condition": [
+        89,
+        54
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        25,
+        12
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ],
+      "review move result": [
+        3,
+        1
+      ]
+    },
+    "repeat": []
+  },
+  "086ad00f": {
+    "raw": {
+      "confirmed": [
+        439157,
+        4704
+      ],
+      "contradicted": [
+        10399,
+        2648
+      ],
+      "undecided": [
+        16177,
+        2419
+      ]
+    },
+    "first": {
+      "all": [
+        10399,
+        2648
+      ],
+      "review": [
+        8258,
+        2253
+      ],
+      "measurement": [
+        2141,
+        951
+      ],
+      "review release of a loan": [
+        1449,
+        411
+      ],
+      "review origin and destination of a borrow": [
+        1340,
+        364
+      ],
+      "review operand classified as read": [
+        938,
+        726
+      ],
+      "measurement read and write on one mark": [
+        833,
+        530
+      ],
+      "review target and holders of a loan": [
+        748,
+        344
+      ],
+      "measurement kind 13 names no unused holder": [
+        692,
+        375
+      ],
+      "review destruction and remaining value": [
+        677,
+        404
+      ],
+      "review destination of an operand": [
+        664,
+        170
+      ],
+      "review passage endpoints": [
+        629,
+        345
+      ],
+      "review state at geometric junction": [
+        628,
+        357
+      ],
+      "review state at insertion on line": [
+        445,
+        236
+      ],
+      "measurement no longer live at entry of arm": [
+        387,
+        142
+      ],
+      "review placement of scope exit": [
+        366,
+        208
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        209,
+        125
+      ],
+      "review branch condition": [
+        89,
+        54
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        25,
+        12
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ],
+      "review move result": [
+        3,
+        1
+      ]
+    },
+    "frozen": {
+      "all": [
+        10399,
+        2648
+      ],
+      "review": [
+        5911,
+        1869
+      ],
+      "measurement": [
+        4488,
+        1647
+      ],
+      "review release of a loan": [
+        994,
+        342
+      ],
+      "measurement read and write on one mark": [
+        833,
+        530
+      ],
+      "measurement discriminant and move on one mark": [
+        757,
+        594
+      ],
+      "review target and holders of a loan": [
+        748,
+        344
+      ],
+      "measurement kind 13 names no unused holder": [
+        692,
+        375
+      ],
+      "review destruction and remaining value": [
+        677,
+        404
+      ],
+      "review destination of an operand": [
+        664,
+        170
+      ],
+      "review passage endpoints": [
+        629,
+        345
+      ],
+      "review state at geometric junction": [
+        628,
+        357
+      ],
+      "measurement direct guard store to the named holder": [
+        580,
+        95
+      ],
+      "measurement untracked reference instruction": [
+        551,
+        205
+      ],
+      "review state at insertion on line": [
+        445,
+        236
+      ],
+      "measurement no longer live at entry of arm": [
+        387,
+        142
+      ],
+      "review placement of scope exit": [
+        366,
+        208
+      ],
+      "measurement reference made for a guard": [
+        338,
+        127
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        209,
+        125
+      ],
+      "review origin and destination of a borrow": [
+        205,
+        60
+      ],
+      "review operand classified as read": [
+        181,
+        142
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review branch condition": [
+        89,
+        54
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        25,
+        12
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ],
+      "review move result": [
+        3,
+        1
+      ]
+    },
+    "repeat": [
+      [
+        "learner__generics_stack_limit",
+        56,
+        "(temporary)@L19:dot:owner_go_out_of_scope",
+        "Its Result is dropped here.",
+        "drop",
+        "dropped",
+        [
+          "contradicted",
+          "the temporary on L17 moved out on a path here: it is dropped on only some of the ways",
+          "read",
+          "paths"
+        ],
+        [
+          "undecided",
+          "what is left of it isn't clear",
+          "read",
+          null
+        ]
+      ]
+    ]
+  },
+  "576e5f76": {
+    "raw": {
+      "confirmed": [
+        431985,
+        4705
+      ],
+      "contradicted": [
+        10144,
+        2448
+      ],
+      "undecided": [
+        11864,
+        2317
+      ]
+    },
+    "first": {
+      "all": [
+        10144,
+        2448
+      ],
+      "review": [
+        7974,
+        1969
+      ],
+      "measurement": [
+        2170,
+        963
+      ],
+      "review release of a loan": [
+        1624,
+        420
+      ],
+      "review origin and destination of a borrow": [
+        1050,
+        265
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        703,
+        321
+      ],
+      "review destruction and remaining value": [
+        677,
+        404
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review operand classified as read": [
+        630,
+        495
+      ],
+      "review state at geometric junction": [
+        587,
+        340
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review state at insertion on line": [
+        338,
+        167
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review branch condition": [
+        90,
+        55
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "frozen": {
+      "all": [
+        10144,
+        2448
+      ],
+      "review": [
+        6155,
+        1685
+      ],
+      "measurement": [
+        3989,
+        1470
+      ],
+      "review release of a loan": [
+        1178,
+        353
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        703,
+        321
+      ],
+      "review destruction and remaining value": [
+        677,
+        404
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review state at geometric junction": [
+        587,
+        340
+      ],
+      "measurement direct guard store to the named holder": [
+        565,
+        92
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review state at insertion on line": [
+        338,
+        167
+      ],
+      "measurement reference made for a guard": [
+        334,
+        125
+      ],
+      "measurement untracked reference instruction": [
+        297,
+        109
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review origin and destination of a borrow": [
+        179,
+        54
+      ],
+      "review operand classified as read": [
+        128,
+        101
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review branch condition": [
+        90,
+        55
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "repeat": []
+  },
+  "309ae086": {
+    "raw": {
+      "confirmed": [
+        433580,
+        4705
+      ],
+      "contradicted": [
+        9847,
+        2367
+      ],
+      "undecided": [
+        11725,
+        2306
+      ]
+    },
+    "first": {
+      "all": [
+        9847,
+        2367
+      ],
+      "review": [
+        7677,
+        1888
+      ],
+      "measurement": [
+        2170,
+        963
+      ],
+      "review release of a loan": [
+        1624,
+        420
+      ],
+      "review origin and destination of a borrow": [
+        1050,
+        265
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        702,
+        320
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review operand classified as read": [
+        630,
+        495
+      ],
+      "review state at geometric junction": [
+        571,
+        345
+      ],
+      "review state at insertion on line": [
+        442,
+        191
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        347,
+        242
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "frozen": {
+      "all": [
+        9847,
+        2367
+      ],
+      "review": [
+        5858,
+        1600
+      ],
+      "measurement": [
+        3989,
+        1470
+      ],
+      "review release of a loan": [
+        1178,
+        353
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        702,
+        320
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review state at geometric junction": [
+        571,
+        345
+      ],
+      "measurement direct guard store to the named holder": [
+        565,
+        92
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review state at insertion on line": [
+        442,
+        191
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        347,
+        242
+      ],
+      "measurement reference made for a guard": [
+        334,
+        125
+      ],
+      "measurement untracked reference instruction": [
+        297,
+        109
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review origin and destination of a borrow": [
+        179,
+        54
+      ],
+      "review operand classified as read": [
+        128,
+        101
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "repeat": []
+  },
+  "0f23164f": {
+    "raw": {
+      "confirmed": [
+        433631,
+        4705
+      ],
+      "contradicted": [
+        9851,
+        2368
+      ],
+      "undecided": [
+        11715,
+        2306
+      ]
+    },
+    "first": {
+      "all": [
+        9851,
+        2368
+      ],
+      "review": [
+        7681,
+        1889
+      ],
+      "measurement": [
+        2170,
+        963
+      ],
+      "review release of a loan": [
+        1624,
+        420
+      ],
+      "review origin and destination of a borrow": [
+        1050,
+        265
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        702,
+        320
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review operand classified as read": [
+        630,
+        495
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "review state at insertion on line": [
+        442,
+        191
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        352,
+        243
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "frozen": {
+      "all": [
+        9851,
+        2368
+      ],
+      "review": [
+        5862,
+        1601
+      ],
+      "measurement": [
+        3989,
+        1470
+      ],
+      "review release of a loan": [
+        1178,
+        353
+      ],
+      "review destination of an operand": [
+        1043,
+        200
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        709,
+        378
+      ],
+      "review target and holders of a loan": [
+        702,
+        320
+      ],
+      "review passage endpoints": [
+        643,
+        292
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "measurement direct guard store to the named holder": [
+        565,
+        92
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review state at insertion on line": [
+        442,
+        191
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        352,
+        243
+      ],
+      "measurement reference made for a guard": [
+        334,
+        125
+      ],
+      "measurement untracked reference instruction": [
+        297,
+        109
+      ],
+      "review placement of scope exit": [
+        290,
+        145
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review origin and destination of a borrow": [
+        179,
+        54
+      ],
+      "review operand classified as read": [
+        128,
+        101
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review move building": [
+        32,
+        24
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        1,
+        1
+      ]
+    },
+    "repeat": []
+  },
+  "5fada488": {
+    "raw": {
+      "confirmed": [
+        430817,
+        4705
+      ],
+      "contradicted": [
+        9696,
+        2360
+      ],
+      "undecided": [
+        11650,
+        2285
+      ]
+    },
+    "first": {
+      "all": [
+        9696,
+        2360
+      ],
+      "review": [
+        7532,
+        1877
+      ],
+      "measurement": [
+        2164,
+        962
+      ],
+      "review release of a loan": [
+        1624,
+        420
+      ],
+      "review origin and destination of a borrow": [
+        1077,
+        273
+      ],
+      "review destination of an operand": [
+        1001,
+        192
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        700,
+        376
+      ],
+      "review operand classified as read": [
+        630,
+        495
+      ],
+      "review target and holders of a loan": [
+        626,
+        307
+      ],
+      "review passage endpoints": [
+        613,
+        275
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "review state at insertion on line": [
+        407,
+        158
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        352,
+        243
+      ],
+      "review placement of scope exit": [
+        289,
+        144
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        40,
+        29
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ]
+    },
+    "frozen": {
+      "all": [
+        9696,
+        2360
+      ],
+      "review": [
+        5719,
+        1587
+      ],
+      "measurement": [
+        3977,
+        1469
+      ],
+      "review release of a loan": [
+        1178,
+        353
+      ],
+      "review destination of an operand": [
+        1001,
+        192
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        700,
+        376
+      ],
+      "review target and holders of a loan": [
+        626,
+        307
+      ],
+      "review passage endpoints": [
+        613,
+        275
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "measurement direct guard store to the named holder": [
+        565,
+        92
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review state at insertion on line": [
+        407,
+        158
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review destruction and remaining value": [
+        352,
+        243
+      ],
+      "measurement reference made for a guard": [
+        334,
+        125
+      ],
+      "measurement untracked reference instruction": [
+        291,
+        109
+      ],
+      "review placement of scope exit": [
+        289,
+        144
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review origin and destination of a borrow": [
+        212,
+        66
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review operand classified as read": [
+        128,
+        101
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        40,
+        29
+      ],
+      "review branch condition": [
+        36,
+        28
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ]
+    },
+    "repeat": []
+  },
+  "f5ecb4e7": {
+    "raw": {
+      "confirmed": [
+        432477,
+        4705
+      ],
+      "contradicted": [
+        9157,
+        2314
+      ],
+      "undecided": [
+        11529,
+        2279
+      ]
+    },
+    "first": {
+      "all": [
+        9157,
+        2314
+      ],
+      "review": [
+        6993,
+        1763
+      ],
+      "measurement": [
+        2164,
+        962
+      ],
+      "review release of a loan": [
+        1624,
+        420
+      ],
+      "review origin and destination of a borrow": [
+        1077,
+        273
+      ],
+      "review destination of an operand": [
+        1001,
+        192
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        700,
+        376
+      ],
+      "review operand classified as read": [
+        630,
+        495
+      ],
+      "review passage endpoints": [
+        613,
+        275
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "review state at insertion on line": [
+        398,
+        153
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review target and holders of a loan": [
+        351,
+        185
+      ],
+      "review destruction and remaining value": [
+        285,
+        199
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review placement of scope exit": [
+        103,
+        82
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        40,
+        29
+      ],
+      "review branch condition": [
+        34,
+        26
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ]
+    },
+    "frozen": {
+      "all": [
+        9157,
+        2314
+      ],
+      "review": [
+        5180,
+        1468
+      ],
+      "measurement": [
+        3977,
+        1469
+      ],
+      "review release of a loan": [
+        1178,
+        353
+      ],
+      "review destination of an operand": [
+        1001,
+        192
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "measurement kind 13 names no unused holder": [
+        700,
+        376
+      ],
+      "review passage endpoints": [
+        613,
+        275
+      ],
+      "review state at geometric junction": [
+        570,
+        344
+      ],
+      "measurement direct guard store to the named holder": [
+        565,
+        92
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review state at insertion on line": [
+        398,
+        153
+      ],
+      "measurement no longer live at entry of arm": [
+        386,
+        141
+      ],
+      "review target and holders of a loan": [
+        351,
+        185
+      ],
+      "measurement reference made for a guard": [
+        334,
+        125
+      ],
+      "measurement untracked reference instruction": [
+        291,
+        109
+      ],
+      "review destruction and remaining value": [
+        285,
+        199
+      ],
+      "measurement compiler raw pointer type": [
+        225,
+        17
+      ],
+      "review origin and destination of a borrow": [
+        212,
+        66
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "review operand classified as read": [
+        128,
+        101
+      ],
+      "measurement judge names predecessor": [
+        121,
+        25
+      ],
+      "review placement of scope exit": [
+        103,
+        82
+      ],
+      "review duration of a loan": [
+        43,
+        13
+      ],
+      "review move building": [
+        40,
+        29
+      ],
+      "review branch condition": [
+        34,
+        26
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "review reason changes": [
+        5,
+        5
+      ],
+      "measurement different declaration": [
+        4,
+        3
+      ]
+    },
+    "repeat": []
+  }
+}
