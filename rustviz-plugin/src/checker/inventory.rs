@@ -155,3 +155,34 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
     crate::working_on(None);
     report
 }
+
+/// The coordinates needed to test a rendered claim against the separate
+/// compiler dump. A release key indexes the loan and its individual edge,
+/// including the case where another predecessor brings a loan into a join.
+pub(crate) fn witnesses(t:&Table) -> Json {
+    let locations=t.graph.nodes.iter().map(|p|
+        (p.at.block.as_u32(),p.at.statement_index)).collect::<Vec<_>>();
+    let mut releases=Vec::new();
+    for (i,r) in t.relations.ends.iter().enumerate() {
+        let alive=|at| t.flow.loans(at).iter().any(|x|x.id==r.loan);
+        let dest=r.edge.map(|e|t.graph.edges[e].to);
+        let before=alive(At::Before(r.at));
+        let during=t.steps[r.at].loan==Some(r.loan);
+        let after=r.edge.is_some_and(|e|alive(At::Along(e)));
+        let joined=dest.is_some_and(|n|alive(At::Before(n)));
+        let surviving=t.graph.nodes[r.at].after.iter().filter(|&&e|alive(At::Along(e))).count();
+        releases.push(json!({
+            "loan":r.loan, "from":r.at, "to":dest, "edge":r.edge,
+            "before":before, "during":during, "after":after, "joined":joined,
+            "surviving":surviving, "step":t.steps[r.at].form,
+            "last":r.last, "cause":t.limits.ends[i],
+        }));
+    }
+    let temporaries=t.vars.iter().enumerate().filter(|(_,v)|v.parent.is_none() && v.temporary())
+        .map(|(s,v)| {
+            let a=&t.routes.uses[s];
+            (s,(v.storage,v.row,a.inputs.len(),a.drops.len(),t.single(s)))
+        }).collect::<BTreeMap<_,_>>();
+    json!({"body":t.def.index.as_u32(),"locations":locations,"releases":releases,
+        "temporaries":temporaries})
+}

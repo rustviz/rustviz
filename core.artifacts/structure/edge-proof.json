@@ -1,0 +1,86 @@
+{
+  "counts": {
+    "back arrows": [
+      7417,
+      2267
+    ],
+    "compiler end": [
+      26868,
+      2753
+    ],
+    "end occurrences": [
+      27286,
+      2756
+    ],
+    "exit": [
+      418,
+      76
+    ],
+    "marks": [
+      23007,
+      2756
+    ],
+    "reasonless": [
+      739,
+      397
+    ]
+  },
+  "examples": {
+    "compiler end": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die",
+      "compiler end",
+      0,
+      8,
+      [
+        [
+          11,
+          0
+        ],
+        [
+          13,
+          0
+        ]
+      ]
+    ],
+    "reasonless": [
+      "advanced_deref2",
+      "y>x@L3:arrow:mutable_die",
+      "reasonless",
+      [
+        0
+      ],
+      null,
+      null
+    ],
+    "exit": [
+      "assert_macro_args_817",
+      "r1>s@L7:arrow:static_die",
+      "exit",
+      0,
+      7,
+      {
+        "after": false,
+        "before": true,
+        "cause": {
+          "by_drop": false,
+          "last": [
+            2
+          ],
+          "unused_after": true
+        },
+        "during": false,
+        "edge": null,
+        "from": 80,
+        "joined": false,
+        "last": [
+          22
+        ],
+        "loan": 0,
+        "step": "Diverge",
+        "surviving": 0,
+        "to": null
+      }
+    ]
+  }
+}

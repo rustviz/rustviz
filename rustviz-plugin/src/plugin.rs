@@ -254,6 +254,8 @@ pub(crate) fn render_crate(
     .filter(|l| !hidden_source_lines.contains(l)).enumerate().map(|(i, l)| (l, i + 1)).collect());
   // (A closure of a body left un-traced by its marker is left too.)
   let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
+  let checking=std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1");
+  let mut witnesses=Vec::new();
   // (Each drawn body's start line, for its inline closures' headers.)
   let mut body_lines: HashMap<rustc_hir::def_id::LocalDefId, usize> = HashMap::new();
 
@@ -321,6 +323,7 @@ pub(crate) fn render_crate(
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
       let t=checker::read(tcx,def_id);
+      if checking {witnesses.push(checker::inventory::witnesses(&t));}
       if export.is_some() {
         inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
       }
@@ -425,8 +428,8 @@ pub(crate) fn render_crate(
   let mut rv=testing_helper.render_vis(a_line_map,drawing_columns,hidden_source_lines,facts,&mut ctx)
       .map_err(|e|eprintln!("{e}")).ok()?;
   rv.notes=reader_notes;
-  if std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1") {
-    rv.checks=Some(serde_json::json!({"picture":single::inventory(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
+  if checking {
+    rv.checks=Some(serde_json::json!({"witnesses":witnesses,"picture":single::inventory(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(page_texts::claims(&ctx.marks)); }
   // Conditions quote source too. XML character conversion must include

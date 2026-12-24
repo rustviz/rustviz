@@ -148,3 +148,43 @@ structure8 word 6 groups (cases/programs) different body 269/71, different decla
 2026-12-24T02:00:59Z pages5 borrow places on 4706 programs 1632 claim conflicts in 371 programs 5 groups (cases/programs) claim Borrowed longer projection 467/91, claim Borrowed shorter projection 1150/297, claim Reserved shorter projection 15/8, fact longer projection 467/91, fact shorter projection 1165/301
 2026-12-24T02:01:18Z Blind finished in 18m. No program timeout. All 4705 measurable programs finished. type_names_itself not measured, as before. Miss rate 0.6 to 0.7 percent with 235881 changed claims. 234290 rejected, 1140 confirmed, 451 undecided. HELP resolved. Added per-program recording and 120s CPU budget for subsequent measurements. Strict decision tracing reproduced all 57 verdicts on first 12 programs. 1632 claims failed new independent BorrowSet projection property.
 2026-12-24T02:02:01Z Match rendered loan places to rustc and record the independent blind measurement
+2026-12-24T02:02:01Z 778cea15337250505fc8b2302fb36bfa440f76ce Match rendered loan places to rustc and record the independent blind measurement
+2026-12-24T02:02:39Z pages6 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T02:02:44Z pages6 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 7417/2267, compiler end 26868/2753, end occurrences 27286/2756, exit 418/76, marks 23007/2756, reasonless 739/397
+2026-12-24T02:02:49Z #32 matrix_double_all. Actual cell>row@L7:arrow:mutable_die, condition After the last pass. Its release key 9 is loan 4 on [bb33,0] to [bb35,0]. Before true, after false, no survivor, no join. Same exact nonimaginary LoanEnd in independent rustc_events. This exit is correct. Remaining question: at the release the live holders are unnamed MIR locals 33,35. The last named alias cell is local 40. Testing that name separately.
+2026-12-24T02:02:50Z pages6 1361 programs, 5 kinds of named temporary (marks/programs) multiple uses Temporary 8101/1006, single use Temporary 130/70, use and destruction Temporary 3520/361, multiple uses Generated 1040/66, use and destruction Generated 4/1
+2026-12-24T02:03:16Z #32. Here are three complete programs from the named temporary audit. 130 marks in 70 programs name a one-use temporary. These are still product errors. Multiple uses or use and destruction include the following cases. How to tell the long-lived ones?
+multiple uses Temporary inline__scope_conditions_fields_after_matching_a_borrow_of_the_owner hdr:(temporary) the temporary on L2 Declared reads and drops [2, 0]
+```rs
+fn held(o: Option<String>) -> usize {
+    let Some(s) = &o else { return 0; };
+    s.len()
+}
+```
+use and destruction Temporary inline__temporary_intervals_array_is_borrowed_through_the_unsizing_coercion hdr:(temporary) the temporary on L2 Declared reads and drops [1, 1]
+```rs
+fn run(a: String, b: String) -> usize {
+    [a, b].len()
+}
+fn main() {}
+```
+multiple uses Generated book__c15_03_ref_deref hdr:left_val the temporary on L4 Declared reads and drops [2, 0]
+```rs
+fn main() {
+    let x = 5;
+    let y = &x;
+    assert_eq!(5, x);
+    assert_eq!(5, *y);
+}
+```
+Strict same-verdict instrumentation first full attempt stopped at a path spelling (book/... in TSV versus book__... in the page files). Fixed path key and running again without filtering any rows.
+2026-12-24T02:04:28Z pages5 all [12861, 2872] 0 groups (cases/programs) 
+pages5 measurement [1758, 858] 4 groups (cases/programs) read and write on one mark 833/530, kind 13 names no unused holder 696/377, compiler raw pointer type 225/17, different declaration 4/3
+pages5 review [11103, 2571] 17 groups (cases/programs) release of a loan 2492/682, placement of scope exit 1470/615, origin and destination of a borrow 1346/365, operand classified as read 938/726, destruction and remaining value 824/459, name of the loan place 778/174, target and holders of a loan 698/332, destination of an operand 664/170, passage endpoints 630/346, state at geometric junction 541/295, state at insertion on line 424/227, state when a parameter arrives 209/125, duration of a loan 43/13, move building 25/12, branch condition 13/10, reason changes 5/5, move result 3/1
+2026-12-24T02:04:53Z pages5 all [12861, 2872] 0 groups (cases/programs) 
+pages5 measurement [2171, 973] 5 groups (cases/programs) read and write on one mark 833/530, kind 13 names no unused holder 696/377, no longer live at entry of arm 413/143, compiler raw pointer type 225/17, different declaration 4/3
+pages5 review [10690, 2537] 17 groups (cases/programs) release of a loan 2079/594, placement of scope exit 1470/615, origin and destination of a borrow 1346/365, operand classified as read 938/726, destruction and remaining value 824/459, name of the loan place 778/174, target and holders of a loan 698/332, destination of an operand 664/170, passage endpoints 630/346, state at geometric junction 541/295, state at insertion on line 424/227, state when a parameter arrives 209/125, duration of a loan 43/13, move building 25/12, branch condition 13/10, reason changes 5/5, move result 3/1
+2026-12-24T02:05:05Z Raw trace reproduced all 12861 contradictory marks in all 2872 programs with zero differences in form, cause, or verdict. First matched denominator 10690 with 2171 apart by evidence above. Largest review group is loan release (2079), followed by scope exit (1470) and borrow routing (1346). Investigating release first. No change to a judge rule.
+2026-12-24T02:06:40Z pages6 truth-sample {'confirmed': [1472, 3], 'contradicted': [15, 2], 'undecided': [29, 2]} unread {'unread/': [19, 1]} 8 groups (cases/programs) act 1/1, arrow 1/1, kept 2/1, paths 1/1, place 3/2, scope 2/1, state 3/1, until 2/1
+2026-12-24T02:06:52Z pages6 blind-sample {'contradicted': [1497, 3]} unread {} 0 groups (cases/programs) 
+2026-12-24T02:09:59Z Trace every strict verdict and check the lifetime on both sides of each drawn loan end

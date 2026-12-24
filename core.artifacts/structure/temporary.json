@@ -1,0 +1,144 @@
+{
+  "counts": {
+    "multiple uses Temporary": [
+      8101,
+      1006
+    ],
+    "single use Temporary": [
+      130,
+      70
+    ],
+    "use and destruction Temporary": [
+      3520,
+      361
+    ],
+    "multiple uses Generated": [
+      1040,
+      66
+    ],
+    "use and destruction Generated": [
+      4,
+      1
+    ]
+  },
+  "files": 1361,
+  "examples": {
+    "multiple uses Temporary": [
+      93,
+      [
+        "inline__scope_conditions_fields_after_matching_a_borrow_of_the_owner",
+        "hdr:(temporary)",
+        {
+          "place": {
+            "local": 4,
+            "projection": []
+          },
+          "text": "the temporary on L2"
+        },
+        [
+          "Temporary",
+          2,
+          2,
+          0,
+          false
+        ],
+        "Declared"
+      ],
+      "fn held(o: Option<String>) -> usize {\n    let Some(s) = &o else { return 0; };\n    s.len()\n}\n"
+    ],
+    "single use Temporary": [
+      84,
+      [
+        "inline__indexed_places_release_of_indexed_reborrow_is_distinct_from_collection",
+        "r@L3:dot:acquire+return+test",
+        {
+          "place": {
+            "local": 3,
+            "projection": [
+              "deref"
+            ]
+          },
+          "text": "what the temporary on L2 points to"
+        },
+        [
+          "Temporary",
+          2,
+          1,
+          0,
+          true
+        ],
+        "ChangesThrough"
+      ],
+      "pub fn update(v: &mut Vec<i32>) {\n        let r = &mut v[0];\n        *r += 1;\n    }\n"
+    ],
+    "use and destruction Temporary": [
+      72,
+      [
+        "inline__temporary_intervals_array_is_borrowed_through_the_unsizing_coercion",
+        "hdr:(temporary)",
+        {
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "text": "the temporary on L2"
+        },
+        [
+          "Temporary",
+          2,
+          1,
+          1,
+          false
+        ],
+        "Declared"
+      ],
+      "fn run(a: String, b: String) -> usize {\n    [a, b].len()\n}\nfn main() {}\n"
+    ],
+    "multiple uses Generated": [
+      90,
+      [
+        "book__c15_03_ref_deref",
+        "hdr:left_val",
+        {
+          "place": {
+            "local": 8,
+            "projection": []
+          },
+          "text": "the temporary on L4"
+        },
+        [
+          "Generated",
+          4,
+          2,
+          0,
+          false
+        ],
+        "Declared"
+      ],
+      "fn main() {\n    let x = 5;\n    let y = &x;\n    assert_eq!(5, x);\n    assert_eq!(5, *y);\n}\n"
+    ],
+    "use and destruction Generated": [
+      290,
+      [
+        "shapes__cr_p09_user_macro",
+        "s>t@L8:arrow:move",
+        {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "the temporary on L8"
+        },
+        [
+          "Generated",
+          8,
+          1,
+          1,
+          false
+        ],
+        "Moves"
+      ],
+      "// shape: misc: a user macro_rules! that uses a variable (refused, #137).\n// Found by crtri (probes/src/p09_user_macro.rs).\nmacro_rules! consume {\n    ($e:expr) => { { let t = $e; t.len() } };\n}\nfn main() {\n    let s = String::from(\"abc\");\n    let n = consume!(s);\n    println!(\"{}\", n);\n}\n"
+    ]
+  }
+}
