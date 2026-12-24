@@ -74,6 +74,13 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
 }
 
 impl Table {
+    /// Repeated tests of a pattern can give one written operation
+    /// several MIR locations. Compare its span including hygiene.
+    pub fn same_origin(&self,a:Point,b:Point)->bool {
+        let span=self.graph.nodes[a].span;
+        !span.is_dummy() && span==self.graph.nodes[b].span
+    }
+
     pub fn printed(&self, file:usize) -> Option<rustviz_words::Row> {
         self.panel.row(std::num::NonZeroUsize::new(file)?)
     }

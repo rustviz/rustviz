@@ -8,7 +8,7 @@ use std::collections::{BTreeMap,BTreeSet};
 
 /// A receipt is independent of the instruction that supplied its
 /// value. The *ending* of a loan, in contrast, is specific to that loan.
-#[derive(PartialEq)]
+#[derive(Clone,Copy,PartialEq)]
 enum Meaning<'a> {
     Receipt(&'a Receipt),
     Give(&'a Name,&'a To,Method),
@@ -30,6 +30,17 @@ fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
         Event::UntilDrop {..}=>return None,
         _=>if let Key::End(i)=r.fact {Meaning::End(t.relations.ends[i].loan)} else {Meaning::Other(what)},
     })
+}
+
+/// After resolving both dots, compare the actual places, direction
+/// and method of a transfer. The choice and occurrence must agree too.
+/// Distinct borrows keep their own loan identities.
+pub(super) fn same_transfer(t:&Table,a:&Reason,b:&Reason)->bool {
+    let Fact::Event {may,when,..}=&a.data else {return false};
+    matches!(&b.data,Fact::Event {may:m,when:w,..} if m==may && w==when)
+        && a.row==b.row && a.arms==b.arms && a.jump==b.jump && a.way==b.way
+        && t.same_origin(a.at,b.at)
+        && matches!(meaning(t,a),Some(x @ Meaning::Give(..)) if Some(x)==meaning(t,b))
 }
 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]

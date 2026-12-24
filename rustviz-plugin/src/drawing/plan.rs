@@ -79,7 +79,9 @@ pub(crate) struct Arrow {
     pub what:What,
     pub at:Point,
     pub mark:Mark,
-    pub via:Vec<Input>,
+    /// One complete route per cause, in the same order. A loan
+    /// ending has no chain of move or copy operands.
+    pub via:Vec<Vec<Input>>,
 }
 
 #[derive(Clone,Debug,Default)]
@@ -460,7 +462,7 @@ impl Plan {
             }),
         };
         let mut arrows=Vec::<Arrow>::new();
-        let mut backs=BTreeMap::<(End,End,bool),usize>::new();
+        let mut between=BTreeMap::<(End,End,What),Vec<usize>>::new();
         for directed in &self.ledger.arrows {
             let what=directed.what;
             let (&a,&b)=directed.transfer.ends();
@@ -469,21 +471,27 @@ impl Plan {
             for &(row,jump) in visits {
                 let fact=ways.place(t,directed.reason(),row,jump);
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
-                if let What::Back {mutable}=what {
-                    let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
-                    if let Some(previous)=arrows.get_mut(k) {
-                        self.add(t,&ways,row,&mut previous.mark,fact);
-                        continue;
-                    }
-                }
                 let via=match fact.fact {
                     Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),
                     _=>vec![],
                 };
+                let routes=between.entry((from,to,what)).or_default();
+                let same=|&i:&usize| {
+                    matches!(what,What::Back {..}) ||
+                        (matches!((from,to),(End::Dot(..),End::Dot(..))) &&
+                         super::ways::same_transfer(t,&arrows[i].mark.causes[0],&fact))
+                };
+                if let Some(i)=routes.iter().copied().find(same) {
+                    let arrow=&mut arrows[i];
+                    self.add(t,&ways,row,&mut arrow.mark,fact);
+                    arrow.via.push(via);
+                    continue;
+                }
+                routes.push(arrows.len());
                 let mut mark=Mark::default();
                 let at=fact.at;
                 self.add(t,&ways,row,&mut mark,fact);
-                arrows.push(Arrow {from,to,what,at,via,mark});
+                arrows.push(Arrow {from,to,what,at,via:vec![via],mark});
             }
         }
         Ok(Picture {columns,arrows,caller,hidden:self.hidden.counts.clone()})

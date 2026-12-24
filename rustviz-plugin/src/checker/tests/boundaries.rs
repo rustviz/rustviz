@@ -755,8 +755,12 @@ fn a_tuple_assignment_moves_from_each_binding_to_the_other() {
             let (End::Dot(i,_),End::Dot(j,_))=(arrow.from,arrow.to) else {panic!("unbound swap")};
             assert_eq!(arrow.what,What::Move);
             moves.insert((p.columns[i].slot,p.columns[j].slot));
-            assert!(arrow.via.len()>=4);
-            for arg in &arrow.via {operations.insert(t.source.sites[arg.at].statement.unwrap());}
+            assert_eq!(arrow.mark.causes.len(),arrow.via.len());
+            assert!(!arrow.via.is_empty());
+            for path in &arrow.via {
+                assert!(path.len()>=4);
+                for arg in path {operations.insert(t.source.sites[arg.at].statement.unwrap());}
+            }
         }
         assert_eq!(moves,BTreeSet::from([(a,b),(b,a)]));
         // Only m2 is used on L72. Either write between L71 and L72
@@ -787,7 +791,8 @@ fn the_name_in_a_guard_has_one_column_and_preserves_the_actual_place() {
         let call=t.steps.iter().position(|s|s.call.as_ref().is_some_and(|f|f.name=="lookup")).unwrap();
         let x=p.arrows.iter().find(|x|x.to==End::Call(call)).unwrap();
         let End::Dot(c,_)=x.from else {panic!("argument without binding")};
-        let q=&t.vars[t.operand(x.via[0]).slot];
+        assert_eq!(x.via.len(),1);
+        let q=&t.vars[t.operand(x.via[0][0]).slot];
         assert_eq!(x.what,What::Copy);
         assert_eq!(q.name.text,"id");
         assert_eq!(q.key.projection,[Part::Deref]);
@@ -1336,7 +1341,8 @@ fn a_guard_passes_the_user_operand_to_len_once() {
             matches!(a.to,End::Call(n) if t.steps[n].call.as_ref().unwrap().name=="len")
         ).collect::<Vec<_>>();
         let [call]=calls[..] else {panic!("{calls:#?}")};
-        let actual=&t.vars[t.operand(call.via[0]).slot];
+        assert_eq!(call.via.len(),1);
+        let actual=&t.vars[t.operand(call.via[0][0]).slot];
         assert_eq!(actual.key.projection,[Part::Deref,Part::Deref]);
         assert_eq!(actual.name.text,"what x points to");
         assert!(call.mark.text().words().contains("len reborrows what x points to"));
@@ -1751,4 +1757,35 @@ fn access_to_the_captured_place_uses_the_full_projection() {
             assert!(!header.contains("isn’t mut"), "{header}");
         });
     }
+}
+
+#[test]
+fn repeated_pattern_moves_share_ink_and_keep_every_operand() {
+    use crate::drawing::{project,End,What};
+    with("rare/nested_guard_bindings",|t| {
+        let p=project(t).draw(t).unwrap();
+        let mut operands=BTreeSet::new();
+        let mut projected=BTreeSet::new();
+        let mut grouped=0;
+        for a in &p.arrows {
+            let (What::Move,End::Dot(_, _),End::Dot(c,_))=(a.what,a.from,a.to) else {continue};
+            let dest=p.columns[c].slot;
+            if ![var(t,"x"),var(t,"y")].contains(&dest) {continue;}
+            assert_eq!(a.mark.causes.len(),a.via.len());
+            if a.via.len()>1 {grouped+=1;}
+            let mut places=BTreeSet::new();
+            for (cause,path) in a.mark.causes.iter().zip(&a.via) {
+                let &arg=path.first().expect("move has an operand");
+                assert!(operands.insert(arg));
+                assert_eq!(arg.at,cause.at);
+                assert_eq!(*path,t.routes.paths[&arg].via);
+                places.insert(t.operand(arg).slot);
+            }
+            assert_eq!(places.len(),1,"separate the two array elements");
+            projected.insert((dest,places.pop_first().unwrap()));
+        }
+        assert_eq!(projected.len(),4);
+        assert_eq!(operands.len(),16);
+        assert!(grouped>=4);
+    });
 }

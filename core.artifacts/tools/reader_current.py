@@ -5,6 +5,7 @@ Export RV_READER_72=DIR, then run DIR/reader_check.py or DIR/v2/reader_check.py.
 The counting and hover checks validate these copies against the originals.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -34,6 +35,13 @@ def current(script):
     ]:
         assert script.count(old) == n and not script.count(new)
         script = script.replace(old, new)
+    if os.environ.get("RV_READER_73"):
+        for old, new in [
+            (b"This line changes ", b"This line assigns to "),
+            (b"This line may change ", b"This line may assign to "),
+        ]:
+            assert script.count(old) == 2 and not script.count(new)
+            script = script.replace(old, new)
     return script
 
 

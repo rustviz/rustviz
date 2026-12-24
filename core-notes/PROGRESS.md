@@ -3507,3 +3507,63 @@ written43b flagged headers checked {'projected place': 44, 'borrowed receiver': 
 2026-12-24T13:00:09Z written43b independent reader v2 all 49 rules, all types and loans, seed 42, 41000 requested
 #73 Kind 11 checked in written43b. 1,680 sentences in 953 original programs, 717 exact HIR assignments and 964 compound assignments (two writes share a sentence), zero other cases. 2 additional compound assignments on the 19 rare cases. Proceeding to “assigns to”. Header check matches 31,760/31,761, one hidden macro binding. Four duplicate source spans at repeated guards/macros, one capitalization of the identifier the. No reassignment or &mut accepted on resolved initialized bindings with the new statement, 5,933/14 other diagnostics kept.
 2026-12-24T13:03:50Z Check 37,170 headers and join all 1,681 kind-11 writes to their HIR assignments
+2026-12-24T13:03:50Z e08d1c066f61fc2a76c65edae768c3bdbf73e622 Check 37,170 headers and join all 1,681 kind-11 writes to their HIR assignments
+written43b Checked 4706 pages in 468.10s (static 4.10s; types=73387, copy=22913, 1.3/1.4=3398, 5.x=5964, pred=40178/259021 [822 skipped]) -> 6233 findings {'total': [6233, 2092], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [67, 20], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [2, 2], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [4, 4], 'story_certainty_flip': [44, 36], 'story_drop_contradicts_state': [29, 20], 'story_after_scope_end': [10, 4], 'story_borrow_not_reflected': [0, 0], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [450, 255], 'agree_line_style': [813, 203], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [2, 1], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [261, 172], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [345, 181], 'hover_contradict_drop': [24, 23], 'hover_dangling_if_it_does': [111, 83], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [4, 4], 'type_unreadable_name': [0, 0], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [3967, 1670], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'source_missing_tail_return': [0, 0], 'source_missing_method_call': [3, 2], 'source_missing_fn_arg': [0, 0], 'source_missing_drop_mark': [0, 0], 'geom_segment_overlap': [0, 0], 'geom_timeline_gap': [0, 0], 'geom_arrow_reversed': [0, 0], 'type_rustc_mismatch': [0, 0], 'copy_rustc_mismatch': [0, 0], 'ref_target_rustc_mismatch': [6, 3], 'borrow_holder_rustc_mismatch': [26, 19], 'predict_rustc_disagree': [7, 5], 'predict_rustc_ref_not_mut': [0, 0]}
+7 {('elsewhere E0525', 'change'): 2, ('capture shared to mutable', 'change'): 5}
+25 u 0 ['E0499']
+26 u 0 ['E0499']
+27 u 0 ['ok']
+25 u 1 ['E0499']
+26 u 1 ['E0499']
+27 u 1 ['ok']
+25 u 2 ['E0499']
+26 u 2 ['ok']
+27 u 2 ['ok']
+25 u 3 ['ok']
+26 u 3 ['ok']
+27 u 3 ['ok']
+25 w 0 ['E0499']
+26 w 0 ['E0499']
+27 w 0 ['ok']
+25 w 1 ['E0499']
+26 w 1 ['E0499']
+27 w 1 ['ok']
+25 w 2 ['E0499']
+26 w 2 ['ok']
+27 w 2 ['ok']
+25 w 3 ['ok']
+26 w 3 ['ok']
+27 w 3 ['ok']
+47 p 0 ['E0502', 'E0596']
+47 p 1 ['E0502', 'E0596']
+47 p 2 ['E0502', 'E0596']
+47 p 3 ['E0596']
+written43b previous reader disagreements {'here E0596 / explicit restriction': 101, 'capture shared to owned / probe changed capture': 30, 'here E0596 / lost header': 8, 'here E0507 / explicit restriction': 25, 'capture shared to mutable / probe changed capture': 5}
+28 {'ok': 28} 0.41
+{'header': 103, 'line': 310, 'bracket': 19, 'arrow': 146, 'dot': 280, 'call': 43, 'fn': 54, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
+pattern {'programs': 1, 'before': 2119, 'after': 83, 'evidence': 2119, 'grouped': 20, 'retained in groups': 2056, 'affected programs': 1, 'additional programs': 0}
+2026-12-24T13:13:09Z written44b Same transfer on repeated compiler paths uses one arrow with every route. Kind 11 after all 1681 writes traced. Identifiers keep case.
+written44b boundary files 80 compiler tokens 411 strings 226
+2026-12-24T13:14:07Z op44b {'calls.hidden': 23043, 'calls.signed': 33745, 'calls.no-transfer': 1444} structure on 4514 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T13:14:10Z op44b raw 3 groups (cases/programs) state 1803/392, unexplained-read 77/36, word 242/69
+op44b exact 2 groups (cases/programs) state 849/258, word 29/8
+op44b q 4 groups (cases/programs) matched 146154/4447, no solid line 27105/2603, other binding 368/108, unreachable 4517/849
+op44b point 4 groups (cases/programs) bound 146376/4447, different body 812/123, different declaration 603/114, no HIR column 19/11
+op44b state 7 groups (cases/programs) different body 464/73, different declaration 490/80, point also disagrees 38/17, probe met itself in loop 797/239, same next Code 4/2, same row Code 4/1, same row Silent 6/2
+op44b unexplained-read 2 groups (cases/programs) different body 58/25, different declaration 19/11
+op44b word 6 groups (cases/programs) different declaration 213/61, point also disagrees 6/3, same next Code 4/2, same row Code 4/1, same row Silent 6/2, word disagrees with chosen instruction 9/3
+2026-12-24T13:14:11Z op43b to op44b disposition (cases/programs) state persists 849/258, word persists 29/8
+Release 44b meets drawing target 13,930/13,934, four too-large and 10 rustc failures outside accepted inputs all repeated. Only change from release42d slow→ok ui/drop/or-pattern-drop-order.rs at 3.99 seconds, 2.44 alone, 2,119→83 planned arrows, all 2,119 causes, endpoints and vias identical as multiset. Library 184 passed, 3 ignored, words 12 passed. #68 reader49 43b 6,233/2,092, predictions 7/40,178 down from 169/40,181. 0 wrong types, 0 missing nonmut reference warnings. Holder flags up 12→26. Probes of new flags and full 44b underway.
+2026-12-24T13:14:14Z op44b questions on named part or referent 2041 (cases/programs) column itself 10722/1757, agree mut 827/265, agree read 827/265, part 539/175, other or unresolved binding 490/74, agree assign 343/130, referent 305/107, no source expression 204/77, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, other refusal Shared assign E0277 10/1, other subject 9/7, no comparison 1/1
+2026-12-24T13:14:17Z op44b limits at insertion probes pieces/programs shown 12230/1905, same body 12228/1904, file not asked 2/1
+op44b questions/programs [712576, 4457] here [96337, 3437] bound [89491, 3389]
+op44b borrow {'bound': [37451, 1851], 'told': [37346, 1847], 'different reason': [105, 18], 'silent': [0, 0], 'silent previous iteration': [0, 0], 'silent flag permits': [0, 0]} silent sites 0
+op44b move {'bound': [50316, 2232], 'told': [48878, 2035], 'different reason': [628, 181], 'silent': [810, 242], 'silent previous iteration': [810, 242], 'silent flag permits': [795, 239]} silent sites 810
+op44b uninitialized {'bound': [2424, 169], 'told': [2412, 169], 'different reason': [12, 1], 'silent': [0, 0], 'silent previous iteration': [0, 0], 'silent flag permits': [0, 0]} silent sites 0
+op44b 99739 questions, compiling 0
+op44b 99739 questions, compiling 0
+op44b reverse questions/programs {'questions': [99739, 3292], 'refused here': [90607, 3286], 'read allowed': [7781, 1309], 'accepted despite limit': [25, 8], 'read refused': [0, 0], 'passed a Copy value': [993, 209], 'other refusal': [241, 29], 'error elsewhere': [92, 29], 'compiler failed': [0, 0]}
+op44b raw acceptances 25 sources 8 {'shared to owned': 5, 'shared to mutable': 20}
+28 {'ok': 28} 0.31
+{'header': 103, 'line': 310, 'bracket': 19, 'arrow': 146, 'dot': 280, 'call': 43, 'fn': 54, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
+2026-12-24T13:14:27Z Share repeated pattern moves without losing paths and recover all 13,930 outside drawings

@@ -60,10 +60,10 @@ This is the whole language of the page. What stands in braces is filled in (name
 - This line may read {x}.
 
 **11. Changes**
-- This line changes {x}.
-- This line may change {x}.
-- This line changes {x} through {r}.
-- This line may change {x} through {r}.
+- This line assigns to {x}.
+- This line may assign to {x}.
+- This line assigns to {x} through {r}.
+- This line may assign to {x} through {r}.
 
 **12. Borrow made**
 - {r} borrows {s} immutably|mutably.

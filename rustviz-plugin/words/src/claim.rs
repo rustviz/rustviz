@@ -173,11 +173,15 @@ impl Filled {
             let (_,value) = self.fields.iter().find(|(k,_)| *k == key)
                 .unwrap_or_else(|| panic!("{:?} needs {key}",self.form));
             assert!(!value.is_empty(), "empty {key} for {:?}",self.form);
-            out.push_str(value);
+            if out.is_empty() {
+                out.push_str(&up(value));
+            } else {
+                out.push_str(value);
+            }
             rest = next;
         }
         out.push_str(rest);
-        up(out)
+        out
     }
 }
 
@@ -273,10 +277,12 @@ impl Claim {
     }
 }
 
-fn up(s: String) -> String {
+/// Capitalize a descriptive subject inside its own slot. A Rust
+/// identifier like `the` must keep its case even before a space.
+fn up(s: &str) -> String {
     if ["the ", "what ", "a temporary ", "an element ", "a part ", "a slice ", "one of "].iter().any(|w| s.starts_with(w)) {
         format!("{}{}", s[..1].to_uppercase(), &s[1..])
-    } else { s }
+    } else { s.to_owned() }
 }
 /// Certainty of an event is distinct from a fixed introduction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -418,6 +424,15 @@ mod coverage {
         assert!(data.iter().any(|c| c.long() == "Its value moved on L4 or L6, so nothing is dropped here"));
         assert_eq!(BorrowMade { by:By::Call("fill".into()), loan:Loan::of_a_test("what v points to",How::Mutable),
              then:Then::OnlyHere, reborrow:true }.long(), "fill reborrows what v points to mutably until it returns");
+    }
+
+    #[test]
+    fn capitalize_the_description_without_changing_the_identifier() {
+        let leaves = |what: &str| Claim::OutOfScope { what:what.into() }.long();
+        assert_eq!(leaves("what"), "what goes out of scope");
+        assert_eq!(leaves("the"), "the goes out of scope");
+        assert_eq!(leaves("what the points to"), "What the points to goes out of scope");
+        assert_eq!(leaves("the value inside what"), "The value inside what goes out of scope");
     }
 
     #[test]

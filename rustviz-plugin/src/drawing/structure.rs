@@ -155,6 +155,16 @@ impl Audit {
                     }
                 }
             }
+            if a.via.len()!=a.mark.causes.len() {
+                self.flag(t,"2.route-count",(a.at,a.via.len(),a.mark.causes.len()));
+            }
+            for (r,via) in a.mark.causes.iter().zip(&a.via) {
+                let path=match r.fact {
+                    Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.as_slice()),
+                    _=>None,
+                };
+                if via!=path.unwrap_or_default() {self.flag(t,"2.changed-route",r.fact);}
+            }
             for r in &a.mark.causes {
                 let seen=transfers.insert(r.fact,a).is_some();
                 if let Key::End(i)=r.fact {

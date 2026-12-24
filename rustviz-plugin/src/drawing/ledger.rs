@@ -21,7 +21,7 @@ pub(crate) enum Tip {
     Expression,
     Caller,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum What { Move, Copy, Lend { mutable:bool }, Back { mutable:bool } }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
