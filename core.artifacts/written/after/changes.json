@@ -1,0 +1,190 @@
+{
+  "operand classified as read": {
+    "same": [
+      128,
+      101
+    ]
+  },
+  "target and holders of a loan": {
+    "same": [
+      103,
+      54
+    ],
+    "new": [
+      20,
+      8
+    ],
+    "gone": [
+      248,
+      151
+    ]
+  },
+  "release of a loan": {
+    "same": [
+      800,
+      307
+    ],
+    "new": [
+      17,
+      8
+    ],
+    "gone": [
+      378,
+      68
+    ]
+  },
+  "origin and destination of a borrow": {
+    "same": [
+      187,
+      60
+    ],
+    "new": [
+      76,
+      24
+    ],
+    "gone": [
+      25,
+      11
+    ]
+  },
+  "destination of an operand": {
+    "same": [
+      888,
+      159
+    ],
+    "new": [
+      46,
+      38
+    ],
+    "gone": [
+      113,
+      43
+    ]
+  },
+  "placement of scope exit": {
+    "same": [
+      95,
+      75
+    ],
+    "new": [
+      4,
+      4
+    ],
+    "gone": [
+      8,
+      7
+    ]
+  },
+  "duration of a loan": {
+    "same": [
+      34,
+      13
+    ],
+    "new": [
+      2,
+      2
+    ],
+    "gone": [
+      9,
+      6
+    ]
+  },
+  "move building": {
+    "same": [
+      40,
+      29
+    ],
+    "new": [
+      6,
+      4
+    ]
+  },
+  "passage endpoints": {
+    "same": [
+      600,
+      272
+    ],
+    "new": [
+      2,
+      1
+    ],
+    "gone": [
+      13,
+      10
+    ]
+  },
+  "state when a parameter arrives": {
+    "same": [
+      209,
+      125
+    ],
+    "new": [
+      2,
+      2
+    ],
+    "gone": [
+      2,
+      2
+    ]
+  },
+  "state at insertion on line": {
+    "same": [
+      258,
+      87
+    ],
+    "new": [
+      2,
+      2
+    ],
+    "gone": [
+      140,
+      94
+    ]
+  },
+  "holder going": {
+    "same": [
+      8,
+      4
+    ]
+  },
+  "destruction and remaining value": {
+    "same": [
+      282,
+      196
+    ],
+    "new": [
+      2,
+      2
+    ],
+    "gone": [
+      3,
+      3
+    ]
+  },
+  "reason changes": {
+    "new": [
+      11,
+      10
+    ],
+    "gone": [
+      5,
+      5
+    ]
+  },
+  "branch condition": {
+    "same": [
+      33,
+      25
+    ],
+    "gone": [
+      1,
+      1
+    ]
+  },
+  "state at geometric junction": {
+    "gone": [
+      570,
+      344
+    ]
+  }
+}

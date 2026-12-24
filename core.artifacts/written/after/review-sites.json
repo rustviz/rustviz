@@ -1,0 +1,7896 @@
+{
+  "destination of an operand": [
+    [
+      "all",
+      [],
+      934,
+      193,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "same",
+      [],
+      888,
+      159,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      882,
+      159,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "dest"
+      ],
+      569,
+      90,
+      [
+        "call_arg_before_try_1195",
+        "s>the_temporary_String@b10_p1@L14:arrow:move",
+        "s goes into take, not to the temporary String"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "dest",
+        "contradicted"
+      ],
+      569,
+      90,
+      [
+        "call_arg_before_try_1195",
+        "s>the_temporary_String@b10_p1@L14:arrow:move",
+        "s goes into take, not to the temporary String"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Drop"
+      ],
+      550,
+      84,
+      [
+        "call_arg_before_try_1195",
+        "s>the_temporary_String@b10_p1@L14:arrow:move",
+        "s goes into take, not to the temporary String"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Drop"
+      ],
+      550,
+      84,
+      [
+        "call_arg_before_try_1195",
+        "s>the_temporary_String@b10_p1@L14:arrow:move",
+        "s goes into take, not to the temporary String"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "dest"
+      ],
+      548,
+      83,
+      [
+        "call_arg_before_try_1195",
+        "s>the_temporary_String@b10_p1@L14:arrow:move",
+        "s goes into take, not to the temporary String"
+      ]
+    ],
+    [
+      "site",
+      [
+        "no temporary"
+      ],
+      360,
+      107,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "no temporary"
+      ],
+      314,
+      72,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      218,
+      29,
+      [
+        "borrow_wording_review_1909",
+        "b@b43_p1>caller@L80:arrow:copy",
+        "b is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      217,
+      29,
+      [
+        "borrow_wording_review_1909",
+        "b@b43_p1>caller@L80:arrow:copy",
+        "b is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "paths"
+      ],
+      208,
+      29,
+      [
+        "borrow_wording_review_1909",
+        "a@b43_p1@L80:dot:duplicate",
+        "a is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      113,
+      43,
+      [
+        "arm_join_boundaries_1966",
+        "saved@b15_p3@L80:dot:acquire",
+        "saved gets no value on L80"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "act"
+      ],
+      101,
+      55,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "act"
+      ],
+      99,
+      53,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "act",
+        "contradicted"
+      ],
+      56,
+      20,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "nothing is done with pair on L153"
+      ]
+    ],
+    [
+      "new",
+      [],
+      46,
+      38,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "what side points to gets no value on L18"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "no temporary"
+      ],
+      46,
+      38,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "what side points to gets no value on L18"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      46,
+      38,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "what side points to gets no value on L18"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "act",
+        "absent"
+      ],
+      45,
+      37,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "what side points to gets no value on L18"
+      ]
+    ],
+    [
+      "site",
+      [
+        "caller"
+      ],
+      24,
+      12,
+      [
+        "borrow_wording_review_1909",
+        "b@b43_p1>caller@L80:arrow:copy",
+        "b is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "caller"
+      ],
+      24,
+      12,
+      [
+        "borrow_wording_review_1909",
+        "b@b43_p1>caller@L80:arrow:copy",
+        "b is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      22,
+      8,
+      [
+        "assign_branch_keeps_ref_1430",
+        "best>best@L17:arrow:copy",
+        "best is copied on only some of the ways over L17; it is true the other way round"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "condition"
+      ],
+      18,
+      6,
+      [
+        "assign_branch_keeps_ref_1430",
+        "best>best@L17:arrow:copy",
+        "best is copied on only some of the ways over L17; it is true the other way round"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      18,
+      8,
+      [
+        "assign_branch_keeps_ref_1430",
+        "best>best@L17:arrow:copy",
+        "best is copied on only some of the ways over L17; it is true the other way round"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "type"
+      ],
+      18,
+      14,
+      [
+        "crfix2_repeat_array_slot",
+        "arr@L7:dot:acquire",
+        "an element of arr is a `[&std::string::String; 3]`, not a immutable reference"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "type",
+        "contradicted"
+      ],
+      18,
+      14,
+      [
+        "crfix2_repeat_array_slot",
+        "arr@L7:dot:acquire",
+        "an element of arr is a `[&std::string::String; 3]`, not a immutable reference"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "dest"
+      ],
+      16,
+      7,
+      [
+        "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+        "s@b5_p2@L13:dot:move+parameter",
+        "s goes into a closure, to c, not to the caller"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "type"
+      ],
+      13,
+      11,
+      [
+        "crfix2_repeat_array_slot",
+        "arr@L7:dot:acquire",
+        "an element of arr is a `[&std::string::String; 3]`, not a immutable reference"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "paths"
+      ],
+      10,
+      4,
+      [
+        "borrow_wording_review_1909",
+        "b@b43_p1>caller@L80:arrow:copy",
+        "b is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "part"
+      ],
+      6,
+      3,
+      [
+        "inline__tooltip_array_range_preserves_a_hole",
+        "a>rest@L2:arrow:move",
+        "only a[0] moves, not a slice of a as a whole"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "part"
+      ],
+      6,
+      3,
+      [
+        "inline__tooltip_array_range_preserves_a_hole",
+        "a>rest@L2:arrow:move",
+        "only a[0] moves, not a slice of a as a whole"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted"
+      ],
+      5,
+      4,
+      [
+        "borrow_wording_review_1909",
+        "a@b43_p1@L80:dot:duplicate",
+        "a is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "dest"
+      ],
+      5,
+      2,
+      [
+        "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+        "s@b5_p2>caller@L13:arrow:move",
+        "s goes into a closure, to c, not to the caller"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "type"
+      ],
+      5,
+      3,
+      [
+        "rv3_issues__1700_promoted_named_const",
+        "return>caller@L2:arrow:return",
+        "the result is a `()`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "condition"
+      ],
+      4,
+      3,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "return>caller@L3:arrow:return",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "part",
+        "contradicted"
+      ],
+      4,
+      3,
+      [
+        "inline__tooltip_array_range_preserves_a_hole",
+        "a>rest@L2:arrow:move",
+        "only a[0] moves, not a slice of a as a whole"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "confirmed + contradicted"
+      ],
+      2,
+      1,
+      [
+        "destructuring_assign_branches_1253",
+        "s@b5_p2@L30:dot:move",
+        "s moves on only some of the ways over L30; it is true the other way round"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "part",
+        "confirmed + contradicted"
+      ],
+      2,
+      2,
+      [
+        "inline__tooltip_array_range_preserves_a_hole",
+        "a@L2:dot:move",
+        "only a[0] moves, not a slice of a as a whole"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "act"
+      ],
+      2,
+      2,
+      [
+        "let_tuple_wild_branch_1011",
+        "the_temporary_(String,_String)@b4_p1.1@L15:dot:move",
+        "nothing is done with field 1 of the temporary (String, String) on L15"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "borrow_wording_review_1909",
+        "a@b43_p1@L80:dot:duplicate",
+        "a is copied on only some of the ways over L80"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "condition",
+        "absent"
+      ],
+      1,
+      1,
+      [
+        "inline__geometry_routes_ports_two_moves_at_the_same_row_keep_their_own_source",
+        "req.1>url₂@L5:arrow:move",
+        "req.1 goes to url, not to url; it is true the other way round"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted + undecided"
+      ],
+      1,
+      1,
+      [
+        "inline__scope_conditions_two_operators_inside_one_call",
+        "b@L3:dot:duplicate+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted + undecided"
+      ],
+      1,
+      1,
+      [
+        "inline__scope_conditions_two_operators_inside_one_call",
+        "b@L3:dot:duplicate+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ]
+  ],
+  "release of a loan": [
+    [
+      "all",
+      [],
+      817,
+      313,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "same",
+      [],
+      800,
+      307,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      768,
+      293,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      378,
+      68,
+      [
+        "alias_d_other",
+        "second@b5_p1>b@L15:arrow:static_die",
+        "second is used again on L16"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "kept"
+      ],
+      280,
+      156,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8@L154:dot:acquire+borrow+owner_go_out_of_scope+return",
+        "behind L154 the borrow of a is still in force: copy keeps it; rustc: borrow later used by `copy[0]`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "kept",
+        "contradicted"
+      ],
+      264,
+      145,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8@L154:dot:acquire+borrow+owner_go_out_of_scope+return",
+        "behind L154 the borrow of a is still in force: copy keeps it; rustc: borrow later used by `copy[0]`"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "until"
+      ],
+      184,
+      71,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "until",
+        "contradicted"
+      ],
+      172,
+      67,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / no condition"
+      ],
+      172,
+      104,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "y@b6_p1>z@b6_p1@L73:arrow:mutable_die",
+        "behind L73 the borrow of z is still in force: x keeps it; rustc: borrow later used by `x`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / no condition"
+      ],
+      172,
+      104,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "y@b6_p1>z@b6_p1@L73:arrow:mutable_die",
+        "behind L73 the borrow of z is still in force: x keeps it; rustc: borrow later used by `x`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / on row / arm"
+      ],
+      157,
+      45,
+      [
+        "branch_extended_temp_1397",
+        "r@b25_p11@L194:dot:return",
+        "no borrow of the temporary String ends on L194: it ends on L193, L196"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / on row / arm"
+      ],
+      157,
+      45,
+      [
+        "branch_extended_temp_1397",
+        "r@b25_p11@L194:dot:return",
+        "no borrow of the temporary String ends on L194: it ends on L193, L196"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      147,
+      46,
+      [
+        "arm_local_lender_outer_holder_1498",
+        "vr@b7_p4>s2@L53:arrow:static_die",
+        "on a way over L53 to L54 rustc still has this loan of s2"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / no condition",
+        "kept"
+      ],
+      147,
+      95,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "y@b6_p1>z@b6_p1@L73:arrow:mutable_die",
+        "behind L73 the borrow of z is still in force: x keeps it; rustc: borrow later used by `x`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      143,
+      43,
+      [
+        "arm_local_lender_outer_holder_1498",
+        "vr@b7_p4>s2@L53:arrow:static_die",
+        "on a way over L53 to L54 rustc still has this loan of s2"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / arm"
+      ],
+      129,
+      62,
+      [
+        "branch_destructure_lenders_1405",
+        "w1@L31:dot:owner_go_out_of_scope+return",
+        "no borrow of w1 ends on L31: it ends on L30, L32, L33"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / arm"
+      ],
+      128,
+      62,
+      [
+        "branch_destructure_lenders_1405",
+        "w1@L31:dot:owner_go_out_of_scope+return",
+        "no borrow of w1 ends on L31: it ends on L30, L32, L33"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / no condition"
+      ],
+      92,
+      26,
+      [
+        "alias_d_redirect",
+        "first>b@L15:arrow:static_die",
+        "on L15 the borrow of b is kept by q, second, not by first"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / no condition"
+      ],
+      92,
+      26,
+      [
+        "alias_d_redirect",
+        "first>b@L15:arrow:static_die",
+        "on L15 the borrow of b is kept by q, second, not by first"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "place"
+      ],
+      74,
+      29,
+      [
+        "edition2024__progen_1906_1127_01_event_on_dead_column",
+        "o2@L6:dot:owner_go_out_of_scope+return",
+        "rustc has no loan of o2 on L6"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "place",
+        "contradicted"
+      ],
+      64,
+      26,
+      [
+        "edition2024__progen_1906_1127_01_event_on_dead_column",
+        "o2@L6:dot:owner_go_out_of_scope+return",
+        "rustc has no loan of o2 on L6"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      61,
+      18,
+      [
+        "arm_join_boundaries_1966",
+        "_guard@b14_p2>trace@b14_p1@L65:arrow:mutable_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      61,
+      18,
+      [
+        "arm_join_boundaries_1966",
+        "_guard@b14_p2>trace@b14_p1@L65:arrow:mutable_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm",
+        "place"
+      ],
+      60,
+      22,
+      [
+        "edition2024__progen_1906_1127_01_event_on_dead_column",
+        "o2@L6:dot:owner_go_out_of_scope+return",
+        "rustc has no loan of o2 on L6"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "how"
+      ],
+      59,
+      18,
+      [
+        "downgrade_ends_1414",
+        "x2>s@b18_p6@L52:arrow:static_die",
+        "rustc's loan of s is mutable, not immutable"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / arm"
+      ],
+      58,
+      23,
+      [
+        "arm_local_lender_outer_holder_1498",
+        "vr@b7_p4>s2@L53:arrow:static_die",
+        "on a way over L53 to L54 rustc still has this loan of s2"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / arm"
+      ],
+      58,
+      23,
+      [
+        "arm_local_lender_outer_holder_1498",
+        "vr@b7_p4>s2@L53:arrow:static_die",
+        "on a way over L53 to L54 rustc still has this loan of s2"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / arm",
+        "paths"
+      ],
+      56,
+      21,
+      [
+        "arm_local_lender_outer_holder_1498",
+        "vr@b7_p4>s2@L53:arrow:static_die",
+        "on a way over L53 to L54 rustc still has this loan of s2"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "how",
+        "contradicted"
+      ],
+      55,
+      17,
+      [
+        "downgrade_ends_1414",
+        "x2>s@b18_p6@L52:arrow:static_die",
+        "rustc's loan of s is mutable, not immutable"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / arm",
+        "kept"
+      ],
+      53,
+      17,
+      [
+        "identity_loop",
+        "x>b@L7:arrow:static_die",
+        "behind L7 the borrow of b is still in force: x keeps it; rustc: borrow later used by `x`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / arm",
+        "until"
+      ],
+      52,
+      19,
+      [
+        "branch_extended_temp_1397",
+        "r@b25_p11@L194:dot:return",
+        "no borrow of the temporary String ends on L194: it ends on L193, L196"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / arm",
+        "how"
+      ],
+      52,
+      16,
+      [
+        "downgrade_ends_1414",
+        "x2>s@b18_p6@L52:arrow:static_die",
+        "rustc's loan of s is mutable, not immutable"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / no condition",
+        "paths"
+      ],
+      42,
+      11,
+      [
+        "edition2024__chain_assigns_call_ref_1068",
+        "r>t@L10:arrow:static_die",
+        "on a way over L10 to L13 rustc still has this loan of t"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / no condition",
+        "until"
+      ],
+      41,
+      12,
+      [
+        "alias_d_redirect",
+        "first>b@L15:arrow:static_die",
+        "on L15 the borrow of b is kept by q, second, not by first"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / prefix"
+      ],
+      41,
+      13,
+      [
+        "copied_ref_end_in_arm_then_fn_1532",
+        "r2>s@L6:arrow:static_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / prefix"
+      ],
+      41,
+      13,
+      [
+        "copied_ref_end_in_arm_then_fn_1532",
+        "r2>s@L6:arrow:static_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / prefix",
+        "condition"
+      ],
+      39,
+      11,
+      [
+        "copied_ref_end_in_arm_then_fn_1532",
+        "r2>s@L6:arrow:static_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm",
+        "kept"
+      ],
+      30,
+      22,
+      [
+        "cursor_nested_option_box_2023",
+        "n.leaf@L8:dot:borrow+return",
+        "behind L8 the borrow of n.leaf is still in force: l keeps it; rustc: borrow later used by `l.val += 1`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / different row / prefix"
+      ],
+      27,
+      7,
+      [
+        "fubatch4_cond_assign_ref_loop_slant",
+        "r>s@L14:arrow:static_die",
+        "no borrow of s is in force on L14: it ended before"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / different row / prefix"
+      ],
+      27,
+      7,
+      [
+        "fubatch4_cond_assign_ref_loop_slant",
+        "r>s@L14:arrow:static_die",
+        "no borrow of s is in force on L14: it ended before"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / prefix"
+      ],
+      25,
+      8,
+      [
+        "arm_join_boundaries_1966",
+        "_guard@b14_p2>trace@b14_p1@L65:arrow:mutable_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / prefix"
+      ],
+      25,
+      8,
+      [
+        "arm_join_boundaries_1966",
+        "_guard@b14_p2>trace@b14_p1@L65:arrow:mutable_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all in macro / on row / no condition"
+      ],
+      24,
+      5,
+      [
+        "aliasing2",
+        "a>x@L9:arrow:mutable_die",
+        "on L9 the borrow of x is kept by b, not by a"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all in macro / on row / no condition",
+        "until"
+      ],
+      24,
+      5,
+      [
+        "aliasing2",
+        "a>x@L9:arrow:mutable_die",
+        "on L9 the borrow of x is kept by b, not by a"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all in macro / on row / no condition"
+      ],
+      24,
+      5,
+      [
+        "aliasing2",
+        "a>x@L9:arrow:mutable_die",
+        "on L9 the borrow of x is kept by b, not by a"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / prefix",
+        "until"
+      ],
+      24,
+      6,
+      [
+        "fubatch4_cond_assign_ref_loop_slant",
+        "r>s@L14:arrow:static_die",
+        "no borrow of s is in force on L14: it ended before"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted"
+      ],
+      23,
+      19,
+      [
+        "alias_d_redirect",
+        "b@L15:dot:return",
+        "on L15 the borrow of b is kept by q, second, not by first"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / different row / no condition"
+      ],
+      21,
+      7,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / no condition",
+        "paths"
+      ],
+      18,
+      3,
+      [
+        "edition2024__chain_multiline_split_1291",
+        "r4>c@b5_p0@L17:arrow:mutable_die",
+        "on a way over L17 to L18 rustc still has this loan of c"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / different row / no condition"
+      ],
+      18,
+      6,
+      [
+        "edition2024__dead_else_review_1873",
+        "g>the_temporary_G<'_>@L58:arrow:static_die",
+        "g is used again on L59"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / on row / prefix"
+      ],
+      18,
+      7,
+      [
+        "edition2024__progen_1906_2711_42_oracle_borrowed",
+        "o2@L23:dot:return",
+        "behind L23 the borrow of o2 is still in force: x keeps it"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / on row / prefix"
+      ],
+      18,
+      7,
+      [
+        "edition2024__progen_1906_2711_42_oracle_borrowed",
+        "o2@L23:dot:return",
+        "behind L23 the borrow of o2 is still in force: x keeps it"
+      ]
+    ],
+    [
+      "new",
+      [],
+      17,
+      8,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm",
+        "until"
+      ],
+      16,
+      13,
+      [
+        "branch_destructure_lenders_1405",
+        "w1@L31:dot:owner_go_out_of_scope+return",
+        "no borrow of w1 ends on L31: it ends on L30, L32, L33"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm",
+        "paths"
+      ],
+      16,
+      6,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+        "t@L6:dot:return",
+        "on a way over L6 to L7 rustc still has this loan of the value inside Some"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / prefix",
+        "condition"
+      ],
+      13,
+      4,
+      [
+        "arm_join_boundaries_1966",
+        "_guard@b14_p2>trace@b14_p1@L65:arrow:mutable_die",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      13,
+      5,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / different row / arm"
+      ],
+      12,
+      4,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / no condition",
+        "kept"
+      ],
+      12,
+      4,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "scope"
+      ],
+      12,
+      4,
+      [
+        "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+        "val>c@L5:arrow:mutable_die",
+        "the program has no variable `val`: the compiler made it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / prefix",
+        "scope"
+      ],
+      12,
+      4,
+      [
+        "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+        "val>c@L5:arrow:mutable_die",
+        "the program has no variable `val`: the compiler made it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / no condition",
+        "kept"
+      ],
+      9,
+      3,
+      [
+        "arm_binding_value_1327",
+        "d2>s2@L17:arrow:static_die",
+        "behind L17 the borrow of s2 is still in force: r2 keeps it; rustc: borrow later used by `r2`"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted + undecided"
+      ],
+      9,
+      8,
+      [
+        "edition2024__else_if_let_chain_two_bindings",
+        "x@L14:dot:borrow+return",
+        "behind L14 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / prefix",
+        "kept"
+      ],
+      9,
+      4,
+      [
+        "edition2024__progen_1906_2711_42_oracle_borrowed",
+        "o2@L23:dot:return",
+        "behind L23 the borrow of o2 is still in force: x keeps it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / arm",
+        "place"
+      ],
+      9,
+      3,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1>p@b8_p1@L21:arrow:mutable_die",
+        "rustc has no loan of p on L21"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "all / different row / arm"
+      ],
+      9,
+      3,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1>p@b8_p1@L21:arrow:mutable_die",
+        "rustc has no loan of p on L21"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "place",
+        "absent"
+      ],
+      9,
+      3,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1>p@b8_p1@L21:arrow:mutable_die",
+        "rustc has no loan of p on L21"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / no condition",
+        "paths"
+      ],
+      9,
+      3,
+      [
+        "fubatch2_guard_copies_ref_1068",
+        "r>t@L6:arrow:static_die",
+        "on a way over L6 to L8 rustc still has this loan of t"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "scope",
+        "contradicted"
+      ],
+      9,
+      4,
+      [
+        "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+        "val>c@L5:arrow:mutable_die",
+        "the program has no variable `val`: the compiler made it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / prefix",
+        "condition"
+      ],
+      9,
+      3,
+      [
+        "inline__guard_attempt_short_circuit_ref",
+        "x>slot@L3:arrow:static_die",
+        "behind L3 the borrow of the value inside Some is still in force: x keeps it; it is true the other way round"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / arm + arm / on row / arm"
+      ],
+      8,
+      7,
+      [
+        "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen",
+        "a@L6:dot:move+return",
+        "no borrow of the value inside Some ends on L6: it ends on L4"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / arm + arm / on row / arm",
+        "until"
+      ],
+      8,
+      7,
+      [
+        "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen",
+        "a@L6:dot:move+return",
+        "no borrow of the value inside Some ends on L6: it ends on L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "until",
+        "confirmed + contradicted"
+      ],
+      7,
+      6,
+      [
+        "alias_d_redirect",
+        "b@L15:dot:return",
+        "on L15 the borrow of b is kept by q, second, not by first"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "kept",
+        "confirmed + contradicted"
+      ],
+      7,
+      5,
+      [
+        "arm_binding_value_1327",
+        "s2@L17:dot:return",
+        "behind L17 the borrow of s2 is still in force: r2 keeps it; rustc: borrow later used by `r2`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm",
+        "how"
+      ],
+      7,
+      3,
+      [
+        "edition2024__progen_1906_1127_46_invalid_state",
+        "m>s3@L17:arrow:mutable_die",
+        "rustc's loan of s3 is immutable, not mutable"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / no condition",
+        "until"
+      ],
+      7,
+      7,
+      [
+        "learner__lets_chain_borrow_and_copy",
+        "form.name@L7:dot:borrow+return",
+        "rustc accepts `&mut form.name` behind L6: the borrow is over there"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "kept",
+        "contradicted + undecided"
+      ],
+      6,
+      6,
+      [
+        "edition2024__else_if_let_chain_two_bindings",
+        "x@L14:dot:borrow+return",
+        "behind L14 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / no condition + arm / on row / arm"
+      ],
+      6,
+      4,
+      [
+        "edition2024__if_let_chain_else_try",
+        "x@L15:dot:borrow+owner_go_out_of_scope+return",
+        "behind L15 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / no condition + arm / on row / arm",
+        "kept"
+      ],
+      6,
+      4,
+      [
+        "edition2024__if_let_chain_else_try",
+        "x@L15:dot:borrow+owner_go_out_of_scope+return",
+        "behind L15 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / no condition + arm / on row / arm"
+      ],
+      6,
+      4,
+      [
+        "edition2024__if_let_chain_else_try",
+        "x@L15:dot:borrow+owner_go_out_of_scope+return",
+        "behind L15 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / on row / no condition"
+      ],
+      6,
+      5,
+      [
+        "inline__later_tests_later_test_of_a_while_leaves_the_loop",
+        "stack@L6:dot:return",
+        "no borrow of what stack points to ends on L6: it ends on L3"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / on row / no condition"
+      ],
+      6,
+      5,
+      [
+        "inline__later_tests_later_test_of_a_while_leaves_the_loop",
+        "stack@L6:dot:return",
+        "no borrow of what stack points to ends on L6: it ends on L3"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / different row / prefix + arm / on row / prefix"
+      ],
+      6,
+      1,
+      [
+        "shapes__cr_o18_loop_later",
+        "r>b@L9:arrow:static_die",
+        "no borrow of b is in force on L9: it ended before"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / different row / prefix + arm / on row / prefix"
+      ],
+      6,
+      1,
+      [
+        "shapes__cr_o18_loop_later",
+        "r>b@L9:arrow:static_die",
+        "no borrow of b is in force on L9: it ended before"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / no condition",
+        "place"
+      ],
+      5,
+      4,
+      [
+        "learner__queues_front_mut",
+        "jobs@L17:dot:return",
+        "rustc has no loan of jobs on L17"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / arm + arm / different row / no condition"
+      ],
+      4,
+      4,
+      [
+        "edition2024__if_let_chain",
+        "x@L11:dot:borrow+return",
+        "behind L11 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm + arm / different row / no condition",
+        "kept"
+      ],
+      4,
+      4,
+      [
+        "edition2024__if_let_chain",
+        "x@L11:dot:borrow+return",
+        "behind L11 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / arm + arm / different row / no condition"
+      ],
+      4,
+      4,
+      [
+        "edition2024__if_let_chain",
+        "x@L11:dot:borrow+return",
+        "behind L11 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "how",
+        "confirmed + contradicted"
+      ],
+      4,
+      3,
+      [
+        "edition2024__progen_1906_1127_45_sibling_holder",
+        "o@L7:dot:borrow+return",
+        "rustc's loan of o is mutable, not immutable"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "all / on row / arm + arm / on row / arm"
+      ],
+      4,
+      3,
+      [
+        "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen",
+        "a@L6:dot:move+return",
+        "no borrow of the value inside Some ends on L6: it ends on L4"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / arm + arm / on row / arm"
+      ],
+      4,
+      4,
+      [
+        "inline__guard_rest_guard_rest_not_from_the_body_of_the_arm",
+        "n@L3:dot:borrow+duplicate+return",
+        "no borrow of n is in force on L3: it ended before"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / prefix + arm / on row / prefix"
+      ],
+      4,
+      4,
+      [
+        "inline__guard_rest_guard_rest_not_from_the_body_of_the_arm",
+        "n@L3:dot:borrow+duplicate+return",
+        "no borrow of n is in force on L3: it ended before"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / prefix + arm / on row / prefix",
+        "until"
+      ],
+      4,
+      4,
+      [
+        "inline__guard_rest_guard_rest_not_from_the_body_of_the_arm",
+        "n@L3:dot:borrow+duplicate+return",
+        "no borrow of n is in force on L3: it ended before"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / prefix + arm / on row / prefix"
+      ],
+      4,
+      4,
+      [
+        "inline__guard_rest_guard_rest_not_from_the_body_of_the_arm",
+        "n@L3:dot:borrow+duplicate+return",
+        "no borrow of n is in force on L3: it ended before"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / different row / arm"
+      ],
+      3,
+      1,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "all / different row / no condition"
+      ],
+      3,
+      1,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "kept",
+        "absent"
+      ],
+      3,
+      1,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L97:dot:return",
+        "behind L97 the borrow of b is still in force: k keeps it; rustc: borrow later used by `k.p`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted + undecided"
+      ],
+      3,
+      2,
+      [
+        "edition2024__progen_1906_2711_01_late_copy",
+        "v@L26:dot:borrow+return",
+        "on a way over L26 to L30 rustc still has this loan of v"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all in macro / on row / arm"
+      ],
+      3,
+      1,
+      [
+        "fubatch2_guard_copies_ref_1068",
+        "r>s@L7:arrow:static_die",
+        "on a way over L7 to L8 rustc still has this loan of s"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all in macro / on row / arm",
+        "paths"
+      ],
+      3,
+      1,
+      [
+        "fubatch2_guard_copies_ref_1068",
+        "r>s@L7:arrow:static_die",
+        "on a way over L7 to L8 rustc still has this loan of s"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all in macro / on row / arm"
+      ],
+      3,
+      1,
+      [
+        "fubatch2_guard_copies_ref_1068",
+        "r>s@L7:arrow:static_die",
+        "on a way over L7 to L8 rustc still has this loan of s"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "scope",
+        "confirmed + contradicted"
+      ],
+      3,
+      3,
+      [
+        "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+        "c@L5:dot:borrow+return",
+        "the program has no variable `val`: the compiler made it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / prefix",
+        "kept"
+      ],
+      3,
+      1,
+      [
+        "learner__y19",
+        "best>n@L7:arrow:mutable_die",
+        "behind L7 the borrow of what n points to is still in force: best keeps it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / prefix + arm / on row / prefix",
+        "until"
+      ],
+      3,
+      1,
+      [
+        "shapes__cr_o18_loop_later",
+        "r>b@L9:arrow:static_die",
+        "no borrow of b is in force on L9: it ended before"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / prefix + arm / on row / prefix",
+        "kept"
+      ],
+      3,
+      1,
+      [
+        "shapes__cr_o18_loop_later",
+        "r>b@L9:arrow:static_die",
+        "behind L9 the borrow of b is still in force: r keeps it; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / arm",
+        "until"
+      ],
+      2,
+      1,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+        "no borrow of a is in force on L157: it ended before"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / prefix",
+        "kept"
+      ],
+      2,
+      2,
+      [
+        "edition2024__else_if_let_chain_two_bindings",
+        "x@L14:dot:borrow+return",
+        "behind L14 the borrow of x is still in force: a keeps it; rustc: borrow later used by `a`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / arm + arm / different row / arm"
+      ],
+      2,
+      1,
+      [
+        "edition2024__progen_1906_2711_01_late_copy",
+        "v@L26:dot:borrow+return",
+        "on a way over L26 to L30 rustc still has this loan of v"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / arm + arm / different row / arm",
+        "paths"
+      ],
+      2,
+      1,
+      [
+        "edition2024__progen_1906_2711_01_late_copy",
+        "v@L26:dot:borrow+return",
+        "on a way over L26 to L30 rustc still has this loan of v"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / arm + arm / different row / arm"
+      ],
+      2,
+      1,
+      [
+        "edition2024__progen_1906_2711_01_late_copy",
+        "v@L26:dot:borrow+return",
+        "on a way over L26 to L30 rustc still has this loan of v"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / arm",
+        "until"
+      ],
+      2,
+      2,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "t@L9:dot:move+owner_go_out_of_scope+return",
+        "no borrow of the value inside Some is in force on L9: it ended before"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "contradicted"
+      ],
+      2,
+      1,
+      [
+        "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen",
+        "a@L6:dot:move+return",
+        "no borrow of the value inside Some ends on L6: it ends on L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "until",
+        "contradicted"
+      ],
+      2,
+      1,
+      [
+        "inline__geometry_routes_guard_residual_qualifies_a_move_of_the_mutable_referen",
+        "a@L6:dot:move+return",
+        "no borrow of the value inside Some ends on L6: it ends on L4"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__review_guards_a_renamed_binding_keeps_the_stored_value_2",
+        "r@L7:dot:move+return",
+        "no borrow of r ends on L7: it ends on L5"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "until",
+        "contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__review_guards_a_renamed_binding_keeps_the_stored_value_2",
+        "r@L7:dot:move+return",
+        "no borrow of r ends on L7: it ends on L5"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / different row / arm",
+        "kept"
+      ],
+      1,
+      1,
+      [
+        "aggregate_hold_end_1941",
+        "copy@b20_p8@L154:dot:acquire+borrow+owner_go_out_of_scope+return",
+        "behind L154 the borrow of a is still in force: copy keeps it; rustc: borrow later used by `copy[0]`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "arm / different row / arm"
+      ],
+      1,
+      1,
+      [
+        "edition2024__progen_1906_1127_01_copied_parameter",
+        "v@L16:dot:borrow+return",
+        "no borrow of v is in force on L16: it ended before"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "until",
+        "absent"
+      ],
+      1,
+      1,
+      [
+        "edition2024__progen_1906_1127_01_copied_parameter",
+        "v@L16:dot:borrow+return",
+        "no borrow of v is in force on L16: it ended before"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "field_until_new_target",
+        "tracks@b7_p1@L23:dot:borrow+return",
+        "on a way over L23 to L25 rustc still has this loan of tracks"
+      ]
+    ],
+    [
+      "site",
+      [
+        "all / on row / arm + arm / different row / no condition"
+      ],
+      1,
+      1,
+      [
+        "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+        "o@L4:dot:borrow+return",
+        "on a way over L4 to L6 rustc still has this loan of o"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "all / on row / arm + arm / different row / no condition",
+        "paths"
+      ],
+      1,
+      1,
+      [
+        "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+        "o@L4:dot:borrow+return",
+        "on a way over L4 to L6 rustc still has this loan of o"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "all / on row / arm + arm / different row / no condition"
+      ],
+      1,
+      1,
+      [
+        "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+        "o@L4:dot:borrow+return",
+        "on a way over L4 to L6 rustc still has this loan of o"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / on row / no condition",
+        "until"
+      ],
+      1,
+      1,
+      [
+        "inline__later_tests_later_test_of_a_while_leaves_the_loop",
+        "stack@L6:dot:return",
+        "no borrow of what stack points to ends on L6: it ends on L3"
+      ]
+    ],
+    [
+      "site",
+      [
+        "arm / different row / arm + arm / on row / arm"
+      ],
+      1,
+      1,
+      [
+        "match_guard_let_chain",
+        "words@L7:dot:borrow+return",
+        "behind L7 the borrow of words is still in force: w keeps it; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "arm / different row / arm + arm / on row / arm",
+        "kept"
+      ],
+      1,
+      1,
+      [
+        "match_guard_let_chain",
+        "words@L7:dot:borrow+return",
+        "behind L7 the borrow of words is still in force: w keeps it; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "arm / different row / arm + arm / on row / arm"
+      ],
+      1,
+      1,
+      [
+        "match_guard_let_chain",
+        "words@L7:dot:borrow+return",
+        "behind L7 the borrow of words is still in force: w keeps it; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "place",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "reborrow_copy_in_match_arm_1527",
+        "r@b9_p3@L74:dot:return",
+        "rustc has no loan of s2 on L74"
+      ]
+    ]
+  ],
+  "passage endpoints": [
+    [
+      "all",
+      [],
+      602,
+      272,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "same",
+      [],
+      600,
+      272,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      600,
+      272,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Drop"
+      ],
+      546,
+      251,
+      [
+        "arrow_heads_1316",
+        "first>the_temporary_String@L43:arrow:move",
+        "it doesn't name the_temporary_String: nothing in it goes from first to the_temporary_String"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Drop"
+      ],
+      544,
+      251,
+      [
+        "arrow_heads_1316",
+        "first>the_temporary_String@L43:arrow:move",
+        "it doesn't name the_temporary_String: nothing in it goes from first to the_temporary_String"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "arrow"
+      ],
+      469,
+      246,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "arrow",
+        "contradicted"
+      ],
+      469,
+      246,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "arrow"
+      ],
+      434,
+      236,
+      [
+        "arrow_heads_1316",
+        "first>the_temporary_String@L43:arrow:move",
+        "it doesn't name the_temporary_String: nothing in it goes from first to the_temporary_String"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "one end"
+      ],
+      133,
+      67,
+      [
+        "basic_match2",
+        "x>z@L21:arrow:mutable_borrow",
+        "it doesn't name z: nothing in it goes from x to z"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "one end",
+        "contradicted"
+      ],
+      131,
+      66,
+      [
+        "basic_match2",
+        "x>z@L21:arrow:mutable_borrow",
+        "it doesn't name z: nothing in it goes from x to z"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "one end"
+      ],
+      112,
+      52,
+      [
+        "borrow_nodrop_referent",
+        "y>the_temporary_String@L14:arrow:static_die",
+        "it doesn't name the_temporary_String: nothing in it goes from y to the_temporary_String"
+      ]
+    ],
+    [
+      "site",
+      [
+        "no temporary"
+      ],
+      28,
+      14,
+      [
+        "basic_match2",
+        "x>z@L21:arrow:mutable_borrow",
+        "it doesn't name z: nothing in it goes from x to z"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "no temporary"
+      ],
+      28,
+      14,
+      [
+        "basic_match2",
+        "x>z@L21:arrow:mutable_borrow",
+        "it doesn't name z: nothing in it goes from x to z"
+      ]
+    ],
+    [
+      "site",
+      [
+        "caller"
+      ],
+      27,
+      19,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "caller"
+      ],
+      27,
+      19,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "arrow"
+      ],
+      25,
+      11,
+      [
+        "inline__geometry_routes_terminal_path_staged_operand",
+        "val₂>pair@L3:arrow:move",
+        "it doesn't name pair: nothing in it goes from val to pair"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "one end"
+      ],
+      18,
+      12,
+      [
+        "closure_field_call",
+        "s@b8_p0>caller@L15:arrow:move",
+        "it doesn't name caller: nothing in it goes from s to caller"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      13,
+      10,
+      [
+        "breakless_loop_return_1041",
+        "r>the_temporary_String@L35:arrow:static_die",
+        "it doesn't name the_temporary_String: nothing in it goes from r to the_temporary_String"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "caller",
+        "arrow"
+      ],
+      9,
+      7,
+      [
+        "aggregate_operand_loans_1657",
+        "val>caller@L92:arrow:copy",
+        "it doesn't name caller: nothing in it goes from val to caller"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "one end"
+      ],
+      3,
+      3,
+      [
+        "basic_match2",
+        "x>z@L21:arrow:mutable_borrow",
+        "it doesn't name z: nothing in it goes from x to z"
+      ]
+    ],
+    [
+      "new",
+      [],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name>the_temporary_Tag@L7:arrow:static_die",
+        "it doesn't name the_temporary_Tag: nothing in it goes from name to the_temporary_Tag"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "Drop"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name>the_temporary_Tag@L7:arrow:static_die",
+        "it doesn't name the_temporary_Tag: nothing in it goes from name to the_temporary_Tag"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name>the_temporary_Tag@L7:arrow:static_die",
+        "it doesn't name the_temporary_Tag: nothing in it goes from name to the_temporary_Tag"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "one end",
+        "absent"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name>the_temporary_Tag@L7:arrow:static_die",
+        "it doesn't name the_temporary_Tag: nothing in it goes from name to the_temporary_Tag"
+      ]
+    ],
+    [
+      "site",
+      [
+        "keeper on insertion"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "it doesn't name later: nothing in it goes from the_temporary_&i32 to later"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "keeper on insertion",
+        "arrow"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "it doesn't name later: nothing in it goes from the_temporary_&i32 to later"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "keeper on insertion"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "it doesn't name later: nothing in it goes from the_temporary_&i32 to later"
+      ]
+    ]
+  ],
+  "state at geometric junction": [
+    [
+      "gone",
+      [],
+      570,
+      344,
+      [
+        "aggregate_hold_end_1941",
+        "b@b14_p5@L76:dot",
+        "rustc accepts `let _ = &mut b;` behind L76"
+      ]
+    ]
+  ],
+  "destruction and remaining value": [
+    [
+      "all",
+      [],
+      284,
+      198,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "same",
+      [],
+      282,
+      196,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      279,
+      193,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "part"
+      ],
+      169,
+      107,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "part",
+        "contradicted"
+      ],
+      167,
+      105,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "same row + whole / normal / Always"
+      ],
+      161,
+      113,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "same row + whole / normal / Always"
+      ],
+      159,
+      111,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always",
+        "part"
+      ],
+      141,
+      98,
+      [
+        "box_contents_maybe_moved_join_921",
+        "e@L48:dot:owner_go_out_of_scope",
+        "a part of e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "drop"
+      ],
+      66,
+      56,
+      [
+        "crfix3_labeled_continue_break",
+        "row@L13:dot:no_drop+owner_go_out_of_scope",
+        "row moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "drop",
+        "contradicted"
+      ],
+      66,
+      56,
+      [
+        "crfix3_labeled_continue_break",
+        "row@L13:dot:no_drop+owner_go_out_of_scope",
+        "row moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "same row + whole / normal / Always + whole / normal / Never"
+      ],
+      34,
+      31,
+      [
+        "crfix3_labeled_continue_break",
+        "row@L13:dot:no_drop+owner_go_out_of_scope",
+        "row moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always + whole / normal / Never",
+        "drop"
+      ],
+      34,
+      31,
+      [
+        "crfix3_labeled_continue_break",
+        "row@L13:dot:no_drop+owner_go_out_of_scope",
+        "row moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "same row + whole / normal / Always + whole / normal / Never"
+      ],
+      34,
+      31,
+      [
+        "crfix3_labeled_continue_break",
+        "row@L13:dot:no_drop+owner_go_out_of_scope",
+        "row moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / exit / Always"
+      ],
+      31,
+      25,
+      [
+        "box_contents_returned_1191",
+        "b@b4_p1@L9:dot:move+owner_go_out_of_scope",
+        "a part of b moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / exit / Always"
+      ],
+      31,
+      25,
+      [
+        "box_contents_returned_1191",
+        "b@b4_p1@L9:dot:move+owner_go_out_of_scope",
+        "a part of b moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "scope"
+      ],
+      26,
+      22,
+      [
+        "exit_if_let_local_break",
+        "b@L26:dot:owner_go_out_of_scope",
+        "b's scope ends on L26, not on L26"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "scope",
+        "contradicted"
+      ],
+      26,
+      22,
+      [
+        "exit_if_let_local_break",
+        "b@L26:dot:owner_go_out_of_scope",
+        "b's scope ends on L26, not on L26"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "part"
+      ],
+      19,
+      15,
+      [
+        "box_contents_returned_1191",
+        "b@b4_p1@L9:dot:move+owner_go_out_of_scope",
+        "a part of b moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      19,
+      14,
+      [
+        "edition2024__assignment_review_p4",
+        "a@L14:dot:acquire+drop+move",
+        "on a path here a has no old value"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      19,
+      14,
+      [
+        "edition2024__assignment_review_p4",
+        "a@L14:dot:acquire+drop+move",
+        "on a path here a has no old value"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / normal / Always"
+      ],
+      17,
+      15,
+      [
+        "inline__arm_occurrences_boxed_closure_delivery_tracks_the_else_initializer",
+        "x₂₂@L9:dot:owner_go_out_of_scope",
+        "x's scope ends on L10, not on L9"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / normal / Always"
+      ],
+      17,
+      15,
+      [
+        "inline__arm_occurrences_boxed_closure_delivery_tracks_the_else_initializer",
+        "x₂₂@L9:dot:owner_go_out_of_scope",
+        "x's scope ends on L10, not on L9"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Always",
+        "scope"
+      ],
+      15,
+      13,
+      [
+        "inline__arm_occurrences_boxed_closure_delivery_tracks_the_else_initializer",
+        "x₂₂@L9:dot:owner_go_out_of_scope",
+        "x's scope ends on L10, not on L9"
+      ]
+    ],
+    [
+      "site",
+      [
+        "part / normal / Always"
+      ],
+      8,
+      5,
+      [
+        "drop_exit_sites_1904",
+        "w.e@L91:dot:owner_go_out_of_scope",
+        "a part of w.e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "part / normal / Always",
+        "part"
+      ],
+      8,
+      5,
+      [
+        "drop_exit_sites_1904",
+        "w.e@L91:dot:owner_go_out_of_scope",
+        "a part of w.e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "part / normal / Always"
+      ],
+      8,
+      5,
+      [
+        "drop_exit_sites_1904",
+        "w.e@L91:dot:owner_go_out_of_scope",
+        "a part of w.e moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always",
+        "scope"
+      ],
+      8,
+      7,
+      [
+        "exit_if_let_local_break",
+        "b@L26:dot:owner_go_out_of_scope",
+        "b's scope ends on L26, not on L26"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always",
+        "paths"
+      ],
+      8,
+      5,
+      [
+        "inline__geometry_routes_fork_path_after_chain_move",
+        "x@L7:dot:owner_go_out_of_scope",
+        "x moved out on a path here: it is dropped on only some of the ways"
+      ]
+    ],
+    [
+      "site",
+      [
+        "same row + whole / normal / Sometimes"
+      ],
+      7,
+      7,
+      [
+        "e2__replace_state",
+        "state@L18:dot:owner_go_out_of_scope",
+        "state has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Sometimes",
+        "drop"
+      ],
+      7,
+      7,
+      [
+        "e2__replace_state",
+        "state@L18:dot:owner_go_out_of_scope",
+        "state has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "same row + whole / normal / Sometimes"
+      ],
+      7,
+      7,
+      [
+        "e2__replace_state",
+        "state@L18:dot:owner_go_out_of_scope",
+        "state has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + part / exit / Sometimes"
+      ],
+      5,
+      4,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L21:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + part / exit / Sometimes",
+        "drop"
+      ],
+      5,
+      4,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L21:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + part / exit / Sometimes"
+      ],
+      5,
+      4,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L21:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "drop"
+      ],
+      4,
+      2,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "t@L9:dot:owner_go_out_of_scope",
+        "t moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "part / exit / Sometimes"
+      ],
+      4,
+      2,
+      [
+        "inline__brief_conditions_two_empty_options_skip_both_payload_drops",
+        "p.0@L3:dot:owner_go_out_of_scope",
+        "p.0 has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "part / exit / Sometimes",
+        "drop"
+      ],
+      4,
+      2,
+      [
+        "inline__brief_conditions_two_empty_options_skip_both_payload_drops",
+        "p.0@L3:dot:owner_go_out_of_scope",
+        "p.0 has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "part / exit / Sometimes"
+      ],
+      4,
+      2,
+      [
+        "inline__brief_conditions_two_empty_options_skip_both_payload_drops",
+        "p.0@L3:dot:owner_go_out_of_scope",
+        "p.0 has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + part / exit / Never"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item still has its value on a path here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + part / exit / Never",
+        "paths"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item still has its value on a path here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + part / exit / Never"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item still has its value on a path here"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      4,
+      4,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "scope"
+      ],
+      3,
+      3,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan",
+        "item@L6:dot:owner_go_out_of_scope+return",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "condition"
+      ],
+      3,
+      3,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always",
+        "drop"
+      ],
+      3,
+      3,
+      [
+        "inline__leaving_arms_value_before_an_outer_continue_ends_there",
+        "winner@L15:dot:owner_go_out_of_scope",
+        "winner moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / exit / Sometimes"
+      ],
+      3,
+      3,
+      [
+        "learner__closures_retry_until_ok",
+        "the_temporary_Result<String,_String>@L4:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Sometimes",
+        "drop"
+      ],
+      3,
+      3,
+      [
+        "learner__closures_retry_until_ok",
+        "the_temporary_Result<String,_String>@L4:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / exit / Sometimes"
+      ],
+      3,
+      3,
+      [
+        "learner__closures_retry_until_ok",
+        "the_temporary_Result<String,_String>@L4:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      3,
+      3,
+      [
+        "inline__box_tail_empty_box_on_the_last_arm",
+        "rest₃@L18:dot:owner_go_out_of_scope",
+        "a part of rest moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "whole / normal / Always"
+      ],
+      2,
+      2,
+      [
+        "edition2024__assignment_review_p4",
+        "a@L14:dot:acquire+drop+move",
+        "on a path here a has no old value"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "whole / normal / Always",
+        "paths"
+      ],
+      2,
+      2,
+      [
+        "edition2024__assignment_review_p4",
+        "a@L14:dot:acquire+drop+move",
+        "on a path here a has no old value"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "whole / normal / Always"
+      ],
+      2,
+      2,
+      [
+        "edition2024__assignment_review_p4",
+        "a@L14:dot:acquire+drop+move",
+        "on a path here a has no old value"
+      ]
+    ],
+    [
+      "site",
+      [
+        "part / normal / Sometimes"
+      ],
+      2,
+      2,
+      [
+        "edition2024__rv3_1969_00101",
+        "o@L20:dot:acquire+drop",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "part / normal / Sometimes",
+        "drop"
+      ],
+      2,
+      2,
+      [
+        "edition2024__rv3_1969_00101",
+        "o@L20:dot:acquire+drop",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "part / normal / Sometimes"
+      ],
+      2,
+      2,
+      [
+        "edition2024__rv3_1969_00101",
+        "o@L20:dot:acquire+drop",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "new",
+      [],
+      2,
+      2,
+      [
+        "inline__box_tail_empty_box_on_the_last_arm",
+        "rest₂@L18:dot:owner_go_out_of_scope",
+        "a part of rest moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "same row + whole / normal / Always"
+      ],
+      2,
+      2,
+      [
+        "inline__box_tail_empty_box_on_the_last_arm",
+        "rest₂@L18:dot:owner_go_out_of_scope",
+        "a part of rest moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "inline__box_tail_empty_box_on_the_last_arm",
+        "rest₂@L18:dot:owner_go_out_of_scope",
+        "a part of rest moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "part",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "inline__box_tail_empty_box_on_the_last_arm",
+        "rest₂@L18:dot:owner_go_out_of_scope",
+        "a part of rest moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + part / normal / Sometimes + whole / normal / Always"
+      ],
+      2,
+      2,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L12:dot:owner_go_out_of_scope",
+        "item moved out on a path here: it is dropped on only some of the ways"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + part / normal / Sometimes + whole / normal / Always",
+        "paths"
+      ],
+      2,
+      2,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L12:dot:owner_go_out_of_scope",
+        "item moved out on a path here: it is dropped on only some of the ways"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + part / normal / Sometimes + whole / normal / Always"
+      ],
+      2,
+      2,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L12:dot:owner_go_out_of_scope",
+        "item moved out on a path here: it is dropped on only some of the ways"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "paths"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+        "t@L7:dot:owner_go_out_of_scope",
+        "t moved out on a path here: it is dropped on only some of the ways"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "confirmed + contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Always",
+        "drop"
+      ],
+      2,
+      2,
+      [
+        "learner__async_borrow_across_await",
+        "names@b8_p0@L15:dot:owner_go_out_of_scope",
+        "names moved out before: nothing is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "part / normal / Sometimes + same row"
+      ],
+      1,
+      1,
+      [
+        "edition2024__rv3_1955_07",
+        "o@L20:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "part / normal / Sometimes + same row",
+        "drop"
+      ],
+      1,
+      1,
+      [
+        "edition2024__rv3_1955_07",
+        "o@L20:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "part / normal / Sometimes + same row"
+      ],
+      1,
+      1,
+      [
+        "edition2024__rv3_1955_07",
+        "o@L20:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "whole / normal / Sometimes"
+      ],
+      1,
+      1,
+      [
+        "inline__brief_conditions_a_new_value_after_the_moves_can_still_be_dropped",
+        "r@L7:dot:acquire+drop",
+        "r has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "whole / normal / Sometimes",
+        "drop"
+      ],
+      1,
+      1,
+      [
+        "inline__brief_conditions_a_new_value_after_the_moves_can_still_be_dropped",
+        "r@L7:dot:acquire+drop",
+        "r has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "whole / normal / Sometimes"
+      ],
+      1,
+      1,
+      [
+        "inline__brief_conditions_a_new_value_after_the_moves_can_still_be_dropped",
+        "r@L7:dot:acquire+drop",
+        "r has no value on any way: nothing is dropped"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "inline__scope_conditions_two_operators_inside_one_call",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "it is true the other way round; with the condition: on this way its scope ends further down"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "inline__scope_conditions_two_operators_inside_one_call",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "it is true the other way round; with the condition: on this way its scope ends further down"
+      ]
+    ],
+    [
+      "site",
+      [
+        "part / exit / Always"
+      ],
+      1,
+      1,
+      [
+        "known_bugs__1711_struct_inner_moves",
+        "p@b11_p3.q@L29:dot:owner_go_out_of_scope",
+        "a part of p.q moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "part / exit / Always",
+        "part"
+      ],
+      1,
+      1,
+      [
+        "known_bugs__1711_struct_inner_moves",
+        "p@b11_p3.q@L29:dot:owner_go_out_of_scope",
+        "a part of p.q moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "part / exit / Always"
+      ],
+      1,
+      1,
+      [
+        "known_bugs__1711_struct_inner_moves",
+        "p@b11_p3.q@L29:dot:owner_go_out_of_scope",
+        "a part of p.q moved out before: only the rest is dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / normal / Never"
+      ],
+      1,
+      1,
+      [
+        "learner__async_question_never_run",
+        "left@b8_p0@L12:dot:no_drop+owner_go_out_of_scope",
+        "left still has its value on a path here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Never",
+        "paths"
+      ],
+      1,
+      1,
+      [
+        "learner__async_question_never_run",
+        "left@b8_p0@L12:dot:no_drop+owner_go_out_of_scope",
+        "left still has its value on a path here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / normal / Never"
+      ],
+      1,
+      1,
+      [
+        "learner__async_question_never_run",
+        "left@b8_p0@L12:dot:no_drop+owner_go_out_of_scope",
+        "left still has its value on a path here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row + whole / normal / Always",
+        "condition"
+      ],
+      1,
+      1,
+      [
+        "p4_one_row_boxes",
+        "b@b4_p1@L6:dot:acquire+move+owner_go_out_of_scope",
+        "a part of b moved out before: only the rest is dropped; it is true the other way round"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "p4_one_row_boxes",
+        "b@b4_p1@L6:dot:acquire+move+owner_go_out_of_scope",
+        "a part of b moved out before: only the rest is dropped; it is true the other way round"
+      ]
+    ]
+  ],
+  "origin and destination of a borrow": [
+    [
+      "all",
+      [],
+      263,
+      81,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "site",
+      [
+        "no temporary"
+      ],
+      216,
+      64,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "same",
+      [],
+      187,
+      60,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      186,
+      60,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "no temporary"
+      ],
+      184,
+      59,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "stretch"
+      ],
+      156,
+      41,
+      [
+        "book__c13_11_sort_by_key_fnmut",
+        "list@L4:dot:borrow",
+        "the borrow of list goes on behind L4"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "stretch"
+      ],
+      154,
+      40,
+      [
+        "book__c13_11_sort_by_key_fnmut",
+        "list@L4:dot:borrow",
+        "the borrow of list goes on behind L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "stretch",
+        "contradicted"
+      ],
+      129,
+      38,
+      [
+        "book__c13_11_sort_by_key_fnmut",
+        "list@L4:dot:borrow",
+        "the borrow of list goes on behind L4"
+      ]
+    ],
+    [
+      "new",
+      [],
+      76,
+      24,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "r@b6_p1>y@b6_p1@L82:arrow:mutable_borrow",
+        "rustc makes no borrow of what r points to on L82"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "holder"
+      ],
+      66,
+      22,
+      [
+        "coerced_reborrow_end_1369",
+        "gx1>s1@L13:arrow:static_borrow",
+        "s1 gets no borrow of gx1 by its type"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      42,
+      20,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "r@b6_p1>y@b6_p1@L82:arrow:mutable_borrow",
+        "rustc makes no borrow of what r points to on L82"
+      ]
+    ],
+    [
+      "site",
+      [
+        "temporary with no lifetime"
+      ],
+      42,
+      18,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:dot:acquire+borrow+return",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "temporary with no lifetime",
+        "holder"
+      ],
+      42,
+      18,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:dot:acquire+borrow+return",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "temporary with no lifetime"
+      ],
+      42,
+      18,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:dot:acquire+borrow+return",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "state"
+      ],
+      41,
+      20,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "state"
+      ],
+      40,
+      20,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "state",
+        "contradicted"
+      ],
+      37,
+      19,
+      [
+        "aggregate_hold_end_1941",
+        "a@b20_p10@L157:dot:borrow+return",
+        "rustc makes no borrow of a on L157"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "no temporary"
+      ],
+      32,
+      7,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "r@b6_p1>y@b6_p1@L82:arrow:mutable_borrow",
+        "rustc makes no borrow of what r points to on L82"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      25,
+      11,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "the_temporary_&mut_String>y@b6_p1@L82:arrow:mutable_borrow",
+        "rustc makes no borrow of what the temporary &mut String points to on L82"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "holder",
+        "absent"
+      ],
+      24,
+      15,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:call:pass_by_static_reference",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "holder"
+      ],
+      22,
+      4,
+      [
+        "coerced_reborrow_end_1369",
+        "gx1>s1@L13:arrow:static_borrow",
+        "s1 gets no borrow of gx1 by its type"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "holder",
+        "contradicted"
+      ],
+      20,
+      3,
+      [
+        "coerced_reborrow_end_1369",
+        "gx1>s1@L13:arrow:static_borrow",
+        "s1 gets no borrow of gx1 by its type"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "confirmed"
+      ],
+      16,
+      7,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "s₃@L7:call:pass_by_static_reference",
+        "no argument of len on L7 carries this borrow of s"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "contradicted"
+      ],
+      14,
+      14,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:dot:acquire+borrow+return",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "holder",
+        "contradicted"
+      ],
+      14,
+      14,
+      [
+        "edition2024__progen_1906_1127_13_event_on_dead_column",
+        "x@L3:dot:acquire+borrow+return",
+        "no argument of len on L3 carries this borrow of x"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "stretch",
+        "absent"
+      ],
+      14,
+      3,
+      [
+        "inline__slot_loans_a_comparison_call_in_a_loop_guard_keeps_both_exits",
+        "val@L4:call:pass_by_mutable_reference",
+        "the borrow of val goes on behind L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "stretch",
+        "confirmed"
+      ],
+      12,
+      3,
+      [
+        "inline__slot_loans_a_comparison_call_in_a_loop_guard_keeps_both_exits",
+        "val@L4:dot:borrow",
+        "the borrow of val goes on behind L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "state",
+        "absent"
+      ],
+      4,
+      3,
+      [
+        "assign_branch_reborrow_holder_1482",
+        "r@b6_p1>y@b6_p1@L82:arrow:mutable_borrow",
+        "rustc makes no borrow of what r points to on L82"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "confirmed + contradicted"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "s₃@L7:dot:acquire+borrow+return",
+        "no argument of len on L7 carries this borrow of s"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "holder",
+        "confirmed + contradicted"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "s₃@L7:dot:acquire+borrow+return",
+        "no argument of len on L7 carries this borrow of s"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "holder",
+        "confirmed"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "s₃@L7:call:pass_by_static_reference",
+        "no argument of len on L7 carries this borrow of s"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Drop"
+      ],
+      3,
+      2,
+      [
+        "edition2024__progen_1906_completed_cleanup",
+        "the_temporary_Guard<'_>@L12:dot:acquire+borrow",
+        "the borrow of the temporary Guard<'_> goes on behind L12"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Drop"
+      ],
+      3,
+      2,
+      [
+        "edition2024__progen_1906_completed_cleanup",
+        "the_temporary_Guard<'_>@L12:dot:acquire+borrow",
+        "the borrow of the temporary Guard<'_> goes on behind L12"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "stretch"
+      ],
+      2,
+      1,
+      [
+        "edition2024__progen_1906_completed_cleanup",
+        "the_temporary_Guard<'_>@L12:dot:acquire+borrow",
+        "the borrow of the temporary Guard<'_> goes on behind L12"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Drop + temporary with no lifetime"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name@L7:dot:acquire+borrow+return",
+        "no argument of deref on L7 carries this borrow of name"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop + temporary with no lifetime",
+        "holder"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name@L7:dot:acquire+borrow+return",
+        "no argument of deref on L7 carries this borrow of name"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "Drop + temporary with no lifetime"
+      ],
+      2,
+      1,
+      [
+        "no_crash__caption_dropped_string",
+        "name@L7:dot:acquire+borrow+return",
+        "no argument of deref on L7 carries this borrow of name"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "learner__slices_command_patterns",
+        "parts@L4:dot:borrow+test+use",
+        "the borrow of what an element of what parts points to points to goes on behind L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "stretch",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "learner__slices_command_patterns",
+        "parts@L4:dot:borrow+test+use",
+        "the borrow of what an element of what parts points to points to goes on behind L4"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Drop",
+        "state"
+      ],
+      1,
+      1,
+      [
+        "p4_note_review",
+        "the_temporary_Spy@b29_p1>r@b29_p1@L95:arrow:static_borrow",
+        "rustc makes no borrow of the temporary Spy on L95"
+      ]
+    ]
+  ],
+  "state at insertion on line": [
+    [
+      "all",
+      [],
+      260,
+      87,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "same",
+      [],
+      258,
+      87,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      258,
+      87,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      140,
+      94,
+      [
+        "assign_branch_value_1006",
+        "w@L16-17:line:partial_privilege",
+        "L16-17: w has no value yet"
+      ]
+    ],
+    [
+      "site",
+      [
+        "MayLack"
+      ],
+      112,
+      39,
+      [
+        "branch_value_local_994",
+        "h@L20-21:line:full_privilege_uninit",
+        "L20-21: on the ways a program can take h has its value"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      112,
+      39,
+      [
+        "branch_value_local_994",
+        "h@L20-21:line:full_privilege_uninit",
+        "L20-21: on the ways a program can take h has its value"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MayLack",
+        "paths"
+      ],
+      112,
+      39,
+      [
+        "branch_value_local_994",
+        "h@L20-21:line:full_privilege_uninit",
+        "L20-21: on the ways a program can take h has its value"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "MayLack"
+      ],
+      110,
+      39,
+      [
+        "branch_value_local_994",
+        "h@L20-21:line:full_privilege_uninit",
+        "L20-21: on the ways a program can take h has its value"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      110,
+      39,
+      [
+        "branch_value_local_994",
+        "h@L20-21:line:full_privilege_uninit",
+        "L20-21: on the ways a program can take h has its value"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Holds"
+      ],
+      93,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "route@L7-8:line:partial_privilege",
+        "L7-8: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "type"
+      ],
+      93,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "route@L7-8:line:partial_privilege",
+        "L7-8: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Holds",
+        "type"
+      ],
+      93,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "route@L7-8:line:partial_privilege",
+        "L7-8: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Holds"
+      ],
+      93,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "route@L7-8:line:partial_privilege",
+        "L7-8: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "type",
+        "contradicted"
+      ],
+      93,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "route@L7-8:line:partial_privilege",
+        "L7-8: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Restricted"
+      ],
+      51,
+      21,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "until"
+      ],
+      51,
+      21,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Restricted",
+        "until"
+      ],
+      51,
+      21,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Restricted"
+      ],
+      51,
+      21,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "until",
+        "contradicted"
+      ],
+      51,
+      21,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22-23:line:partial_privilege",
+        "L22-23: this borrow of b ends on L24, not on L37"
+      ]
+    ],
+    [
+      "site",
+      [
+        "MovedOut"
+      ],
+      2,
+      2,
+      [
+        "inline__closing_gaps_early_return_from_either_alternative",
+        "pair@L3-4:branch_line:full_privilege_uninit",
+        "L3-4: the value inside Some didn't move out"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "part"
+      ],
+      2,
+      2,
+      [
+        "inline__closing_gaps_early_return_from_either_alternative",
+        "pair@L3-4:branch_line:full_privilege_uninit",
+        "L3-4: the value inside Some didn't move out"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MovedOut",
+        "part"
+      ],
+      2,
+      2,
+      [
+        "inline__closing_gaps_early_return_from_either_alternative",
+        "pair@L3-4:branch_line:full_privilege_uninit",
+        "L3-4: the value inside Some didn't move out"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "MovedOut"
+      ],
+      2,
+      2,
+      [
+        "inline__closing_gaps_early_return_from_either_alternative",
+        "pair@L3-4:branch_line:full_privilege_uninit",
+        "L3-4: the value inside Some didn't move out"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "part",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "inline__closing_gaps_early_return_from_either_alternative",
+        "pair@L3-4:branch_line:full_privilege_uninit",
+        "L3-4: the value inside Some didn't move out"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Reserved"
+      ],
+      2,
+      1,
+      [
+        "nrfix2_twophase_repoint",
+        "m@L34-35:line:partial_privilege",
+        "L34-35: what m points to is borrowed mutably, and the call has it already"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "state"
+      ],
+      2,
+      1,
+      [
+        "nrfix2_twophase_repoint",
+        "m@L34-35:line:partial_privilege",
+        "L34-35: what m points to is borrowed mutably, and the call has it already"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Reserved",
+        "state"
+      ],
+      2,
+      1,
+      [
+        "nrfix2_twophase_repoint",
+        "m@L34-35:line:partial_privilege",
+        "L34-35: what m points to is borrowed mutably, and the call has it already"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Reserved"
+      ],
+      2,
+      1,
+      [
+        "nrfix2_twophase_repoint",
+        "m@L34-35:line:partial_privilege",
+        "L34-35: what m points to is borrowed mutably, and the call has it already"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "state",
+        "contradicted"
+      ],
+      2,
+      1,
+      [
+        "nrfix2_twophase_repoint",
+        "m@L34-35:line:partial_privilege",
+        "L34-35: what m points to is borrowed mutably, and the call has it already"
+      ]
+    ],
+    [
+      "new",
+      [],
+      2,
+      2,
+      [
+        "or_pattern_while_let_different_places",
+        "u.1@L6-7:line:full_privilege_uninit",
+        "L6-7: on the ways a program can take u.1 has its value"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "MayLack"
+      ],
+      2,
+      2,
+      [
+        "or_pattern_while_let_different_places",
+        "u.1@L6-7:line:full_privilege_uninit",
+        "L6-7: on the ways a program can take u.1 has its value"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "or_pattern_while_let_different_places",
+        "u.1@L6-7:line:full_privilege_uninit",
+        "L6-7: on the ways a program can take u.1 has its value"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "paths",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "or_pattern_while_let_different_places",
+        "u.1@L6-7:line:full_privilege_uninit",
+        "L6-7: on the ways a program can take u.1 has its value"
+      ]
+    ]
+  ],
+  "target and holders of a loan": [
+    [
+      "gone",
+      [],
+      248,
+      151,
+      [
+        "aggregate_hold_end_1941",
+        "b@b14_p5@L76:dot",
+        "no borrow of b is in force here; rustc accepts `let _ = &mut b;` behind L76"
+      ]
+    ],
+    [
+      "all",
+      [],
+      123,
+      55,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "same",
+      [],
+      103,
+      54,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      103,
+      54,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Borrowed"
+      ],
+      80,
+      39,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Borrowed"
+      ],
+      75,
+      37,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "holder"
+      ],
+      61,
+      32,
+      [
+        "alias_d_capture",
+        "t@b8_p0@L13-14:line:partial_privilege",
+        "L13-14: x holds no borrow of t on any path here; rustc: borrow later used by `change`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "holder",
+        "contradicted"
+      ],
+      59,
+      30,
+      [
+        "alias_d_capture",
+        "t@b8_p0@L13-14:line:partial_privilege",
+        "L13-14: x holds no borrow of t on any path here; rustc: borrow later used by `change`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "holder"
+      ],
+      35,
+      15,
+      [
+        "alias_d_capture",
+        "t@b8_p0@L13-14:line:partial_privilege",
+        "L13-14: x holds no borrow of t on any path here; rustc: borrow later used by `change`"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "place"
+      ],
+      23,
+      12,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here a's borrow is held by r, not by h; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "site",
+      [
+        "IsReference"
+      ],
+      22,
+      13,
+      [
+        "identity_loop",
+        "x@L4-6:bracket:partial_privilege",
+        "L5-6: on a path here x borrows b, not a"
+      ]
+    ],
+    [
+      "new",
+      [],
+      20,
+      8,
+      [
+        "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_",
+        "the_temporary_&&mut_String@L3-4:line:partial_privilege",
+        "L3-4: on a path here the temporary &&mut String borrows a.0, x, not x"
+      ]
+    ],
+    [
+      "site",
+      [
+        "IsBorrowing"
+      ],
+      18,
+      9,
+      [
+        "assign_branch_holder_1455",
+        "v@L29-30:line:full_privilege",
+        "L29-30: v borrows what r points to on no path here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "IsBorrowing",
+        "holder"
+      ],
+      18,
+      9,
+      [
+        "assign_branch_holder_1455",
+        "v@L29-30:line:full_privilege",
+        "L29-30: v borrows what r points to on no path here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "IsBorrowing"
+      ],
+      18,
+      9,
+      [
+        "assign_branch_holder_1455",
+        "v@L29-30:line:full_privilege",
+        "L29-30: v borrows what r points to on no path here"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "state"
+      ],
+      18,
+      13,
+      [
+        "crfix3_scope_end_refcell_arms",
+        "c@L14:dot:borrow+return",
+        "no borrow of c is in force here; rustc accepts `let _ = &mut c;` behind L14"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "state"
+      ],
+      18,
+      13,
+      [
+        "crfix3_scope_end_refcell_arms",
+        "c@L14:dot:borrow+return",
+        "no borrow of c is in force here; rustc accepts `let _ = &mut c;` behind L14"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      18,
+      8,
+      [
+        "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_",
+        "the_temporary_&&mut_String@L3-4:line:partial_privilege",
+        "L3-4: on a path here the temporary &&mut String borrows a.0, x, not x"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "IsReference",
+        "place"
+      ],
+      17,
+      8,
+      [
+        "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_",
+        "the_temporary_&&mut_String@L3-4:line:partial_privilege",
+        "L3-4: on a path here the temporary &&mut String borrows a.0, x, not x"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "state",
+        "contradicted"
+      ],
+      15,
+      11,
+      [
+        "crfix3_scope_end_refcell_arms",
+        "c@L14:dot:borrow+return",
+        "no borrow of c is in force here; rustc accepts `let _ = &mut c;` behind L14"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "IsReference"
+      ],
+      15,
+      7,
+      [
+        "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_",
+        "the_temporary_&&mut_String@L3-4:line:partial_privilege",
+        "L3-4: on a path here the temporary &&mut String borrows a.0, x, not x"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "place",
+        "absent"
+      ],
+      15,
+      7,
+      [
+        "inline__active_paths_merged_guard_end_does_not_extend_the_failed_limit_to_the_",
+        "the_temporary_&&mut_String@L3-4:line:partial_privilege",
+        "L3-4: on a path here the temporary &&mut String borrows a.0, x, not x"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "left out"
+      ],
+      11,
+      5,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "left out"
+      ],
+      11,
+      5,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "left out",
+        "contradicted"
+      ],
+      11,
+      5,
+      [
+        "aggregate_hold_end_1941",
+        "data@b26_p1@L195-196:line:revoked_privilege",
+        "L195-196: y keeps the borrow of an element of data too, and isn't named"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "ended"
+      ],
+      9,
+      7,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b10_p1@L45:dot:borrow",
+        "h2 isn't used any more; r keeps the borrow of a; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "ended"
+      ],
+      9,
+      7,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b10_p1@L45:dot:borrow",
+        "h2 isn't used any more; r keeps the borrow of a; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "ended",
+        "contradicted"
+      ],
+      9,
+      7,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b10_p1@L45:dot:borrow",
+        "h2 isn't used any more; r keeps the borrow of a; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "place",
+        "contradicted"
+      ],
+      8,
+      5,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here a's borrow is held by r, not by h; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "IsReference"
+      ],
+      7,
+      6,
+      [
+        "identity_loop",
+        "x@L4-6:bracket:partial_privilege",
+        "L5-6: on a path here x borrows b, not a"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "place"
+      ],
+      6,
+      4,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here a's borrow is held by r, not by h; rustc: borrow later used by `r`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "IsReference",
+        "holder"
+      ],
+      5,
+      5,
+      [
+        "identity_loop",
+        "x@L4-6:bracket:partial_privilege",
+        "L5-6: on a path here x borrows b, not a"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "Borrowed"
+      ],
+      5,
+      4,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "t@L7-8:line:partial_privilege",
+        "L7-8: no borrow of the value inside Some is in force here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "state",
+        "absent"
+      ],
+      3,
+      2,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "t@L7-8:line:partial_privilege",
+        "L7-8: no borrow of the value inside Some is in force here"
+      ]
+    ],
+    [
+      "site",
+      [
+        "May"
+      ],
+      3,
+      3,
+      [
+        "reborrow_outlives_repoint_1182",
+        "h@L61-62:line:revoked_privilege",
+        "L61-62: kept holds no borrow of h on any path here; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "May",
+        "holder"
+      ],
+      3,
+      3,
+      [
+        "reborrow_outlives_repoint_1182",
+        "h@L61-62:line:revoked_privilege",
+        "L61-62: kept holds no borrow of h on any path here; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "May"
+      ],
+      3,
+      3,
+      [
+        "reborrow_outlives_repoint_1182",
+        "h@L61-62:line:revoked_privilege",
+        "L61-62: kept holds no borrow of h on any path here; rustc: borrow later used by `w`"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "inline__review_guards_a_renamed_binding_keeps_the_stored_value",
+        "a@L4-5:line:partial_privilege",
+        "the temporary &String has no borrow of a on L4"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "holder",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "inline__review_guards_a_renamed_binding_keeps_the_stored_value",
+        "a@L4-5:line:partial_privilege",
+        "the temporary &String has no borrow of a on L4"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      1,
+      1,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+        "t@L5-6:branch_line:partial_privilege",
+        "L5-6: no borrow of the value inside Some is in force here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Borrowed",
+        "paths"
+      ],
+      1,
+      1,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+        "t@L5-6:branch_line:partial_privilege",
+        "L5-6: no borrow of the value inside Some is in force here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+        "t@L5-6:branch_line:partial_privilege",
+        "L5-6: no borrow of the value inside Some is in force here"
+      ]
+    ]
+  ],
+  "state when a parameter arrives": [
+    [
+      "all",
+      [],
+      211,
+      127,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "same",
+      [],
+      209,
+      125,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      209,
+      125,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Holds"
+      ],
+      153,
+      102,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Holds"
+      ],
+      151,
+      100,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "state"
+      ],
+      146,
+      98,
+      [
+        "approx_closure_body_133",
+        "t@b9_p1@L17:dot:move+parameter",
+        "rustc rejects `let _ = &t;` behind L17 (E0382)"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Holds",
+        "state"
+      ],
+      146,
+      98,
+      [
+        "approx_closure_body_133",
+        "t@b9_p1@L17:dot:move+parameter",
+        "rustc rejects `let _ = &t;` behind L17 (E0382)"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "state",
+        "contradicted"
+      ],
+      144,
+      96,
+      [
+        "approx_closure_body_133",
+        "t@b9_p1@L17:dot:move+parameter",
+        "rustc rejects `let _ = &t;` behind L17 (E0382)"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "type"
+      ],
+      58,
+      26,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "type",
+        "contradicted"
+      ],
+      58,
+      26,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Passed"
+      ],
+      56,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "caller>route@L7:arrow:init_ref_param",
+        "route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Passed",
+        "type"
+      ],
+      56,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "caller>route@L7:arrow:init_ref_param",
+        "route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Passed"
+      ],
+      56,
+      24,
+      [
+        "edition2024__opaque_fork_end_1884",
+        "caller>route@L7:arrow:init_ref_param",
+        "route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      5,
+      3,
+      [
+        "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+        "s@b5_p2@L13:dot:move+parameter",
+        "rustc rejects `let _ = &s;` behind L13 (E0382)"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Holds",
+        "paths"
+      ],
+      5,
+      3,
+      [
+        "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+        "s@b5_p2@L13:dot:move+parameter",
+        "rustc rejects `let _ = &s;` behind L13 (E0382)"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      5,
+      3,
+      [
+        "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+        "s@b5_p2@L13:dot:move+parameter",
+        "rustc rejects `let _ = &s;` behind L13 (E0382)"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Holds",
+        "type"
+      ],
+      2,
+      2,
+      [
+        "alias_d_slot_capture",
+        "m@b6_p1@L14:dot:acquire+parameter",
+        "m is a `&mut &i32`, not a immutable reference"
+      ]
+    ],
+    [
+      "site",
+      [
+        "CopiedIntoNew"
+      ],
+      2,
+      2,
+      [
+        "d__closure_05_count_matches",
+        "n₂@L18:dot:duplicate+owner_go_out_of_scope+parameter",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "CopiedIntoNew"
+      ],
+      2,
+      2,
+      [
+        "d__closure_05_count_matches",
+        "n₂@L18:dot:duplicate+owner_go_out_of_scope+parameter",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "new",
+      [],
+      2,
+      2,
+      [
+        "learner__threads_job_parameter",
+        "essay@b9_p1@L14:dot:borrow+parameter",
+        "rustc rejects `let _ = &essay;` behind L14 (E0382)"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "Holds"
+      ],
+      2,
+      2,
+      [
+        "learner__threads_job_parameter",
+        "essay@b9_p1@L14:dot:borrow+parameter",
+        "rustc rejects `let _ = &essay;` behind L14 (E0382)"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "learner__threads_job_parameter",
+        "essay@b9_p1@L14:dot:borrow+parameter",
+        "rustc rejects `let _ = &essay;` behind L14 (E0382)"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "state",
+        "absent"
+      ],
+      2,
+      2,
+      [
+        "learner__threads_job_parameter",
+        "essay@b9_p1@L14:dot:borrow+parameter",
+        "rustc rejects `let _ = &essay;` behind L14 (E0382)"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      2,
+      2,
+      [
+        "learner__threads_job_parameter",
+        "essay@b9_p1@L14:dot:borrow+parameter+return",
+        "rustc rejects `let _ = &essay;` behind L14 (E0382)"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "dest"
+      ],
+      1,
+      1,
+      [
+        "d__closure_05_count_matches",
+        "n₂@L18:dot:duplicate+owner_go_out_of_scope+parameter",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "CopiedIntoNew",
+        "dest"
+      ],
+      1,
+      1,
+      [
+        "d__closure_05_count_matches",
+        "n₂@L18:dot:duplicate+owner_go_out_of_scope+parameter",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "dest",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "d__closure_05_count_matches",
+        "n₂@L18:dot:duplicate+owner_go_out_of_scope+parameter",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "mode"
+      ],
+      1,
+      1,
+      [
+        "shapes__v13b_f12_iter_mut_find",
+        "x@b4_p0@L4:dot:duplicate+parameter",
+        "what what x points to points to is moved, not copied"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "CopiedIntoNew",
+        "mode"
+      ],
+      1,
+      1,
+      [
+        "shapes__v13b_f12_iter_mut_find",
+        "x@b4_p0@L4:dot:duplicate+parameter",
+        "what what x points to points to is moved, not copied"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "mode",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "shapes__v13b_f12_iter_mut_find",
+        "x@b4_p0@L4:dot:duplicate+parameter",
+        "what what x points to points to is moved, not copied"
+      ]
+    ]
+  ],
+  "operand classified as read": [
+    [
+      "all",
+      [],
+      128,
+      101,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "same",
+      [],
+      128,
+      101,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Reads"
+      ],
+      128,
+      101,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Reads"
+      ],
+      128,
+      101,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      128,
+      101,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "act"
+      ],
+      125,
+      98,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Reads",
+        "act"
+      ],
+      125,
+      98,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "act",
+        "contradicted"
+      ],
+      125,
+      98,
+      [
+        "advanced_deref2",
+        "y@L7:dot:acquire+test",
+        "what y points to is written on L7"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "mode"
+      ],
+      2,
+      2,
+      [
+        "inline__constructed_members_one_repeat_moves_into_the_only_element",
+        "s@L2:dot:test",
+        "s moves on L2"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Reads",
+        "mode"
+      ],
+      2,
+      2,
+      [
+        "inline__constructed_members_one_repeat_moves_into_the_only_element",
+        "s@L2:dot:test",
+        "s moves on L2"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "mode",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "inline__constructed_members_one_repeat_moves_into_the_only_element",
+        "s@L2:dot:test",
+        "s moves on L2"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      1,
+      1,
+      [
+        "inline__opposed_choices_copy_in_a_short_circuit_test_is_before_the_branch",
+        "a@L3:dot:test",
+        "it is true the other way round; with the condition: rustc's code reads it nowhere on this line"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Reads",
+        "condition"
+      ],
+      1,
+      1,
+      [
+        "inline__opposed_choices_copy_in_a_short_circuit_test_is_before_the_branch",
+        "a@L3:dot:test",
+        "it is true the other way round; with the condition: rustc's code reads it nowhere on this line"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "inline__opposed_choices_copy_in_a_short_circuit_test_is_before_the_branch",
+        "a@L3:dot:test",
+        "it is true the other way round; with the condition: rustc's code reads it nowhere on this line"
+      ]
+    ]
+  ],
+  "placement of scope exit": [
+    [
+      "all",
+      [],
+      99,
+      78,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "same",
+      [],
+      95,
+      75,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      86,
+      71,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "scope"
+      ],
+      82,
+      69,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "scope",
+        "contradicted"
+      ],
+      77,
+      65,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row"
+      ],
+      62,
+      53,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row"
+      ],
+      62,
+      53,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row",
+        "scope"
+      ],
+      52,
+      46,
+      [
+        "aggregate_hold_end_1941",
+        "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+        "pair's scope ends on L157, not on L153"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / normal / Always"
+      ],
+      13,
+      11,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "x@L4:dot:acquire+owner_go_out_of_scope",
+        "x's scope ends on L9, not on L4"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Always",
+        "scope"
+      ],
+      13,
+      11,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "x@L4:dot:acquire+owner_go_out_of_scope",
+        "x's scope ends on L9, not on L4"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / normal / Always"
+      ],
+      13,
+      11,
+      [
+        "inline__break_track_break_track_from_a_guarded_arm",
+        "x@L4:dot:acquire+owner_go_out_of_scope",
+        "x's scope ends on L9, not on L4"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / normal / Never"
+      ],
+      9,
+      8,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Never",
+        "scope"
+      ],
+      9,
+      8,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      9,
+      4,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "a@L3:dot:move+owner_go_out_of_scope+test",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "paths"
+      ],
+      8,
+      5,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "out@L6:dot:move+no_drop+owner_go_out_of_scope",
+        "on a way that goes on from L6 out is still in scope"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "paths",
+        "contradicted"
+      ],
+      8,
+      5,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "out@L6:dot:move+no_drop+owner_go_out_of_scope",
+        "on a way that goes on from L6 out is still in scope"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      8,
+      7,
+      [
+        "inline__break_track_continue_track_where_the_arms_meet_on_the_brace",
+        "pair@L6:dot:owner_go_out_of_scope",
+        "pair's scope ends on L14, not on L6"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / exit / Always"
+      ],
+      7,
+      7,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan",
+        "item@L6:dot:owner_go_out_of_scope+return",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / exit / Always"
+      ],
+      7,
+      7,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan",
+        "item@L6:dot:owner_go_out_of_scope+return",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / normal / Never"
+      ],
+      5,
+      4,
+      [
+        "for_iterator_break_outer",
+        "row@b3_p0@L4:dot:move+no_drop+owner_go_out_of_scope",
+        "row's scope ends on L11, not on L4"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row",
+        "paths"
+      ],
+      5,
+      4,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "item@L6:dot:borrow+duplicate+owner_go_out_of_scope+return+use",
+        "on a way that goes on from L6 item is still in scope"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row",
+        "condition"
+      ],
+      5,
+      3,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "a@L3:dot:move+owner_go_out_of_scope+test",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted"
+      ],
+      5,
+      4,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "a@L3:dot:move+owner_go_out_of_scope+test",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "new",
+      [],
+      4,
+      4,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "moved from another row + whole / normal / Never"
+      ],
+      4,
+      4,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      4,
+      4,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "scope",
+        "absent"
+      ],
+      4,
+      4,
+      [
+        "field_write_return_in_line_1349",
+        "a@b6_p1@L24:dot:no_drop+owner_go_out_of_scope",
+        "a's scope ends on L22, not on L24"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + part / exit / Never"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + part / exit / Never",
+        "scope"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + part / exit / Never"
+      ],
+      4,
+      4,
+      [
+        "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+        "item@L6:dot:borrow+move+no_drop+owner_go_out_of_scope+return+use",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "confirmed + contradicted"
+      ],
+      4,
+      3,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "a@L3:dot:move+owner_go_out_of_scope+test",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "scope"
+      ],
+      3,
+      3,
+      [
+        "inline__geometry_routes_approach_shared_item_keeps_loan",
+        "item@L6:dot:owner_go_out_of_scope+return",
+        "item's scope ends on L12, not on L6"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "condition"
+      ],
+      3,
+      3,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / exit / Never"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "out@L6:dot:move+no_drop+owner_go_out_of_scope",
+        "on a way that goes on from L6 out is still in scope"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Never",
+        "paths"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "out@L6:dot:move+no_drop+owner_go_out_of_scope",
+        "on a way that goes on from L6 out is still in scope"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / exit / Never"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_guard_rail_immediate_copy",
+        "out@L6:dot:move+no_drop+owner_go_out_of_scope",
+        "on a way that goes on from L6 out is still in scope"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "b@L3:dot:borrow+duplicate+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "b@L3:dot:borrow+duplicate+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "confirmed + contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "confirmed + contradicted + undecided"
+      ],
+      2,
+      2,
+      [
+        "inline__geometry_routes_ports_macro_copy_continues_on_success",
+        "s@L3:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / exit / Always",
+        "paths"
+      ],
+      1,
+      1,
+      [
+        "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+        "the_temporary_Option<String>@L4:dot:borrow+move+owner_go_out_of_scope+return+use",
+        "on a way that goes on from L4 the temporary Option<String> is still in scope"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "scope",
+        "confirmed + contradicted"
+      ],
+      1,
+      1,
+      [
+        "learner__match_continue_value",
+        "input@L12:dot:owner_go_out_of_scope",
+        "input's scope ends on L12, not on L12"
+      ]
+    ],
+    [
+      "site",
+      [
+        "moved from another row + whole / normal / Sometimes"
+      ],
+      1,
+      1,
+      [
+        "let_else_temp_fork_1481",
+        "the_temporary_Result<String,_String>@L10:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String>'s scope ends on L11, not on L10"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "moved from another row + whole / normal / Sometimes",
+        "scope"
+      ],
+      1,
+      1,
+      [
+        "let_else_temp_fork_1481",
+        "the_temporary_Result<String,_String>@L10:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String>'s scope ends on L11, not on L10"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "moved from another row + whole / normal / Sometimes"
+      ],
+      1,
+      1,
+      [
+        "let_else_temp_fork_1481",
+        "the_temporary_Result<String,_String>@L10:dot:owner_go_out_of_scope",
+        "the temporary Result<String, String>'s scope ends on L11, not on L10"
+      ]
+    ],
+    [
+      "site",
+      [
+        "same row"
+      ],
+      1,
+      1,
+      [
+        "vfix7_unreachable_after_diverging",
+        "_x@b7_p1@L31:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "same row",
+        "condition"
+      ],
+      1,
+      1,
+      [
+        "vfix7_unreachable_after_diverging",
+        "_x@b7_p1@L31:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "same row"
+      ],
+      1,
+      1,
+      [
+        "vfix7_unreachable_after_diverging",
+        "_x@b7_p1@L31:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "vfix7_unreachable_after_diverging",
+        "_x@b7_p1@L31:dot:acquire+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ]
+  ],
+  "move building": [
+    [
+      "all",
+      [],
+      46,
+      29,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "site",
+      [
+        "no temporary"
+      ],
+      44,
+      28,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "same",
+      [],
+      40,
+      29,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      40,
+      29,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "no temporary"
+      ],
+      38,
+      28,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "act"
+      ],
+      26,
+      14,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "act"
+      ],
+      25,
+      13,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "act",
+        "contradicted"
+      ],
+      20,
+      14,
+      [
+        "aggregate_operand_loans_1657",
+        "r@b24_p2>pair@L83:arrow:copy",
+        "nothing is done with what r points to on L83"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "dest"
+      ],
+      20,
+      15,
+      [
+        "book__m_11_unreachable_arm",
+        "n@L3:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "dest",
+        "contradicted"
+      ],
+      20,
+      15,
+      [
+        "book__m_11_unreachable_arm",
+        "n@L3:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "no temporary",
+        "dest"
+      ],
+      19,
+      15,
+      [
+        "book__m_11_unreachable_arm",
+        "n@L3:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "new",
+      [],
+      6,
+      4,
+      [
+        "branch_local_ref_value_1453",
+        "q₂>k@L46:arrow:copy",
+        "nothing is done with q on L46"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "no temporary"
+      ],
+      6,
+      4,
+      [
+        "branch_local_ref_value_1453",
+        "q₂>k@L46:arrow:copy",
+        "nothing is done with q on L46"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      6,
+      4,
+      [
+        "branch_local_ref_value_1453",
+        "q₂>k@L46:arrow:copy",
+        "nothing is done with q on L46"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "act",
+        "absent"
+      ],
+      6,
+      4,
+      [
+        "branch_local_ref_value_1453",
+        "q₂>k@L46:arrow:copy",
+        "nothing is done with q on L46"
+      ]
+    ],
+    [
+      "site",
+      [
+        "keeper on insertion"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "nothing is done with the temporary &i32 on L56"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "keeper on insertion",
+        "act"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "nothing is done with the temporary &i32 on L56"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "keeper on insertion"
+      ],
+      1,
+      1,
+      [
+        "aggregate_reborrow_1657",
+        "the_temporary_&i32>later@L56:arrow:move",
+        "nothing is done with the temporary &i32 on L56"
+      ]
+    ],
+    [
+      "site",
+      [
+        "temporary with no lifetime"
+      ],
+      1,
+      1,
+      [
+        "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+        "n@b4_p1@L7:dot:acquire+duplicate+owner_go_out_of_scope",
+        "n goes into an operator, into even: no value is built from it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "temporary with no lifetime",
+        "dest"
+      ],
+      1,
+      1,
+      [
+        "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+        "n@b4_p1@L7:dot:acquire+duplicate+owner_go_out_of_scope",
+        "n goes into an operator, into even: no value is built from it"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "temporary with no lifetime"
+      ],
+      1,
+      1,
+      [
+        "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+        "n@b4_p1@L7:dot:acquire+duplicate+owner_go_out_of_scope",
+        "n goes into an operator, into even: no value is built from it"
+      ]
+    ]
+  ],
+  "duration of a loan": [
+    [
+      "all",
+      [],
+      36,
+      13,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "site",
+      [
+        "MayComeFrom"
+      ],
+      36,
+      13,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "same",
+      [],
+      34,
+      13,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "MayComeFrom"
+      ],
+      34,
+      13,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      34,
+      13,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "place"
+      ],
+      21,
+      9,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here h borrows b, not a"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MayComeFrom",
+        "place"
+      ],
+      21,
+      9,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here h borrows b, not a"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "place",
+        "contradicted"
+      ],
+      21,
+      9,
+      [
+        "assign_branch_struct_fields_1483",
+        "a@b9_p0@L25:dot:borrow",
+        "on a path here h borrows b, not a"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "kept"
+      ],
+      11,
+      3,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MayComeFrom",
+        "kept"
+      ],
+      11,
+      3,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "kept",
+        "contradicted"
+      ],
+      11,
+      3,
+      [
+        "aggregate_iterator_controls_agg7",
+        "first@L22:dot:borrow",
+        "behind L22 the borrow is still in force: a hidden value, r keeps it"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      9,
+      6,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b9_p0@L22:dot:borrow",
+        "behind L24 the borrow is still in force: h keeps it"
+      ]
+    ],
+    [
+      "new",
+      [],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "until"
+      ],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MayComeFrom",
+        "until"
+      ],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "MayComeFrom"
+      ],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "until",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "assign_branch_struct_fields_1483",
+        "b@b21_p3@L86:dot:borrow",
+        "on L97 this borrow is over already"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "holder"
+      ],
+      2,
+      2,
+      [
+        "known_bugs__1677_drop_holder_rhs",
+        "new@b17_p3@L71:dot:borrow",
+        "on a path here h borrows old, not new"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "MayComeFrom",
+        "holder"
+      ],
+      2,
+      2,
+      [
+        "known_bugs__1677_drop_holder_rhs",
+        "new@b17_p3@L71:dot:borrow",
+        "on a path here h borrows old, not new"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "holder",
+        "contradicted"
+      ],
+      2,
+      2,
+      [
+        "known_bugs__1677_drop_holder_rhs",
+        "new@b17_p3@L71:dot:borrow",
+        "on a path here h borrows old, not new"
+      ]
+    ]
+  ],
+  "branch condition": [
+    [
+      "all",
+      [],
+      33,
+      25,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "same",
+      [],
+      33,
+      25,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      33,
+      25,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "drop"
+      ],
+      26,
+      21,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "drop",
+        "contradicted"
+      ],
+      26,
+      21,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site",
+      [
+        "DroppedIfThere"
+      ],
+      24,
+      18,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "DroppedIfThere"
+      ],
+      24,
+      18,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "DroppedIfThere",
+        "drop"
+      ],
+      23,
+      18,
+      [
+        "edition2024__rv3_1969_00108",
+        "o@L18:dot:owner_go_out_of_scope",
+        "o has its value on every way: it is always dropped"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "condition"
+      ],
+      6,
+      4,
+      [
+        "edition2024__scrutinee_temp_split_chain_1386",
+        "the_temporary_Result<String,_String>@b5_p1@L19:dot:owner_go_out_of_scope#2",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped; it is true the other way round"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "condition",
+        "contradicted"
+      ],
+      6,
+      4,
+      [
+        "edition2024__scrutinee_temp_split_chain_1386",
+        "the_temporary_Result<String,_String>@b5_p1@L19:dot:owner_go_out_of_scope#2",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped; it is true the other way round"
+      ]
+    ],
+    [
+      "site",
+      [
+        "ItMovedOut"
+      ],
+      6,
+      5,
+      [
+        "for_iterator_break_outer",
+        "row@b3_p0@L4:dot:move+no_drop+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "ItMovedOut"
+      ],
+      6,
+      5,
+      [
+        "for_iterator_break_outer",
+        "row@b3_p0@L4:dot:move+no_drop+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "ItMovedOut",
+        "condition"
+      ],
+      3,
+      2,
+      [
+        "for_iterator_break_outer",
+        "row@b3_p0@L4:dot:move+no_drop+owner_go_out_of_scope",
+        "no way with this condition comes here"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "ItMovedOut",
+        "drop"
+      ],
+      3,
+      3,
+      [
+        "inline__leaving_arms_value_before_an_outer_continue_ends_there",
+        "guess@L10:dot:no_drop+owner_go_out_of_scope",
+        "guess still has its value: it is dropped here"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Moves"
+      ],
+      2,
+      1,
+      [
+        "inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o",
+        "x>z@L3:arrow:move",
+        "nothing is done with x on L3; it is true the other way round"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Moves",
+        "condition"
+      ],
+      2,
+      1,
+      [
+        "inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o",
+        "x>z@L3:arrow:move",
+        "nothing is done with x on L3; it is true the other way round"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "Moves"
+      ],
+      2,
+      1,
+      [
+        "inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o",
+        "x>z@L3:arrow:move",
+        "nothing is done with x on L3; it is true the other way round"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "DroppedIfThere",
+        "condition"
+      ],
+      1,
+      1,
+      [
+        "edition2024__scrutinee_temp_split_chain_1386",
+        "the_temporary_Result<String,_String>@b5_p1@L19:dot:owner_go_out_of_scope#2",
+        "the temporary Result<String, String> has no value on any way: nothing is dropped; it is true the other way round"
+      ]
+    ],
+    [
+      "site",
+      [
+        "CopiedIntoNew"
+      ],
+      1,
+      1,
+      [
+        "learner__option_and_then_in_loop",
+        "n@L2:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "dest"
+      ],
+      1,
+      1,
+      [
+        "learner__option_and_then_in_loop",
+        "n@L2:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "CopiedIntoNew",
+        "dest"
+      ],
+      1,
+      1,
+      [
+        "learner__option_and_then_in_loop",
+        "n@L2:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "CopiedIntoNew"
+      ],
+      1,
+      1,
+      [
+        "learner__option_and_then_in_loop",
+        "n@L2:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "dest",
+        "contradicted"
+      ],
+      1,
+      1,
+      [
+        "learner__option_and_then_in_loop",
+        "n@L2:dot:duplicate",
+        "n goes into an operator: no value is built from it"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      1,
+      1,
+      [
+        "rv3_1916_drop_holder_short_circuit_release",
+        "a@L7:dot:borrow",
+        "behind L7 the borrow is still in force: h keeps it"
+      ]
+    ]
+  ],
+  "reason changes": [
+    [
+      "all",
+      [],
+      11,
+      10,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "new",
+      [],
+      11,
+      10,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "act"
+      ],
+      11,
+      10,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "new",
+        "absent"
+      ],
+      11,
+      10,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "new",
+        "act",
+        "absent"
+      ],
+      11,
+      10,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "site",
+      [
+        "Changes"
+      ],
+      9,
+      8,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "Changes",
+        "act"
+      ],
+      9,
+      8,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "Changes"
+      ],
+      9,
+      8,
+      [
+        "c4__box_tree_insert",
+        "side@L18:dot:acquire+drop+return",
+        "nothing changes what side points to on L18"
+      ]
+    ],
+    [
+      "gone",
+      [],
+      5,
+      5,
+      [
+        "e2__replace_state",
+        "self@b15_p0.state@L16:dot:acquire+drop",
+        "nothing changes self.state on L16"
+      ]
+    ],
+    [
+      "site",
+      [
+        "ChangesThrough"
+      ],
+      2,
+      2,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1@L21:dot:acquire+drop+return",
+        "nothing is written through r on L21"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "ChangesThrough",
+        "act"
+      ],
+      2,
+      2,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1@L21:dot:acquire+drop+return",
+        "nothing is written through r on L21"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "new",
+        "ChangesThrough"
+      ],
+      2,
+      2,
+      [
+        "field_moves_with_struct_1283",
+        "r@b8_p1@L21:dot:acquire+drop+return",
+        "nothing is written through r on L21"
+      ]
+    ]
+  ],
+  "holder going": [
+    [
+      "all",
+      [],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "same",
+      [],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "site",
+      [
+        "BorrowMade"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "cause",
+      [
+        "holder"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "site and cause",
+      [
+        "BorrowMade",
+        "holder"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "changes",
+      [
+        "same",
+        "BorrowMade"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "previous",
+      [
+        "same",
+        "contradicted"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ],
+    [
+      "previous by cause",
+      [
+        "same",
+        "holder",
+        "contradicted"
+      ],
+      8,
+      4,
+      [
+        "borrow_elem_vec_of_refs_894",
+        "tags@L26:dot:borrow+return",
+        "nothing of this borrow of tags flows into s"
+      ]
+    ]
+  ]
+}

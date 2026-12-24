@@ -1,0 +1,34 @@
+# What I got wrong about written positions
+
+The estimate missed by 928 questions. **The largest mistakes were the expected reductions in loan ends and operand destinations.** I counted evidence that placement mattered as if it proved that correcting placement alone would change the answer. On the unchanged judge many of the disputed marks stand at real transfers to temporary values, at real arm entrances, or on calls stretching over several lines.
+
+The [frozen counts](../strict/forecast.md) compare the [prediction](../strict/prediction.md) with the same population under both versions of the core. [The exact question comparison](after/changes.json) preserves multiplicities. A question matches by decision, program, mark, kind, form, cause and complaint. A changed mark or verdict can give one departure and one arrival. These counts measure changes in questions. The [separate analysis of the growing groups](after/increases.json.gz) compares the same body, compiler instruction and operand on both versions. It includes the source span, previous marks and independent MIR events. We can tell a moved event from a fresh event.
+
+| Decision | Forecast | Actual | Unchanged | Gone | New | Why |
+|---|---:|---:|---:|---:|---:|---|
+| Loan ends | 458 | 817 | 800 | 378 | 17 | I expected 720 fewer. Many surviving ends are on real edges to an arm. In the sample, 11 of 18 were faults of the judge including sibling arms, successive loans and loop exits. Seven need a better explanation of which path, which keeper or which of several live loans. |
+| Operand destination | 751 | 934 | 888 | 113 | 46 | The 550 involving a drop remain. I overestimated how many of the other cases were internal steps. There are still 218 path disputes and 101 action disputes. Seven of the eight sample page faults here are missing conditions or ambiguous placement, including repeated questions about the same row. |
+| Passage endpoints | 553 | 602 | 600 | 13 | 2 | 546 still involve a dropping temporary. The judge misses real temporary names, a non-ASCII identifier and closures built in the return place. The 11 samples were all judge faults. |
+| Geometric junction | 0 | 0 | 0 | 570 | 0 | As predicted, a junction carries geometry and no state. |
+| Insertion state | 303 | 260 | 258 | 140 | 2 | More lines than expected pass through expressions. Removing their state eliminates these questions. 112 path and 93 type disputes remain. |
+| Loan target and holders | 126 | 123 | 103 | 248 | 20 | Near the estimate. Remaining cases include a former iteration's local and attributing an iterator's drop to a binding. Neither is decided by a source row. |
+| Destruction | 202 | 284 | 282 | 3 | 2 | Drop frequency had already changed at the prior switch to separate exits. 169 questions about parts remain. Eight of ten sampled destruction questions were about real Box destructors. A variant test can still exclude a candidate drop. |
+| Origin and destination of a borrow | 164 | 263 | 187 | 25 | 76 | I missed a real regression from treating the guard's internal pointer as a route to the guard call. The judge also conflates the first line of a call with its return. See the check below. |
+| Entry | 186 | 211 | 209 | 2 | 2 | I expected a different placement for parameters. The input was already at function entry. The sample found the judge looking at the outer binding for closure captures and missing function pointer types. |
+| Read | 84 | 128 | 128 | 0 | 0 | The 125 action disputes were unaffected. Four samples are compound assignments with an independent read and write. |
+| Scope exit | 28 | 99 | 95 | 8 | 4 | I treated block ends and the lifetime of the binding as if they were interchangeable. Sixty-two questions concern bare scope events displaced from the MIR row. A return, a continue and the last pass of a loop require separate evidence. |
+| Construction | 20 | 46 | 40 | 0 | 6 | The 20 destination questions remain. Another six transfers now stand before a local exists. |
+| Loan duration | 29 | 36 | 34 | 9 | 2 | Moving a replacement explains a few. Picking the right destructor requires following the borrower. |
+| Branch condition | 15 | 33 | 33 | 1 | 0 | 26 drop questions survive. A gap boundary alone does not decide which variants can reach drop glue. |
+| Holder leaving | 5 | 8 | 8 | 0 | 0 | All eight are still holder questions. The table does not yet check every name's scope at the displayed point. |
+| Change | 3 | 11 | 0 | 5 | 11 | New mistakes on assignments inside match arms. |
+
+[Source context and causes](after/review-sites.json) are separate from the adjudication. The [100 sample verdicts](../strict/hundred/README.md) are evidence about a sample rather than totals for any one group.
+
+## All 93 arrivals in the growing groups
+
+[Compiler checks](after/increases-checked.json) cover every new question in these groups. Use [switch_changes.py](../tools/switch_changes.py) with the two render folders and an output folder, then [check_increases.py](../tools/check_increases.py) with the second render and that output folder.
+
+- **Borrow origins, 212 to 263.** Of 76 arrivals, 46 attribute a reference created for a guard to a call. In each, the store is a compiler guard reference and no argument of the call is that reference. The previous page sent this loan to the guard local. In `Some(ref x) if x.len() > 1`, the guard itself borrows x. The call reborrows the String. Joining the guard and binding columns revealed both as loans to len. This is a new error in the recipient. One more guard case says the line borrows node. The guard reference exists but has no lifetime beyond the test. It should not have a separate explanation there. Three arm-local names now appear on the closing row, after their scope. That leaves **26** questions on multi-line calls. All refer to an inner row of the call. For 18, the independent dump has a loan end at the call itself. The remaining eight are shared reborrows with a real reference instruction and no tracked loan number. I found no evidence that the 26 continue past the call.
+- **Change, 5 to 11.** All 11 arrivals are real placement errors. A replacement was placed on the final row of the enclosing match. The compiler gives each assignment its own arm. For example the two writes in `learner/enums_replace_through_self.rs` are on L10 and L11. Both are displayed on L13. The last row of a written statement is too coarse for a replacement inside one arm.
+- **Construction, 40 to 46.** All six new transfers are on an outer expression's first line before a branch-local operand is bound. For these and the three reborrows above, a read of the operand succeeds at its compiler row and fails at the first available boundary on the displayed side. The new rule must distinguish an operand's own location from the position of its receipt.

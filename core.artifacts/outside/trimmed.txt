@@ -1,0 +1,4 @@
+
+thread 'rustc' (2099) panicked at /rustc-dev/f53b654a8882fd5fc036c4ca7a4ff41ce32497a6/compiler/rustc_errors/src/lib.rs:455:17:
+`trimmed_def_paths` called, diagnostics were expected but none were emitted. Use `with_no_trimmed_paths` for debugging. Backtraces are currently disabled: set `RUST_BACKTRACE=1` and re-run to see where it happened.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
