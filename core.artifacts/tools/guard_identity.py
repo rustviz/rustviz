@@ -22,6 +22,35 @@ def linked(vars,alias,other):
     return any(x['name']==y['name'] and x['source']['span']==y['source']['span']
                for x in a['names'] for y in b['names'])
 
+def loop_receiver(body,s):
+    """Require a borrow chain from an implicit binding to IteratorNext.
+
+    A loop can have another holder beside the iterator. That does not
+    make the generated iterator a user-defined variable or a column.
+    """
+    var=body['vars'][s]
+    if not any('Desugaring(ForLoop)' in n['source']['lowering'] for n in var.get('names',())):
+        return False
+    for block in body['blocks']:
+        if block.get('lang')!='IteratorNext' or not block['real'] or block['cleanup']:continue
+        # Follow each dereference of a reservation or borrow in this
+        # call's own operand construction, right back to the iterator.
+        args=[x for x in body['events'] if x['at'][0]==block['end'][0]]
+        for arg in args:
+            if arg['at']!=block['end'] or arg['k'] not in ('Move','Copy') or arg.get('op')!='Call':
+                continue
+            q=arg['place']
+            for x in sorted(args,key=lambda x:-x['at'][1]):
+                if x['k'] in ('Borrow','Reservation') and x.get('store')==q:
+                    q=x['place']
+                    if q==dict(local=s,projection=[]):return True
+                    if q['projection']!=['deref']:break
+                    q=dict(local=q['local'],projection=[])
+    return False
+
+def loop_label(name):
+    return name['text']=='the loop' and name.get('var') is None and not name['place']['projection']
+
 def check(pair):
     root,key=pair
     doc=json.load(gzip.open(root/'pages'/(key+'.json.gz')))
@@ -32,6 +61,7 @@ def check(pair):
     checked=set()
     visible=defaultdict(lambda:defaultdict(set))
     uses=defaultdict(set)
+    loops=defaultdict(list)
     bad=[]
     def guard(body,p):
         return bool(compiler[body][p['local']].get('guard_ref'))
@@ -81,7 +111,11 @@ def check(pair):
             parts=m['reason']['parts']
             bodies=[m['body']] if len(parts)<=1 else [b for b,r in parts if name in names(r)]
             for b in bodies:
-                if b not in compiler or not guard(b,q):continue
+                if b not in compiler:continue
+                i=q['local']
+                if str(i)in table[b]['temporaries'] and str(i)not in table[b]['lifetimes'] and not guard(b,q):
+                    loops[b,i].append(name)
+                if not guard(b,q):continue
                 if not q['projection'] and keeper(b,q):
                     who=keeper_name(b,q)
                     if name['text'] not in {who,'what '+who+' points to'}:
@@ -103,6 +137,16 @@ def check(pair):
         else:
             if visible[b,s]:proven.add(('error column without lifetime',key,b,str(s)))
             if uses[b,s]:proven.add(('error name without lifetime',key,b,str(s)))
+    for (b,s),seen in loops.items():
+        body=next(v for v in cs['rustc'] if v['body']==b)
+        if all(map(loop_label,seen)) and loop_receiver(body,s):
+            if loop_label(dict(seen[0],text='iter')) or loop_receiver(body,0):
+                bad.append(['missed wrong loop identity',b,s])
+                continue
+            stats['verified iterator']+=1
+            stats['wrong iterator rejected']+=1
+            stats['wrong iterator spelling rejected']+=1
+            proven.add(('error name without lifetime',key,b,str(s)))
     return stats,proven,bad
 
 if __name__=='__main__':

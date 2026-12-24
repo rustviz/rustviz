@@ -13,7 +13,6 @@ pub(crate) struct Limit {
     pub by: Vec<Slot>,
     /// Index into Relations.ends, unique even when two arms end on one row.
     pub end: Option<usize>,
-    pub for_drop: bool,
 }
 
 /// The state *and* the evidence needed to say why. No changes to an
@@ -39,7 +38,9 @@ pub(crate) struct EndReason {
     /// terminal carrier itself may be an operand temporary.
     pub last: Vec<Slot>,
     pub unused_after: bool,
-    pub by_drop: bool,
+    /// The place whose destructor requires the origin. A reference
+    /// obtained by looking inside this value need not outlive it.
+    pub drop: Option<Slot>,
     pub visible: bool,
     pub branch: bool,
 }
@@ -98,13 +99,20 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
     let mut ends = Vec::new();
     for (i,r) in rel.ends.iter().enumerate() {
         let id = r.loan;
-        let last: Vec<_> = by[r.at].get(&id).into_iter().flatten().copied().collect();
-        let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
-        let by_drop = drops.get(&r.at).is_some_and(|d| d.frequency != Frequency::Never &&
+        // The checker can keep an opaque value live for a drop that
+        // vanishes after its type is revealed. That value is still
+        // the final carrier. Only a surviving drop can be promised.
+        let checked = drops.get(&r.at).filter(|d|
             rel.kept[r.at].iter().any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
+        let drop=checked.filter(|d|d.frequency!=Frequency::Never).map(|d|d.place);
+        let last = match checked {
+            Some(d) => vec![d.place],
+            None => by[r.at].get(&id).into_iter().flatten().copied().collect(),
+        };
+        let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
         let visible=source.release(r);
         let branch=!r.certain && source.divides(g,r.at);
-        ends.push(EndReason {last,unused_after,by_drop,visible,branch});
+        ends.push(EndReason {last,unused_after,drop,visible,branch});
         if !borrows[id].tracked { continue; }
         g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
             future[n].entry(id).or_default().insert(i);
@@ -169,6 +177,19 @@ impl Table {
         v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
     }
 
+    fn common_end(&self,n:Point,loan:usize)->Option<usize> {
+        let exits=self.limits.future[n].get(&loan)?;
+        let i=*exits.first()?;
+        let r=&self.relations.ends[i];
+        (r.certain && exits.iter().all(|&j|self.relations.ends[j].at==r.at)).then_some(i)
+    }
+
+    pub fn until_drop(&self,n:Point,loan:usize)->Option<(Slot,usize)> {
+        let i=self.common_end(n,loan)?;
+        let s=self.limits.ends[i].drop?;
+        Some((s,self.source.row(self.relations.ends[i].at)))
+    }
+
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
         let n=at.point(&self.graph);
         self.flow.loans(at).iter().filter_map(move |force| {
@@ -183,14 +204,9 @@ impl Table {
                 Some(How::Mutable) if !force.active => Mode::Reserved,
                 Some(How::Mutable) => Mode::Exclusive,
             };
-            let end = self.limits.future[n].get(&loan).and_then(|set| {
-                let i = *set.first()?;
-                let r = &self.relations.ends[i];
-                (r.certain && set.iter().all(|&j| self.relations.ends[j].at == r.at)).then_some(i)
-            });
-            let for_drop = end.is_some_and(|i| self.limits.ends[i].by_drop);
+            let end = self.common_end(n,loan);
             let by = self.limits.by[n].get(&loan).into_iter().flatten().copied().collect();
-            Some(Limit { loan, mode, end, by, for_drop })
+            Some(Limit { loan, mode, end, by })
         })
     }
 

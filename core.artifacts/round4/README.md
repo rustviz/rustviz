@@ -12,6 +12,9 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Receipts and exits, trial](places-trial/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1644/626 | 8182/1373 |
 | [Receipts and exits](places/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1645/627 | 8182/1373 |
 | [Entry to the binding](binding/results.json) | 6200/2081 | 4163/1402 | 3342/1043 | 1591/598 | 8173/1372 |
+| [Last carrier at the destructor, trial](holders-trial/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
+| [Bind pins to surviving arrows](holders/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
+| [Checked drop and surviving destructor](drop-live/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
 
 ## Which way did the pattern go?
 
@@ -66,3 +69,28 @@ The visible difference is 238 fewer scope claims, three fewer dots and two fewer
 The [header check](../tools/columns.py) compares 25,588 MIR locals whose names match their source bytes in 4,606 programs, tracking both old and new pages. The [full results](binding/columns.json.gz) include every omission. Two names in two programs lost headers and none gained one. In total, 12 names without any store and four with stores only off the normal paths have no header, in ten programs. The two declarations without a store that do have a header are `let unused: i32;` and `let foo: Foo<()>;`. They create names without initializers.
 
 There are 291 other local IDs with no direct root header, unchanged. These comprise 243 internal references for guards (178 identified explicitly by a dereference on the header), 28 arguments in functions marked `rustviz: hide`, eight async wrapper arguments with corresponding names in another body, five generated `for` locals and seven locals from macro expansions. The raw count includes names from a macro definition in the same file where the debug span also matches.
+
+## Which value is dropped?
+
+In 55, 69 and 96 a pattern binding or loop variable stood in for the value that is dropped. Rustc can keep a loan in force just because it must be able to destroy an unnamed owner. The same origin can also occur in a reference to a part of that owner. At the release point use the specific place at the MIR `Drop` that needs this origin. Say "until" only if the same point ends the restriction on every way and the destructor survives elaboration. A `for` iterator keeps its place ID and is called "the loop".
+
+The [separate check](../tools/drop_holders.py) starts with the loan index in a caption, looks for reachable compiler releases and compares places with both versions of the MIR. It does not consult the product's table of endings.
+
+- [Before](holders/before.json.gz) there were 122 occurrences in 52 programs. 95 matched, 16 named the wrong value and 11 differed in position.
+- [After](holders/drop-holders.json.gz) there were 185 occurrences in 90 programs. The 16 errors are corrected. 95 name the same binding as before on the same line, 19 name the iterator and 58 name other temporaries. Exchanging the owner for the lender fails in all 183 cases with one exit.
+- All eleven flagged positions, unchanged, are assignments. The old value is destroyed after evaluating the right hand side. Rustc puts the replacement `Drop` on the left hand side. The page uses the end of the assignment from HIR. See e.g. the two assignments to `h` and `k` in `assign_branch_struct_fields_1483`. The records include the source from the first to the last line.
+- The other two releases have an extra way out in the compiler dump. In `learner/async_question_never_run` the loan of `left` ends at bb12[6] or bb56[2], both for local 14. The coroutine drops that saved local at bb10[6] in the elaborated body, state 3 field 2. The corresponding locations for `right` are bb34[6] and bb53[2], local 45, dropped at bb24[6]. The extra cancellation route of a drop is absent after elaboration. These two remain separate from the 172 matches.
+
+The [new disputes](holders/disputes.json.gz) include 61 new holder objections in 37 programs. The 61 names all match the actual destructor, ten iterators and 51 other temporaries. 48 objections ask whether the loan lives *after* the statement, nine expect the names of additional users, three find a different live reference and one finds an intermediate container. For example, `let r = &c;` on L3 creates loan 0 of `c`. The result of `r.borrow()` on L5 is the `Ref` in local 12 whose destructor still needs loan 0. The `RefMut` on L4 in local 7 keeps a separate loan 1. The assertion that `r` is still in use after L3 is correct and agrees with the page. One old objection about `n` disappeared. Two destruction disputes on async marks changed wording while keeping the same objection. All these results stay in the counts.
+
+### Where does the arrow come from?
+
+In the [first trial](holders-trial/results.json) the independent structure check reported 74 arrow causes with no supporting transfer, in 42 programs. All 74 were releases at actual drops of temporaries. The property now also **requires** these arrows. It checks the active origin, place ID and blocks after drop elaboration. Hiding the arrow of a loop iterator left a pin at its hidden end and 16 additional columns. The second trial creates that pin only for an arrow that reaches the page.
+
+I checked the [final arrows](drop-live/drop-returns.json.gz) from both endpoints in the drawing against the BorrowSet, loan end and both drop instructions with [this script](../tools/drop_returns.py). The first version of my script missed two causes on one arrow with a shortened ID in `learner/mutex_while_let_temporary`. Both arrow checks now read the mark kind directly. This adds one to the count of back arrows relative to the ID heuristic on this page set. The judge is unchanged.
+
+There was one wrong arrow in [both trials](holders/drop-returns.json.gz). On the [opaque iterator page](drop-live/written13-shots-opaque.png) rustc holds the borrow until the cleanup of the hidden iterator. There is no destructor after elaboration. Using the last named binding `word` gave the wrong endpoint. The last carrier remains the iterator, the page keeps the dot for the end of the loan of `words` and there is no promise of a destructor.
+
+In the final check 121 releases share 114 arrows. All 47 from bindings and all 74 from temporaries match the compiler. Starting from the visible dots and the two compiler dumps independently required the same 121 releases. All 121 exchanges of the two endpoints fail. In the [pictures](drop-live/written13-shots-drops.png) the return on L8 of the first example now comes from the `Ref`. The last loop of the second example has no new column for the iterator. Relative to the entry-to-binding change the final pages have 52 more arrows, 12 fewer dots and the same number of columns and line pieces.
+
+The independent lifetime audit flagged 421 places, up from 388. The extra 33 in 33 programs are the retained IDs for "the loop". The [identity check](../tools/guard_identity.py) traces them back through rustc's iterator operations. It detected all 33 wrong identities and all 33 changes of name.

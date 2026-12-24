@@ -61,7 +61,8 @@ def one(key):
         if truth:
             status['end occurrences']+=len(truth)
             status['marks']+=1
-        if said and ':arrow:' in mid:
+        if said and mark['kind']=='Arrow':
+            if ':arrow:' not in mid:record('shortened arrow ID',truth,None)
             status['back arrows']+=1
             if all(not s['last'] for s in said):record('reasonless',truth,None)
     return key,status,discrepancies,examples

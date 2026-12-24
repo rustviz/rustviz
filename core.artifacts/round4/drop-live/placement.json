@@ -1,0 +1,683 @@
+[
+  {
+    "file": "assign_branch_reborrow_holder_1482",
+    "before": "r@b6_p1>y@b6_p1@L82:arrow:mutable_borrow",
+    "before_row": 82,
+    "group": "operand",
+    "instruction": [
+      10,
+      4
+    ],
+    "body": 6,
+    "operand": 1,
+    "expected": 78,
+    "code": "r",
+    "binding": "r",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        78,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        83,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `r` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "r@b6_p1>y@b6_p1@L78:arrow:mutable_borrow",
+        78
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "assign_branch_struct_fields_1483",
+    "before": "q@b21_p0>k@L97:arrow:static_borrow",
+    "before_row": 97,
+    "group": "operand",
+    "instruction": [
+      6,
+      4
+    ],
+    "body": 21,
+    "operand": 1,
+    "expected": 95,
+    "code": "q",
+    "binding": "q",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        95,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        98,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `q` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "q@b21_p0>k@L95:arrow:static_borrow",
+        95
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "assign_branch_struct_fields_1483",
+    "before": "p>k@L97:arrow:static_borrow",
+    "before_row": 97,
+    "group": "operand",
+    "instruction": [
+      8,
+      4
+    ],
+    "body": 21,
+    "operand": 1,
+    "expected": 91,
+    "code": "p",
+    "binding": "p",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        91,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        98,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `p` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "p>k@L91:arrow:static_borrow",
+        91
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "branch_local_ref_value_1453",
+    "before": "q₂>k@L46:arrow:copy",
+    "before_row": 46,
+    "group": "operand",
+    "instruction": [
+      25,
+      5
+    ],
+    "body": 3,
+    "operand": 1,
+    "expected": 51,
+    "code": "q",
+    "binding": "q",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        51,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        46,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `q` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "q₂>k@L51:arrow:copy",
+        51
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "c4__box_tree_insert",
+    "before": "side@L18:dot:acquire+drop+return",
+    "before_row": 18,
+    "group": "assignment",
+    "instruction": [
+      12,
+      0
+    ],
+    "body": 5,
+    "operand": 0,
+    "expected": 17,
+    "code": "*side",
+    "marks": [
+      [
+        "side@L17:dot:acquire+drop+return",
+        17
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "cond_holder_local_ref_1475",
+    "before": "r₄>y2@L22:arrow:move",
+    "before_row": 22,
+    "group": "operand",
+    "instruction": [
+      17,
+      5
+    ],
+    "body": 3,
+    "operand": 1,
+    "expected": 27,
+    "code": "r",
+    "binding": "r",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        27,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        22,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `r` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "r₄>y2@L27:arrow:move",
+        27
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "ctor_cond_ref_value_1472",
+    "before": "r₂>y@L14:arrow:copy",
+    "before_row": 14,
+    "group": "operand",
+    "instruction": [
+      5,
+      5
+    ],
+    "body": 3,
+    "operand": 1,
+    "expected": 19,
+    "code": "r",
+    "binding": "r",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        19,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        14,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `r` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "r₂>y@L19:arrow:copy",
+        19
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "ctor_cond_ref_value_1472",
+    "before": "rm₂>ym@L37:arrow:copy",
+    "before_row": 37,
+    "group": "operand",
+    "instruction": [
+      4,
+      4
+    ],
+    "body": 5,
+    "operand": 1,
+    "expected": 44,
+    "code": "rm",
+    "binding": "rm",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        44,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        37,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `rm` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "rm₂>ym@L44:arrow:copy",
+        44
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "ctor_cond_ref_value_1472",
+    "before": "ru₂>yu@L54:arrow:move",
+    "before_row": 54,
+    "group": "operand",
+    "instruction": [
+      5,
+      5
+    ],
+    "body": 6,
+    "operand": 1,
+    "expected": 59,
+    "code": "ru",
+    "binding": "ru",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        59,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        54,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `ru` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "ru₂>yu@L59:arrow:move",
+        59
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "field_moves_with_struct_1283",
+    "before": "r@b8_p1@L21:dot:acquire+drop+return",
+    "before_row": 21,
+    "group": "assignment",
+    "instruction": [
+      9,
+      0
+    ],
+    "body": 8,
+    "operand": 0,
+    "expected": 19,
+    "code": "*r",
+    "marks": [
+      [
+        "r@b8_p1@L19:dot:acquire+drop+return",
+        19
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "field_write_return_in_line_1349",
+    "before": "r@b6_p1.name@L24:dot:acquire+drop",
+    "before_row": 24,
+    "group": "assignment",
+    "instruction": [
+      9,
+      0
+    ],
+    "body": 6,
+    "operand": 0,
+    "expected": 22,
+    "code": "r.name",
+    "marks": [
+      [
+        "r@b6_p1.name@L22:dot:acquire+drop",
+        22
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "field_write_through_ref_column",
+    "before": "r2.a@L35:dot:acquire+drop",
+    "before_row": 35,
+    "group": "assignment",
+    "instruction": [
+      18,
+      0
+    ],
+    "body": 11,
+    "operand": 0,
+    "expected": 34,
+    "code": "r2.a",
+    "marks": [
+      [
+        "r2.a@L34:dot:acquire+drop",
+        34
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "inline__enum_connection",
+    "before": "self@L19:dot:acquire+drop",
+    "before_row": 19,
+    "group": "assignment",
+    "instruction": [
+      7,
+      0
+    ],
+    "body": 13,
+    "operand": 0,
+    "expected": 10,
+    "code": "*self",
+    "marks": [
+      [
+        "self@L10:dot:acquire+drop",
+        10
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "known_bugs__1662_arm_loan_kinds",
+    "before": "right>late@L48:arrow:copy",
+    "before_row": 48,
+    "group": "operand",
+    "instruction": [
+      2,
+      4
+    ],
+    "body": 8,
+    "operand": 1,
+    "expected": 53,
+    "code": "right",
+    "binding": "right",
+    "probes": [
+      [
+        0,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        53,
+        [
+          0,
+          []
+        ]
+      ],
+      [
+        48,
+        [
+          1,
+          [
+            [
+              "E0425",
+              "cannot find value `right` in this scope"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "marks": [
+      [
+        "right>late@L53:arrow:copy",
+        53
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "learner__enums_replace_through_self",
+    "before": "self@L13:dot:acquire+drop",
+    "before_row": 13,
+    "group": "assignment",
+    "instruction": [
+      10,
+      0
+    ],
+    "body": 4,
+    "operand": 0,
+    "expected": 11,
+    "code": "*self",
+    "marks": [
+      [
+        "self@L11:dot:acquire+drop",
+        11
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "learner__enums_replace_through_self",
+    "before": "self@L13:dot:acquire+drop#2",
+    "before_row": 13,
+    "group": "assignment",
+    "instruction": [
+      7,
+      0
+    ],
+    "body": 4,
+    "operand": 0,
+    "expected": 10,
+    "code": "*self",
+    "marks": [
+      [
+        "self@L10:dot:acquire+drop",
+        10
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "learner__match_mut_field_refill",
+    "before": "self.weapon@L11:dot:acquire+drop",
+    "before_row": 11,
+    "group": "assignment",
+    "instruction": [
+      8,
+      0
+    ],
+    "body": 6,
+    "operand": 0,
+    "expected": 10,
+    "code": "self.weapon",
+    "marks": [
+      [
+        "self.weapon@L10:dot:acquire+drop+return",
+        10
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "learner__match_mut_self_field_option",
+    "before": "self.coupon@L13:dot:acquire+drop",
+    "before_row": 13,
+    "group": "assignment",
+    "instruction": [
+      11,
+      0
+    ],
+    "body": 6,
+    "operand": 0,
+    "expected": 12,
+    "code": "self.coupon",
+    "marks": [
+      [
+        "self.coupon@L12:dot:acquire+drop+return",
+        12
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "learner__methods_match_mut_option_field",
+    "before": "self.weapon@L10:dot:acquire+drop",
+    "before_row": 10,
+    "group": "assignment",
+    "instruction": [
+      8,
+      0
+    ],
+    "body": 7,
+    "operand": 0,
+    "expected": 9,
+    "code": "self.weapon",
+    "marks": [
+      [
+        "self.weapon@L9:dot:acquire+drop+return",
+        9
+      ]
+    ],
+    "exact": true
+  },
+  {
+    "file": "write_after_reborrow_1516",
+    "before": "m@b8_p3@L40:dot:acquire+drop",
+    "before_row": 40,
+    "group": "assignment",
+    "instruction": [
+      16,
+      0
+    ],
+    "body": 8,
+    "operand": 0,
+    "expected": 39,
+    "code": "*m",
+    "marks": [
+      [
+        "m@b8_p3@L39:dot:acquire+drop+return",
+        39
+      ]
+    ],
+    "exact": true
+  }
+]

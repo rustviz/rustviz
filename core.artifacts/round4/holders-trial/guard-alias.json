@@ -1,0 +1,231 @@
+{
+  "counts": {
+    "same named binding": [
+      218,
+      171
+    ],
+    "detected missing dereference": [
+      218,
+      171
+    ],
+    "detected missing binding": [
+      218,
+      171
+    ],
+    "dereferenced name": [
+      367,
+      171
+    ],
+    "temporary across a gap": [
+      18,
+      17
+    ],
+    "keeper name": [
+      151,
+      17
+    ]
+  },
+  "raw": 421,
+  "verified": 388,
+  "unresolved": [
+    [
+      "error name without lifetime",
+      "c2__iter_word_count",
+      4,
+      "9"
+    ],
+    [
+      "error name without lifetime",
+      "d__text_04_vowels",
+      4,
+      "14"
+    ],
+    [
+      "error name without lifetime",
+      "e1__playlist_split_by_length",
+      6,
+      "15"
+    ],
+    [
+      "error name without lifetime",
+      "e2_if_let_split_once",
+      3,
+      "10"
+    ],
+    [
+      "error name without lifetime",
+      "fx1_intu10_followups",
+      25,
+      "7"
+    ],
+    [
+      "error name without lifetime",
+      "inline__held_loans_a_new_value_makes_the_holder_usable_again",
+      3,
+      "13"
+    ],
+    [
+      "error name without lifetime",
+      "inline__inv_find_cheapest",
+      5,
+      "16"
+    ],
+    [
+      "error name without lifetime",
+      "inline__inv_low_stock",
+      9,
+      "20"
+    ],
+    [
+      "error name without lifetime",
+      "inline__map_group_by_city",
+      7,
+      "29"
+    ],
+    [
+      "error name without lifetime",
+      "inline__map_word_count",
+      4,
+      "9"
+    ],
+    [
+      "error name without lifetime",
+      "learner__dyn_biggest_in_guard",
+      15,
+      "14"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_by_ref_header",
+      3,
+      "28"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_held_while_pushing",
+      3,
+      "36"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_pairs_by_reference",
+      3,
+      "13"
+    ],
+    [
+      "error name without lifetime",
+      "learner__lifetimes_ref_moved_in_loop",
+      3,
+      "11"
+    ],
+    [
+      "error name without lifetime",
+      "learner__maps_count_then_winner",
+      4,
+      "28"
+    ],
+    [
+      "error name without lifetime",
+      "learner__maps_index_of_names",
+      4,
+      "14"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_chunks_best_week",
+      3,
+      "15"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_chunks_keep_last",
+      3,
+      "11"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_chunks_rows",
+      3,
+      "11"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_split_first_let_else",
+      3,
+      "20"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_windows_deepest_fall",
+      3,
+      "10"
+    ],
+    [
+      "error name without lifetime",
+      "learner__strings_build_beside_then_assign",
+      3,
+      "10"
+    ],
+    [
+      "error name without lifetime",
+      "learner__strings_longest_line",
+      3,
+      "9"
+    ],
+    [
+      "error name without lifetime",
+      "learner__strings_previous_word",
+      3,
+      "8"
+    ],
+    [
+      "error name without lifetime",
+      "learner__temps_extended_by_let",
+      4,
+      "16"
+    ],
+    [
+      "error name without lifetime",
+      "learner__y19",
+      3,
+      "11"
+    ],
+    [
+      "error name without lifetime",
+      "n30_let_else_continue",
+      3,
+      "12"
+    ],
+    [
+      "error name without lifetime",
+      "p4_iterator_review",
+      42,
+      "7"
+    ],
+    [
+      "error name without lifetime",
+      "ref_copy_outlives_scope_913",
+      5,
+      "13"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s30_best_ref_loop",
+      3,
+      "10"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s37_entry_counts",
+      4,
+      "9"
+    ],
+    [
+      "error name without lifetime",
+      "temporary_drop_if_while_for",
+      5,
+      "74"
+    ]
+  ],
+  "failures": []
+}

@@ -153,8 +153,8 @@ impl Entry {
     pub fn state(&mut self,site:Evidence,s:rustviz_words::State) {
         self.facts.push(Reason {site,data:Fact::State(Stretch::Here(s))});
     }
-    pub fn pins(&self) -> impl Iterator<Item=Pin<'_>> {
-        self.facts.iter().flat_map(|why| {
+    fn pins(&self,back:bool) -> impl Iterator<Item=Pin<'_>> {
+        self.facts.iter().flat_map(move |why| {
             let pin=|slot,at,tag|Some(Pin {slot,at,tag,why});
             match why.appearance() {
                 Appearance::Dot(tag) => [pin(self.slot,why.at,tag),None],
@@ -165,7 +165,7 @@ impl Entry {
                             Tip::Column(s,n) => pin(*s,*n,kind),
                             Tip::Caller|Tip::Expression|Tip::Call(_) => None,
                         };
-                        [named(b,tag),named(a,"gives")]
+                        [named(b,tag),if back {named(a,"gives")}else{None}]
                     }
                     Passage::Parameter {..}|Passage::Result {..} => match *p.ends().1 {
                         Tip::Column(s,n) => [pin(s,n,tag),None],
@@ -265,5 +265,15 @@ impl Ledger<Checked> {
             else {arrows.push(arrow);}
         }
         (Ledger {entries,arrows,phase:PhantomData},hidden)
+    }
+}
+
+impl Ledger<Visible> {
+    /// The release is an event on the lender. Its opposite endpoint
+    /// only has a dot when the return arrow itself is visible.
+    pub fn pins(&self)->impl Iterator<Item=Pin<'_>> {
+        let backs=self.arrows.iter().filter(|a|matches!(a.what,What::Back {..}))
+            .map(|a|a.site.fact).collect::<std::collections::BTreeSet<_>>();
+        self.entries.iter().flat_map(move |e| e.pins(backs.contains(&e.fact)))
     }
 }

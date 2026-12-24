@@ -88,14 +88,8 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
             e.event(t,Event::Transfer(Passage::Lend {
                 from:Located::new(from,loan.clone()),to:Located::new(at,by),duration,
             }));
-            if let Some(&i)=t.limits.future[n].get(&id).and_then(|es|es.first().filter(|_|es.len()==1)) {
-                let reason=&t.limits.ends[i];
-                if reason.by_drop && t.relations.ends[i].certain {
-                    if let [holder]=reason.last[..] {
-                        let line=t.source.row(t.relations.ends[i].at);
-                        e.event(t,Event::UntilDrop {loan,holder:Keeper(name(t,holder)),line});
-                    }
-                }
+            if let Some((s,line))=t.until_drop(n,id) {
+                e.event(t,Event::UntilDrop {loan,holder:keeper(t,s),line});
             }
         }
         Operation::Address => {
@@ -225,7 +219,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     if !b.tracked || t.limits.contained.contains_key(&b.id) {return e;}
     let reason=&t.limits.ends[i];
     let last=match reason.last.as_slice() {
-        [l] if reason.unused_after && !reason.by_drop && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
+        [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
         _ => None,
     };
     let branch=reason.branch;
@@ -234,7 +228,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
     let event=match reason.last.as_slice() {
-        [from] if *from!=s && !t.vars[*from].temporary() => Event::Transfer(Passage::Back {
+        [from] if *from!=s => Event::Transfer(Passage::Back {
             from:Located::new(Tip::Column(*from,at),last),to:Located::new(Tip::Column(s,at),loan),branch,
         }),
         _=>Event::End {last,loan,branch},

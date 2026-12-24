@@ -909,3 +909,82 @@ fn returning_from_the_initializer_never_enters_the_binding() {
         assert_eq!(dot_rows(t,"engine","scope"),[7,11]);
     });
 }
+
+/// The destructor of the origin's carrier, never the binding that
+/// examined its contents, determines both the name and the end.
+fn expects_drop(t:&Table,lender:&str,expected:&[(&str,usize)]) {
+    use rustviz_words::{Fact,Event};
+    let s=var(t,lender);
+    let picture=crate::drawing::project(t).draw(t).unwrap();
+    let c=picture.columns.iter().find(|c|c.slot==s).unwrap();
+    let claims=c.dots.iter().flat_map(|m|&m.causes).filter_map(|r|match &r.data {
+        Fact::Event{what:Event::UntilDrop{holder,line,..},..}=>Some((&holder.0,*line)),
+        _=>None,
+    }).collect::<Vec<_>>();
+    assert_eq!(claims.len(),expected.len());
+    let mut slots=BTreeSet::new();
+    for ((name,row),&(owner,line)) in claims.into_iter().zip(expected) {
+        assert_eq!(name.text,owner);
+        assert_eq!(row,line);
+        let (slot,v)=t.vars.iter().enumerate().find(|(_,v)|v.name.place==name.place).unwrap();
+        assert!(v.ty.needs_drop);
+        let (i,end)=t.relations.ends.iter().enumerate().find(|(_,e)|t.borrows[e.loan].place==s &&
+            t.destruction.get(&e.at).is_some_and(|d|d.place==slot)).unwrap();
+        assert_eq!(t.limits.ends[i].drop,Some(slot));
+        assert!(!t.destruction[&end.at].blocks.is_empty());
+        assert_eq!(t.limits.ends[i].last,[slot]);
+        let endpoint=picture.columns.iter().position(|c|c.slot==slot);
+        if owner=="the loop" {
+            assert!(endpoint.is_none(),"the hidden iterator must not acquire a column");
+        } else {
+            use crate::drawing::{Key,End};
+            let arrow=picture.arrows.iter().find(|a|a.mark.causes.iter().any(|r|r.fact==Key::End(i))).unwrap();
+            assert!(matches!(arrow.from,End::Dot(c,_) if Some(c)==endpoint));
+            assert!(matches!(arrow.to,End::Dot(c,_) if picture.columns[c].slot==s));
+        }
+        assert!(slots.insert(slot));
+    }
+}
+
+#[test]
+fn drop_live_on_both_match_arms_including_one_without_the_binding() {
+    with("learner/refcell_match_on_borrow",|t| {
+        expects_drop(t,"queue",&[
+            ("the temporary Ref<'_, Vec<i32>>",8),
+            ("the temporary RefMut<'_, Vec<i32>>",9),
+            ("the temporary RefMut<'_, Vec<i32>>",10),
+        ]);
+        assert!(!t.vars[var(t,"n")].ty.needs_drop);
+    });
+}
+
+#[test]
+fn moving_the_item_does_not_drop_the_iterator() {
+    in_body("for_moved_mut_binding_1511","literal_head",|t| {
+        assert!(!t.vars[var(t,"h")].ty.needs_drop);
+        expects_drop(t,"a",&[("the loop",32)]);
+        expects_drop(t,"b",&[("the loop",32)]);
+    });
+}
+
+#[test]
+fn an_opaque_iterator_can_be_drop_live_without_a_surviving_destructor() {
+    use crate::drawing::Key;
+    use rustviz_words::{Fact,Event};
+    with("learner/generics_impl_iterator_borrows",|t| {
+        let words=var(t,"words");
+        let (i,end)=t.relations.ends.iter().enumerate().find(|(_,e)|
+            t.borrows[e.loan].place==words && t.destruction.contains_key(&e.at)).unwrap();
+        let d=&t.destruction[&end.at];
+        assert_eq!(d.frequency,Frequency::Never);
+        assert!(d.blocks.is_empty());
+        assert_eq!(end.last,[d.place]);
+        assert_eq!(t.limits.ends[i].last,[d.place]);
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        assert!(p.arrows.iter().all(|a|a.mark.causes.iter().all(|r|r.fact!=Key::End(i))));
+        let c=p.columns.iter().find(|c|c.slot==words).unwrap();
+        assert!(c.dots.iter().flat_map(|m|&m.causes).any(|r|r.fact==Key::End(i)));
+        assert!(c.dots.iter().flat_map(|m|&m.causes).all(|r|!matches!(r.data,
+            Fact::Event{what:Event::UntilDrop{..},..})));
+    });
+}

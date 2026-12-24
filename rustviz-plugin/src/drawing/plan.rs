@@ -148,14 +148,13 @@ fn graph(t:&Table) -> l::Graph {
 pub(crate) fn project(t:&Table) -> Plan {
     let (ledger,hidden) = events::collect(t).check(t).split(t);
     let mut slots = BTreeSet::new();
-    for e in &ledger.entries {
-        for p in e.pins() {
-            let s = owner(t,p.slot);
-            let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
-            if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") {
-                slots.insert(family(t,s));
-                slots.insert(s);
-            }
+    let requests:Vec<_>=ledger.pins().collect();
+    for p in &requests {
+        let s = owner(t,p.slot);
+        let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
+        if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") {
+            slots.insert(family(t,s));
+            slots.insert(s);
         }
     }
     let mut slots: Vec<_> = slots.into_iter().collect();
@@ -196,27 +195,25 @@ pub(crate) fn project(t:&Table) -> Plan {
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
     let mut pins = vec![vec![];slots.len()];
-    for e in &ledger.entries {
-        for p in e.pins() {
-            if let Some(c) = column[p.slot] {
-                let node = match (p.why.fact,p.why.way) {
-                    (Key::Entry(_),_) => g.start,
-                    (_,Some(way)) => *g.cuts.entry(way).or_insert_with(|| {
-                        let here=g.nodes.len();
-                        g.nodes.push(l::Node {row:p.why.row,loop_end:0,kind:Kind::Meet,
-                            label:format!("edge {way}")});
-                        here
-                    }),
-                    _=>p.at,
-                };
-                let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
-                let exit=match p.why.fact {
-                    Key::Cleanup(i)=>l::Occurs::Only(t.cleanup[i].jump),
-                    _=>l::Occurs::Every,
-                };
-                g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
-                pins[c].push(p.why.clone());
-            }
+    for p in requests {
+        if let Some(c) = column[p.slot] {
+            let node = match (p.why.fact,p.why.way) {
+                (Key::Entry(_),_) => g.start,
+                (_,Some(way)) => *g.cuts.entry(way).or_insert_with(|| {
+                    let here=g.nodes.len();
+                    g.nodes.push(l::Node {row:p.why.row,loop_end:0,kind:Kind::Meet,
+                        label:format!("edge {way}")});
+                    here
+                }),
+                _=>p.at,
+            };
+            let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
+            let exit=match p.why.fact {
+                Key::Cleanup(i)=>l::Occurs::Only(t.cleanup[i].jump),
+                _=>l::Occurs::Every,
+            };
+            g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
+            pins[c].push(p.why.clone());
         }
     }
     Plan { graph:g,slots,ledger,hidden,pins,intervals,column }

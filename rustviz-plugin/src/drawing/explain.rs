@@ -66,25 +66,27 @@ fn carried(t:&Table,l:&Borrow) -> Name {
     }
 }
 
+/// Use the same name for a keeper in a live restriction and in
+/// its ending. Even an implicit iterator keeps its MIR identity.
+pub(super) fn keeper(t:&Table,s:Slot) -> Keeper {
+    let v=&t.vars[s];
+    let mut what=name(t,s);
+    if v.storage==Storage::Return {what.text="the caller".into();}
+    else if v.temporary() && v.generated==Written::For {what.text="the loop".into();}
+    Keeper(what)
+}
+
 fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
     let mut names = Vec::new();
-    let mut push = |x:Name| {
-        if !names.iter().any(|k:&Keeper| k.0.text == x.text) { names.push(Keeper(x)); }
-    };
     let mut keys = BTreeSet::new();
-    let mut loop_used = false;
-    let mut caller = false;
-    for l in limits {
-        for &s in &l.by {
-            let v = &t.vars[s];
-            if v.storage == Storage::Return { caller = true; }
-            else if v.temporary() && v.generated==Written::For { loop_used = true; }
-            else { keys.insert(s); }
-        }
+    for &s in limits.iter().flat_map(|l| &l.by) {
+        let v=&t.vars[s];
+        keys.insert((v.storage==Storage::Return, v.temporary() && v.generated==Written::For, s));
     }
-    for s in keys { push(name(t,s)); }
-    if loop_used { push("the loop".into()); }
-    if caller { push("the caller".into()); }
+    for (_,_,s) in keys {
+        let x=keeper(t,s);
+        if !names.iter().any(|k:&Keeper|k.0.text==x.0.text) {names.push(x);}
+    }
     if names.is_empty() {
         for l in limits {
             let x = carried(t,&t.borrows[l.loan]);

@@ -148,16 +148,14 @@ impl Audit {
             }
             *self.totals.entry(format!("omitted.arrow.{why:?}")).or_default()+=1;
         }
-        for e in &p.ledger.entries {
-            for pin in e.pins() {
-                let v=&t.vars[pin.slot];
-                if v.storage==Storage::Return || v.storage==Storage::Capture && v.parent.is_none() && pin.tag=="param" { continue; }
-                if v.field && !events.contains(&(pin.slot,e.fact)) {
-                    self.flag(t,"7.field-dot",(&v.label,e.fact));
-                }
-                if !events.contains(&(super::plan::owner(t,pin.slot),e.fact)) {
-                    self.flag(t,"3.no-dot",(&v.label,e.fact));
-                }
+        for pin in p.ledger.pins() {
+            let v=&t.vars[pin.slot];
+            if v.storage==Storage::Return || v.storage==Storage::Capture && v.parent.is_none() && pin.tag=="param" { continue; }
+            if v.field && !events.contains(&(pin.slot,pin.why.fact)) {
+                self.flag(t,"7.field-dot",(&v.label,pin.why.fact));
+            }
+            if !events.contains(&(super::plan::owner(t,pin.slot),pin.why.fact)) {
+                self.flag(t,"3.no-dot",(&v.label,pin.why.fact));
             }
         }
         for link in &p.ledger.arrows {
@@ -227,7 +225,14 @@ impl Audit {
             if !loan.tracked || loan.guard.is_some() || loan.made==t.graph.at(end.at) ||
                 hidden.contains(&Key::End(i)) || t.limits.contained.contains_key(&loan.id) {continue;}
             if let [from]=&t.limits.ends[i].last[..] {
-                if *from!=loan.place && !t.vars[*from].temporary() && transfers.remove(&Key::End(i)).is_none() {
+                // A visible temporary with a real destruction can be
+                // just as much a carrier as a named binding. Require the
+                // compiler drop and the live origin at that instruction.
+                let owner=t.destruction.get(&end.at).is_some_and(|d|d.place==*from &&
+                    d.frequency!=Frequency::Never && !d.blocks.is_empty() &&
+                    end.last.contains(&t.vars[*from].root()));
+                if *from!=loan.place && (!t.vars[*from].temporary() || owner)
+                    && transfers.remove(&Key::End(i)).is_none() {
                     self.flag(t,"1.back",(i,*from,loan.place));
                 }
             }
