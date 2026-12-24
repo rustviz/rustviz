@@ -1,0 +1,243 @@
+{
+  "program_pairs": 2964,
+  "retries": [
+    [
+      "5a_ufcs_len",
+      "compile_err",
+      "1",
+      2755
+    ],
+    [
+      "5b_if_let_match",
+      "compile_err",
+      "1",
+      3
+    ],
+    [
+      "5c_add_assign",
+      "compile_err",
+      "1",
+      204
+    ],
+    [
+      "5f_block_wrap",
+      "compile_err",
+      "1",
+      1
+    ],
+    [
+      "prop3w1",
+      "panic",
+      "0",
+      1
+    ]
+  ],
+  "first_error": {
+    "E0425": 66,
+    "E0369": 138,
+    "E0308": 766,
+    "": 1990,
+    "E0599": 1,
+    "E0503": 1,
+    "E0506": 1
+  },
+  "look_at": [
+    {
+      "name": "corpus__shapes__v13_s10_guard_borrow_binding",
+      "kind": "prop3w1",
+      "edition": "2024",
+      "position": 1,
+      "status": "panic",
+      "code": 0,
+      "errors": [],
+      "sha256": "51f6ffb2caa5e51abea54a25074d317a3957c72523a4256e0239aeb841407849",
+      "src": "// shape: patterns: match guards on a reference binding inside a for loop.\n// Found by ver13 (probes/shapes/s10_guard_borrow_binding.rs).\nfn main() {\n    let v = vec![\n        String::from(\"a\"),\n        String::from(\"bb\"),\n    ];\n    for s in &v {\n        match s {\n            t if t\n                .len()\n                > 1 =>\n            {\n                println!(\n                    \"long {t}\"\n                )\n            }\n            t => println!(\n                \"short {t}\"\n            ),\n        }\n    }\n    println!(\"{}\", v.len());\n}\n",
+      "driver": "{'status': 'panic', 'elapsed': 0.05136752128601074, 'stderr': \"error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `main` (internal error at ways.rs:176: an internal lookup found nothing where RustViz expected something). Pleas\", 'full_stderr': \"error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `main` (internal error at ways.rs:176: an internal lookup found nothing where RustViz expected something). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.\\n\\nerror: aborting due to 1 previous error\\n\\n\"}"
+    }
+  ],
+  "controls": {
+    "3a_blanks_comments/extra_sentence": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "tooltip_changed:header"
+    },
+    "3a_blanks_comments/missing_drop": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "marks_diff:dot(1/0)"
+    },
+    "3a_blanks_comments/wrong_line": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/1)"
+    },
+    "3a_blanks_comments/wrong_style": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "line_style_changed:lent->hollow"
+    },
+    "3a_blanks_comments/missing_column": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "columns_changed"
+    },
+    "3a_blanks_comments/wrong_arrow": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/0)"
+    },
+    "3b_rustfmt/extra_sentence": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "events_or_drops_changed"
+    },
+    "3b_rustfmt/missing_drop": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "events_or_drops_changed"
+    },
+    "3b_rustfmt/wrong_style": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "line_state_changed"
+    },
+    "3b_rustfmt/missing_column": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "columns_changed"
+    },
+    "3b_rustfmt/wrong_arrow": {
+      "id": "corpus__adapter_loops_on_mut_1066",
+      "detected": true,
+      "cause": "arrows_changed"
+    },
+    "prop4w1/extra_sentence": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "tooltip_changed:header"
+    },
+    "prop4w1/missing_drop": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "marks_diff:dot(1/0)"
+    },
+    "prop4w1/wrong_line": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/1)"
+    },
+    "prop4w1/wrong_style": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "line_style_changed:hollow->solid"
+    },
+    "prop4w1/missing_column": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "columns_changed"
+    },
+    "prop4w1/wrong_arrow": {
+      "id": "corpus__borrow_end_same_display_successors_1869",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/0)"
+    },
+    "prop4w2/extra_sentence": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "tooltip_changed:header"
+    },
+    "prop4w2/missing_drop": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "marks_diff:dot(1/0)"
+    },
+    "prop4w2/wrong_line": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/1)"
+    },
+    "prop4w2/wrong_style": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "line_style_changed:hollow->solid"
+    },
+    "prop4w2/missing_column": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "columns_changed"
+    },
+    "prop4w2/wrong_arrow": {
+      "id": "corpus__aggregate_operand_loans_1657",
+      "detected": true,
+      "cause": "marks_diff:arrow(1/0)"
+    },
+    "prop5w1/extra_sentence": {
+      "id": "corpus__advanced_deref",
+      "detected": false,
+      "cause": null,
+      "change": {
+        "key": "hdr:x",
+        "before": {
+          "x": "70",
+          "y": "35",
+          "style": "text-anchor:middle",
+          "data-hash": "1",
+          "class": "label tooltip-trigger",
+          "data-tooltip-text": "i32 is Copy, so assigning or passing x copies it.",
+          "data-rv-id": "hdr:x",
+          "data-rv-kind": "header",
+          "data-rv-var": "x",
+          "data-rv-body": "3",
+          "data-rv-site": "b3p0"
+        },
+        "after": {
+          "x": "70",
+          "y": "35",
+          "style": "text-anchor:middle",
+          "data-hash": "1",
+          "class": "label tooltip-trigger",
+          "data-tooltip-text": "i32 is Copy, so assigning or passing x copies it. x is dropped.",
+          "data-rv-id": "hdr:x",
+          "data-rv-kind": "header",
+          "data-rv-var": "x",
+          "data-rv-body": "3",
+          "data-rv-site": "b3p0"
+        }
+      }
+    },
+    "prop5w1/missing_drop": {
+      "id": "corpus__advanced_deref",
+      "detected": false,
+      "cause": null,
+      "change": {
+        "key": "x@L2:dot:acquire",
+        "before": {
+          "cx": "70",
+          "cy": "95",
+          "r": "5",
+          "data-hash": "1",
+          "class": "tooltip-trigger",
+          "data-tooltip-text": "x gets an i32.",
+          "data-rv-id": "x@L2:dot:acquire",
+          "data-rv-kind": "dot",
+          "data-rv-event": "acquire",
+          "data-rv-var": "x",
+          "data-rv-line": "2",
+          "data-rv-body": "3",
+          "data-rv-site": "b3p1"
+        },
+        "after": null
+      }
+    },
+    "prop5w1/missing_column": {
+      "id": "corpus__advanced_deref",
+      "detected": true,
+      "cause": "5f_block_wrap:columns_diff"
+    },
+    "prop5w1/missing_borrow_end": {
+      "id": "corpus__advanced_deref",
+      "detected": true,
+      "cause": "5f_block_wrap:borrow_ends_diff"
+    }
+  }
+}

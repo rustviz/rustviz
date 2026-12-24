@@ -1,0 +1,34 @@
+{
+  "pages": 58,
+  "counts": {
+    "visits": [
+      1221,
+      58
+    ],
+    "outside evaluated statement": [
+      303,
+      57
+    ],
+    "operation and column": [
+      630,
+      58
+    ],
+    "more than one row": [
+      34,
+      17
+    ],
+    "different events on multiple rows": [
+      34,
+      17
+    ],
+    "edge": [
+      15,
+      5
+    ],
+    "jump exit": [
+      62,
+      8
+    ]
+  },
+  "programs": {}
+}

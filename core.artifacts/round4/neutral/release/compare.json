@@ -1,0 +1,19 @@
+{
+  "previous": "54h",
+  "current": "57d",
+  "files": 26009,
+  "retries": 0,
+  "totals": {
+    "ok": 13930,
+    "rejected": 12065,
+    "rustc-crash": 10,
+    "too-large": 4
+  },
+  "changes": {},
+  "repeat": {
+    "rustc-crash": 10,
+    "too-large": 4
+  },
+  "repeat_retries": 0,
+  "changes_on_repeat": {}
+}

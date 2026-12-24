@@ -6856,3 +6856,9 @@ planted and caught 27125 {'return across rows / wrong row': [72, 48], 'return ac
 2026-12-24T21:23:22Z 2e15b22172f0d96ff62d9f4696a323a9e1a6f6ac Trace the disputed uses to changed captures, a lint and an earlier move
 2026-12-24T21:24:03Z invariance57d property 3 over every program
 2026-12-24T21:24:29Z Draw the state after each operand while an expression is evaluated
+2026-12-24T21:24:29Z c55f9cd97b1e0ac17f5d2861bcdd8ce9ee831832 Draw the state after each operand while an expression is evaluated
+2026-12-24T21:26:18Z invariance57d property 4 over every program
+2026-12-24T21:26:28Z invariance57d property 5 over every program
+2026-12-24T21:27:24Z outside release 57d, full set then repeat exceptions
+2026-12-24T21:28:23Z c55f9cd9 neutral 9706, 2779/9495 width flags. Additional certainty changes in 796 including 18 passes. 78 calls, 46 caller results. Branch swaps raw 1898 or wording 2 797, 54 certainty. Spelling 95/4936. #108 outbox/order.md 4a first.
+2026-12-24T21:34:05Z Measure formatting, arm order and spelling on 9,706 programs and retry every missing page with rustc

@@ -1,0 +1,9 @@
+{
+  "driver_sha256": "73325997ada63e11c7b456760775335867ad6552beb8901d802349ebf739c67a",
+  "corpus_total": 4706,
+  "corpus_ok": 4706,
+  "corpus_err": 0,
+  "gen_seeds_tried": 6250,
+  "gen_ok": 5000,
+  "elapsed_sec": 28.97
+}

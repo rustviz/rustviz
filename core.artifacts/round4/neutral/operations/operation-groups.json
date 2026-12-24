@@ -1,0 +1,2214 @@
+{
+  "pages": 4706,
+  "counts": {
+    "visits": [
+      151502,
+      4706
+    ],
+    "operation and column": [
+      83914,
+      4706
+    ],
+    "more than one row": [
+      7097,
+      2852
+    ],
+    "different events on multiple rows": [
+      7094,
+      2852
+    ],
+    "outside evaluated statement": [
+      33685,
+      4596
+    ],
+    "edge": [
+      2824,
+      804
+    ],
+    "jump exit": [
+      6493,
+      1061
+    ],
+    "repeated expression result": [
+      83,
+      81
+    ],
+    "visits on each exit [1]": [
+      62,
+      61
+    ],
+    "exactly one on one row": [
+      11,
+      11
+    ],
+    "rejected missing and doubled": [
+      153,
+      61
+    ],
+    "exactly one on multiple rows": [
+      51,
+      50
+    ],
+    "visits on each exit [0, 1]": [
+      21,
+      21
+    ]
+  },
+  "programs": {
+    "bk1_book_pass": [
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          9,
+          17
+        ],
+        "rows": [
+          7
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "book__c5_09_can_hold": [
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          13,
+          19
+        ],
+        "rows": [
+          8
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "book__c6_02_match_coin": [
+      {
+        "body": 12,
+        "op": 0,
+        "points": [
+          6,
+          8,
+          10,
+          12
+        ],
+        "rows": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "u8"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "book__c6_03_plus_one": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          11,
+          15
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "c2__box_tree_contains": [
+      {
+        "body": 12,
+        "op": 0,
+        "points": [
+          5,
+          26
+        ],
+        "rows": [
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "c2__game_rock_paper": [
+      {
+        "body": 6,
+        "op": 0,
+        "points": [
+          11,
+          24,
+          26,
+          28
+        ],
+        "rows": [
+          15,
+          16,
+          17,
+          18
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "c3__input_yes_no": [
+      {
+        "body": 3,
+        "op": 1,
+        "points": [
+          25,
+          38,
+          40
+        ],
+        "rows": [
+          4,
+          5,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "c4__box_expression": [
+      {
+        "body": 15,
+        "op": 0,
+        "points": [
+          19,
+          128
+        ],
+        "rows": [
+          9,
+          10
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "c4__input_command": [
+      {
+        "body": 3,
+        "op": 2,
+        "points": [
+          88,
+          103
+        ],
+        "rows": [
+          20,
+          21
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "c4__input_parse_age": [
+      {
+        "body": 3,
+        "op": 2,
+        "points": [
+          54,
+          84
+        ],
+        "rows": [
+          7,
+          8
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "crfix2_strlit_arm": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          4,
+          8
+        ],
+        "rows": [
+          7,
+          8
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "d__option_05_door_key": [
+      {
+        "body": 6,
+        "op": 0,
+        "points": [
+          15,
+          17
+        ],
+        "rows": [
+          8,
+          9
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "d__parser_02_result": [
+      {
+        "body": 3,
+        "op": 1,
+        "points": [
+          88,
+          95
+        ],
+        "rows": [
+          16,
+          17
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "d__parser_04_split_words": [
+      {
+        "body": 11,
+        "op": 3,
+        "points": [
+          90,
+          92
+        ],
+        "rows": [
+          11,
+          16
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "d__parser_08_first_error": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          9,
+          46,
+          59
+        ],
+        "rows": [
+          9,
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "d__phone_05_remove_result": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          30,
+          59
+        ],
+        "rows": [
+          5,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "d__shapes_04_factory": [
+      {
+        "body": 14,
+        "op": 0,
+        "points": [
+          15,
+          20,
+          34
+        ],
+        "rows": [
+          22,
+          23,
+          24
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "d__text_04_vowels": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          2,
+          6
+        ],
+        "rows": [
+          2
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "e1__borrow_struct_config": [
+      {
+        "body": 9,
+        "op": 1,
+        "points": [
+          55,
+          86
+        ],
+        "rows": [
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "e1__replace_option_value": [
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          15,
+          17
+        ],
+        "rows": [
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "e3__adventure_opposite": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          6,
+          8,
+          10,
+          12
+        ],
+        "rows": [
+          12,
+          13,
+          14,
+          15
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Direction"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "e3__adventure_try_move": [
+      {
+        "body": 8,
+        "op": 0,
+        "points": [
+          33,
+          36,
+          54,
+          60
+        ],
+        "rows": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "e3__cart_coupon_code": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          7,
+          11,
+          14
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "else_if_chain_diverges": [
+      {
+        "body": 5,
+        "op": 4,
+        "points": [
+          20,
+          28
+        ],
+        "rows": [
+          24,
+          25
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "enum_param": [
+      {
+        "body": 10,
+        "op": 0,
+        "points": [
+          10,
+          24
+        ],
+        "rows": [
+          13,
+          14
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "f64"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__drop_glyphs_the_surviving_array_element_has_a_destructor": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          16,
+          32
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__enum_parse_command": [
+      {
+        "body": 3,
+        "op": 1,
+        "points": [
+          19,
+          93,
+          179
+        ],
+        "rows": [
+          20,
+          21,
+          22
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__enum_traffic_light": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          5,
+          7,
+          9
+        ],
+        "rows": [
+          11,
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Light"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      },
+      {
+        "body": 5,
+        "op": 0,
+        "points": [
+          5,
+          7,
+          9
+        ],
+        "rows": [
+          19,
+          20,
+          21
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "u32"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__field_arms_failed_guard_releases_before_the_next_payload_move": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          66,
+          82
+        ],
+        "rows": [
+          4,
+          5,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__geometry_routes_array_fallback_has_one_dot_for_copy_and_move": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          11,
+          30
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__geometry_routes_call_slot_near_branch": [
+      {
+        "body": 11,
+        "op": 0,
+        "points": [
+          10,
+          52,
+          65
+        ],
+        "rows": [
+          10,
+          11,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__geometry_routes_guard_residual_explicit_test_keeps_both_path_cues": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          42
+        ],
+        "rows": [
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          35,
+          45
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__geometry_routes_moving_a_drop_type_aligns_each_column_with_the_fallbac_2": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          39
+        ],
+        "rows": [
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__guard_lane_guard_reads_on_the_first_arm": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          4,
+          31,
+          48
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__guard_line_guard_line_two_guards_on_none": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          8,
+          39,
+          66
+        ],
+        "rows": [
+          3,
+          4,
+          5,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__guard_ref_guarded_copy_on_external_condition": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          4,
+          29,
+          63
+        ],
+        "rows": [
+          3,
+          8,
+          9
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "u32"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__guard_ref_two_pattern_copies": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          4,
+          29,
+          67
+        ],
+        "rows": [
+          3,
+          8,
+          9
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "u16"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__guard_rest_guard_rest_argument_leaves_from_the_guard": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          3,
+          33
+        ],
+        "rows": [
+          7,
+          8
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "i32"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__guard_rest_guard_rest_past_an_arm_that_cannot_match": [
+      {
+        "body": 11,
+        "op": 0,
+        "points": [
+          3,
+          39
+        ],
+        "rows": [
+          8,
+          9,
+          10
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__guard_split_tuple_guard_reads_before_a_gap": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          35,
+          45
+        ],
+        "rows": [
+          3,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          16,
+          22
+        ],
+        "rows": [
+          2
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_2": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          14,
+          19
+        ],
+        "rows": [
+          2
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_3": [
+      {
+        "body": 3,
+        "op": 1,
+        "points": [
+          17,
+          23
+        ],
+        "rows": [
+          3
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_4": [
+      {
+        "body": 8,
+        "op": 0,
+        "points": [
+          16,
+          22
+        ],
+        "rows": [
+          7
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_the_match_uses_only_a_proved_range_bound": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          19,
+          25
+        ],
+        "rows": [
+          2
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__indexed_places_the_match_uses_only_a_proved_range_bound_2": [
+      {
+        "body": 3,
+        "op": 1,
+        "points": [
+          22,
+          28
+        ],
+        "rows": [
+          3
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__move_queue_worker": [
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          6,
+          13
+        ],
+        "rows": [
+          9,
+          10
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__opposed_choices_two_distinct_guard_releases_keep_their_actual_failure_": [
+      {
+        "body": 3,
+        "op": 2,
+        "points": [
+          43,
+          53
+        ],
+        "rows": [
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__own_lane_own_lane_of_a_question_mark_in_a_guard": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          39
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__own_lane_own_lane_of_a_ref_binding": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          16,
+          32
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__scope_conditions_guard_tests_before_binding": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          52
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "inline__tooltip_competing_loan_ends_of_a_guard_belong_to_its_own_arm": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          3,
+          66,
+          82
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inline__tooltip_component_certainty_array_alternative_and_join": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          10,
+          19,
+          27
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "inner_block_before_all_exit_1139": [
+      {
+        "body": 4,
+        "op": 1,
+        "points": [
+          48,
+          52
+        ],
+        "rows": [
+          23,
+          24
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "i32"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__box_list_push_front": [
+      {
+        "body": 12,
+        "op": 0,
+        "points": [
+          10,
+          16
+        ],
+        "rows": [
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__closures_boxed_operation": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          2,
+          23,
+          27
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__enums_consume_and_return_state": [
+      {
+        "body": 12,
+        "op": 0,
+        "points": [
+          46,
+          80
+        ],
+        "rows": [
+          8,
+          9
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Order"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "learner__enums_match_ref_self_field": [
+      {
+        "body": 14,
+        "op": 0,
+        "points": [
+          4,
+          10
+        ],
+        "rows": [
+          18,
+          19
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__enums_matches_before_move": [
+      {
+        "body": 9,
+        "op": 1,
+        "points": [
+          23,
+          29
+        ],
+        "rows": [
+          11,
+          12
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__enums_order_states": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          29,
+          43
+        ],
+        "rows": [
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Order"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "learner__lifetimes_tuple_of_slices": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          15,
+          59
+        ],
+        "rows": [
+          3,
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "tuple"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__match_nested_option": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          12,
+          33,
+          36
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__match_none_with_two_guards": [
+      {
+        "body": 11,
+        "op": 0,
+        "points": [
+          8,
+          43,
+          56,
+          80
+        ],
+        "rows": [
+          9,
+          10,
+          11,
+          12
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__match_ref_in_pattern": [
+      {
+        "body": 12,
+        "op": 0,
+        "points": [
+          5,
+          11,
+          31
+        ],
+        "rows": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "f64"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "learner__match_two_guards_after_none": [
+      {
+        "body": 5,
+        "op": 0,
+        "points": [
+          36,
+          75,
+          84
+        ],
+        "rows": [
+          10,
+          11,
+          12
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "i32"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "learner__question_steps_in_loop": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          15,
+          36,
+          40
+        ],
+        "rows": [
+          8,
+          9,
+          10
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__question_then_break_in_loop": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          7,
+          39,
+          51
+        ],
+        "rows": [
+          3,
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "learner__results_window_or_reason": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          49,
+          86,
+          89
+        ],
+        "rows": [
+          9,
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Result"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "no_crash__associated_type_generic": [
+      {
+        "body": 10,
+        "op": 1,
+        "points": [
+          29,
+          35
+        ],
+        "rows": [
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "no_crash__match_many_characters": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          2,
+          6
+        ],
+        "rows": [
+          6,
+          7
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "p4_arm_macro": [
+      {
+        "body": 4,
+        "op": 0,
+        "points": [
+          8,
+          19,
+          24
+        ],
+        "rows": [
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "u8"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "p4_arm_review": [
+      {
+        "body": 24,
+        "op": 0,
+        "points": [
+          2,
+          51
+        ],
+        "rows": [
+          40,
+          41
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "ref_pattern_whole_880": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          9,
+          13
+        ],
+        "rows": [
+          7,
+          8
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "i32"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "rv3_call_holder_review": [
+      {
+        "body": 19,
+        "op": 0,
+        "points": [
+          2,
+          9,
+          14
+        ],
+        "rows": [
+          29,
+          30,
+          31
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Maybe"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "rv3_call_holders": [
+      {
+        "body": 11,
+        "op": 0,
+        "points": [
+          2,
+          12,
+          20
+        ],
+        "rows": [
+          9,
+          10,
+          11
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Choice"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "shapes__cr_n17_slice_rest": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          6,
+          39
+        ],
+        "rows": [
+          5,
+          6
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "shapes__v13_s27_slice_pattern_first_last": [
+      {
+        "body": 3,
+        "op": 0,
+        "points": [
+          24,
+          46,
+          52
+        ],
+        "rows": [
+          5,
+          6,
+          7
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Option"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "temporary_drop_early_exit": [
+      {
+        "body": 7,
+        "op": 1,
+        "points": [
+          46,
+          51
+        ],
+        "rows": [
+          53,
+          54
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "usize"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "vfix14c_nc14_expr_tree_eval": [
+      {
+        "body": 14,
+        "op": 0,
+        "points": [
+          3,
+          7
+        ],
+        "rows": [
+          10
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      },
+      {
+        "body": 15,
+        "op": 0,
+        "points": [
+          51,
+          62
+        ],
+        "rows": [
+          16,
+          17,
+          19
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "Expr"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ],
+    "vfix6_exit_drop_after_short_circuit": [
+      {
+        "body": 13,
+        "op": 1,
+        "points": [
+          9,
+          11
+        ],
+        "rows": [
+          34
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          0,
+          1
+        ]
+      }
+    ]
+  }
+}

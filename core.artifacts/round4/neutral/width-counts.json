@@ -1,0 +1,508 @@
+{
+  "any arrows": {
+    "total": 346,
+    "corpus": 218,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__rv3_issues__1804_or_pattern_sibling_bindings",
+      "corpus__inline__own_lane_own_lane_of_a_question_mark_in_a_guard"
+    ]
+  },
+  "any calls": {
+    "total": 264,
+    "corpus": 126,
+    "smallest": [
+      "corpus__rv3_issues__1717_two_phase_multiline_remove",
+      "corpus__inline__indexed_places_an_iterator_can_retain_the_borrow_after_the_array_conve_2",
+      "corpus__inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_4",
+      "corpus__inline__scope_conditions_guard_tests_before_binding"
+    ]
+  },
+  "any columns": {
+    "total": 11,
+    "corpus": 11,
+    "smallest": [
+      "corpus__inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_4",
+      "corpus__inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "corpus__inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "corpus__rv3_issues__1774_vec_macro_diverging_element"
+    ]
+  },
+  "any dot_sents": {
+    "total": 837,
+    "corpus": 345,
+    "smallest": [
+      "corpus__inline__tooltip_receiver_interval_split_question",
+      "corpus__rv3_issues__1686_c_let_else_unused_index_borrow",
+      "corpus__let_else_slice_1934",
+      "corpus__inline__ends_tests_binding_of_a_while_with_one_later_test_ends_apart"
+    ]
+  },
+  "any events": {
+    "total": 90,
+    "corpus": 80,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__guard_rest_guard_rest_temporary",
+      "corpus__rv3_issues__1792_while_let_failed_pattern_temp"
+    ]
+  },
+  "any states": {
+    "total": 2501,
+    "corpus": 1059,
+    "smallest": [
+      "corpus__inline__tooltip_array_range_preserves_a_hole",
+      "corpus__rv3_issues__1804_or_pattern_irrefutable_first",
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload"
+    ]
+  },
+  "arrow copy": {
+    "total": 35,
+    "corpus": 35,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__geometry_routes_continuation_try_success_is_not_a_second_invocation",
+      "corpus__inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_4"
+    ]
+  },
+  "arrow init_ref_param": {
+    "total": 11,
+    "corpus": 11,
+    "smallest": [
+      "corpus__inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_4",
+      "corpus__inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "corpus__inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "corpus__rv3_issues__1774_vec_macro_diverging_element"
+    ]
+  },
+  "arrow move": {
+    "total": 102,
+    "corpus": 102,
+    "smallest": [
+      "corpus__rv3_issues__1804_or_pattern_sibling_bindings",
+      "corpus__inline__own_lane_own_lane_of_a_question_mark_in_a_guard",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "corpus__inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o"
+    ]
+  },
+  "arrow mutable_borrow": {
+    "total": 103,
+    "corpus": 6,
+    "smallest": [
+      "corpus__inline__historical_claims_the_borrow_in_an_or_pattern_can_come_from_either_fie",
+      "gen__000516",
+      "gen__000578",
+      "gen__000923"
+    ]
+  },
+  "arrow mutable_die": {
+    "total": 23,
+    "corpus": 16,
+    "smallest": [
+      "corpus__deref_write_ends_borrow",
+      "corpus__inline__iterator_holders_conflict_through_a_reference",
+      "corpus__rv3_issues__1626_let_else_repoint_return",
+      "corpus__holder_ref_ends_first"
+    ]
+  },
+  "arrow return": {
+    "total": 44,
+    "corpus": 44,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__own_lane_own_lane_of_a_question_mark_in_a_guard",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "corpus__inline__guard_split_tuple_guard_reads_flag_before_either_arm"
+    ]
+  },
+  "arrow static_borrow": {
+    "total": 21,
+    "corpus": 20,
+    "smallest": [
+      "corpus__rv3_issues__1649_or_pattern_ref_then_mut_use",
+      "corpus__or_pattern_ref_tuple_scrutinee",
+      "corpus__inline__geometry_routes_moving_a_drop_type_aligns_each_column_with_the_fallbac",
+      "corpus__inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own"
+    ]
+  },
+  "arrow static_die": {
+    "total": 72,
+    "corpus": 48,
+    "smallest": [
+      "corpus__rv3_issues__1598_else_if_let_implicit_else_b",
+      "corpus__geometry_1907__rv3_1907_1127_41_arrow_along_leg",
+      "corpus__learner__refcell_guard_in_while_let",
+      "corpus__learner__refcell_guard_continue"
+    ]
+  },
+  "borrow line": {
+    "total": 697,
+    "corpus": 218,
+    "smallest": [
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload",
+      "corpus__arm_one_line_borrow_return_710",
+      "corpus__learner__vecs_retain_small"
+    ]
+  },
+  "bracket": {
+    "total": 642,
+    "corpus": 240,
+    "smallest": [
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload",
+      "corpus__arm_one_line_borrow_return_710",
+      "corpus__learner__vecs_retain_small"
+    ]
+  },
+  "call pass_by_mutable_reference": {
+    "total": 55,
+    "corpus": 32,
+    "smallest": [
+      "corpus__rv3_issues__1717_two_phase_multiline_remove",
+      "corpus__inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_4",
+      "corpus__rv3_issues__1692_for_collect_two_loans_one_place",
+      "corpus__learner__y27"
+    ]
+  },
+  "call pass_by_mutable_reference pass_by_static_reference": {
+    "total": 26,
+    "corpus": 7,
+    "smallest": [
+      "corpus__rv3_issues__1717_two_phase_multiline_remove",
+      "corpus__inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_4",
+      "corpus__rv3_issues__1692_for_collect_two_loans_one_place",
+      "corpus__shapes__v13_s40_two_phase_hashmap"
+    ]
+  },
+  "call pass_by_static_reference": {
+    "total": 243,
+    "corpus": 112,
+    "smallest": [
+      "corpus__rv3_issues__1717_two_phase_multiline_remove",
+      "corpus__inline__indexed_places_an_iterator_can_retain_the_borrow_after_the_array_conve_2",
+      "corpus__inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_4",
+      "corpus__inline__scope_conditions_guard_tests_before_binding"
+    ]
+  },
+  "call pass_by_static_reference pass_by_mutable_reference": {
+    "total": 3,
+    "corpus": 3,
+    "smallest": [
+      "corpus__mixed_stored_loans_exit_1884",
+      "corpus__c1__todo_actions",
+      "corpus__known_bugs__projected_receiver_loans_1898"
+    ]
+  },
+  "certainty": {
+    "total": 778,
+    "corpus": 288,
+    "smallest": [
+      "corpus__inline__ends_tests_binding_of_a_while_with_one_later_test_ends_apart",
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__scope_conditions_discriminant_through_a_borrow_with_a_user_enum"
+    ]
+  },
+  "certainty of assignment": {
+    "total": 2,
+    "corpus": 2,
+    "smallest": [
+      "corpus__try_in_loop_two_on_a_line",
+      "corpus__d__loops_07_bubble_sort"
+    ]
+  },
+  "certainty of borrow": {
+    "total": 177,
+    "corpus": 79,
+    "smallest": [
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_2",
+      "corpus__inline__guard_rest_guard_rest_temporary",
+      "corpus__rv3_issues__1649_or_pattern_ref_then_mut_use"
+    ]
+  },
+  "certainty of caller result": {
+    "total": 46,
+    "corpus": 46,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__own_lane_own_lane_of_a_question_mark_in_a_guard",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback"
+    ]
+  },
+  "certainty of copy": {
+    "total": 19,
+    "corpus": 19,
+    "smallest": [
+      "corpus__inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+      "corpus__inline__edge_clauses_a_return_from_the_guarded_arm_has_its_own_end",
+      "corpus__inline__arm_occurrences_guard_restriction_precedes_same_row_release",
+      "corpus__inline__source_paint_waiting_bracket_on_a_guarded_loop_result"
+    ]
+  },
+  "certainty of drop": {
+    "total": 33,
+    "corpus": 23,
+    "smallest": [
+      "corpus__inline__guard_rest_guard_rest_temporary",
+      "corpus__inline__historical_claims_a_match_arm_that_returns_never_binds_the_result",
+      "corpus__inline__guard_cases_break_after_guard",
+      "corpus__inline__edge_clauses_a_return_from_the_guarded_arm_has_its_own_end"
+    ]
+  },
+  "certainty of move": {
+    "total": 81,
+    "corpus": 81,
+    "smallest": [
+      "corpus__rv3_issues__1804_or_pattern_sibling_bindings",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "corpus__inline__opposed_choices_an_untaken_move_and_its_receipt_still_describe_their_o",
+      "corpus__inline__break_moves_break_move_leaves_with_the_break"
+    ]
+  },
+  "certainty of read": {
+    "total": 264,
+    "corpus": 41,
+    "smallest": [
+      "corpus__inline__ends_tests_binding_of_a_while_with_one_later_test_ends_apart",
+      "corpus__rv3_issues__1598_else_if_let_implicit_else",
+      "corpus__else_if_let_binding",
+      "corpus__else_if_let_same_name"
+    ]
+  },
+  "certainty of receipt": {
+    "total": 103,
+    "corpus": 44,
+    "smallest": [
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "corpus__inline__fallback_bounds_exhaustive_range_uses_its_arm",
+      "corpus__inline__guard_split_tuple_guard_reads_flag_before_either_arm"
+    ]
+  },
+  "certainty of release": {
+    "total": 153,
+    "corpus": 46,
+    "smallest": [
+      "corpus__inline__scope_conditions_discriminant_through_a_borrow_with_a_user_enum",
+      "corpus__inline__retained_access_both_short_circuit_causes",
+      "corpus__learner__y45",
+      "corpus__learner__y43"
+    ]
+  },
+  "certainty of scope exit": {
+    "total": 93,
+    "corpus": 78,
+    "smallest": [
+      "corpus__book__c6_10_match_guard",
+      "corpus__match_str_literal_arms",
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_2",
+      "corpus__inline__guard_rest_guard_rest_temporary"
+    ]
+  },
+  "certainty on call or symbol": {
+    "total": 78,
+    "corpus": 78,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_2",
+      "corpus__inline__guard_rest_guard_rest_temporary"
+    ]
+  },
+  "columns": {
+    "total": 11,
+    "corpus": 11,
+    "smallest": [
+      "corpus__inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_4",
+      "corpus__inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "corpus__inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "corpus__rv3_issues__1774_vec_macro_diverging_element"
+    ]
+  },
+  "drop shape": {
+    "total": 51,
+    "corpus": 41,
+    "smallest": [
+      "corpus__inline__guard_rest_guard_rest_temporary",
+      "corpus__rv3_issues__1792_while_let_failed_pattern_temp",
+      "corpus__learner__refcell_guard_in_while_let",
+      "corpus__learner__refcell_guard_continue"
+    ]
+  },
+  "function symbols": {
+    "total": 54,
+    "corpus": 54,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "corpus__learner__match_words_middle_arm_moves",
+      "corpus__inline__geometry_routes_continuation_try_success_is_not_a_second_invocation"
+    ]
+  },
+  "headers": {
+    "total": 11,
+    "corpus": 11,
+    "smallest": [
+      "corpus__inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_4",
+      "corpus__inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "corpus__inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "corpus__rv3_issues__1774_vec_macro_diverging_element"
+    ]
+  },
+  "line order or multiplicity": {
+    "total": 456,
+    "corpus": 126,
+    "smallest": [
+      "corpus__inline__shadow_identity_top",
+      "corpus__inline__shadow_identity_three_bindings_on_one_row_keep_the_direction_of_each_m",
+      "corpus__rv3_issues__1642_box_write_both_arms_string_b",
+      "corpus__while_let_in_branch"
+    ]
+  },
+  "move line": {
+    "total": 519,
+    "corpus": 208,
+    "smallest": [
+      "corpus__inline__tooltip_array_range_preserves_a_hole",
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__or_pattern_while_let_different_places",
+      "corpus__rv3_issues__1804_or_pattern_sibling_bindings"
+    ]
+  },
+  "number of borrow sentences": {
+    "total": 80,
+    "corpus": 21,
+    "smallest": [
+      "corpus__learner__strings_char_indices_break",
+      "corpus__inline__tooltip_competing_loan_ends_of_a_guard_belong_to_its_own_arm",
+      "corpus__inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "corpus__inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action"
+    ]
+  },
+  "number of copy sentences": {
+    "total": 3,
+    "corpus": 3,
+    "smallest": [
+      "corpus__learner__closures_boxed_by_branch",
+      "corpus__learner__slices_windows_count_rises",
+      "corpus__e1__quiz_wrong_answers"
+    ]
+  },
+  "number of drop sentences": {
+    "total": 17,
+    "corpus": 17,
+    "smallest": [
+      "corpus__rv3_issues__1792_while_let_failed_pattern_temp",
+      "corpus__learner__refcell_guard_in_while_let",
+      "corpus__learner__refcell_guard_continue",
+      "corpus__rv3_issues__1637_drop_holder_return"
+    ]
+  },
+  "number of move sentences": {
+    "total": 5,
+    "corpus": 5,
+    "smallest": [
+      "corpus__inline__tooltip_component_certainty_array_alternative_and_join",
+      "corpus__code_panel_colours_1189_1190",
+      "corpus__or_pattern_join_review",
+      "corpus__known_bugs__1682_mixed_vec_elements"
+    ]
+  },
+  "number of read sentences": {
+    "total": 16,
+    "corpus": 16,
+    "smallest": [
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_2",
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag",
+      "corpus__inline__last_tests_second_test_of_or_gets_to_the_break",
+      "corpus__learner__slices_chunks_windows"
+    ]
+  },
+  "number of receipt sentences": {
+    "total": 39,
+    "corpus": 39,
+    "smallest": [
+      "corpus__rv3_issues__1804_or_pattern_sibling_bindings",
+      "corpus__or_pattern_different_places_copy",
+      "corpus__or_pattern_arm",
+      "corpus__inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_2"
+    ]
+  },
+  "number of release sentences": {
+    "total": 121,
+    "corpus": 80,
+    "smallest": [
+      "corpus__rv3_issues__1686_c_let_else_unused_index_borrow",
+      "corpus__let_else_slice_1934",
+      "corpus__nested_let_else_1935",
+      "corpus__rv3_issues__1598_else_if_let_implicit_else_b"
+    ]
+  },
+  "number of scope exit sentences": {
+    "total": 32,
+    "corpus": 32,
+    "smallest": [
+      "corpus__rv3_issues__1792_while_let_failed_pattern_temp",
+      "corpus__inline__shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first",
+      "corpus__inline__scope_conditions_move_then_test",
+      "corpus__inline__drop_glyphs_an_implicit_failure_exit_on_a_shared_receipt_is_plain"
+    ]
+  },
+  "only lines": {
+    "total": 1729,
+    "corpus": 782,
+    "smallest": [
+      "corpus__inline__tooltip_array_range_preserves_a_hole",
+      "corpus__rv3_issues__1804_or_pattern_irrefutable_first",
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload"
+    ]
+  },
+  "only lines or columns": {
+    "total": 1729,
+    "corpus": 782,
+    "smallest": [
+      "corpus__inline__tooltip_array_range_preserves_a_hole",
+      "corpus__rv3_issues__1804_or_pattern_irrefutable_first",
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload"
+    ]
+  },
+  "other line": {
+    "total": 1400,
+    "corpus": 715,
+    "smallest": [
+      "corpus__rv3_issues__1804_or_pattern_irrefutable_first",
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload",
+      "corpus__arm_one_line_borrow_return_710"
+    ]
+  },
+  "repeated return changes": {
+    "total": 36,
+    "corpus": 36,
+    "smallest": [
+      "corpus__inline__scope_conditions_guard_tests_before_binding",
+      "corpus__inline__own_lane_own_lane_of_a_question_mark_in_a_guard",
+      "corpus__inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "corpus__inline__geometry_routes_array_fallback_has_one_dot_for_copy_and_move"
+    ]
+  },
+  "waiting line": {
+    "total": 1050,
+    "corpus": 446,
+    "smallest": [
+      "corpus__inline__own_lane_own_lane_of_a_plain_arm",
+      "corpus__inline__scope_conditions_borrowing_does_not_empty_the_payload",
+      "corpus__inline__tooltip_receiver_interval_split_question",
+      "corpus__inline__iterator_holders_continuation_preserves_return_before_exhaustion_2"
+    ]
+  }
+}
