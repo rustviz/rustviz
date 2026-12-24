@@ -1,0 +1,549 @@
+{
+  "counts": {
+    "projected capture column": [
+      655,
+      369
+    ],
+    "wrong capture rejected": [
+      4108,
+      369
+    ],
+    "environment rejected": [
+      4108,
+      369
+    ],
+    "projected capture name": [
+      3453,
+      369
+    ],
+    "closure with its own drop": [
+      61,
+      22
+    ],
+    "same named binding": [
+      218,
+      171
+    ],
+    "detected missing dereference": [
+      218,
+      171
+    ],
+    "detected missing binding": [
+      218,
+      171
+    ],
+    "dereferenced name": [
+      337,
+      164
+    ],
+    "verified iterator": [
+      33,
+      33
+    ],
+    "wrong iterator rejected": [
+      33,
+      33
+    ],
+    "wrong iterator spelling rejected": [
+      33,
+      33
+    ],
+    "temporary across a gap": [
+      18,
+      17
+    ],
+    "keeper name": [
+      151,
+      17
+    ],
+    "keeper of named capture": [
+      2,
+      2
+    ]
+  },
+  "raw": 1517,
+  "verified": 1517,
+  "unresolved": [],
+  "failures": [
+    [
+      "c1__todo_actions",
+      "wrong binder",
+      13,
+      "i\u2082@L11:dot:acquire+test",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "i\u2082",
+        "var": "i"
+      }
+    ],
+    [
+      "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "wrong binder",
+      3,
+      "s\u2082@L5:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+      "wrong binder",
+      3,
+      "s\u2082@L5:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+      "wrong binder",
+      3,
+      "s\u2082@L6:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+      "wrong binder",
+      3,
+      "s\u2082@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+      "wrong binder",
+      3,
+      "s\u2082@L6:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+      "wrong binder",
+      3,
+      "s\u2082@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__geometry_routes_ports_guarded_move_ends_on_its_own_arm",
+      "wrong binder",
+      3,
+      "url\u2083@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 30,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "url\u2083",
+        "var": "url"
+      }
+    ],
+    [
+      "inline__geometry_routes_ports_guarded_move_ends_on_its_own_arm",
+      "wrong binder",
+      3,
+      "url\u2083@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 30,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "url\u2083",
+        "var": "url"
+      }
+    ],
+    [
+      "inline__geometry_routes_terminal_path_ref_empty",
+      "wrong binder",
+      3,
+      "s\u2082@L6:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__geometry_routes_terminal_path_ref_empty",
+      "wrong binder",
+      3,
+      "s\u2082@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__guard_attempt_guard_stub_another_transfer",
+      "wrong binder",
+      3,
+      "x\u2082@L3:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 6,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "x\u2082",
+        "var": "x"
+      }
+    ],
+    [
+      "inline__guard_attempt_guard_stub_another_transfer",
+      "wrong binder",
+      3,
+      "x\u2082@L3:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 6,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "x\u2082",
+        "var": "x"
+      }
+    ],
+    [
+      "inline__guard_line_guard_line_chain_of_copies",
+      "wrong binder",
+      3,
+      "p\u2082@L7:dot:acquire+owner_go_out_of_scope+test",
+      {
+        "place": {
+          "local": 28,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "p\u2082",
+        "var": "p"
+      }
+    ],
+    [
+      "inline__guard_line_guard_line_three_tests",
+      "wrong binder",
+      3,
+      "w\u2082@L4:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 10,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "w\u2082",
+        "var": "w"
+      }
+    ],
+    [
+      "inline__guard_line_guard_line_three_tests",
+      "wrong binder",
+      3,
+      "w\u2083@L5:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 14,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "w\u2083",
+        "var": "w"
+      }
+    ],
+    [
+      "inline__guard_line_guard_line_three_tests",
+      "wrong binder",
+      3,
+      "w\u2082@L4:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 10,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "w\u2082",
+        "var": "w"
+      }
+    ],
+    [
+      "inline__guard_line_guard_line_three_tests",
+      "wrong binder",
+      3,
+      "w\u2083@L5:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 14,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "w\u2083",
+        "var": "w"
+      }
+    ],
+    [
+      "inline__guard_ref_two_pattern_copies",
+      "wrong binder",
+      3,
+      "n\u2082@L4:dot:acquire+test",
+      {
+        "place": {
+          "local": 11,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "n\u2082",
+        "var": "n"
+      }
+    ],
+    [
+      "inline__guard_retries_the_second_guard_names_its_own_take",
+      "wrong binder",
+      3,
+      "s\u2082@L6:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__guard_retries_the_second_guard_names_its_own_take",
+      "wrong binder",
+      3,
+      "s\u2082\u2082@L7:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 25,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__guard_retries_the_second_guard_names_its_own_take",
+      "wrong binder",
+      3,
+      "s\u2082@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__guard_retries_the_second_guard_names_its_own_take",
+      "wrong binder",
+      3,
+      "s\u2082\u2082@L7:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 25,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "wrong binder",
+      3,
+      "s\u2082@L5:dot:acquire+borrow+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "wrong binder",
+      3,
+      "s\u2082\u2082@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+      {
+        "place": {
+          "local": 25,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "wrong binder",
+      3,
+      "s\u2082@L5:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 19,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+      "wrong binder",
+      3,
+      "s\u2082\u2082@L6:call:pass_by_static_reference",
+      {
+        "place": {
+          "local": 25,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "s\u2082\u2082",
+        "var": "s"
+      }
+    ],
+    [
+      "learner__match_at_ranges",
+      "wrong binder",
+      3,
+      "n\u2083@L10:dot:acquire+owner_go_out_of_scope+test",
+      {
+        "place": {
+          "local": 45,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "n\u2083",
+        "var": "n"
+      }
+    ],
+    [
+      "learner__match_guard_on_number",
+      "wrong binder",
+      3,
+      "n\u2082@L4:dot:acquire+test",
+      {
+        "place": {
+          "local": 9,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "n\u2082",
+        "var": "n"
+      }
+    ],
+    [
+      "shadow_match_arm",
+      "wrong binder",
+      3,
+      "n\u2082@L9:dot:acquire+borrow+owner_go_out_of_scope+test",
+      {
+        "place": {
+          "local": 6,
+          "projection": [
+            "deref"
+          ]
+        },
+        "text": "n\u2082",
+        "var": "n"
+      }
+    ]
+  ]
+}

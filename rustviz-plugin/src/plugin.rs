@@ -330,7 +330,7 @@ pub(crate) fn render_crate(
     let func=tcx.def_path_str(def_id.to_def_id());
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
-      let t=checker::read(tcx,def_id);
+      let t=checker::read_named(tcx,def_id,&ctx.bindings);
       if export.is_some() {
         inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
       }

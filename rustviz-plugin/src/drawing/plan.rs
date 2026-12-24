@@ -215,7 +215,7 @@ pub(crate) fn project(t:&Table) -> Plan {
         let enters = if given { l::State::of("own") } else { l::State::NOTHING };
         states.push(enters);
         let reference = match v.ty.reference { Some(How::Shared)=>"ref",Some(How::Mutable)=>"mut",_=>"own" };
-        let name = if v.temporary() { v.name.text.clone() } else { v.label.clone() };
+        let name=v.name.text.clone();
         g.columns.push(l::Column { name,hash:(c+1) as u64,places:format!("_{}",s),reference:reference.into(),
             visible_from:t.source.visible_from(v),
             needs_drop:v.ty.needs_drop,writable:v.writable,enters,given,states,

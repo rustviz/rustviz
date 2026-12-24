@@ -66,11 +66,15 @@ pub(crate) struct Table {
 }
 
 pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
+    read_named(tcx,def,&Default::default())
+}
+
+pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visitor_utils::BindingNameCache)->Table {
     let raw = crate::portable::get_body_with_borrowck_facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
     let mut surface=source::surface(tcx,def);
-    let mut p=Places::new(tcx,b,&mut surface);
+    let mut p=Places::new(tcx,b,&mut surface,names);
     let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p);
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();

@@ -100,7 +100,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         let body=&raw.body;
         let graph=Graph::new(tcx,body);
         let mut surface=source::surface(tcx,d);
-        let mut p=Places::new(tcx,body,&mut surface);
+        let mut p=Places::new(tcx,body,&mut surface,&Default::default());
         let (steps,_,_)=events::read(tcx,raw,&graph,&mut p);
         let points=graph.nodes.iter().enumerate().map(|(n,q)| {
             let step=&steps[n];

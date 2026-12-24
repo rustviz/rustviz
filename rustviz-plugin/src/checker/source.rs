@@ -569,6 +569,33 @@ impl Surface<'_> {
         }
     }
 
+    /// Give each binding one spelling before any projections,
+    /// events or captions are made. Equal names in disjoint scopes
+    /// may have the same HIR spelling but occupy different columns.
+    pub(super) fn headings(&self,vars:&mut [Variable],cache:&crate::expr_visitor_utils::BindingNameCache) {
+        use crate::expr_visitor_utils::{display_text,numbered_name};
+        let mut order:Vec<_>=vars.iter().enumerate().filter_map(|(s,v)| {
+            let written=self.named.contains_key(&s) || v.static_def.is_some() || v.captured==Some(s);
+            written.then_some((v.row,v.span.lo(),s))
+        }).collect();
+        order.sort_unstable();
+        let mut used=BTreeSet::new();
+        for (_,_,s) in order {
+            let v=&mut vars[s];
+            let base=match self.named.get(&s) {
+                Some(b)=>display_text(&cache.binding_name(&self.tcx,b.id)),
+                None=>v.name.text.clone(),
+            };
+            let mut n=1;
+            let mut spelling=base.clone();
+            while !used.insert(spelling.clone()) {
+                n+=1;
+                spelling=numbered_name(&base,n);
+            }
+            v.name.text=spelling;
+        }
+    }
+
     /// Debug names belong to compiler locals. To use one in the
     /// drawing we need a binding identifier in the reader's source.
     /// An entire desugared pattern can include a genuine identifier,

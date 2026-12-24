@@ -164,7 +164,8 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 }
 
 impl<'tcx> Places<'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>) -> Self {
+    pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
+               names_in_body:&crate::expr_visitor_utils::BindingNameCache) -> Self {
         let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
@@ -216,21 +217,27 @@ impl<'tcx> Places<'tcx> {
             if p.vars[q.local.index()].storage != Storage::Capture { continue; }
             let id = p.intern(q);
             let v = &mut p.vars[id];
-            let label=if let Some(upvar) = q.projection.iter().find_map(|part| match part {
+            let (label,text)=if let Some(upvar) = q.projection.iter().find_map(|part| match part {
                 Projection::Field(i, _) => upvars.get(i.index()),
                 _ => None,
             }) {
                 v.writable &= upvar.mutability.is_mut();
                 // Debug info joins captured fields with two underscores.
                 // The projected HIR place keeps the actual field names.
-                upvar.to_string(tcx).trim_start_matches('*').to_owned()
-            } else {label};
+                let root=upvar.get_root_variable();
+                let field=upvar.to_string(tcx);
+                let field=field.trim_start_matches('*');
+                let tail=&field[field.find('.').unwrap_or(field.len())..];
+                let heading=names_in_body.binding_name(&tcx,root);
+                (field.to_owned(),format!("{}{tail}",crate::expr_visitor_utils::display_text(&heading)))
+            } else {(label.clone(),label)};
             v.captured=Some(id);
-            v.name.text=label.clone();
+            v.name.text=text;
             v.label=label.clone();
             v.name.var=Some(label);
             v.field=false;
         }
+        syntax.headings(&mut p.vars,names_in_body);
         p
     }
     fn ty(&mut self, t: Ty<'tcx>) -> Rc<Type> {
@@ -287,7 +294,12 @@ impl<'tcx> Places<'tcx> {
                     v.field = !v.key.projection.iter().any(|p| matches!(p, Part::Downcast(_) | Part::Index(_) | Part::ConstantIndex { .. } | Part::Subslice { .. }));
                     v.label = format!("{}.{label}", v.label);
                     if v.field {
-                        v.name.text = if v.temporary() { format!("field {label} of {}",v.name.text) } else { v.label.clone() };
+                        v.name.text = if v.temporary() { format!("field {label} of {}",v.name.text) }
+                        else {
+                            let home=&self.vars[v.captured.unwrap_or_else(||v.root())];
+                            let suffix=v.label.strip_prefix(&home.label).expect("member path");
+                            format!("{}{suffix}",home.name.text)
+                        };
                     } else if !matches!(v.key.projection.last(),Some(Part::Downcast(_))) || label!="0" {
                         v.name.text = format!("the field {label} of {}",v.name.text);
                     }

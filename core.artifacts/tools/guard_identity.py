@@ -104,6 +104,24 @@ def check(pair):
     bad=[]
     def guard(body,p):
         return bool(compiler[body][p['local']].get('guard_ref'))
+    headers=defaultdict(list)
+    for m in cs['marks']['list']:
+        if m['kind']!='Header':continue
+        c=m['on']['Column']
+        for p in c['places']:
+            if p['projection']==['deref'] and guard(c['body'],p):
+                headers[c['body'],p['local']].append(c)
+    def binder(b,q,name):
+        # The raw name lives at a byte span. The displayed name
+        # includes the subscript on precisely this binding's header.
+        cols=headers[b,q['local']]
+        if len(cols)!=1:return False
+        c=cols[0]
+        targets=[p for p in c['places'] if linked(compiler[b],q,p)]
+        return len(targets)==1 and name['text']==c['label'] and any(
+            name.get('var')==u['name']==re.sub('[₀-₉]+$','',c['label']) and
+            positions(raw[b],src,u['name'],targets[0])
+            for u in compiler[b][q['local']]['names'])
     def keeper_name(body,p):
         # The inspector prints fully qualified paths. Product type names
         # use rustc's forced trimmed paths, including nested & and &mut.
@@ -170,9 +188,13 @@ def check(pair):
                 uses[b,q['local']].add(mid)
                 if q['projection'][:1]!=['deref']:
                     bad.append(['named pointer',b,mid,name])
-                elif q['projection']==['deref'] and not any(
-                      name['text']==u['name'] for u in compiler[b][q['local']]['names']):
+                elif q['projection']==['deref'] and not binder(b,q,name):
                     bad.append(['wrong binder',b,mid,name])
+                elif q['projection']==['deref'] and binder(b,q,dict(name,text=name['text']+'₂')):
+                    bad.append(['missed wrong heading',b,mid,name])
+                elif q['projection']==['deref']:
+                    stats['detected wrong heading']+=1
+                    stats['dereferenced name']+=1
                 else:stats['dereferenced name']+=1
     proven=set()
     for (b,s),seen in captures.items():

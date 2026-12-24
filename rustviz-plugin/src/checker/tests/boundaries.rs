@@ -1238,3 +1238,26 @@ fn a_captured_field_is_its_written_place() {
         assert!(!plan.slots.contains(&t.vars[n].root()));
     });
 }
+
+#[test]
+fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
+    use crate::drawing::End;
+    in_body("inline/shadow_identity_a_later_let_in_a_guard_shadows_the_previous_link_first","f",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let xs:Vec<_>=pic.columns.iter().filter(|c|t.vars[c.slot].label=="x").collect();
+        let names:Vec<_>=xs.iter().map(|c|c.drawn.name.as_str()).collect();
+        assert_eq!(names,["x","x₂","x₃","x₄"]);
+        for c in &xs {
+            let v=&t.vars[c.slot];
+            assert_eq!(v.name.text,c.drawn.name);
+            assert_eq!(v.name.var.as_deref(),Some("x"));
+        }
+        let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
+            if pic.columns[c].slot==xs[1].slot)).unwrap();
+        assert!(sent.mark.text().words().contains("moves to x₂."));
+        let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
+            if pic.columns[c].slot==xs[3].slot)).unwrap();
+        assert!(dropped.mark.text().words().contains("x₄"));
+        assert!(!dropped.mark.text().words().contains("x₂"));
+    });
+}

@@ -1,0 +1,226 @@
+[
+  {
+    "change": "Give the exit with no later use of r the use from its sibling",
+    "byte": 203,
+    "original": 20,
+    "wrong": 11,
+    "rustc": [
+      "accepted",
+      "E0502"
+    ],
+    "detected": [
+      [
+        "wrong incoming edges",
+        [
+          "split",
+          203,
+          [
+            [
+              19,
+              20
+            ]
+          ],
+          [
+            [
+              6,
+              11
+            ]
+          ]
+        ]
+      ],
+      [
+        "wrong point",
+        [
+          203,
+          [
+            [
+              "after",
+              [
+                173,
+                223,
+                183,
+                194,
+                "statement"
+              ]
+            ],
+            [
+              "before",
+              [
+                173,
+                223,
+                203,
+                217,
+                "let"
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                20
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                11
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "change": "Put the gap at an operand inside the tuple assignment",
+    "byte": 284,
+    "original": 33,
+    "wrong": 37,
+    "rustc": [
+      "no inserted marker there"
+    ],
+    "detected": [
+      [
+        "wrong incoming edges",
+        [
+          "split",
+          284,
+          [
+            [
+              32,
+              33
+            ]
+          ],
+          [
+            [
+              36,
+              37
+            ]
+          ]
+        ]
+      ],
+      [
+        "wrong point",
+        [
+          284,
+          [
+            [
+              "after",
+              [
+                141,
+                370,
+                163,
+                279,
+                "block expr"
+              ]
+            ],
+            [
+              "before",
+              [
+                141,
+                370,
+                284,
+                314,
+                "let"
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                33
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                37
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "change": "Use the incoming state after the move",
+    "byte": 338,
+    "original": 51,
+    "wrong": 48,
+    "rustc": [
+      "accepted",
+      "E0382"
+    ],
+    "detected": [
+      [
+        "wrong incoming edges",
+        [
+          "split",
+          338,
+          [
+            [
+              50,
+              51
+            ]
+          ],
+          [
+            [
+              47,
+              48
+            ]
+          ]
+        ]
+      ],
+      [
+        "wrong point",
+        [
+          338,
+          [
+            [
+              "after",
+              [
+                141,
+                370,
+                319,
+                333,
+                "let"
+              ]
+            ],
+            [
+              "before",
+              [
+                141,
+                370,
+                338,
+                350,
+                "statement"
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                51
+              ]
+            ]
+          ],
+          [
+            [
+              "split",
+              [
+                48
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  }
+]

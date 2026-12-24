@@ -1,0 +1,37 @@
+{
+  "cases": {
+    "value": [
+      5379,
+      2356
+    ],
+    "preserved": [
+      4922,
+      1651
+    ],
+    "unit block expr": [
+      2697,
+      1637
+    ],
+    "edges agree": [
+      2660,
+      1622
+    ],
+    "agrees": [
+      2660,
+      1622
+    ],
+    "never": [
+      112,
+      60
+    ],
+    "agrees absent": [
+      97,
+      61
+    ],
+    "unit expression": [
+      60,
+      27
+    ]
+  },
+  "examples": {}
+}

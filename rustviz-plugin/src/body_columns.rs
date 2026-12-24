@@ -152,7 +152,6 @@ pub(crate) fn register(
 ) -> BodyColumnIndex {
     use ResourceAccessPoint as Rap;
     let mut idx=BodyColumnIndex::default();
-    let mut names=BTreeSet::new();
     let mut groups=BTreeMap::new();
     let families:BTreeSet<_>=plan.slots.iter().filter_map(|&s| {
         let parent=crate::drawing::family(t,s);
@@ -167,19 +166,11 @@ pub(crate) fn register(
         let field=s!=parent;
         let member_of=field.then(||groups[&parent]);
         let bind=t.source.bindings.get(&s).filter(|_|!field && !v.temporary());
-        let mut name=if let Some(group)=member_of {
-            let prefix=&idx.hash_to_name[&group];
-            let part=v.label.strip_prefix(&t.vars[parent].label).expect("field prefix");
-            format!("{prefix}{part}")
-        } else if let Some(b)=bind {
-            bindings.binding_name(&tcx,b.id)
-        } else { col.name.clone() };
-        if !v.temporary() && !names.insert(name.clone()) {
-            let mut n=2;
-            while !names.insert(crate::expr_visitor_utils::numbered_name(&name,n)) { n+=1; }
-            name=crate::expr_visitor_utils::numbered_name(&name,n);
+        if let Some(group)=member_of.filter(|_|v.temporary()) {
+            let suffix=v.label.strip_prefix(&t.vars[parent].label).expect("field prefix");
+            col.name=format!("{}{suffix}",idx.hash_to_name[&group]);
         }
-        col.name.clone_from(&name);
+        let name=col.name.clone();
         col.hash=hash;
         let pair=(hash,name.clone());
         if let Some(b)=bind {

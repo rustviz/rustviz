@@ -1,0 +1,42 @@
+[
+  [
+    "inline__geometry_routes_sibling_brush_raw_identifier",
+    5,
+    10,
+    "r#gen",
+    [
+      "error: expected identifier, found reserved keyword `gen`",
+      " --> <anon>:1:6"
+    ]
+  ],
+  [
+    "inline__geometry_routes_sibling_brush_raw_identifier",
+    39,
+    44,
+    "r#gen",
+    [
+      "error: expected identifier, found reserved keyword `gen`",
+      " --> <anon>:2:9"
+    ]
+  ],
+  [
+    "inline__geometry_routes_sibling_brush_raw_identifier",
+    66,
+    71,
+    "r#gen",
+    [
+      "error: expected identifier, found reserved keyword `gen`",
+      " --> <anon>:3:13"
+    ]
+  ],
+  [
+    "inline__geometry_routes_sibling_brush_raw_identifier",
+    124,
+    129,
+    "r#gen",
+    [
+      "error: expected identifier, found reserved keyword `gen`",
+      " --> <anon>:6:17"
+    ]
+  ]
+]

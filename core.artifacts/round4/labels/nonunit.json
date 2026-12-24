@@ -1,0 +1,115 @@
+{
+  "cases": {
+    "value rejected": [
+      5266,
+      2332
+    ],
+    "value now unit": [
+      52,
+      35
+    ],
+    "never no successor": [
+      112,
+      60
+    ],
+    "value no successor": [
+      61,
+      34
+    ]
+  },
+  "examples": {
+    "value rejected": [
+      [
+        "aggregate_hold_end_1941",
+        1210,
+        1216,
+        1212,
+        1214,
+        false
+      ],
+      [
+        [
+          "E0308",
+          "`if` and `else` have incompatible types"
+        ]
+      ]
+    ],
+    "value now unit": [
+      [
+        "approx_async_135",
+        426,
+        431,
+        428,
+        429,
+        false
+      ],
+      [
+        [
+          [
+            true,
+            true,
+            false
+          ]
+        ],
+        [
+          [
+            438,
+            446
+          ],
+          [
+            438,
+            446
+          ],
+          [
+            438,
+            446
+          ],
+          [
+            446,
+            447
+          ]
+        ]
+      ]
+    ],
+    "never no successor": [
+      [
+        "borrow_ends_from_facts_review",
+        1026,
+        1049,
+        1032,
+        1047,
+        true
+      ],
+      [
+        [
+          [
+            true,
+            false,
+            true
+          ]
+        ],
+        []
+      ]
+    ],
+    "value no successor": [
+      [
+        "breakless_loop_return_1041",
+        522,
+        611,
+        528,
+        609,
+        false
+      ],
+      [
+        [
+          [
+            true,
+            false,
+            true
+          ]
+        ],
+        []
+      ]
+    ]
+  }
+}

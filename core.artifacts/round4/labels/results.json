@@ -1,0 +1,2090 @@
+{
+  "before": "written23",
+  "after": "written24",
+  "original": {
+    "questions": {
+      "confirmed": [
+        399785,
+        4705
+      ],
+      "contradicted": [
+        6280,
+        2097
+      ],
+      "undecided": [
+        5688,
+        1130
+      ]
+    },
+    "raw": [
+      6280,
+      2097
+    ],
+    "matched": [
+      4201,
+      1408
+    ],
+    "frozen": [
+      3380,
+      1052
+    ],
+    "repaired": [
+      1636,
+      612
+    ],
+    "both": [
+      0,
+      0
+    ],
+    "controls": 12029,
+    "groups": {
+      "all": [
+        6280,
+        2097
+      ],
+      "review": [
+        3380,
+        1052
+      ],
+      "measurement": [
+        2900,
+        1392
+      ],
+      "review destination of an operand": [
+        866,
+        164
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "review passage endpoints": [
+        591,
+        274
+      ],
+      "measurement kind 13 names no unused holder": [
+        553,
+        321
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review release of a loan": [
+        466,
+        154
+      ],
+      "measurement no longer live at entry of arm": [
+        382,
+        137
+      ],
+      "review destruction and remaining value": [
+        274,
+        182
+      ],
+      "review state at insertion on line": [
+        243,
+        79
+      ],
+      "review origin and destination of a borrow": [
+        229,
+        66
+      ],
+      "measurement compiler raw pointer type": [
+        220,
+        17
+      ],
+      "review target and holders of a loan": [
+        218,
+        93
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "measurement reference made for a guard": [
+        189,
+        125
+      ],
+      "review operand classified as read": [
+        130,
+        103
+      ],
+      "measurement judge names predecessor": [
+        120,
+        24
+      ],
+      "measurement different body": [
+        75,
+        24
+      ],
+      "review placement of scope exit": [
+        59,
+        43
+      ],
+      "review duration of a loan": [
+        26,
+        11
+      ],
+      "review move building": [
+        21,
+        16
+      ],
+      "review state readonly": [
+        21,
+        6
+      ],
+      "review branch condition": [
+        17,
+        14
+      ],
+      "measurement untracked reference instruction": [
+        10,
+        3
+      ],
+      "review holder going": [
+        8,
+        4
+      ]
+    },
+    "proofs": {
+      "original proofs": [
+        2900,
+        1392
+      ],
+      "review operand classified as read": [
+        101,
+        77
+      ],
+      "review": [
+        1636,
+        612
+      ],
+      "review target and holders of a loan": [
+        218,
+        93
+      ],
+      "review origin and destination of a borrow": [
+        103,
+        35
+      ],
+      "review destination of an operand": [
+        334,
+        90
+      ],
+      "review release of a loan": [
+        301,
+        125
+      ],
+      "review placement of scope exit": [
+        59,
+        43
+      ],
+      "review passage endpoints": [
+        123,
+        65
+      ],
+      "review state when a parameter arrives": [
+        16,
+        10
+      ],
+      "review destruction and remaining value": [
+        134,
+        101
+      ],
+      "confirmed by calls and closures": [
+        342,
+        162
+      ],
+      "resolved state when a parameter arrives": [
+        195,
+        120
+      ],
+      "confirmed by loan on one arm": [
+        165,
+        56
+      ],
+      "resolved release of a loan": [
+        165,
+        56
+      ],
+      "confirmed by temporary with a real drop": [
+        958,
+        285
+      ],
+      "resolved passage endpoints": [
+        468,
+        239
+      ],
+      "resolved destination of an operand": [
+        532,
+        85
+      ],
+      "review state at insertion on line": [
+        154,
+        58
+      ],
+      "review duration of a loan": [
+        26,
+        11
+      ],
+      "resolved operand classified as read": [
+        29,
+        29
+      ],
+      "resolved origin and destination of a borrow": [
+        126,
+        32
+      ],
+      "review move building": [
+        21,
+        16
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "confirmed by Box destructor": [
+        140,
+        95
+      ],
+      "resolved destruction and remaining value": [
+        140,
+        95
+      ],
+      "confirmed by function pointer": [
+        139,
+        23
+      ],
+      "resolved state at insertion on line": [
+        89,
+        21
+      ],
+      "review state readonly": [
+        21,
+        6
+      ],
+      "review branch condition": [
+        17,
+        14
+      ]
+    }
+  },
+  "now": {
+    "questions": {
+      "confirmed": [
+        399599,
+        4705
+      ],
+      "contradicted": [
+        6460,
+        2123
+      ],
+      "undecided": [
+        5700,
+        1131
+      ]
+    },
+    "raw": [
+      6460,
+      2123
+    ],
+    "matched": [
+      4381,
+      1438
+    ],
+    "frozen": [
+      3538,
+      1088
+    ],
+    "repaired": [
+      1796,
+      655
+    ],
+    "both": [
+      0,
+      0
+    ],
+    "controls": 12017,
+    "groups": {
+      "all": [
+        6460,
+        2123
+      ],
+      "review": [
+        3538,
+        1088
+      ],
+      "measurement": [
+        2922,
+        1393
+      ],
+      "review destination of an operand": [
+        1008,
+        212
+      ],
+      "measurement read and write on one mark": [
+        849,
+        540
+      ],
+      "review passage endpoints": [
+        597,
+        279
+      ],
+      "measurement kind 13 names no unused holder": [
+        553,
+        321
+      ],
+      "measurement discriminant and move on one mark": [
+        502,
+        398
+      ],
+      "review release of a loan": [
+        466,
+        154
+      ],
+      "measurement no longer live at entry of arm": [
+        382,
+        137
+      ],
+      "review destruction and remaining value": [
+        275,
+        183
+      ],
+      "review state at insertion on line": [
+        246,
+        80
+      ],
+      "review origin and destination of a borrow": [
+        229,
+        66
+      ],
+      "review target and holders of a loan": [
+        222,
+        95
+      ],
+      "measurement compiler raw pointer type": [
+        220,
+        17
+      ],
+      "review state when a parameter arrives": [
+        211,
+        127
+      ],
+      "measurement reference made for a guard": [
+        189,
+        125
+      ],
+      "review operand classified as read": [
+        130,
+        103
+      ],
+      "measurement judge names predecessor": [
+        120,
+        24
+      ],
+      "measurement different body": [
+        75,
+        24
+      ],
+      "review placement of scope exit": [
+        61,
+        45
+      ],
+      "measurement untracked reference instruction": [
+        30,
+        12
+      ],
+      "review duration of a loan": [
+        26,
+        11
+      ],
+      "review move building": [
+        21,
+        16
+      ],
+      "review state readonly": [
+        21,
+        6
+      ],
+      "review branch condition": [
+        17,
+        14
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "measurement tracked reference instruction": [
+        2,
+        1
+      ]
+    },
+    "proofs": {
+      "original proofs": [
+        2922,
+        1393
+      ],
+      "review operand classified as read": [
+        101,
+        77
+      ],
+      "review": [
+        1796,
+        655
+      ],
+      "review target and holders of a loan": [
+        222,
+        95
+      ],
+      "review destination of an operand": [
+        476,
+        138
+      ],
+      "review origin and destination of a borrow": [
+        103,
+        35
+      ],
+      "review release of a loan": [
+        301,
+        125
+      ],
+      "review placement of scope exit": [
+        61,
+        45
+      ],
+      "review passage endpoints": [
+        129,
+        71
+      ],
+      "review state when a parameter arrives": [
+        18,
+        11
+      ],
+      "review destruction and remaining value": [
+        135,
+        102
+      ],
+      "confirmed by calls and closures": [
+        340,
+        161
+      ],
+      "resolved state when a parameter arrives": [
+        193,
+        119
+      ],
+      "confirmed by loan on one arm": [
+        165,
+        56
+      ],
+      "resolved release of a loan": [
+        165,
+        56
+      ],
+      "confirmed by temporary with a real drop": [
+        958,
+        285
+      ],
+      "resolved passage endpoints": [
+        468,
+        239
+      ],
+      "resolved destination of an operand": [
+        532,
+        85
+      ],
+      "review state at insertion on line": [
+        157,
+        59
+      ],
+      "review duration of a loan": [
+        26,
+        11
+      ],
+      "resolved operand classified as read": [
+        29,
+        29
+      ],
+      "resolved origin and destination of a borrow": [
+        126,
+        32
+      ],
+      "review move building": [
+        21,
+        16
+      ],
+      "review holder going": [
+        8,
+        4
+      ],
+      "confirmed by Box destructor": [
+        140,
+        95
+      ],
+      "resolved destruction and remaining value": [
+        140,
+        95
+      ],
+      "confirmed by function pointer": [
+        139,
+        23
+      ],
+      "resolved state at insertion on line": [
+        89,
+        21
+      ],
+      "review state readonly": [
+        21,
+        6
+      ],
+      "review branch condition": [
+        17,
+        14
+      ]
+    }
+  },
+  "changes": {
+    "branch condition": {
+      "before": [
+        17,
+        14
+      ],
+      "after": [
+        17,
+        14
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        0,
+        0
+      ]
+    },
+    "destination of an operand": {
+      "before": [
+        334,
+        90
+      ],
+      "after": [
+        476,
+        138
+      ],
+      "out": [
+        10,
+        4
+      ],
+      "added": [
+        152,
+        53
+      ]
+    },
+    "destruction and remaining value": {
+      "before": [
+        134,
+        101
+      ],
+      "after": [
+        135,
+        102
+      ],
+      "out": [
+        2,
+        2
+      ],
+      "added": [
+        3,
+        3
+      ]
+    },
+    "duration of a loan": {
+      "before": [
+        26,
+        11
+      ],
+      "after": [
+        26,
+        11
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        0,
+        0
+      ]
+    },
+    "holder going": {
+      "before": [
+        8,
+        4
+      ],
+      "after": [
+        8,
+        4
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        0,
+        0
+      ]
+    },
+    "move building": {
+      "before": [
+        21,
+        16
+      ],
+      "after": [
+        21,
+        16
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        0,
+        0
+      ]
+    },
+    "operand classified as read": {
+      "before": [
+        101,
+        77
+      ],
+      "after": [
+        101,
+        77
+      ],
+      "out": [
+        1,
+        1
+      ],
+      "added": [
+        1,
+        1
+      ]
+    },
+    "origin and destination of a borrow": {
+      "before": [
+        103,
+        35
+      ],
+      "after": [
+        103,
+        35
+      ],
+      "out": [
+        19,
+        7
+      ],
+      "added": [
+        19,
+        7
+      ]
+    },
+    "passage endpoints": {
+      "before": [
+        123,
+        65
+      ],
+      "after": [
+        129,
+        71
+      ],
+      "out": [
+        4,
+        4
+      ],
+      "added": [
+        10,
+        10
+      ]
+    },
+    "placement of scope exit": {
+      "before": [
+        59,
+        43
+      ],
+      "after": [
+        61,
+        45
+      ],
+      "out": [
+        1,
+        1
+      ],
+      "added": [
+        3,
+        3
+      ]
+    },
+    "release of a loan": {
+      "before": [
+        301,
+        125
+      ],
+      "after": [
+        301,
+        125
+      ],
+      "out": [
+        6,
+        1
+      ],
+      "added": [
+        6,
+        1
+      ]
+    },
+    "state at insertion on line": {
+      "before": [
+        154,
+        58
+      ],
+      "after": [
+        157,
+        59
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        3,
+        1
+      ]
+    },
+    "state readonly": {
+      "before": [
+        21,
+        6
+      ],
+      "after": [
+        21,
+        6
+      ],
+      "out": [
+        0,
+        0
+      ],
+      "added": [
+        0,
+        0
+      ]
+    },
+    "state when a parameter arrives": {
+      "before": [
+        16,
+        10
+      ],
+      "after": [
+        18,
+        11
+      ],
+      "out": [
+        2,
+        2
+      ],
+      "added": [
+        4,
+        3
+      ]
+    },
+    "target and holders of a loan": {
+      "before": [
+        218,
+        93
+      ],
+      "after": [
+        222,
+        95
+      ],
+      "out": [
+        6,
+        4
+      ],
+      "added": [
+        10,
+        6
+      ]
+    }
+  },
+  "audit": {
+    "summary": {
+      "counts": {
+        "5.states": 16767,
+        "arrow": 48238,
+        "bracket": 10129,
+        "bracket.no-claim": 640,
+        "branch_line": 12931,
+        "branch_line.no-claim": 1593,
+        "call": 21067,
+        "closure_frame": 805,
+        "closure_frame.no-claim": 805,
+        "dot": 123921,
+        "dot.no-claim": 16678,
+        "fn": 19273,
+        "header": 37188,
+        "header.no-claim": 1443,
+        "line": 172418,
+        "line.no-claim": 15174
+      },
+      "problems": {},
+      "programs": 4706,
+      "statuses": {
+        "ok": 4706
+      }
+    },
+    "svg": {
+      "counts": {
+        "elements.arrow": 48238,
+        "elements.bracket": 10129,
+        "elements.call": 21067,
+        "elements.dot": 123921,
+        "elements.fn": 19273,
+        "elements.line": 185349,
+        "inside-expression": 16767,
+        "inside-strand": 640,
+        "junctions": 16678,
+        "raw.bracket-count": 640,
+        "raw.no-text-bracket": 640,
+        "raw.no-text-dot": 16678,
+        "raw.no-text-line": 16767,
+        "raw.silent-bracket": 640,
+        "raw.silent-dot": 16678,
+        "raw.silent-line": 16767,
+        "raw.states": 16767,
+        "wanted.arrow": 48654,
+        "wanted.bracket": 10129,
+        "wanted.call": 21667,
+        "wanted.dot": 165047,
+        "wanted.fn": 19273,
+        "wanted.line": 185349
+      },
+      "files": 4706,
+      "programs": {}
+    },
+    "geometry-trials": {
+      "bracket-pointer": 305,
+      "junction-state": 2833,
+      "missed": 0,
+      "silent-dot": 4704,
+      "silent-hover": 2833,
+      "silent-over-statement": 305,
+      "untyped-junction": 2833,
+      "wrong-junction": 2833
+    },
+    "written": {
+      "cases": {
+        "additional analysis edge": [
+          2,
+          2
+        ],
+        "exit to gap": [
+          77760,
+          4185
+        ],
+        "exit to no gap": [
+          7433,
+          1443
+        ],
+        "inside operation": [
+          92714,
+          4635
+        ],
+        "multiple Arrow": [
+          613,
+          335
+        ],
+        "multiple Call": [
+          22,
+          21
+        ],
+        "multiple Dot": [
+          1238,
+          381
+        ],
+        "multiple Function": [
+          210,
+          124
+        ],
+        "needs two or more conditions": [
+          2083,
+          382
+        ],
+        "operations": [
+          49794,
+          4706
+        ],
+        "partial join": [
+          47,
+          43
+        ],
+        "resumed operands": [
+          1891,
+          419
+        ],
+        "statement state": [
+          158664,
+          4677
+        ],
+        "through live operand": [
+          18,
+          13
+        ],
+        "visible end": [
+          24201,
+          2628
+        ]
+      }
+    },
+    "edges": {
+      "counts": {
+        "back arrows": [
+          6745,
+          2089
+        ],
+        "compiler end": [
+          24201,
+          2628
+        ],
+        "end occurrences": [
+          24201,
+          2628
+        ],
+        "marks": [
+          21026,
+          2628
+        ],
+        "reasonless": [
+          670,
+          377
+        ],
+        "shortened arrow ID": [
+          1,
+          1
+        ]
+      }
+    },
+    "origins": {
+      "cases": {
+        "claim BorrowEnds same": [
+          23514,
+          2628
+        ],
+        "claim BorrowMade same": [
+          45931,
+          4212
+        ],
+        "claim Borrowed same": [
+          12448,
+          1930
+        ],
+        "claim IsBorrowing same": [
+          5548,
+          1309
+        ],
+        "claim Reserved same": [
+          65,
+          27
+        ],
+        "claim UntilDrop same": [
+          186,
+          90
+        ],
+        "fact same": [
+          88037,
+          4212
+        ],
+        "mentions BorrowEnds": [
+          22460,
+          2628
+        ],
+        "mentions BorrowMade": [
+          53170,
+          4282
+        ],
+        "mentions Borrowed": [
+          12448,
+          1930
+        ],
+        "mentions IsBorrowing": [
+          5434,
+          1417
+        ],
+        "mentions Reserved": [
+          65,
+          27
+        ],
+        "mentions UntilDrop": [
+          186,
+          90
+        ],
+        "spelling complex BorrowEnds": [
+          789,
+          193
+        ],
+        "spelling complex BorrowMade": [
+          687,
+          259
+        ],
+        "spelling complex Borrowed": [
+          173,
+          71
+        ],
+        "spelling complex IsBorrowing": [
+          16,
+          4
+        ],
+        "spelling temporary BorrowEnds": [
+          550,
+          118
+        ],
+        "spelling temporary BorrowMade": [
+          1096,
+          314
+        ],
+        "spelling temporary Borrowed": [
+          437,
+          43
+        ],
+        "untracked BorrowMade": [
+          7239,
+          1506
+        ],
+        "untracked IsBorrowing": [
+          508,
+          178
+        ]
+      }
+    },
+    "drop-paths": {
+      "cases": {
+        "occurrences": [
+          17408,
+          4106
+        ],
+        "confirmed by second compiler dump": [
+          13252,
+          3931
+        ],
+        "exit Always": [
+          1433,
+          656
+        ],
+        "field": [
+          672,
+          264
+        ],
+        "exit Never": [
+          551,
+          273
+        ],
+        "on parent": [
+          289,
+          189
+        ],
+        "confirmed destructor call": [
+          219,
+          119
+        ],
+        "exit Sometimes": [
+          129,
+          67
+        ],
+        "Sometimes to Never": [
+          66,
+          55
+        ],
+        "Sometimes to Always": [
+          63,
+          46
+        ],
+        "confirmed through lowered pointer": [
+          40,
+          28
+        ],
+        "confirmed through coroutine field": [
+          5,
+          2
+        ],
+        "confirmed through captured field": [
+          2,
+          2
+        ]
+      }
+    },
+    "guard-alias": {
+      "counts": {
+        "projected capture column": [
+          655,
+          369
+        ],
+        "wrong capture rejected": [
+          4108,
+          369
+        ],
+        "environment rejected": [
+          4108,
+          369
+        ],
+        "projected capture name": [
+          3453,
+          369
+        ],
+        "closure with its own drop": [
+          61,
+          22
+        ],
+        "same named binding": [
+          218,
+          171
+        ],
+        "detected missing dereference": [
+          218,
+          171
+        ],
+        "detected missing binding": [
+          218,
+          171
+        ],
+        "dereferenced name": [
+          337,
+          164
+        ],
+        "verified iterator": [
+          33,
+          33
+        ],
+        "wrong iterator rejected": [
+          33,
+          33
+        ],
+        "wrong iterator spelling rejected": [
+          33,
+          33
+        ],
+        "temporary across a gap": [
+          18,
+          17
+        ],
+        "keeper name": [
+          151,
+          17
+        ],
+        "keeper of named capture": [
+          2,
+          2
+        ]
+      },
+      "raw": 1517,
+      "verified": 1517,
+      "unresolved": [],
+      "failures": [
+        [
+          "c1__todo_actions",
+          "wrong binder",
+          13,
+          "i₂@L11:dot:acquire+test",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "i₂",
+            "var": "i"
+          }
+        ],
+        [
+          "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+          "wrong binder",
+          3,
+          "s₂@L5:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+          "wrong binder",
+          3,
+          "s₂@L5:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+          "wrong binder",
+          3,
+          "s₂@L6:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+          "wrong binder",
+          3,
+          "s₂@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+          "wrong binder",
+          3,
+          "s₂@L6:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+          "wrong binder",
+          3,
+          "s₂@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__geometry_routes_ports_guarded_move_ends_on_its_own_arm",
+          "wrong binder",
+          3,
+          "url₃@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 30,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "url₃",
+            "var": "url"
+          }
+        ],
+        [
+          "inline__geometry_routes_ports_guarded_move_ends_on_its_own_arm",
+          "wrong binder",
+          3,
+          "url₃@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 30,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "url₃",
+            "var": "url"
+          }
+        ],
+        [
+          "inline__geometry_routes_terminal_path_ref_empty",
+          "wrong binder",
+          3,
+          "s₂@L6:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__geometry_routes_terminal_path_ref_empty",
+          "wrong binder",
+          3,
+          "s₂@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__guard_attempt_guard_stub_another_transfer",
+          "wrong binder",
+          3,
+          "x₂@L3:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 6,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "x₂",
+            "var": "x"
+          }
+        ],
+        [
+          "inline__guard_attempt_guard_stub_another_transfer",
+          "wrong binder",
+          3,
+          "x₂@L3:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 6,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "x₂",
+            "var": "x"
+          }
+        ],
+        [
+          "inline__guard_line_guard_line_chain_of_copies",
+          "wrong binder",
+          3,
+          "p₂@L7:dot:acquire+owner_go_out_of_scope+test",
+          {
+            "place": {
+              "local": 28,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "p₂",
+            "var": "p"
+          }
+        ],
+        [
+          "inline__guard_line_guard_line_three_tests",
+          "wrong binder",
+          3,
+          "w₂@L4:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 10,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "w₂",
+            "var": "w"
+          }
+        ],
+        [
+          "inline__guard_line_guard_line_three_tests",
+          "wrong binder",
+          3,
+          "w₃@L5:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 14,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "w₃",
+            "var": "w"
+          }
+        ],
+        [
+          "inline__guard_line_guard_line_three_tests",
+          "wrong binder",
+          3,
+          "w₂@L4:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 10,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "w₂",
+            "var": "w"
+          }
+        ],
+        [
+          "inline__guard_line_guard_line_three_tests",
+          "wrong binder",
+          3,
+          "w₃@L5:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 14,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "w₃",
+            "var": "w"
+          }
+        ],
+        [
+          "inline__guard_ref_two_pattern_copies",
+          "wrong binder",
+          3,
+          "n₂@L4:dot:acquire+test",
+          {
+            "place": {
+              "local": 11,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "n₂",
+            "var": "n"
+          }
+        ],
+        [
+          "inline__guard_retries_the_second_guard_names_its_own_take",
+          "wrong binder",
+          3,
+          "s₂@L6:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__guard_retries_the_second_guard_names_its_own_take",
+          "wrong binder",
+          3,
+          "s₂₂@L7:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 25,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__guard_retries_the_second_guard_names_its_own_take",
+          "wrong binder",
+          3,
+          "s₂@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__guard_retries_the_second_guard_names_its_own_take",
+          "wrong binder",
+          3,
+          "s₂₂@L7:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 25,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+          "wrong binder",
+          3,
+          "s₂@L5:dot:acquire+borrow+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+          "wrong binder",
+          3,
+          "s₂₂@L6:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+          {
+            "place": {
+              "local": 25,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+          "wrong binder",
+          3,
+          "s₂@L5:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 19,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂",
+            "var": "s"
+          }
+        ],
+        [
+          "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+          "wrong binder",
+          3,
+          "s₂₂@L6:call:pass_by_static_reference",
+          {
+            "place": {
+              "local": 25,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s₂₂",
+            "var": "s"
+          }
+        ],
+        [
+          "learner__match_at_ranges",
+          "wrong binder",
+          3,
+          "n₃@L10:dot:acquire+owner_go_out_of_scope+test",
+          {
+            "place": {
+              "local": 45,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "n₃",
+            "var": "n"
+          }
+        ],
+        [
+          "learner__match_guard_on_number",
+          "wrong binder",
+          3,
+          "n₂@L4:dot:acquire+test",
+          {
+            "place": {
+              "local": 9,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "n₂",
+            "var": "n"
+          }
+        ],
+        [
+          "shadow_match_arm",
+          "wrong binder",
+          3,
+          "n₂@L9:dot:acquire+borrow+owner_go_out_of_scope+test",
+          {
+            "place": {
+              "local": 6,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "n₂",
+            "var": "n"
+          }
+        ]
+      ]
+    },
+    "positive-probes": {
+      "cases": {
+        "same body": [
+          12112,
+          1930
+        ],
+        "probe failure": [
+          2,
+          1
+        ]
+      },
+      "rows": 8759
+    },
+    "strand-paths": {
+      "cases": {
+        "sections": [
+          10129,
+          2555
+        ],
+        "outlines": [
+          7296,
+          2555
+        ],
+        "damaged": [
+          7296,
+          2555
+        ],
+        "exact target": [
+          2921,
+          987
+        ],
+        "overlap with target": [
+          4798,
+          986
+        ],
+        "divided": [
+          1446,
+          912
+        ],
+        "raw no hit": [
+          640,
+          305
+        ],
+        "inside-expression": [
+          640,
+          305
+        ]
+      }
+    },
+    "visible-temps": {
+      "cases": {
+        "drop blocks only": [
+          4,
+          3
+        ],
+        "drop matched twice": [
+          1112,
+          564
+        ],
+        "error column without lifetime": [
+          741,
+          494
+        ],
+        "error keeper": [
+          2,
+          2
+        ],
+        "error name without lifetime": [
+          774,
+          523
+        ],
+        "lifetime hidden": [
+          450,
+          341
+        ],
+        "named place": [
+          2205,
+          1179
+        ],
+        "same type and row": [
+          28,
+          27
+        ],
+        "sole keeper at boundary": [
+          332,
+          252
+        ],
+        "visible place": [
+          1876,
+          972
+        ]
+      }
+    },
+    "claim-changes": {
+      "previous": "written23",
+      "now": "written24",
+      "programs": 4706,
+      "changed": 543,
+      "claims": {
+        "claim out": [
+          9280,
+          543
+        ],
+        "claim in": [
+          9280,
+          543
+        ],
+        "new mark": [
+          164,
+          6
+        ]
+      },
+      "kinds": {
+        "claim out": {
+          "Assigning": 907,
+          "BorrowEnds": 565,
+          "BorrowMade": 1545,
+          "CopiedTo": 415,
+          "GetsNew": 1218,
+          "Holds": 1145,
+          "NotMut": 546,
+          "OutOfScope": 615,
+          "Borrowed": 236,
+          "Declared": 309,
+          "IsBorrowing": 120,
+          "MovedOut": 187,
+          "Moves": 933,
+          "IsReference": 190,
+          "PassingMutable": 70,
+          "Reads": 85,
+          "CopiedIntoNew": 45,
+          "Passed": 128,
+          "UntilDrop": 5,
+          "Changes": 10,
+          "ChangesThrough": 1,
+          "Reserved": 2,
+          "NoValue": 2,
+          "RawPointer": 1
+        },
+        "claim in": {
+          "Assigning": 907,
+          "BorrowEnds": 565,
+          "BorrowMade": 1545,
+          "CopiedTo": 415,
+          "GetsNew": 1218,
+          "Holds": 1145,
+          "NotMut": 546,
+          "OutOfScope": 615,
+          "Borrowed": 236,
+          "Declared": 309,
+          "IsBorrowing": 120,
+          "MovedOut": 187,
+          "Moves": 933,
+          "IsReference": 190,
+          "PassingMutable": 70,
+          "Reads": 85,
+          "CopiedIntoNew": 45,
+          "Passed": 128,
+          "UntilDrop": 5,
+          "Changes": 10,
+          "ChangesThrough": 1,
+          "Reserved": 2,
+          "NoValue": 2,
+          "RawPointer": 1
+        },
+        "new mark": {
+          "Assigning": 11,
+          "BorrowEnds": 6,
+          "BorrowMade": 12,
+          "Declared": 1,
+          "GetsNew": 27,
+          "Holds": 39,
+          "IsBorrowing": 1,
+          "ItMovedOut": 8,
+          "ItsDropped": 5,
+          "NotMut": 6,
+          "OutOfScope": 7,
+          "UntilDrop": 1,
+          "MovedOut": 23,
+          "Moves": 12,
+          "DroppedIfThere": 1,
+          "OtherPathBeside": 1,
+          "Borrowed": 3
+        }
+      }
+    }
+  },
+  "structure": {
+    "structure": {
+      "activity": {
+        "calls.hidden": 23030,
+        "calls.no-transfer": 1443,
+        "calls.signed": 33654,
+        "junctions": 15635
+      },
+      "causes": {},
+      "files": 4486,
+      "outside": {},
+      "programs": {},
+      "properties": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "exact": {
+      "dashed": [
+        11452,
+        2372
+      ],
+      "error elsewhere": [
+        42012,
+        4120
+      ],
+      "exact state": [
+        849,
+        258
+      ],
+      "exact word": [
+        7,
+        3
+      ],
+      "other error": [
+        188935,
+        4347
+      ],
+      "point bound": [
+        146376,
+        4447
+      ],
+      "point different body": [
+        833,
+        127
+      ],
+      "point different declaration": [
+        630,
+        118
+      ],
+      "point no HIR column": [
+        19,
+        11
+      ],
+      "q matched": [
+        146154,
+        4447
+      ],
+      "q no solid line": [
+        27102,
+        2603
+      ],
+      "q other binding": [
+        371,
+        110
+      ],
+      "q unreachable": [
+        4517,
+        849
+      ],
+      "raw state": [
+        1835,
+        395
+      ],
+      "raw unexplained-read": [
+        79,
+        37
+      ],
+      "raw word": [
+        234,
+        67
+      ],
+      "solid": [
+        165616,
+        4460
+      ],
+      "state agree bound": [
+        356828,
+        4447
+      ],
+      "state agree different body": [
+        1032,
+        100
+      ],
+      "state agree different declaration": [
+        769,
+        86
+      ],
+      "state agree no HIR column": [
+        21,
+        11
+      ],
+      "state different body": [
+        480,
+        76
+      ],
+      "state different declaration": [
+        506,
+        83
+      ],
+      "state point also disagrees": [
+        38,
+        17
+      ],
+      "state probe met itself in loop": [
+        797,
+        239
+      ],
+      "state same next Code": [
+        4,
+        2
+      ],
+      "state same row Code": [
+        4,
+        1
+      ],
+      "state same row Silent": [
+        6,
+        2
+      ],
+      "unexplained-read different body": [
+        60,
+        26
+      ],
+      "unexplained-read different declaration": [
+        19,
+        11
+      ],
+      "without words": [
+        15808,
+        2135
+      ],
+      "word agree bound": [
+        46339,
+        3284
+      ],
+      "word agree different declaration": [
+        83,
+        31
+      ],
+      "word different declaration": [
+        227,
+        64
+      ],
+      "word word disagrees with chosen instruction": [
+        7,
+        3
+      ]
+    },
+    "subjects": {
+      "column itself": [
+        10457,
+        1719
+      ],
+      "agree mut": [
+        699,
+        233
+      ],
+      "agree read": [
+        699,
+        233
+      ],
+      "part": [
+        504,
+        170
+      ],
+      "other or unresolved binding": [
+        482,
+        69
+      ],
+      "agree assign": [
+        230,
+        91
+      ],
+      "referent": [
+        212,
+        80
+      ],
+      "no source expression": [
+        201,
+        75
+      ],
+      "other refusal Mutable mut E0501": [
+        17,
+        9
+      ],
+      "other refusal Mutable read E0501": [
+        17,
+        9
+      ],
+      "other subject": [
+        9,
+        7
+      ],
+      "no comparison": [
+        1,
+        1
+      ]
+    },
+    "limits-at-gaps": {
+      "cases": {
+        "shown": [
+          11825,
+          1842
+        ],
+        "same body": [
+          11823,
+          1841
+        ],
+        "file not asked": [
+          2,
+          1
+        ]
+      }
+    }
+  }
+}
