@@ -1,0 +1,118 @@
+[
+  {
+    "program": "issue_1909_review_closure",
+    "arrow": "c@b7_p2>the_temporary_closure@L22:arrow:move",
+    "objection": "it doesn't name the_temporary_closure: nothing in it goes from c to the_temporary_closure",
+    "body": "interrupted",
+    "instruction": [
+      1,
+      2
+    ],
+    "kind": "Assignment",
+    "origin": {
+      "local": 3,
+      "projection": []
+    },
+    "destination": {
+      "local": 9,
+      "projection": []
+    },
+    "later_call": [
+      [
+        3,
+        3
+      ]
+    ],
+    "drop_in_elaborated_mir": [
+      [
+        2,
+        4
+      ]
+    ]
+  },
+  {
+    "program": "move_evaluation_review",
+    "arrow": "f@b17_p0>the_temporary_closure@L50:arrow:move",
+    "objection": "it doesn't name the_temporary_closure: nothing in it goes from f to the_temporary_closure",
+    "body": "maybe_call",
+    "instruction": [
+      0,
+      5
+    ],
+    "kind": "Assignment",
+    "origin": {
+      "local": 3,
+      "projection": []
+    },
+    "destination": {
+      "local": 5,
+      "projection": []
+    },
+    "later_call": [
+      [
+        4,
+        5
+      ]
+    ],
+    "drop_in_elaborated_mir": [
+      [
+        5,
+        4
+      ]
+    ]
+  },
+  {
+    "program": "rv3_closure_review",
+    "arrow": "f@b11_p2>the_temporary_closure@L28:arrow:move",
+    "objection": "it doesn't name the_temporary_closure: nothing in it goes from f to the_temporary_closure",
+    "body": "staged_move",
+    "instruction": [
+      1,
+      2
+    ],
+    "kind": "Assignment",
+    "origin": {
+      "local": 4,
+      "projection": []
+    },
+    "destination": {
+      "local": 9,
+      "projection": []
+    },
+    "later_call": [
+      [
+        3,
+        3
+      ]
+    ],
+    "drop_in_elaborated_mir": [
+      [
+        2,
+        4
+      ]
+    ]
+  },
+  {
+    "program": "y2_owner_value",
+    "arrow": "std::hint::black_box>the_temporary_closure@L36:arrow:move",
+    "objection": "it doesn't name the_temporary_closure: nothing in it goes from std::hint::black_box to the_temporary_closure",
+    "body": "closure_resource",
+    "instruction": [
+      1,
+      4
+    ],
+    "kind": "CallResult",
+    "origin": "std::hint::black_box",
+    "destination": {
+      "local": 2,
+      "projection": []
+    },
+    "later_call": [],
+    "drop_in_elaborated_mir": [
+      [
+        2,
+        1
+      ]
+    ]
+  }
+]

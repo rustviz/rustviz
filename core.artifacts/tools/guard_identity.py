@@ -8,7 +8,7 @@ from collections import Counter,defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent))
-from written_names import positions,dereference
+from written_names import positions,dereference,capture_heading
 
 def names(x):
     if isinstance(x,list):
@@ -84,13 +84,23 @@ def check(pair):
             life=table[b]['lifetimes'].get('1')
             var=compiler[b][1]
             location=re.fullmatch(r'\{closure@(?:.*/)?([^/]+?:\d+:\d+): \d+:\d+\}',var['ty'])
-            if (location and name=='the temporary {closure@'+location[1]+'}' and
+            # The raw MIR must identify a particular closure, with
+            # its concrete location. Such a location on the page is a leak.
+            if (location and name=='the temporary closure' and
                 var['arg'] and var['needs_drop'] and life and 'Drop' in life[0] and
                 life[1][0] and life[1][1]['frequency']!='Never' and
                 any(not x['cleanup'] and x['runtime'][0] in life[1][1]['blocks']
                     and x.get('place',{}).get('local')==1 for x in raw[b]['runtime'])):
                 stats['closure with its own drop']+=1
                 return
+        projected = capture_heading(compiler[b][q["local"]], q)
+        if projected and kind == "column":
+            ident, expected = projected
+            if re.sub("[₀-₉]+", "", name) != expected or expected == ident:
+                bad.append(["capture dereference", b, mid, q, name, expected])
+                return
+            stats["full capture projection"] += 1
+            name = ident
         if not capture(raw[b],src,q,name):
             bad.append(['capture mismatch',b,mid,q,name])
             return

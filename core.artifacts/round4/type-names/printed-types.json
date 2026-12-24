@@ -1,0 +1,42 @@
+{
+  "before long path": [
+    19720,
+    4264
+  ],
+  "changed hovers": [
+    19349,
+    4248
+  ],
+  "unchanged": [
+    226399,
+    4706
+  ],
+  "assignment names": [
+    32659,
+    4666
+  ],
+  "only module path": [
+    19128,
+    4242
+  ],
+  "after long path": [
+    571,
+    136
+  ],
+  "before internal location": [
+    101,
+    44
+  ],
+  "different slot": [
+    144,
+    26
+  ],
+  "other spelling": [
+    29,
+    21
+  ],
+  "anonymous type": [
+    21,
+    18
+  ]
+}

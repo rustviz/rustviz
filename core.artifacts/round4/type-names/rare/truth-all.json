@@ -1,0 +1,286 @@
+{
+  "causes": {
+    "arrow": [
+      1,
+      1
+    ],
+    "dest": [
+      4,
+      1
+    ],
+    "one end": [
+      4,
+      3
+    ],
+    "type": [
+      2,
+      1
+    ]
+  },
+  "forms": {
+    "arrow/arrow": {
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "arrow/oneend": {
+      "contradicted": [
+        4,
+        3
+      ]
+    },
+    "drop/dropped": {
+      "confirmed": [
+        10,
+        7
+      ]
+    },
+    "drop/notdropped": {
+      "confirmed": [
+        7,
+        3
+      ]
+    },
+    "drop/scope": {
+      "confirmed": [
+        28,
+        12
+      ]
+    },
+    "drop/stillmaybe": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "holder/borrowed": {
+      "confirmed": [
+        16,
+        5
+      ]
+    },
+    "holder/borrows": {
+      "confirmed": [
+        3,
+        2
+      ]
+    },
+    "holder/going": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "holder/lend": {
+      "confirmed": [
+        48,
+        9
+      ]
+    },
+    "holder/points": {
+      "confirmed": [
+        19,
+        5
+      ]
+    },
+    "move/building": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "move/callergets": {
+      "confirmed": [
+        8,
+        3
+      ]
+    },
+    "move/moves": {
+      "confirmed": [
+        25,
+        7
+      ],
+      "contradicted": [
+        4,
+        1
+      ]
+    },
+    "move/newvalue": {
+      "confirmed": [
+        63,
+        12
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "move/param": {
+      "confirmed": [
+        12,
+        5
+      ]
+    },
+    "reason/changes": {
+      "confirmed": [
+        1,
+        1
+      ]
+    },
+    "reason/reads": {
+      "confirmed": [
+        3,
+        3
+      ]
+    },
+    "state/limit": {
+      "confirmed": [
+        10,
+        3
+      ]
+    },
+    "state/mayhave": {
+      "confirmed": [
+        4,
+        1
+      ]
+    },
+    "state/moved": {
+      "confirmed": [
+        2,
+        2
+      ]
+    },
+    "state/readonly": {
+      "confirmed": [
+        6,
+        2
+      ]
+    },
+    "state/value": {
+      "confirmed": [
+        60,
+        12
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "until/ends": {
+      "confirmed": [
+        21,
+        6
+      ]
+    }
+  },
+  "groups": {
+    "arrow": {
+      "contradicted": [
+        5,
+        4
+      ]
+    },
+    "drop": {
+      "confirmed": [
+        47,
+        12
+      ]
+    },
+    "holder": {
+      "confirmed": [
+        88,
+        9
+      ]
+    },
+    "move": {
+      "confirmed": [
+        110,
+        12
+      ],
+      "contradicted": [
+        5,
+        2
+      ]
+    },
+    "reason": {
+      "confirmed": [
+        4,
+        3
+      ]
+    },
+    "state": {
+      "confirmed": [
+        82,
+        12
+      ],
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "until": {
+      "confirmed": [
+        21,
+        6
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      352,
+      12
+    ],
+    "contradicted": [
+      11,
+      5
+    ]
+  },
+  "witnesses": {
+    "arrow": {
+      "cause": "arrow",
+      "form": "arrow",
+      "kind": "arrow",
+      "mark": "to_string>the_temporary_String@L4:arrow:move",
+      "program": "borrowed_bounds",
+      "reason": "it doesn't name the_temporary_String: nothing in it goes from to_string to the_temporary_String",
+      "sentence": "The temporary String gets a String.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "dest": {
+      "cause": "dest",
+      "form": "moves",
+      "kind": "move",
+      "mark": "a>the_temporary_String@L6:arrow:move",
+      "program": "return_amid_elements",
+      "reason": "a goes into array, into box_assume_init_into_vec_unsafe, to bag, not to the temporary String",
+      "sentence": "a moves to the temporary String.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "one end": {
+      "cause": "one end",
+      "form": "oneend",
+      "kind": "arrow",
+      "mark": "limit@b3_p0>caller@L5:arrow:copy",
+      "program": "borrowed_opaque_callable",
+      "reason": "it doesn't name caller: nothing in it goes from limit to caller",
+      "sentence": "limit is copied into the closure.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "type": {
+      "cause": "type",
+      "form": "value",
+      "kind": "state",
+      "mark": "v@L6-7:line:partial_privilege",
+      "program": "nested_local_type",
+      "reason": "L6-7: v is a `main::{closure#0}::Tag`, not a Tag",
+      "sentence": "v holds a Tag.",
+      "verdict": "contradicted",
+      "way": "read"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+Checked 12 pages in 15.26s (static 0.32s; types=82, copy=27, 1.3/1.4=6, 5.x=8, pred=160/160 [0 skipped]) -> 21 findings
+       5  source_compiler_method_name
+       5  predict_rustc_disagree
+       2  hover_dangling_if_it_does
+       2  type_rustc_mismatch
+       2  ref_target_rustc_mismatch
+       2  borrow_holder_rustc_mismatch
+       2  predict_rustc_ref_not_mut
+       1  hover_duplicate_sentence
+
+Prediction disagreement rate by kind of place (excl. ref_not_mut | incl. ref_not_mut):
+  straight  :    0/  144 ( 0.00%) | incl ref_not_mut:    2/  144 ( 1.39%)
+  closure   :    5/   16 (31.25%) | incl ref_not_mut:    5/   16 (31.25%)

@@ -380,3 +380,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 [Every one of the 9,263 numbered reasons now has its release on all ways](end-identities/README.md). The panels are unchanged, down to the last byte. The only changes to exported captions are additions to the loan IDs of 463 claims. The [strict outcomes](outcomes.md) remain 2,590 in review, 1,851 undecided, 403,162 confirmed. The independent 37-rule count stayed at 5,932.
 
 [The first 49-rule pass](first49/README.md), on written39b, found 169 disagreements in 40,181 predictions, down from 227 on written37. Each of the 35 new apparent acceptances changes the closure's capture. The other 134 reveal missing rules about moving and changing captures. The holder count rose by five to twelve. In the three swaps, either later use keeps both original Strings borrowed.
+
+## Names of types
+
+[No internal locations remain](type-names/README.md) in the 409,465 hovers. All four additional endpoint objections are real transfers to temporary storage. The original 4,706 pages and 12 new regression programs passed the structural and language checks. [The release run](../outside/names/README.md) still times out on one large match.

@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "elements.arrow": 57,
+    "elements.bracket": 10,
+    "elements.call": 16,
+    "elements.dot": 105,
+    "elements.fn": 21,
+    "elements.line": 105,
+    "inside-expression": 9,
+    "raw.no-text-line": 9,
+    "raw.silent-line": 9,
+    "raw.states": 9,
+    "wanted.arrow": 58,
+    "wanted.bracket": 10,
+    "wanted.call": 16,
+    "wanted.dot": 158,
+    "wanted.fn": 21,
+    "wanted.line": 105
+  },
+  "examples": {},
+  "files": 12,
+  "programs": {}
+}

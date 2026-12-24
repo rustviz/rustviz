@@ -4,7 +4,7 @@ import re,json,sys
 from collections import Counter
 
 root,dest=map(Path,sys.argv[1:3])
-p=Path(__file__).resolve().parents[2]/'rustviz-plugin/words'
+p=Path(sys.argv[3]) if len(sys.argv)>3 else Path(__file__).resolve().parents[2]/'rustviz-plugin/words'
 approved=[s[2:] for s in (p/'wordings.md').read_text().split('## Rules')[0].splitlines() if s.startswith('- ')]
 fields=re.findall(r'^ +(\d+) (\w+) "(.+)"',(p/'src/wording.rs').read_text(),re.M)
 assert [s for _,_,s in fields]==approved

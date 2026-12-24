@@ -23,6 +23,37 @@ def names(x):
             yield from names(y)
 
 
+def capture_heading(var, p):
+    """Rebuild a capture header from rustc's debug field and HIR projections.
+    Fields implicitly dereference their base. Explicit dereferences left
+    over after the fields are part of the displayed place.
+    """
+    if not var.get("captures"):
+        return
+    matched = [d for d in var.get("names", []) if d["place"] == p]
+    if len(matched) != 1:
+        return
+    fields = [e["field"] for e in p["projection"] if isinstance(e, dict) and "field" in e]
+    if not fields:
+        return
+    up = var["captures"][fields[0]]
+    name = up["place"].lstrip("*")
+    assert name.split(".")[0] == up["root"]
+    path = up["path"]
+    last_field = max((i for i, step in enumerate(path) if isinstance(step, dict) and "field" in step), default=-1)
+    rest = [step for step in path[last_field + 1:] if step not in ("opaque", "unwrap")]
+    if not rest:
+        return
+    expected = name
+    if len(rest) > 1 and set(rest) == {"deref"} and not up["reference"]:
+        expected = "what " + name + " transitively points to"
+    else:
+        for step in rest:
+            assert step in ("deref", "box")
+            expected = "the value inside " + expected if step == "box" else "what " + expected + " points to"
+    return name, expected
+
+
 def positions(raw,src,name,p):
     v = raw["vars"][p["local"]]
     for x in v.get("names",[]):
@@ -127,6 +158,12 @@ def one(pair):
             continue
         if not p["projection"]:
             labels[b,p["local"]]=label
+        projected = capture_heading(bodies[b]["vars"][p["local"]], p)
+        if projected:
+            ident, expected = projected
+            assert re.sub("[₀-₉]+", "", label) == expected and expected != ident, (k,mid,label,expected)
+            label = ident
+            count["capture dereference"] += 1
         columns.append((mid,b,p,label))
     seen={}
     def run(kind,mid,b,p,label,display):

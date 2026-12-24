@@ -1,0 +1,136 @@
+{
+  "elapsed_sec": 15.26,
+  "static_sec": 0.32,
+  "pages": 12,
+  "type_pairs_checked": 82,
+  "copy_claims_checked": 27,
+  "ref_target_cases_checked": 6,
+  "borrow_holder_cases_checked": 8,
+  "pred_total_eligible": 160,
+  "pred_eligible_by_place_kind": {
+    "straight": 144,
+    "closure": 16
+  },
+  "pred_tested": 160,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "closure": [
+      16,
+      5,
+      0
+    ],
+    "straight": [
+      144,
+      0,
+      2
+    ]
+  },
+  "by_op": {
+    "change": [
+      60,
+      3,
+      2
+    ],
+    "move": [
+      40,
+      2,
+      0
+    ],
+    "read": [
+      60,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      114,
+      5,
+      2
+    ],
+    "lent_imm": [
+      7,
+      0,
+      0
+    ],
+    "lent_mut": [
+      30,
+      0,
+      0
+    ],
+    "moved": [
+      9,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "closure:change": [
+      6,
+      3,
+      0
+    ],
+    "closure:move": [
+      4,
+      2,
+      0
+    ],
+    "straight:read": [
+      54,
+      0,
+      0
+    ],
+    "closure:read": [
+      6,
+      0,
+      0
+    ],
+    "straight:move": [
+      36,
+      0,
+      0
+    ],
+    "straight:change": [
+      54,
+      0,
+      2
+    ]
+  },
+  "by_place_and_state": {
+    "closure:alive": [
+      16,
+      5,
+      0
+    ],
+    "straight:alive": [
+      98,
+      0,
+      2
+    ],
+    "straight:lent_imm": [
+      7,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      30,
+      0,
+      0
+    ],
+    "straight:moved": [
+      9,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "source_compiler_method_name": 5,
+    "hover_dangling_if_it_does": 2,
+    "hover_duplicate_sentence": 1,
+    "type_rustc_mismatch": 2,
+    "ref_target_rustc_mismatch": 2,
+    "borrow_holder_rustc_mismatch": 2,
+    "predict_rustc_disagree": 5,
+    "predict_rustc_ref_not_mut": 2
+  }
+}
