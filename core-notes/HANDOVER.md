@@ -1,3 +1,52 @@
+# FOR A NEW SESSION
+
+Read `$RUNDIR/dirs/task/00-task.md` in full, then `inbox/design.md`, `wordings.md` and notes 38–51. This is an in-progress replacement of RustViz's ownership core. The Book and the full drawing set use only the replacement. The old facts and account directories are gone. The quality, test and outside-corpus goals still need work. `core.report.md` and `core.artifacts/round4/README.md` give measured results, including regressions.
+
+## Current work
+
+<!-- now -->
+Base e3ed77b1, written32b. All 4,706 pages rendered. Strict objections 6,088 / 2,046 programs, repaired review 1,639 / 619. 5,484 undecided. One combined compilation fails on type_names_itself. I rejected written32 because the branches disconnected when their dots disappeared. 32b tracks meeting lanes without dots. Source and rendering changes for 47 and 49 are being measured as written33. Review the event certainty audit, including unsupported forms, before drawing the new sample.
+<!-- end now -->
+
+## Where the answers come from
+
+- `rustviz-plugin/src/checker/mod.rs` builds one Table per body. Graph nodes are MIR locations. Way is a normal edge, Slot an interned place. At distinguishes Before, Along, and a subset of predecessors Entering a written gap. `source.rs` owns source positions, operation boundaries, entries, exits, gap cuts and visibility. `events.rs` records typed operands. `dataflow` and `loans` read rustc facts. `history` resolves reaching definitions. `intervals` and `limits` answer state, permission and last-use questions. `temporaries` and `routes` follow operands across hidden places. `destruction` reads elaborated drops, including exits with shared code.
+- `drawing/events.rs` makes typed reasons with keys. `ledger.rs` accounts for every operand before `hide.rs` splits visible from omitted. `plan.rs` projects, keeping exact event IDs, edges, and a cache per slot and gap. `drawing/graph_lines` is the retained graph layout. A row can share an exit, loop copy or cut. `svg_generator/svg_frontend/single` paints it. `rustviz-plugin/words` knows only typed reasons and the closed wording list. Never match a fact by text, row, or a nearby mark. `RV3_CHECKS=1` exports the independent raw compiler events, visits, witnesses and mark identities.
+- The words are approved by the maintainer. Notes 47–49 supersede the earlier conditions. Every new decision needs a property on all programs, negative controls and a compiled example. Preserve all test programs. Never edit `scripts/truth/**`. Compile snippets for metadata only.
+
+## Working commands
+
+Old run root is `/home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1`. In this worktree `. "$RUNDIR/env"` sets the writable Git index, pinned compiler variables and debug flags. If moved to a different run use that run's env and worktree. Host .git was read-only here. Never merge, force, tag or remove files. Move rejects to `$RUNDIR/trash`. Coordinator note 03 fetches HEAD from `$RUNDIR/core.git` and pushes every 20 minutes.
+
+`$RUNDIR/do` wraps one foreground `steve build --cpu 16-24 --mem 24` for its shell command. All these scripts use Steve. Use it also for any other heavy command, absolute tool path or PATH change. Limit 24 cores / 24 GB. The following are from worktree root in this run.
+
+```sh
+. "$RUNDIR/env"
+"$RUNDIR/check"
+"$RUNDIR/lib"
+"$RUNDIR/build"
+"$RUNDIR/render" demo1 "$RUNDIR"/inbox/morning/[a-f]_*.rs
+"$RUNDIR/round" probeA some33 probeA
+"$RUNDIR/gallery" probeA forks c_two_conditions arm_binding_value_1327
+# Example for the next full round. Change all numbers and the output name together.
+"$RUNDIR/round" written34 cover-round 34 34 33 row-review 'Describe the decision here'
+"$RUNDIR/do" 'for c in "$RUNDIR"/dirs/task/counts/*.py; do python3 "$c" .; done'
+"$RUNDIR/release"
+"$RUNDIR/nocrash" release-draw3
+"$RUNDIR/recheck" release-confirm3 release-draw3
+```
+
+Use fresh output names, including mark34 for changed source. `cover-round` runs the source proofs, lib, op34 on 4,486 plugin tests, rendered written34 on those plus 220 readers, the strict check and proofs, and event coverage. `differentiate 34 33 row-review '…'` skips the marker rerun for changes outside source. Both write `core.artifacts/round4/row-review`. Read `$RUNDIR/written34.round`, `lib.log`, `mark34.out`. Never change product code mid-round. The witness stage rebuilds. Inspect the actual `$RUNDIR/probeA-shots-forks.png`. Use `BODY=choose python3 -IB "$RUNDIR/sx" probeA c_two_conditions 'print(q["claims"], w.keys())'`. Check failures in both directions. Raw, matched, frozen and repaired are distinct counts. Keep all four on every product commit. Frozen strict code lives in `$RUNDIR/strict`. Translation and independent proofs live in `core.artifacts/tools` and `core.artifacts/judge`.
+
+## Still to do
+
+1. Finish 47 and 49 before outstanding 45 and 46. Check hidden panel rows, same-row deadlines, mismatched end marks, compiler-only calls, operator names, macro transfers, type spelling and "This line" holders. `$RUNDIR/inbox/morning` is six examples. Use all inputs to establish each property.
+2. After the corrections, run `core.artifacts/tools/draw_round4.py` on writtenN, writtenN/review6.jsonl and a fresh output directory via `$RUNDIR/do`. Seeds 20261226 and 20261227 for 100 disputed and 50 confirmed. Estimate page faults, target 600 or fewer. Commit our verdicts with compiler evidence before comparing. Coordinate via PROGRESS.md. Write `Question for the coordinator` at the beginning of a line. Ask `READERS PLEASE <hash>` and `ROUND PLEASE <hash>` for new external results. Check inbox between commits.
+3. Port remaining tests with compiler proofs. The previous full round is `inbox/round-00d98bf7-summary.md` and its archive. See `$RUNDIR/old-units` and `rustviz-lib/tests/common/facts.rs`. Repeat full blind, release and no-crash. `release-draw2` reached 13,927 of 13,934. Check the four size refusals and fix a trimmed path query on a variant constructor, XML escaping on a boxed slice, and the drop-order timeout. Nothing is complete on the strength of a successful image build alone.
+4. Keep progress at least every 30 minutes. Commit each working change, and at least hourly an in-work build. Update this front section and core.report.md. After `git add` selected files, `git diff --cached --check` then `"$RUNDIR/step" 'title' 'current state and next action'` logs, copies notes, commits and records the hash. Keep both user deliverables at root.
+
+---
+
 # Core work
 In the worktree run `. /home/cyrus/.local/share/stevedore/machine-20261222/runs/j7307-g1/env` to use the writable Git index, branch cx/cx-rv3-core and debug flags. Unset GIT_DIR and GIT_WORK_TREE in builds and scripts that use a different repo. Server checkout .git is read-only at 4e69977a.
 Read dirs/task/00-task.md. Watch inbox. Use steve build --cpu 16-24 --mem 24 -- bash -c '...' for builds and multiple compiles. No running snippets or deleting files. See PROGRESS.md for the last step.
@@ -82,3 +131,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T09:30:29Z written30/op30/mark31. 859 backwards line captions to zero, 26 compilations. New 16 review objections all in files with hidden lines (actual page faults). 1660/624 review. #46 arrived, operator slots provisional yes. 12 remaining same-row echoes should omit row on entrance. Next written31 per-place active deadlines, fix displayed ends, same-line and file to panel numbers. Then written calls etc before 100 + 50.
 2026-12-24T09:35:27Z written31 done. #47 ordered before #45 remaining. Working on events-only dots written32, then may forms and independent row coverage. #48 confirmed operator spellings and new words. #46 next after #47, including echoes and hidden panel line numbers, still open.
 2026-12-24T09:52:02Z written32b complete, next may forms #47 #49, then remainder #45 #46. Use 32b as baseline for strict and op33. The mixed rebuild was discarded. Do not change product between lib and the build inside witness.
+2026-12-24T09:56:47Z Notes 50–51. The FOR A NEW SESSION section is in place. While written33 runs, no draft product files have been staged. Update between the now comments with python3 -IB "$RUNDIR/new-current" before subsequent steps.
