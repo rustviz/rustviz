@@ -1,0 +1,245 @@
+{
+  "after L13 control": [],
+  "after L13 drop(queue);": [
+    {
+      "$message_type": "diagnostic",
+      "message": "cannot move out of `queue` because it is borrowed",
+      "code": {
+        "code": "E0505",
+        "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+      },
+      "level": "error",
+      "spans": [
+        {
+          "file_name": "<anon>",
+          "byte_start": 324,
+          "byte_end": 329,
+          "line_start": 14,
+          "line_end": 14,
+          "column_start": 6,
+          "column_end": 11,
+          "is_primary": true,
+          "text": [
+            {
+              "text": "drop(queue);",
+              "highlight_start": 6,
+              "highlight_end": 11
+            }
+          ],
+          "label": "move out of `queue` occurs here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 259,
+          "byte_end": 264,
+          "line_start": 12,
+          "line_end": 12,
+          "column_start": 23,
+          "column_end": 28,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    if let Ok(jobs) = queue.lock() {",
+              "highlight_start": 23,
+              "highlight_end": 28
+            }
+          ],
+          "label": "borrow of `queue` occurs here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 43,
+          "byte_end": 48,
+          "line_start": 4,
+          "line_end": 4,
+          "column_start": 9,
+          "column_end": 14,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    let queue = Mutex::new(vec![1, 2, 3]);",
+              "highlight_start": 9,
+              "highlight_end": 14
+            }
+          ],
+          "label": "binding `queue` declared here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 259,
+          "byte_end": 271,
+          "line_start": 12,
+          "line_end": 12,
+          "column_start": 23,
+          "column_end": 35,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    if let Ok(jobs) = queue.lock() {",
+              "highlight_start": 23,
+              "highlight_end": 35
+            }
+          ],
+          "label": "a temporary with access to the borrow is created here ...",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 336,
+          "byte_end": 337,
+          "line_start": 15,
+          "line_end": 15,
+          "column_start": 5,
+          "column_end": 6,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    };",
+              "highlight_start": 5,
+              "highlight_end": 6
+            }
+          ],
+          "label": "... and the borrow might be used here, when that temporary is dropped and runs the destructor for type `Result<std::sync::MutexGuard<'_, Vec<i32>>, PoisonError<std::sync::MutexGuard<'_, Vec<i32>>>>`",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        }
+      ],
+      "children": [],
+      "rendered": "error[E0505]: cannot move out of `queue` because it is borrowed\n  --> <anon>:14:6\n   |\n 4 |     let queue = Mutex::new(vec![1, 2, 3]);\n   |         ----- binding `queue` declared here\n...\n12 |     if let Ok(jobs) = queue.lock() {\n   |                       ------------\n   |                       |\n   |                       borrow of `queue` occurs here\n   |                       a temporary with access to the borrow is created here ...\n13 |         println!(\"{} {}\", done, jobs.len());\n14 | drop(queue);\n   |      ^^^^^ move out of `queue` occurs here\n15 |     };\n   |     - ... and the borrow might be used here, when that temporary is dropped and runs the destructor for type `Result<std::sync::MutexGuard<'_, Vec<i32>>, PoisonError<std::sync::MutexGuard<'_, Vec<i32>>>>`\n\n"
+    }
+  ],
+  "after L13 drop(jobs); drop(queue);": [
+    {
+      "$message_type": "diagnostic",
+      "message": "cannot move out of `queue` because it is borrowed",
+      "code": {
+        "code": "E0505",
+        "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+      },
+      "level": "error",
+      "spans": [
+        {
+          "file_name": "<anon>",
+          "byte_start": 336,
+          "byte_end": 341,
+          "line_start": 14,
+          "line_end": 14,
+          "column_start": 18,
+          "column_end": 23,
+          "is_primary": true,
+          "text": [
+            {
+              "text": "drop(jobs); drop(queue);",
+              "highlight_start": 18,
+              "highlight_end": 23
+            }
+          ],
+          "label": "move out of `queue` occurs here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 259,
+          "byte_end": 264,
+          "line_start": 12,
+          "line_end": 12,
+          "column_start": 23,
+          "column_end": 28,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    if let Ok(jobs) = queue.lock() {",
+              "highlight_start": 23,
+              "highlight_end": 28
+            }
+          ],
+          "label": "borrow of `queue` occurs here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 43,
+          "byte_end": 48,
+          "line_start": 4,
+          "line_end": 4,
+          "column_start": 9,
+          "column_end": 14,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    let queue = Mutex::new(vec![1, 2, 3]);",
+              "highlight_start": 9,
+              "highlight_end": 14
+            }
+          ],
+          "label": "binding `queue` declared here",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 259,
+          "byte_end": 271,
+          "line_start": 12,
+          "line_end": 12,
+          "column_start": 23,
+          "column_end": 35,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    if let Ok(jobs) = queue.lock() {",
+              "highlight_start": 23,
+              "highlight_end": 35
+            }
+          ],
+          "label": "a temporary with access to the borrow is created here ...",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        },
+        {
+          "file_name": "<anon>",
+          "byte_start": 348,
+          "byte_end": 349,
+          "line_start": 15,
+          "line_end": 15,
+          "column_start": 5,
+          "column_end": 6,
+          "is_primary": false,
+          "text": [
+            {
+              "text": "    };",
+              "highlight_start": 5,
+              "highlight_end": 6
+            }
+          ],
+          "label": "... and the borrow might be used here, when that temporary is dropped and runs the destructor for type `Result<std::sync::MutexGuard<'_, Vec<i32>>, PoisonError<std::sync::MutexGuard<'_, Vec<i32>>>>`",
+          "suggested_replacement": null,
+          "suggestion_applicability": null,
+          "expansion": null
+        }
+      ],
+      "children": [],
+      "rendered": "error[E0505]: cannot move out of `queue` because it is borrowed\n  --> <anon>:14:18\n   |\n 4 |     let queue = Mutex::new(vec![1, 2, 3]);\n   |         ----- binding `queue` declared here\n...\n12 |     if let Ok(jobs) = queue.lock() {\n   |                       ------------\n   |                       |\n   |                       borrow of `queue` occurs here\n   |                       a temporary with access to the borrow is created here ...\n13 |         println!(\"{} {}\", done, jobs.len());\n14 | drop(jobs); drop(queue);\n   |                  ^^^^^ move out of `queue` occurs here\n15 |     };\n   |     - ... and the borrow might be used here, when that temporary is dropped and runs the destructor for type `Result<std::sync::MutexGuard<'_, Vec<i32>>, PoisonError<std::sync::MutexGuard<'_, Vec<i32>>>>`\n\n"
+    }
+  ],
+  "after L13 drop(jobs);": [],
+  "after L14 drop(queue);": []
+}

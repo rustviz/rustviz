@@ -1102,3 +1102,59 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
         }
     });
 }
+
+#[test]
+fn the_flag_for_the_whole_and_the_discriminant_are_tested_together() {
+    in_body("inline/brief_conditions_earlier_mutable_pattern_does_not_undo_the_later_moves","f",|t| {
+        let r=var(t,"r");
+        let d=t.destruction.values().find(|d|d.place==r).unwrap();
+        assert!(!d.blocks.is_empty());
+        assert_eq!(d.frequency,Frequency::Never);
+        let draw=crate::drawing::project(t).draw(t).unwrap();
+        let col=draw.columns.iter().find(|c|c.slot==r).unwrap();
+        assert!(col.dots.iter().all(|m|!m.text().words().contains("dropped here")));
+    });
+}
+
+#[test]
+fn each_result_keeps_only_the_drop_before_the_unsuccessful_arm() {
+    in_body("edition2024/temporary_let_chain_partly_moved","main",|t| {
+        let mut by_slot=BTreeMap::new();
+        for c in &t.cleanup {
+            if t.vars[c.place].ty.noun.as_deref()!=Some("Result") {continue}
+            let d=&t.destruction[&c.at];
+            assert!(!d.blocks.is_empty());
+            assert_eq!(d.frequency,c.frequency);
+            by_slot.entry(c.place).or_insert_with(Vec::new).push(c.frequency);
+        }
+        assert_eq!(by_slot.len(),2);
+        for mut pair in by_slot.into_values() {
+            pair.sort();
+            assert_eq!(pair,[Frequency::Never,Frequency::Always]);
+        }
+        for v in ["u","w"] {
+            let s=var(t,v);
+            assert!(t.cleanup.iter().any(|c|c.place==s && c.frequency==Frequency::Always));
+        }
+    });
+}
+
+#[test]
+fn even_a_moved_payload_can_keep_the_enclosing_type_drop_live() {
+    with("learner/mutex_while_let_temporary",|t| {
+        let queue=var(t,"queue");
+        let (i,r)=t.relations.ends.iter().enumerate().find(|(_,r)|
+            t.borrows[r.loan].place==queue && t.destruction.get(&r.at)
+                .is_some_and(|d| d.frequency==Frequency::Never && !d.blocks.is_empty())).unwrap();
+        let owner=t.destruction[&r.at].place;
+        let reason=&t.limits.ends[i];
+        // E0505 still cites this temporary after drop(jobs).
+        assert_eq!(r.last,[owner]);
+        assert_eq!(reason.last,[owner]);
+        assert_eq!(reason.drop,None);
+        assert!(t.relations.reasons(r.at).any(|k|k.for_drop && k.loan==r.loan && k.by==owner));
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let arrow=picture.arrows.iter().find(|a|a.mark.causes.iter().any(|m|m.fact==crate::drawing::Key::End(i))).unwrap();
+        assert!(!arrow.mark.text().words().contains("dropped"));
+    });
+}

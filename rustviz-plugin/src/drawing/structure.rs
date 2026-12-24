@@ -225,12 +225,14 @@ impl Audit {
             if !loan.tracked || loan.guard.is_some() || loan.made==t.graph.at(end.at) ||
                 hidden.contains(&Key::End(i)) || t.limits.contained.contains_key(&loan.id) {continue;}
             if let [from]=&t.limits.ends[i].last[..] {
-                // A visible temporary with a real destruction can be
-                // just as much a carrier as a named binding. Require the
-                // compiler drop and the live origin at that instruction.
+                // A release at Drop requires the origin at that
+                // instruction. The owner can be drop-live even if
+                // the destructor block is on a different variant.
+                let root=t.vars[*from].root();
                 let owner=t.destruction.get(&end.at).is_some_and(|d|d.place==*from &&
-                    d.frequency!=Frequency::Never && !d.blocks.is_empty() &&
-                    end.last.contains(&t.vars[*from].root()));
+                    !d.blocks.is_empty() && end.last.contains(&root) &&
+                    t.relations.reasons(end.at).any(|k|k.loan==end.loan && k.by==root && k.for_drop) &&
+                    (d.frequency!=Frequency::Never || t.limits.ends[i].drop.is_none()));
                 if *from!=loan.place && (!t.vars[*from].temporary() || owner)
                     && transfers.remove(&Key::End(i)).is_none() {
                     self.flag(t,"1.back",(i,*from,loan.place));

@@ -1,0 +1,31 @@
+{
+  "activity": {
+    "calls.hidden": 23016,
+    "calls.no-transfer": 1443,
+    "calls.signed": 33668,
+    "junctions": 15635
+  },
+  "causes": {
+    "2.orphan": 1
+  },
+  "examples": {
+    "2.orphan": [
+      "rustviz-plugin/tests/learner/mutex_while_let_temporary.rs",
+      "main End(16)"
+    ]
+  },
+  "files": 4486,
+  "outside": {},
+  "programs": {
+    "2.orphan": 1
+  },
+  "properties": [
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+}

@@ -1,0 +1,35 @@
+
+part                          changed  contradicted  undecided  confirmed  blind
+argument                           10            10          0          0    0.0 %
+arrow                              10            10          0          0    0.0 %
+holder                             25            25          0          0    0.0 %
+kind                               88            88          0          0    0.0 %
+until                              29            29          0          0    0.0 %
+
+claim                         changed  contradicted  undecided  confirmed  blind
+Arrow                              10            10          0          0    0.0 %
+BorrowEnds                         25            25          0          0    0.0 %
+BorrowMade                         64            64          0          0    0.0 %
+Borrowed                           24            24          0          0    0.0 %
+IsBorrowing                         1             1          0          0    0.0 %
+IsReference                        26            26          0          0    0.0 %
+Restricted                         12            12          0          0    0.0 %
+
+claim, part                   changed  contradicted  undecided  confirmed  blind
+Arrow, arrow                       10            10          0          0    0.0 %
+BorrowEnds, holder                  4             4          0          0    0.0 %
+BorrowEnds, kind                   14            14          0          0    0.0 %
+BorrowEnds, until                   7             7          0          0    0.0 %
+BorrowMade, argument               10            10          0          0    0.0 %
+BorrowMade, holder                  4             4          0          0    0.0 %
+BorrowMade, kind                   40            40          0          0    0.0 %
+BorrowMade, until                  10            10          0          0    0.0 %
+Borrowed, holder                    7             7          0          0    0.0 %
+Borrowed, kind                     17            17          0          0    0.0 %
+IsBorrowing, kind                   1             1          0          0    0.0 %
+IsReference, holder                10            10          0          0    0.0 %
+IsReference, kind                  16            16          0          0    0.0 %
+Restricted, until                  12            12          0          0    0.0 %
+
+all: 162 changed claims of 6 programs, blind to 0.0 % (0 confirmed, 0 undecided); not measured: 0 programs
+left out, not shown to be false: holder 24, until 11

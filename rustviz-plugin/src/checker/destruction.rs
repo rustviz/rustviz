@@ -3,6 +3,7 @@
 //! destructor can become a ladder of field drops. A new child source scope
 //! travels through the lowering with the terminator it labels.
 use super::*;
+mod paths;
 use mir::{BasicBlock, TerminatorKind as Term};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -251,6 +252,9 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         record.parts.entry(part).or_default().blocks.push(bb.index());
     }
 
+    let excluded=paths::excluded(tcx,&lowered,b.local_decls.len(),&levels);
+    let possible=|from,to| !excluded.blocks.contains(&from) && !excluded.blocks.contains(&to)
+            && !excluded.edges.contains(&(from,to));
     for (n, record) in &mut result {
         if record.blocks.is_empty() { continue; }
         let region = &levels[n];
@@ -258,20 +262,23 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         // encountering one of these blocks? Ask once for the whole
         // ladder and once per actual destination of a destructor.
         let frequency=|blocks:&[usize]| {
+            if blocks.iter().all(|&x|excluded.blocks.contains(&BasicBlock::from_usize(x))) {
+                return Frequency::Never;
+            }
             let mut can_skip = BTreeSet::new();
             loop {
                 let mut changed = false;
                 for &bb in region.iter().rev() {
                     if can_skip.contains(&bb) || blocks.contains(&bb.index()) { continue; }
                     let skip = lowered[bb].terminator().successors().any(|succ|
-                        !lowered[succ].is_cleanup && (!region.contains(&succ) || can_skip.contains(&succ)));
+                        !lowered[succ].is_cleanup && possible(bb,succ) && (!region.contains(&succ) || can_skip.contains(&succ)));
                     if skip { changed |= can_skip.insert(bb); }
                 }
                 if !changed { break; }
             }
             let incoming = lowered.basic_blocks.predecessors();
             if can_skip.iter().any(|&bb| bb == mir::START_BLOCK ||
-                incoming[bb].iter().any(|pred| !region.contains(pred) && !lowered[*pred].is_cleanup)) {
+                incoming[bb].iter().any(|pred| !region.contains(pred) && !lowered[*pred].is_cleanup && possible(*pred,bb))) {
                 Frequency::Sometimes
             } else { Frequency::Always }
         };

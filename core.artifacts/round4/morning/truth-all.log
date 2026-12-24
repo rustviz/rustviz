@@ -1,0 +1,31 @@
+c_two_conditions x>v@L3:arrow:move
+    contradicted [paths] When b is true, x moves to v.
+    x moves on only some of the ways over L3
+c_two_conditions y>v@L3:arrow:move
+    contradicted [paths] When b is false, y moves to v.
+    y moves on only some of the ways over L3
+c_two_conditions x@L3:dot:move
+    contradicted [paths] When b is true, x moves to v.
+    x moves on only some of the ways over L3
+c_two_conditions y@L3:dot:move
+    contradicted [paths] When b is false, y moves to v.
+    y moves on only some of the ways over L3
+e_loop cell@L5:dot:acquire+test
+    contradicted [act] This line reads what cell points to.
+    what cell points to is written on L5
+e_loop cell>row@L6:arrow:mutable_die
+    contradicted [one end] After the last pass, the mutable borrow of what row points to ends here.
+    it doesn't name cell: nothing in it goes from cell to row
+f_two_loans s@L3-4:line:partial_privilege
+    contradicted [until] Until L6, you can read s but not change or move it.
+    L3-4: this borrow of s ends on L5, not on L6
+
+6 programs (0 not checked), 97 questions in 7 compiles, 1 s
+until       11: confirmed 11 (100.0 %)
+holder      74: confirmed 74 (100.0 %)
+state       99: confirmed 98 (99.0 %), contradicted 1 (1.0 %)
+when        48: confirmed 34 (70.8 %), contradicted 4 (8.3 %), undecided 10 (20.8 %)
+move        61: confirmed 61 (100.0 %)
+drop        39: confirmed 39 (100.0 %)
+reason       4: confirmed 3 (75.0 %), contradicted 1 (25.0 %)
+arrow        1: contradicted 1 (100.0 %)
