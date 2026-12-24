@@ -351,4 +351,13 @@ fn main() {
     assert!(std::ptr::eq(second, &q));
 }
 
+```
 2026-12-24T02:59:37Z Keep unnamed places for real drops and live origins, and follow compiler reads inside expansions
+2026-12-24T02:59:37Z 576e5f769464435cabb4d4751c2e0fdeebe0001a Keep unnamed places for real drops and live origins, and follow compiler reads inside expansions
+2026-12-24T03:02:59Z drops1 cleanup occurrences on 4706 programs 1 error groups. Cases/programs occurrences 17664/4106, confirmed by second compiler dump 13329/3934, exit Always 1511/672, field 650/256, exit Never 595/290, on parent 282/184, destructor call 219/119, Sometimes to Always 195/130, exit Sometimes 119/61, Sometimes to Never 104/83, check block remapping 45/33, error entrance disagrees 5/5
+2026-12-24T03:03:04Z drops1 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T03:03:09Z drops1 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 7330/2264, compiler end 26725/2746, end occurrences 26816/2749, exit 91/27, marks 22738/2749, reasonless 757/400
+2026-12-24T03:06:29Z drops2 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T03:06:34Z drops2 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 7330/2264, compiler end 26725/2746, end occurrences 26816/2749, exit 91/27, marks 22738/2749, reasonless 757/400
+2026-12-24T03:06:39Z drops2 cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17664/4106, confirmed by second compiler dump 13329/3934, exit Always 1480/667, field 650/256, exit Never 595/290, on parent 282/184, confirmed destructor call 210/115, exit Sometimes 150/81, Sometimes to Always 111/76, Sometimes to Never 104/83, confirmed through lowered pointer 33/24, check block remapping 12/9, check destructor call 9/4
+2026-12-24T03:08:56Z Read each drop flag and incoming value on the way into a shared cleanup

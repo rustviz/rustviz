@@ -30,7 +30,18 @@ pub(crate) struct Node { pub row: usize, pub loop_end: usize, pub kind: Kind, pu
 pub(crate) struct Mark { pub node: usize, pub what: String,
     /// It is only the answer for this jump, where several share the
     /// instruction.
-    pub exit: Option<usize> }
+    pub exit: Occurs }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum Occurs { Every, Only(Option<usize>) }
+impl Occurs {
+    fn on(self,jump:Option<usize>) -> bool {self==Self::Every || self==Self::Only(jump)}
+    fn encode(self) -> String {
+        match self {
+            Self::Every=>String::new(), Self::Only(None)=>"normal".into(),
+            Self::Only(Some(exit))=>exit.to_string(),
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub(crate) struct Column {
     pub name: String,
@@ -648,7 +659,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     for (i, m) in c.marks.iter().enumerate() {
         // (Not the entry, which only stands for the way in.)
         for &n in common.copies_of[m.node].iter().filter(|&&n| n != 0) {
-            if again(n) { continue; }
+            if again(n) || !m.exit.on(u.nodes[n].1) { continue; }
             marks.entry(group[n]).or_default().insert(m.what.clone());
             of.entry(group[n]).or_default().insert((i,u.nodes[n].1));
             if !matches!(m.what.as_str(), "scope" | "gives") && (m.what != "never" || c.needs_drop) { acts.entry(group[n]).or_default().insert(n); }
@@ -810,9 +821,9 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
         if n == 0 { return Falls::Never; }
         let (orig, jump) = u.nodes[n];
         let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what.starts_with("old") || m.what == "scope")).collect();
-        let own: Vec<&&Mark> = if all.iter().any(|m| m.exit == jump) { all.iter().filter(|m| m.exit == jump).collect() } else { all.iter().collect() };
+        let own = all.into_iter().filter(|m| m.exit.on(jump));
         if into(n).all(|(_, s)| *s == State::NOTHING) && into(n).next().is_some() { return Falls::Never; }
-        own.iter().map(|m| match m.what.as_str() { "drop" | "old" => Falls::Always, "drop-if" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
+        own.map(|m| match m.what.as_str() { "drop" | "old" => Falls::Always, "drop-if" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
     };
     // (What only a guard can read isn't here yet.)
     let has = |s: &str| value(s) && !seen(s).starts_with("read");
@@ -826,7 +837,7 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
     let (mut on, mut end): (BTreeSet<Falls>, BTreeSet<Falls>) = Default::default();
     // (Its scope ends here too on a way where it moved out further up and its
     // line ended there: nothing is left to drop on that one.)
-    let left = |n: usize| n != 0 && u.nodes[n].1.is_none() && c.marks.iter().any(|m| m.node == u.nodes[n].0 && m.what == "scope" && m.exit.is_none());
+    let left = |n: usize| n != 0 && u.nodes[n].1.is_none() && c.marks.iter().any(|m| m.node == u.nodes[n].0 && m.what == "scope" && m.exit.on(None));
     while let Some((n, so_far, held)) = work.pop() {
         if !been.insert((n, so_far, held)) { continue; }
         let now = so_far.max(here(n));
@@ -912,7 +923,7 @@ impl Graph {
         for (n, j) in &self.tails { let _ = writeln!(out, "T\t{n}\t{j}"); }
         for c in &self.columns {
             let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.iter().map(|s| &**s).collect::<Vec<_>>().join(" "), c.hash, c.reference, c.places, u8::from(c.given));
-            for m in &c.marks { let _ = writeln!(out, "M\t{}\t{}\t{}", m.node, m.what, m.exit.map_or(String::new(), |r| r.to_string())); }
+            for m in &c.marks { let _ = writeln!(out, "M\t{}\t{}\t{}", m.node, m.what, m.exit.encode()); }
         }
         out
     }
@@ -935,7 +946,7 @@ impl Graph {
                 "F" => g.fails.push(n(1)?),
                 "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", needs_drop: f[2] == "1", writable: f[3] == "1", enters: State::of(f[4]),
                     states: f[5].split(' ').map(State::of).collect(), idle: BTreeSet::new(), marks: Vec::new() }),
-                "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: n(3) }),
+                "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: match f.get(3).copied() { Some("normal")=>Occurs::Only(None),Some(k) if !k.is_empty()=>Occurs::Only(Some(n(3)?)),_=>Occurs::Every } }),
                 _ => return None,
             }
         }

@@ -487,7 +487,10 @@ fn open_drop_still_deallocates_the_box_after_its_value_was_moved() {
         let b=var(t,"b");
         let (_,d)=t.destruction.iter().find(|(_,d)|d.place==b).unwrap();
         assert_eq!(d.frequency,Frequency::Always);
-        assert!(d.destructor && d.parts.is_empty());
+        assert!(d.parts.is_empty());
+        let method=d.destructor.as_ref().unwrap();
+        assert_eq!(method.frequency,Frequency::Always);
+        assert!(!method.blocks.is_empty());
     });
 }
 

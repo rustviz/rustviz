@@ -61,6 +61,7 @@ pub(crate) struct Table {
     pub limits: Limits,
     pub reaching: Reaching,
     pub relations: Relations,
+    pub cleanup: Vec<Cleanup>,
     pub destruction: BTreeMap<Point, Destruction>,
 }
 
@@ -79,9 +80,10 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let temporaries = temporaries::analyze(&p.vars,&source,&destruction,&borrows,&flow,&relations);
     let routes = routes::analyze(&p.vars,&steps,&destruction,&temporaries);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
+    let cleanup=destruction::occurrences(&graph,&source,&p.vars,&flow,&reaching,&destruction);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries);
     let signature = signature::read(tcx,def.to_def_id());
-    let mut table=Table { expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    let mut table=Table { cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
     table.expansions=expansions::analyze(&table);
     table
 }

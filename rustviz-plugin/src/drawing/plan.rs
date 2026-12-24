@@ -200,7 +200,11 @@ pub(crate) fn project(t:&Table) -> Plan {
                     _=>p.at,
                 };
                 let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
-                g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit:None });
+                let exit=match p.why.fact {
+                    Key::Cleanup(i)=>l::Occurs::Only(t.cleanup[i].jump),
+                    _=>l::Occurs::Every,
+                };
+                g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
                 pins[c].push(p.why.clone());
             }
         }

@@ -1,0 +1,94 @@
+"""Read the drop decision behind each actual dot on the SVG.
+
+Check the independent dump of post-elaboration MIR as well as the set
+of values arriving on the selected entrance to a shared cleanup.
+"""
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+import gzip,json,os,sys
+
+root=Path(sys.argv[1])
+
+def audit(key):
+    d=json.loads(gzip.decompress((root/'pages'/(key+'.json.gz')).read_bytes()))
+    c=d['checks']
+    tables={w['body']:w for w in c['witnesses']}
+    raw={b['body']:b for b in c['rustc']}
+    marks=c['marks']
+    counts=Counter();examples={};errors=[]
+    def report(k,m,*extra):
+        counts[k]+=1
+        rec=[key,m,*extra]
+        examples.setdefault(k,rec)
+        if k.startswith('error '):errors.append([k,*rec])
+    for mid,j in marks['elements']:
+        m=marks['list'][j]
+        if m['kind']!='Dot':continue
+        for b,part in m['reason']['parts']:
+            if b not in tables:continue
+            table=tables[b]
+            for r in part['causes']:
+                effect=r['data'].get('Event',{}).get('what',{}).get('Destruction')
+                if not effect:continue
+                if 'Cleanup' not in r['fact']:
+                    report('error no witness',mid,r);continue
+                id=r['fact']['Cleanup']
+                w=table['cleanup'][id]
+                target=w['place']
+                mode=w['frequency']
+                def note(k):report(k,mid,b,id,w,effect)
+                note('occurrences')
+                if w['at']!=r['at']:note('error instruction')
+                on=m['on']['Column']['places']
+                exact=target in on
+                if not exact and not any(q['local']==target['local'] and
+                        target['projection'][:len(q['projection'])]==q['projection'] for q in on):
+                    note('error other column')
+                if target!=w['whole']:
+                    note('field' if exact else 'on parent')
+                if mode=='Never':
+                    if not w['moves'] or w['replaced'] or not isinstance(effect,dict) or 'Moved' not in effect:
+                        note('error unproved move')
+                    elif sorted({x[1] for x in w['moves']})!=effect['Moved']['lines']:note('error move rows')
+                else:
+                    if w['replaced']:
+                        if effect['Old']['frequency']!=('Always' if mode=='Always' else 'Conditional'):note('error old')
+                    elif (mode=='Sometimes')!=(effect=='IfPresent'):note('error conditional')
+                    if not w['blocks']:note('error no block')
+                    drops=[z for z in raw[b]['runtime'] if not z['cleanup'] and z['runtime'][0] in w['blocks']]
+                    methods=[z['box'] for z in raw[b]['runtime_graph'] if not z['cleanup'] and
+                             z['bb'] in w['blocks'] and z['box'] and z['at']==table['locations'][r['at']]]
+                    if w['destructor']:
+                        if any(q['place']==target or (q.get('pointer')or{}).get('place')==target for q in methods):
+                            note('confirmed destructor call')
+                        else:note('check destructor call')
+                    elif any(z.get('place')==target for z in drops):note('confirmed by second compiler dump')
+                    elif any((z.get('pointer') or {}).get('place')==target for z in drops):
+                        note('confirmed through lowered pointer')
+                    else:note('check block remapping')
+                if w['jump']!=None:note('exit '+mode)
+                if mode!=w['original']:note(w['original']+' to '+mode)
+                if not w['inputs']:note('error no entrance')
+                if w['original']=='Sometimes' and any('Along' in a for a,v in w['inputs']):
+                    values=[v for a,v in w['inputs']]
+                    any_value=any(v['present'] for v in values)
+                    some_missing=any(v['absent'] or v['partial'] and not w['destructor'] for v in values)
+                    variants=any(isinstance(q,dict) and 'downcast' in q for q in target['projection'])
+                    need='Never' if not any_value else 'Sometimes' if some_missing or variants else 'Always'
+                    if need!=mode:note('error entrance disagrees')
+                if mode=='Never' and any(v['present'] for _,v in w['inputs']):note('error present before moved')
+    return counts,examples,errors
+
+if __name__=='__main__':
+    keys=sorted(json.loads((root/'sources.json').read_bytes()))
+    total=Counter();programs=Counter();examples={}
+    with ProcessPoolExecutor(int(os.environ['STEVEDORE_THREADS'])) as pool,(root/'drop-paths.jsonl').open('w') as out:
+        for counts,samples,bad in pool.map(audit,keys,chunksize=5):
+            total.update(counts);programs.update(counts.keys())
+            for k,v in samples.items():examples.setdefault(k,v)
+            for entry in bad:print(json.dumps(entry,ensure_ascii=False),file=out)
+    stats={k:[n,programs[k]] for k,n in total.most_common()}
+    (root/'drop-paths.json').write_text(json.dumps(dict(cases=stats,examples=examples),indent=2,ensure_ascii=False)+'\n')
+    print(root.name,'cleanup occurrences on',len(keys),'programs',sum(k.startswith('error')for k in stats),
+          'error groups. Cases/programs',', '.join(f'{k} {n}/{p}'for k,(n,p)in stats.items()))

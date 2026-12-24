@@ -510,3 +510,66 @@ fn the_raw_address_follows_the_actual_recipient() {
         assert_eq!(addresses,vec![(&"ptr".to_owned(),&"what source points to".to_owned())]);
     });
 }
+
+#[test]
+fn shared_cleanup_consults_each_incoming_value_before_the_join() {
+    use rustviz_words::{Fact,Event,Destruction as End};
+    use crate::drawing::{project,Key,graph_lines::lines::Falls};
+    crate::body_failure_tests::with_tcx_at(concat!(env!("CARGO_MANIFEST_DIR"),"/fixtures/exit_value_on_way_into_cleanup.rs"),|tcx| {
+        let t=&read(tcx,tcx.entry_fn(()).unwrap().0.expect_local());
+        let second=var(t,"second");
+        let picture=project(t).draw(t).unwrap();
+        let c=picture.columns.iter().find(|c|c.slot==second).unwrap();
+        let mut answers=BTreeMap::new();
+        for (dot,m) in c.drawn.dots.iter().zip(&c.dots) {
+            for r in &m.causes {
+                let (Key::Cleanup(i),Fact::Event {what:Event::Destruction(d),..})=(r.fact,&r.data) else {continue};
+                let effect=&t.cleanup[i];
+                assert_eq!(effect.place,second);
+                let drops=matches!(d,End::Dropped{..});
+                // An exit in the middle of the surviving line has
+                // its triangle on the spur. The main path has none.
+                assert_eq!(dot.spur,dot.row!=12);
+                assert_eq!(dot.falls,Falls::Never);
+                assert_eq!(dot.tick_falls,if drops {Falls::Always} else {Falls::Never});
+                assert_eq!(effect.frequency,if drops {Frequency::Always} else {Frequency::Never});
+                for &at in &effect.inputs {assert_eq!(t.flow.value(&t.graph,second,at).present,drops);}
+                assert!(answers.insert(dot.row,drops).is_none());
+                if let End::Moved{lines}=d {assert_eq!(lines.as_slice(),[9]);}
+            }
+        }
+        assert_eq!(answers,BTreeMap::from([(8,true),(9,false),(12,false)]));
+    });
+}
+
+#[test]
+fn only_a_remaining_field_has_a_destructor_in_the_ladder() {
+    use rustviz_words::{Fact,Event,Destruction as End};
+    in_body("bkfix3_review","fields",|t| {
+        let root=var(t,"t");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let effects=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
+            .flat_map(|c| c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
+                if let Fact::Event {what:Event::Destruction(End::Dropped{noun}),..}=&r.data {
+                    Some((t.vars[c.slot].label.as_str(),noun.as_str()))
+                } else {None})).collect::<Vec<_>>();
+        assert_eq!(effects,vec![("t.items","Vec")]);
+    });
+}
+
+#[test]
+fn a_destructor_is_distinct_from_the_conditional_drop_of_its_contents() {
+    in_body("box_zst_drop_1608","propagate",|t| {
+        let pending=var(t,"pending");
+        let actions=t.cleanup.iter().filter(|c|c.place==pending).collect::<Vec<_>>();
+        assert_eq!(actions.len(),2);
+        for action in actions {
+            let d=&t.destruction[&action.at];
+            let method=d.destructor.as_ref().unwrap();
+            assert_eq!(method.frequency,Frequency::Always);
+            assert_eq!(action.frequency,Frequency::Always);
+            assert!(d.parts.values().any(|p| p.frequency==Frequency::Sometimes &&
+                p.blocks.iter().all(|block|!method.blocks.contains(block))));
+        }
+    });
+}

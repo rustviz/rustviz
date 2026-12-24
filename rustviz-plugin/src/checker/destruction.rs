@@ -13,10 +13,19 @@ pub(crate) struct Destruction {
     pub place: Slot,
     pub replaced: bool,
     pub frequency: Frequency,
-    pub parts: Vec<Slot>,
+    pub parts: BTreeMap<Slot,PartDrop>,
     /// Post-elaboration blocks, for comparison with rustc's MIR.
     pub blocks: Vec<usize>,
-    pub destructor: bool,
+    /// The explicit call on the owner, distinct from drop glue for
+    /// its contents. Each has an independent set of flags.
+    pub destructor: Option<PartDrop>,
+}
+
+/// A field can have a different drop flag from its siblings.
+#[derive(Default,Debug,Clone,Serialize)]
+pub(crate) struct PartDrop {
+    pub frequency: Frequency,
+    pub blocks: Vec<usize>,
 }
 
 /// Drop elaboration precedes StateTransform. Its drop flags and futures
@@ -46,7 +55,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
         if node.at == b.terminator_loc(node.at.block) {
             if let Term::Drop { place, replace, .. } = b[node.at.block].terminator().kind {
                 result.insert(n, Destruction { place: p.intern(place), replaced: replace,
-                    destructor:false, frequency: Frequency::Never, parts: vec![], blocks: vec![] });
+                    destructor:None, frequency: Frequency::Never, parts: BTreeMap::new(), blocks: vec![] });
             }
         }
     }
@@ -128,7 +137,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
             let destructor = tcx.lang_items().drop_trait().and_then(|d|tcx.associated_item_def_ids(d).first().copied());
             if func.const_fn_def().is_some_and(|(id,_)|Some(id)==destructor) {
                 record.blocks.push(bb.index());
-                record.destructor = true;
+                record.destructor.get_or_insert_with(PartDrop::default).blocks.push(bb.index());
             }
         }
         let Term::Drop { place, .. } = term.kind else { continue };
@@ -140,31 +149,124 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
                      lowered.local_decls[place.local].ty == b.local_decls[place.local].ty {
             p.intern(place)
         } else { record.place };
-        if !record.parts.contains(&part) { record.parts.push(part); }
+        record.parts.entry(part).or_default().blocks.push(bb.index());
     }
 
     for (n, record) in &mut result {
         if record.blocks.is_empty() { continue; }
         let region = &levels[n];
-        // Is there a normal entrance that can leave this elaboration
-        // without encountering any Drop? This accounts for more than one
-        // field and for conditional ladders with a mandatory bottom.
-        let mut can_skip = BTreeSet::new();
-        loop {
-            let mut changed = false;
-            for &bb in region.iter().rev() {
-                if can_skip.contains(&bb) || record.blocks.contains(&bb.index()) { continue; }
-                let skip = lowered[bb].terminator().successors().any(|succ|
-                    !lowered[succ].is_cleanup && (!region.contains(&succ) || can_skip.contains(&succ)));
-                if skip { changed |= can_skip.insert(bb); }
+        // Is there an entrance which can leave this ladder without
+        // encountering one of these blocks? Ask once for the whole
+        // ladder and once per actual destination of a destructor.
+        let frequency=|blocks:&[usize]| {
+            let mut can_skip = BTreeSet::new();
+            loop {
+                let mut changed = false;
+                for &bb in region.iter().rev() {
+                    if can_skip.contains(&bb) || blocks.contains(&bb.index()) { continue; }
+                    let skip = lowered[bb].terminator().successors().any(|succ|
+                        !lowered[succ].is_cleanup && (!region.contains(&succ) || can_skip.contains(&succ)));
+                    if skip { changed |= can_skip.insert(bb); }
+                }
+                if !changed { break; }
             }
-            if !changed { break; }
+            let incoming = lowered.basic_blocks.predecessors();
+            if can_skip.iter().any(|&bb| bb == mir::START_BLOCK ||
+                incoming[bb].iter().any(|pred| !region.contains(pred) && !lowered[*pred].is_cleanup)) {
+                Frequency::Sometimes
+            } else { Frequency::Always }
+        };
+        record.frequency=frequency(&record.blocks);
+        for part in record.parts.values_mut().chain(record.destructor.iter_mut()) {
+            part.frequency=if part.blocks==record.blocks {record.frequency} else {frequency(&part.blocks)};
         }
-        let incoming = lowered.basic_blocks.predecessors();
-        record.frequency = if can_skip.iter().any(|&bb| bb == mir::START_BLOCK ||
-            incoming[bb].iter().any(|pred| !region.contains(pred) && !lowered[*pred].is_cleanup)) {
-            Frequency::Sometimes
-        } else { Frequency::Always };
     }
     (result,saved)
+}
+
+/// One occurrence per place and entrance to shared cleanup. The
+/// elaborated instruction names what is dropped. The incoming values
+/// tell which of its flags can still be set on this way out.
+#[derive(Debug,Clone,Serialize)]
+pub(crate) struct Cleanup {
+    pub at: Point,
+    pub place: Slot,
+    pub jump: Option<Point>,
+    pub inputs: Vec<At>,
+    pub frequency: Frequency,
+    pub lost: Vec<Taken>,
+}
+
+type Entrances = BTreeMap<Option<Point>,BTreeSet<At>>;
+
+/// Propagate the last edges before a shared tail, stopping at source
+/// operations. The points on a tail are scope ends and silent checks.
+/// Moving the inputs through a merge preserves the jump that took them
+/// there, including the distinct fallthrough with no jump.
+fn entrances(g:&Graph,source:&BodySource) -> BTreeMap<Point,Entrances> {
+    let shared=source.tails.iter().map(|&(n,_)|n).collect::<BTreeSet<_>>();
+    let mut at=BTreeMap::<Point,Entrances>::new();
+    for &n in &g.order {
+        if !shared.contains(&n) {continue;}
+        let mut ways=Entrances::new();
+        for &e in &g.nodes[n].before {
+            let edge=g.edges[e];
+            if edge.again {continue;}
+            if let Some(earlier)=at.get(&edge.from) {
+                for (jump,entries) in earlier {
+                    ways.entry(*jump).or_default().extend(entries);
+                }
+            } else {
+                let jump=source.sites[edge.from].jump.map(|_|edge.from);
+                ways.entry(jump).or_default().insert(At::Along(e));
+            }
+        }
+        if !ways.is_empty() {at.insert(n,ways);}
+    }
+    at
+}
+
+pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
+                          reaching:&Reaching,drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
+    let origins=entrances(g,source);
+    let mut effects=vec![];
+    for (&n,drop) in drops {
+        let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
+        let ways=origins.get(&n).unwrap_or(&single);
+        let mut record=|s:Slot,mut frequency:Frequency,jump:Option<Point>,entries:&BTreeSet<At>| {
+            let mut present=false;
+            let mut missing=false;
+            for &at in entries {
+                let v=flow.value(g,s,at);
+                present|=v.present;
+                missing|=v.absent || (v.partial && drop.destructor.is_none());
+            }
+            if frequency==Frequency::Sometimes && origins.contains_key(&n) {
+                // Being initialized does not select a variant. Some
+                // parts of a live enum need not exist at all.
+                let variant=vars[s].key.projection.iter().any(|p| matches!(p,Part::Downcast(_)));
+                if !present {frequency=Frequency::Never;}
+                else if !missing && !variant {frequency=Frequency::Always;}
+            }
+            let mut lost=Vec::new();
+            if frequency==Frequency::Never && !drop.replaced && !present {
+                for &at in entries {
+                    for m in reaching.get(g,at).moves(vars,&vars[s].key) {
+                        if !lost.contains(&m) {lost.push(m);}
+                    }
+                }
+            }
+            effects.push(Cleanup { at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost });
+        };
+        for (&jump,entries) in ways {
+            if let Some(method)=&drop.destructor {
+                record(drop.place,method.frequency,jump,entries);
+            } else if drop.parts.is_empty() {
+                record(drop.place,drop.frequency,jump,entries);
+            } else {
+                for (&s,part) in &drop.parts {record(s,part.frequency,jump,entries);}
+            }
+        }
+    }
+    effects
 }

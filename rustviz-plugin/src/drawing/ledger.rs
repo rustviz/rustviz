@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Key {
     Entry(Slot), Header(Slot), Line(Slot,At), Access(Input),
-    OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point),
+    OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point), Cleanup(usize),
     Saved(usize), Scope(Point,Slot), Junction {slot:Slot,node:usize,change:Change},
 }
 
@@ -227,6 +227,7 @@ impl Ledger<Complete> {
         expected.extend(t.borrows.iter().map(|l| Issue(l.id)));
         expected.extend((0..t.relations.ends.len()).map(End));
         expected.extend(t.destruction.keys().copied().map(Drop));
+        expected.extend((0..t.cleanup.len()).map(Cleanup));
         expected.extend((0..t.saved.len()).map(Saved));
         let mut actual = Vec::new();
         for entry in &self.entries {

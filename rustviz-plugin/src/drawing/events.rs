@@ -168,27 +168,23 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else {e.event(t,Event::Store(receipt(t,s)));}
 }
 
-fn destruction(t:&Table,n:Point,d:&Destruction,e:&mut Entry) {
-    e.includes.push(Key::Drop(n));
-    let s=d.place;
+fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
+    let s=c.place;
+    let d=&t.destruction[&c.at];
+    let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
-    let effect=match (d.replaced,d.frequency) {
-        (true,Frequency::Never) => return,
+    let effect=match (d.replaced,c.frequency) {
+        (true,Frequency::Never) => return e,
         (true,f) => Disposal::Old {of:name(t,s),frequency:if f==Frequency::Always {Rate::Always} else {Rate::Conditional}},
-        (false,Frequency::Always) => {
-            let part=d.parts.first().copied().filter(|_|d.parts.len()==1).unwrap_or(s);
-            let noun=if d.destructor && v.ty.is_box && d.parts.is_empty() {"allocation".into()} else {noun(&t.vars[part])};
-            Disposal::Dropped {noun}
-        }
+        (false,Frequency::Always) => Disposal::Dropped {noun:noun(v)},
         (false,Frequency::Sometimes) => Disposal::IfPresent,
         (false,Frequency::Never) => {
-            let before=t.state(s,At::Before(n));
-            if before.value.present {return;}
-            let Some(lines)=NonEmpty::collect(rows(t,&before.lost)) else {return};
+            let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
             Disposal::Moved {lines}
         }
     };
     e.event(t,Event::Destruction(effect));
+    e
 }
 
 fn access(t:&Table,i:Input) -> Entry {
@@ -211,7 +207,7 @@ fn access(t:&Table,i:Input) -> Entry {
         Operation::Close if v.ty.reference.is_none() && t.flow.value(&t.graph,s,At::Before(n)).stored =>
             e.event(t,Event::Leaves {what:name(t,s)}),
         Operation::Store => store(t,n,s,&mut e),
-        Operation::Drop => destruction(t,n,&t.destruction[&n],&mut e),
+        Operation::Drop => e.includes.push(Key::Drop(n)),
         Operation::Move if step.form==Form::Return && v.storage==Storage::Return => {}
         Operation::Close|Operation::Mention|Operation::Check => {}
         Operation::Borrow|Operation::Address|Operation::Copy|Operation::Move|Operation::Read|Operation::Inspect =>
@@ -276,6 +272,7 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
             }
         }
     }
+    for (id,c) in t.cleanup.iter().enumerate() {entries.push(destruction(t,id,c));}
     for (i,d) in t.detached.iter().enumerate() {
         for (k,u) in d.step.uses.iter().enumerate() {entries.push(Entry::new(Key::OffGraph(i,k),0,u.slot));}
     }
