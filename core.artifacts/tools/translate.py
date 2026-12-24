@@ -28,7 +28,7 @@ def parts(tag, v):
     elif tag == 'UntilDrop':
         # A carrier and an explicit last row. The judge does not check Drop.
         yield {'Borrowed': dict(what=v['what'], how=v['how'], by=[v['holder']])}
-        yield {'MayComeFrom': dict(who=v['holder'], what=[v['what']],
+        yield {'MayComeFrom': dict(who=v['holder'], what=v['what'],
                                    until={'Dropped': dict(what=v['holder'], line=v['line'])})}
     elif tag == 'Passed':
         yield {tag: dict(v, moves=False, caller='OfFunction')}

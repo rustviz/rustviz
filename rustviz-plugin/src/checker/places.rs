@@ -29,6 +29,7 @@ pub(crate) enum Storage { Binding, Argument, Temporary, Generated, Static, Retur
 pub(crate) struct Type {
     pub noun: Option<String>,
     pub copy: bool,
+    pub assignment_type: Option<String>,
     pub reference: Option<How>,
     pub pointee_copy: bool,
     pub pointee_freeze: bool,
@@ -76,7 +77,6 @@ pub(super) struct Places<'tcx> {
     pub vars: Vec<Variable>,
     pub slots: std::collections::HashMap<Place<'tcx>, Slot>,
     paths: BTreeMap<PlaceId, Slot>,
-    debug: std::collections::HashMap<Place<'tcx>, String>,
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
 
@@ -120,15 +120,29 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let env = body.typing_env(tcx);
     let traits = tcx.lang_items().copy_trait().is_some() && !t.has_escaping_bound_vars();
     let copies = |ty| traits && tcx.type_is_copy_modulo_regions(env,ty);
+    // A program without the core lang items can still have MIR. Never
+    // query the Freeze trait there, including on a reference's target.
+    let frozen = |x:Ty<'tcx>| traits && tcx.lang_items().freeze_trait().is_some()
+        && (x.is_trivially_freeze() || tcx.is_freeze_raw(env.as_query_input(x)));
     let (pointee_copy,pointee_freeze) = match *t.kind() {
-        ty::Ref(_,x,_) => (copies(x), traits && tcx.lang_items().freeze_trait().is_some() && x.is_freeze(tcx,env)),
+        ty::Ref(_,x,_) => (copies(x), frozen(x)),
         _ => (false,false),
     };
     let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
     Type {
         pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
-        mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !t.is_freeze(tcx, env),
+        assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(
+            t.kind(),ty::Str|ty::Slice(_)|ty::Dynamic(..)|ty::Foreign(_)|ty::Error(_)|ty::Never
+        ) {
+            Some(match t.kind() {
+                ty::Closure(..)|ty::CoroutineClosure(..) => "The closure type".into(),
+                ty::Coroutine(..) => "The coroutine type".into(),
+                ty::FnDef(..) => "The function item".into(),
+                _ => t.to_string(),
+            })
+        } else {None},
+        mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !frozen(t),
         needs_drop: traits && t.needs_drop(tcx, env),
         generic: t.has_param() || t.has_aliases(),
         is_box: ty.is_box(),
@@ -139,12 +153,13 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>) -> Self {
-        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), debug: Default::default(), paths: Default::default(), types: Default::default() };
+        let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
+        let mut captures = Vec::new();
         for info in &body.var_debug_info {
             if let VarDebugInfoContents::Place(q) = info.value {
                 if let Some(l) = q.as_local() { names.insert(l, info.name.to_string()); }
-                else { p.debug.insert(q,info.name.to_string()); }
+                else { captures.push((q,info.name.to_string())); }
             }
         }
         for (local, decl) in body.local_decls.iter_enumerated() {
@@ -183,7 +198,6 @@ impl<'tcx> Places<'tcx> {
         // environment alone says nothing about the mutability of a binding
         // in it. The checker tests both (MirBorrowckCtxt::is_mutable).
         let upvars = tcx.closure_captures(body.source.def_id().expect_local());
-        let captures = p.debug.clone();
         for (q,label) in captures {
             if p.vars[q.local.index()].storage != Storage::Capture { continue; }
             let id = p.intern(q);

@@ -206,3 +206,28 @@ mod tests {
         assert_eq!(both.parts.iter().map(|(id,m)|(*id,m.causes.len())).collect::<Vec<_>>(),[(1,1),(2,1)]);
     }
 }
+
+/// The picture before layout, for a comparison against the actual SVG
+/// elements. No captions or layout coordinates are used in this inventory.
+pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
+    use serde_json::json;
+    use drawing::End;
+    let keys=|m:&drawing::Mark| m.causes.iter().map(|r|r.fact).collect::<Vec<_>>();
+    let list=bodies.iter().map(|b| {
+        let end=|tip| match tip {
+            End::Caller=>json!("Caller"),
+            End::Call(n)=>json!({"Function":b.calls[&n].name()}),
+            End::Dot(c,_)=>json!({"Column":b.graph.columns[c].drawn.hash}),
+        };
+        let columns=b.graph.columns.iter().map(|c| {
+            let dots=c.dots.iter().map(&keys).collect::<Vec<_>>();
+            let lines=c.lines.iter().flatten().map(|l| l.site.fact).collect::<Vec<_>>();
+            (c.drawn.hash,dots,lines)
+        }).collect::<Vec<_>>();
+        let transfers=b.graph.arrows.iter().map(|a|
+            (end(a.from),end(a.to),a.what,keys(&a.mark))
+        ).collect::<Vec<_>>();
+        (b.function.body.index.as_u32(),columns,transfers)
+    }).collect::<Vec<_>>();
+    json!(list)
+}

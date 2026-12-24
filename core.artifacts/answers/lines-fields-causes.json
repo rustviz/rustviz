@@ -1,0 +1,2387 @@
+{
+  "classes": {
+    "state": {
+      "different body": [
+        398,
+        68
+      ],
+      "different declaration": [
+        471,
+        79
+      ],
+      "different row Code": [
+        95,
+        41
+      ],
+      "different row ScopeEnd": [
+        202,
+        71
+      ],
+      "different row Silent": [
+        2,
+        1
+      ],
+      "no marker binding": [
+        360,
+        30
+      ],
+      "on the way into a join": [
+        484,
+        168
+      ],
+      "probe moved itself in loop": [
+        800,
+        245
+      ],
+      "same row Code": [
+        45,
+        19
+      ],
+      "same row ScopeEnd": [
+        771,
+        195
+      ],
+      "shared with point check": [
+        62,
+        22
+      ]
+    },
+    "unexplained-read": {
+      "different body": [
+        3,
+        3
+      ],
+      "different declaration": [
+        17,
+        9
+      ],
+      "different row Code": [
+        4,
+        4
+      ],
+      "different row ScopeEnd": [
+        24,
+        19
+      ],
+      "no marker binding": [
+        34,
+        12
+      ],
+      "on the way into a join": [
+        191,
+        144
+      ],
+      "same row Code": [
+        1,
+        1
+      ],
+      "same row ScopeEnd": [
+        125,
+        91
+      ],
+      "shared with point check": [
+        1,
+        1
+      ],
+      "words disagree with chosen point": [
+        1,
+        1
+      ]
+    },
+    "word": {
+      "different body": [
+        216,
+        56
+      ],
+      "different declaration": [
+        210,
+        61
+      ],
+      "different row Code": [
+        38,
+        18
+      ],
+      "different row ScopeEnd": [
+        18,
+        13
+      ],
+      "different row Silent": [
+        2,
+        1
+      ],
+      "no marker binding": [
+        53,
+        15
+      ],
+      "on the way into a join": [
+        28,
+        20
+      ],
+      "same row Code": [
+        14,
+        8
+      ],
+      "same row ScopeEnd": [
+        46,
+        27
+      ],
+      "shared with point check": [
+        15,
+        4
+      ],
+      "words disagree with chosen point": [
+        8,
+        4
+      ]
+    }
+  },
+  "examples": {
+    "state/different body": [
+      "different body",
+      [
+        "state",
+        "rustviz-plugin/tests/rv3_facts_review_1833.rs",
+        226,
+        "x",
+        "read",
+        "accepted",
+        "MovedOut",
+        "shadow_capture",
+        224,
+        [
+          225,
+          229
+        ],
+        {
+          "lines": [
+            225
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 1,
+                "projection": []
+              },
+              "text": "x",
+              "var": "x"
+            }
+          ],
+          "whole": null
+        },
+        9,
+        8,
+        []
+      ],
+      null,
+      [
+        229,
+        "Code"
+      ]
+    ],
+    "state/different declaration": [
+      "different declaration",
+      [
+        "state",
+        "rustviz-plugin/tests/rv3_facts_review_1833.rs",
+        227,
+        "x",
+        "read",
+        "accepted",
+        "MovedOut",
+        "shadow_capture::{closure#0}",
+        225,
+        [
+          226,
+          227
+        ],
+        {
+          "lines": [
+            226
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "text": "x",
+              "var": "x"
+            }
+          ],
+          "whole": null
+        },
+        5,
+        4,
+        []
+      ],
+      [
+        "x",
+        226,
+        3,
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        227,
+        "Code"
+      ]
+    ],
+    "state/different row Code": [
+      "different row Code",
+      [
+        "state",
+        "rustviz-plugin/tests/loan_returned_in_one_arm_1417.rs",
+        55,
+        "v",
+        "move",
+        "accepted",
+        "Borrowed",
+        "rest_of_a_slice_pattern",
+        52,
+        [
+          54,
+          56
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 13,
+                "projection": []
+              },
+              "text": "x",
+              "var": "x"
+            }
+          ],
+          "how": "Shared",
+          "line": 56,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "v",
+            "var": "v"
+          }
+        },
+        57,
+        58,
+        []
+      ],
+      [
+        "v",
+        52,
+        3,
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        56,
+        "Code"
+      ]
+    ],
+    "state/different row ScopeEnd": [
+      "different row ScopeEnd",
+      [
+        "state",
+        "rustviz-plugin/tests/loop_back_edge_move_992.rs",
+        65,
+        "r",
+        "read",
+        "accepted",
+        "MovedOut",
+        "cont_join",
+        57,
+        [
+          64,
+          66
+        ],
+        {
+          "lines": [
+            61
+          ],
+          "may": true,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "r",
+              "var": "r"
+            }
+          ],
+          "whole": null
+        },
+        48,
+        49,
+        []
+      ],
+      [
+        "r",
+        57,
+        3,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        66,
+        "ScopeEnd"
+      ]
+    ],
+    "state/different row Silent": [
+      "different row Silent",
+      [
+        "state",
+        "rustviz-plugin/tests/rv3_issues/1747_holder_overwritten_loop.rs",
+        7,
+        "a",
+        "mut",
+        "accepted",
+        "Borrowed",
+        "looped",
+        3,
+        [
+          6,
+          7
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "hold",
+              "var": "hold"
+            }
+          ],
+          "how": "Shared",
+          "line": 9,
+          "loan": 0,
+          "may": true,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "a",
+            "var": "a"
+          }
+        },
+        40,
+        39,
+        []
+      ],
+      [
+        "a",
+        3,
+        3,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        6,
+        "Silent"
+      ]
+    ],
+    "state/no marker binding": [
+      "no marker binding",
+      [
+        "state",
+        "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+        262,
+        "de",
+        "read",
+        "E0382",
+        "Holds",
+        "dead_else",
+        257,
+        [
+          260,
+          262
+        ],
+        {
+          "noun": "Pair",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "de",
+            "var": "de"
+          }
+        },
+        12,
+        11,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `de`",
+            [
+              261,
+              262
+            ]
+          ]
+        ]
+      ],
+      null,
+      [
+        262,
+        "ScopeEnd"
+      ]
+    ],
+    "state/on the way into a join": [
+      "on the way into a join",
+      [
+        "state",
+        "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+        63,
+        "m",
+        "read",
+        "E0382",
+        "Holds",
+        "match_or",
+        54,
+        [
+          61,
+          63
+        ],
+        {
+          "noun": "Pair",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "m",
+            "var": "m"
+          }
+        },
+        6,
+        5,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `m`",
+            [
+              56,
+              63
+            ]
+          ]
+        ]
+      ],
+      [
+        "m",
+        54,
+        1,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": true,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [
+          56,
+          58
+        ],
+        [],
+        "Argument"
+      ],
+      [
+        63,
+        "ScopeEnd"
+      ]
+    ],
+    "state/probe moved itself in loop": [
+      "probe moved itself in loop",
+      [
+        "state",
+        "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+        152,
+        "store.items",
+        "move",
+        "E0382",
+        "Holds",
+        "main",
+        117,
+        [
+          151,
+          152
+        ],
+        {
+          "noun": "Vec",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "store.items",
+            "var": "store"
+          }
+        },
+        400,
+        401,
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `store.items`",
+            [
+              152
+            ]
+          ]
+        ]
+      ],
+      [
+        "store.items",
+        117,
+        189,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        151,
+        "Silent"
+      ]
+    ],
+    "state/same row Code": [
+      "same row Code",
+      [
+        "state",
+        "rustviz-plugin/tests/mut_ref_passed_as_shared_1329.rs",
+        47,
+        "e",
+        "read",
+        "accepted",
+        "Borrowed",
+        "else_if",
+        44,
+        [
+          46,
+          47
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "r",
+              "var": "r"
+            }
+          ],
+          "how": "Mutable",
+          "line": null,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "e",
+            "var": "e"
+          }
+        },
+        13,
+        13,
+        []
+      ],
+      [
+        "e",
+        44,
+        4,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        true,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        47,
+        "Code"
+      ]
+    ],
+    "state/same row ScopeEnd": [
+      "same row ScopeEnd",
+      [
+        "state",
+        "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+        58,
+        "self.items",
+        "read",
+        "E0502",
+        "Holds",
+        "Store::discount",
+        52,
+        [
+          57,
+          58
+        ],
+        {
+          "noun": "Vec",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": [
+                "deref",
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "self.items",
+            "var": "self"
+          }
+        },
+        46,
+        46,
+        [
+          [
+            "E0502",
+            "here",
+            "cannot borrow `self.items` as immutable because it is also borrowed as mutable",
+            [
+              53,
+              58
+            ]
+          ]
+        ]
+      ],
+      [
+        "self.items",
+        52,
+        39,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        false,
+        false,
+        [
+          [
+            "Exclusive",
+            "self.items"
+          ]
+        ],
+        [],
+        [],
+        "Argument"
+      ],
+      [
+        58,
+        "ScopeEnd"
+      ]
+    ],
+    "state/shared with point check": [
+      "shared with point check",
+      [
+        "state",
+        "rustviz-plugin/tests/rv3_owner_lines_1852.rs",
+        36,
+        "b",
+        "assign",
+        "E0506",
+        "Borrowed",
+        "payload_borrowed",
+        34,
+        [
+          35,
+          36
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "r",
+              "var": "r"
+            }
+          ],
+          "how": "Mutable",
+          "line": 36,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "b",
+            "var": "b"
+          }
+        },
+        15,
+        14,
+        [
+          [
+            "E0506",
+            "here",
+            "cannot assign to `b` because it is borrowed",
+            [
+              35,
+              36
+            ]
+          ]
+        ]
+      ],
+      [
+        "b",
+        34,
+        1,
+        [
+          false,
+          false,
+          false,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [
+          [
+            "Exclusive",
+            "the value inside b"
+          ]
+        ],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        36,
+        "Code"
+      ]
+    ],
+    "unexplained-read/different body": [
+      "different body",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/learner/threads_scope_finds_winner.rs",
+        16,
+        "winner",
+        "read",
+        "E0502",
+        "Holds",
+        "main",
+        6,
+        [
+          7,
+          16
+        ],
+        {
+          "noun": "Option",
+          "owns": false,
+          "what": {
+            "place": {
+              "local": 5,
+              "projection": []
+            },
+            "text": "winner",
+            "var": "winner"
+          }
+        },
+        30,
+        29,
+        [
+          [
+            "E0502",
+            "here",
+            "cannot borrow `winner` as immutable because it is also borrowed as mutable",
+            [
+              7,
+              8,
+              11,
+              16
+            ]
+          ]
+        ]
+      ],
+      null,
+      [
+        16,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/different declaration": [
+      "different declaration",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/shadow_matrix_let.rs",
+        86,
+        "d",
+        "read",
+        "E0381",
+        "Holds",
+        "deferred_init",
+        84,
+        [
+          85,
+          86
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "d",
+            "var": "d"
+          }
+        },
+        5,
+        4,
+        [
+          [
+            "E0381",
+            "here",
+            "used binding `d` is possibly-uninitialized",
+            [
+              85,
+              86
+            ]
+          ]
+        ]
+      ],
+      [
+        "d",
+        85,
+        3,
+        [
+          false,
+          false,
+          false,
+          true
+        ],
+        {
+          "absent": true,
+          "ever": false,
+          "partial": false,
+          "present": false,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        86,
+        "Code"
+      ]
+    ],
+    "unexplained-read/different row Code": [
+      "different row Code",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/known_bugs/1694_nested_overlapping_loans.rs",
+        12,
+        "s2",
+        "read",
+        "E0382",
+        "Holds",
+        "run",
+        3,
+        [
+          11,
+          13
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 4,
+              "projection": []
+            },
+            "text": "s2",
+            "var": "s2"
+          }
+        },
+        24,
+        24,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of moved value: `s2`",
+            [
+              3,
+              8,
+              12
+            ]
+          ]
+        ]
+      ],
+      [
+        "s2",
+        3,
+        4,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": true,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [
+          8
+        ],
+        [],
+        "Argument"
+      ],
+      [
+        13,
+        "Code"
+      ]
+    ],
+    "unexplained-read/different row ScopeEnd": [
+      "different row ScopeEnd",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/rv3_iterator_item_1972.rs",
+        29,
+        "xs",
+        "read",
+        "E0502",
+        "Holds",
+        "exclusive",
+        21,
+        [
+          28,
+          30
+        ],
+        {
+          "noun": "mutable reference",
+          "owns": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "xs",
+            "var": "xs"
+          }
+        },
+        92,
+        93,
+        [
+          [
+            "E0502",
+            "here",
+            "cannot borrow `xs` as immutable because it is also borrowed as mutable",
+            [
+              26,
+              29
+            ]
+          ]
+        ]
+      ],
+      [
+        "xs",
+        21,
+        1,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [
+          [
+            "Exclusive",
+            "what xs points to"
+          ]
+        ],
+        [],
+        [],
+        "Argument"
+      ],
+      [
+        30,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/no marker binding": [
+      "no marker binding",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+        262,
+        "de",
+        "read",
+        "E0382",
+        "Holds",
+        "dead_else",
+        257,
+        [
+          260,
+          262
+        ],
+        {
+          "noun": "Pair",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "de",
+            "var": "de"
+          }
+        },
+        12,
+        11,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `de`",
+            [
+              261,
+              262
+            ]
+          ]
+        ]
+      ],
+      null,
+      [
+        262,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/on the way into a join": [
+      "on the way into a join",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+        63,
+        "m",
+        "read",
+        "E0382",
+        "Holds",
+        "match_or",
+        54,
+        [
+          61,
+          63
+        ],
+        {
+          "noun": "Pair",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "m",
+            "var": "m"
+          }
+        },
+        6,
+        5,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `m`",
+            [
+              56,
+              63
+            ]
+          ]
+        ]
+      ],
+      [
+        "m",
+        54,
+        1,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": true,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [
+          56,
+          58
+        ],
+        [],
+        "Argument"
+      ],
+      [
+        63,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/same row Code": [
+      "same row Code",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/geometry_1907/rv3_1907_1127_09_arrow_along_leg.rs",
+        4,
+        "o",
+        "read",
+        "E0382",
+        "Holds",
+        "run",
+        1,
+        [
+          3,
+          4
+        ],
+        {
+          "noun": "Option",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "o",
+            "var": "o"
+          }
+        },
+        22,
+        19,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `o`",
+            [
+              3,
+              4
+            ]
+          ]
+        ]
+      ],
+      [
+        "o",
+        1,
+        1,
+        [
+          false,
+          false,
+          false,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": true,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [
+          3
+        ],
+        [],
+        "Argument"
+      ],
+      [
+        4,
+        "Code"
+      ]
+    ],
+    "unexplained-read/same row ScopeEnd": [
+      "same row ScopeEnd",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+        58,
+        "self.items",
+        "read",
+        "E0502",
+        "Holds",
+        "Store::discount",
+        52,
+        [
+          57,
+          58
+        ],
+        {
+          "noun": "Vec",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": [
+                "deref",
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "self.items",
+            "var": "self"
+          }
+        },
+        46,
+        46,
+        [
+          [
+            "E0502",
+            "here",
+            "cannot borrow `self.items` as immutable because it is also borrowed as mutable",
+            [
+              53,
+              58
+            ]
+          ]
+        ]
+      ],
+      [
+        "self.items",
+        52,
+        39,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        false,
+        false,
+        [
+          [
+            "Exclusive",
+            "self.items"
+          ]
+        ],
+        [],
+        [],
+        "Argument"
+      ],
+      [
+        58,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/shared with point check": [
+      "shared with point check",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/inline/retained_access_shadowed_partial_inner.rs",
+        15,
+        "p.b",
+        "read",
+        "E0382",
+        "Holds",
+        "main",
+        8,
+        [
+          14,
+          15
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "p.b",
+            "var": "p"
+          }
+        },
+        40,
+        39,
+        [
+          [
+            "E0382",
+            "here",
+            "borrow of moved value: `p`",
+            [
+              11,
+              14,
+              15
+            ]
+          ]
+        ]
+      ],
+      [
+        "p.b",
+        8,
+        26,
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        15,
+        "ScopeEnd"
+      ]
+    ],
+    "unexplained-read/words disagree with chosen point": [
+      "words disagree with chosen point",
+      [
+        "unexplained-read",
+        "rustviz-plugin/tests/learner/iter_find_mut_or_push.rs",
+        12,
+        "found",
+        "read",
+        "E0382",
+        "Holds",
+        "add",
+        7,
+        [
+          10,
+          12
+        ],
+        {
+          "noun": "Option",
+          "owns": false,
+          "what": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "found",
+            "var": "found"
+          }
+        },
+        48,
+        52,
+        [
+          [
+            "E0499",
+            10,
+            "cannot borrow `*items` as mutable more than once at a time",
+            [
+              7,
+              10,
+              12
+            ]
+          ],
+          [
+            "E0382",
+            "here",
+            "borrow of partially moved value: `found`",
+            [
+              9,
+              12
+            ]
+          ]
+        ]
+      ],
+      [
+        "found",
+        7,
+        4,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": true,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [
+          9
+        ],
+        [
+          [
+            0,
+            36
+          ]
+        ],
+        "Binding"
+      ],
+      [
+        12,
+        "ScopeEnd"
+      ]
+    ],
+    "word/different body": [
+      "different body",
+      [
+        "word",
+        "rustviz-plugin/tests/rv3_facts_review_1833.rs",
+        226,
+        "x",
+        "read",
+        "accepted",
+        "MovedOut",
+        "shadow_capture",
+        224,
+        [
+          225,
+          229
+        ],
+        {
+          "lines": [
+            225
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 1,
+                "projection": []
+              },
+              "text": "x",
+              "var": "x"
+            }
+          ],
+          "whole": null
+        },
+        9,
+        8,
+        []
+      ],
+      null,
+      [
+        229,
+        "Code"
+      ]
+    ],
+    "word/different declaration": [
+      "different declaration",
+      [
+        "word",
+        "rustviz-plugin/tests/rv3_facts_review_1833.rs",
+        227,
+        "x",
+        "read",
+        "accepted",
+        "MovedOut",
+        "shadow_capture::{closure#0}",
+        225,
+        [
+          226,
+          227
+        ],
+        {
+          "lines": [
+            226
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "text": "x",
+              "var": "x"
+            }
+          ],
+          "whole": null
+        },
+        5,
+        4,
+        []
+      ],
+      [
+        "x",
+        226,
+        3,
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        227,
+        "Code"
+      ]
+    ],
+    "word/different row Code": [
+      "different row Code",
+      [
+        "word",
+        "rustviz-plugin/tests/loan_returned_in_one_arm_1417.rs",
+        66,
+        "s2",
+        "read",
+        "accepted",
+        "Borrowed",
+        "ref_declared_in_outer_arm",
+        62,
+        [
+          65,
+          67
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 5,
+                "projection": []
+              },
+              "text": "m",
+              "var": "m"
+            }
+          ],
+          "how": "Mutable",
+          "line": 67,
+          "loan": 1,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "s2",
+            "var": "s2"
+          }
+        },
+        37,
+        38,
+        []
+      ],
+      [
+        "s2",
+        62,
+        1,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        67,
+        "Code"
+      ]
+    ],
+    "word/different row ScopeEnd": [
+      "different row ScopeEnd",
+      [
+        "word",
+        "rustviz-plugin/tests/loop_back_edge_move_992.rs",
+        65,
+        "r",
+        "read",
+        "accepted",
+        "MovedOut",
+        "cont_join",
+        57,
+        [
+          64,
+          66
+        ],
+        {
+          "lines": [
+            61
+          ],
+          "may": true,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "r",
+              "var": "r"
+            }
+          ],
+          "whole": null
+        },
+        48,
+        49,
+        []
+      ],
+      [
+        "r",
+        57,
+        3,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        66,
+        "ScopeEnd"
+      ]
+    ],
+    "word/different row Silent": [
+      "different row Silent",
+      [
+        "word",
+        "rustviz-plugin/tests/rv3_issues/1747_holder_overwritten_loop.rs",
+        7,
+        "a",
+        "mut",
+        "accepted",
+        "Borrowed",
+        "looped",
+        3,
+        [
+          6,
+          7
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "hold",
+              "var": "hold"
+            }
+          ],
+          "how": "Shared",
+          "line": 9,
+          "loan": 0,
+          "may": true,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "a",
+            "var": "a"
+          }
+        },
+        40,
+        39,
+        []
+      ],
+      [
+        "a",
+        3,
+        3,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        6,
+        "Silent"
+      ]
+    ],
+    "word/no marker binding": [
+      "no marker binding",
+      [
+        "word",
+        "rustviz-plugin/tests/edition2024/dead_else_review_1873.rs",
+        11,
+        "marker",
+        "read",
+        "accepted",
+        "MovedOut",
+        "shared_reference_binding",
+        5,
+        [
+          10,
+          13
+        ],
+        {
+          "lines": [
+            8
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "marker",
+              "var": "marker"
+            }
+          ],
+          "whole": null
+        },
+        21,
+        20,
+        []
+      ],
+      null,
+      [
+        13,
+        "ScopeEnd"
+      ]
+    ],
+    "word/on the way into a join": [
+      "on the way into a join",
+      [
+        "word",
+        "rustviz-plugin/tests/nested_arm_local_borrowed_1522.rs",
+        89,
+        "o",
+        "read",
+        "accepted",
+        "MovedOut",
+        "r_s1522_letelse",
+        80,
+        [
+          88,
+          89
+        ],
+        {
+          "lines": [
+            84
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 2,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "text": "the value inside Some",
+              "var": "o"
+            }
+          ],
+          "whole": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "o",
+            "var": "o"
+          }
+        },
+        27,
+        49,
+        []
+      ],
+      [
+        "o",
+        80,
+        2,
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Argument"
+      ],
+      [
+        89,
+        "ScopeEnd"
+      ]
+    ],
+    "word/same row Code": [
+      "same row Code",
+      [
+        "word",
+        "rustviz-plugin/tests/mut_ref_passed_as_shared_1329.rs",
+        47,
+        "e",
+        "read",
+        "accepted",
+        "Borrowed",
+        "else_if",
+        44,
+        [
+          46,
+          47
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "r",
+              "var": "r"
+            }
+          ],
+          "how": "Mutable",
+          "line": null,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "e",
+            "var": "e"
+          }
+        },
+        13,
+        13,
+        []
+      ],
+      [
+        "e",
+        44,
+        4,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        true,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        47,
+        "Code"
+      ]
+    ],
+    "word/same row ScopeEnd": [
+      "same row ScopeEnd",
+      [
+        "word",
+        "rustviz-plugin/tests/loop_struct_line_1031.rs",
+        26,
+        "s",
+        "read",
+        "accepted",
+        "MovedOut",
+        "nested_after",
+        17,
+        [
+          25,
+          26
+        ],
+        {
+          "lines": [
+            19
+          ],
+          "may": true,
+          "until_new": true,
+          "what": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "s",
+              "var": "s"
+            }
+          ],
+          "whole": null
+        },
+        76,
+        77,
+        []
+      ],
+      [
+        "s",
+        17,
+        5,
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        26,
+        "ScopeEnd"
+      ]
+    ],
+    "word/shared with point check": [
+      "shared with point check",
+      [
+        "word",
+        "rustviz-plugin/tests/inline/move_builder.rs",
+        28,
+        "pizza.toppings",
+        "read",
+        "accepted",
+        "MovedOut",
+        "main",
+        23,
+        [
+          27,
+          28
+        ],
+        {
+          "lines": [
+            25
+          ],
+          "may": false,
+          "until_new": false,
+          "what": [
+            {
+              "place": {
+                "local": 2,
+                "projection": [
+                  {
+                    "field": 1
+                  }
+                ]
+              },
+              "text": "pizza.toppings",
+              "var": "pizza"
+            }
+          ],
+          "whole": null
+        },
+        92,
+        91,
+        []
+      ],
+      [
+        "pizza.toppings",
+        23,
+        39,
+        [
+          false,
+          false,
+          false,
+          false
+        ],
+        {
+          "absent": true,
+          "ever": true,
+          "partial": false,
+          "present": false,
+          "stored": true
+        },
+        false,
+        true,
+        false,
+        [],
+        [
+          25
+        ],
+        [],
+        "Binding"
+      ],
+      [
+        28,
+        "Code"
+      ]
+    ],
+    "word/words disagree with chosen point": [
+      "words disagree with chosen point",
+      [
+        "word",
+        "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+        13,
+        "r",
+        "assign",
+        "accepted",
+        "Borrowed",
+        "main",
+        11,
+        [
+          12,
+          13
+        ],
+        {
+          "by": [
+            {
+              "place": {
+                "local": 4,
+                "projection": []
+              },
+              "text": "first",
+              "var": "first"
+            }
+          ],
+          "how": "Shared",
+          "line": 13,
+          "loan": 1,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "r",
+            "var": "r"
+          }
+        },
+        14,
+        13,
+        []
+      ],
+      [
+        "r",
+        11,
+        5,
+        [
+          true,
+          false,
+          false,
+          true
+        ],
+        {
+          "absent": false,
+          "ever": true,
+          "partial": false,
+          "present": true,
+          "stored": true
+        },
+        true,
+        true,
+        false,
+        [
+          [
+            "Shared",
+            "what r points to"
+          ]
+        ],
+        [],
+        [],
+        "Binding"
+      ],
+      [
+        13,
+        "Code"
+      ]
+    ]
+  }
+}

@@ -616,3 +616,5 @@ fn using_a_place_reads_its_index_without_transferring_it() {
         assert!(found>0);
     });
 }
+
+mod boundaries;

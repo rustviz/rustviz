@@ -71,7 +71,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
                     if full {
                         let r=&m.site;
                         let slot=col.slot;
-                        let st=t.state(slot,checker::At::Before(r.at));
+                        let st=t.state(slot,r.way.map_or(checker::At::Before(r.at),checker::At::Along));
                         positions.push(json!([first,last,slot,t.vars[slot].label,t.vars[slot].row,r.at,r.way,
                             [st.readable,st.writable,st.movable,st.assignable],serde_json::to_value(m.mark().text()).unwrap()[0],piece.edges]));
                     }

@@ -1,4 +1,4 @@
-"""Print six independent occurrence counts from a projection run, by cause and program."""
+"""Print seven independent occurrence counts from a projection run, by cause and program."""
 import sys, json, collections
 from pathlib import Path
 d=Path(sys.argv[1])
@@ -7,7 +7,7 @@ activity=collections.Counter()
 examples={}
 programs=collections.Counter()
 def groups(counts):
-    s=[0]*6
+    s=[0]*7
     for cause,n in counts.items():s[int(cause[0])-1]+=n
     return s
 items={}
@@ -24,5 +24,5 @@ for name,row in sorted(items.items()):
             totals[cause]+=n
             programs[cause]+=1
             examples.setdefault(cause,[name,row['violations'][cause]])
-print(d.name,dict(activity),"structure on",len(items),"programs",dict(misses),"1 to 6",','.join(map(str,groups(totals))),"cases/programs",', '.join(f'{k} {totals[k]}/{programs[k]}' for k in sorted(totals)))
-(d/'structure.json').write_text(json.dumps(dict(activity=activity,files=len(items),outside=misses,six=groups(totals),causes=totals,programs=programs,examples=examples),sort_keys=True,indent=2)+'\n')
+print(d.name,dict(activity),"structure on",len(items),"programs",dict(misses),"1 to 7",','.join(map(str,groups(totals))),"cases/programs",', '.join(f'{k} {totals[k]}/{programs[k]}' for k in sorted(totals)))
+(d/'structure.json').write_text(json.dumps(dict(activity=activity,files=len(items),outside=misses,properties=groups(totals),causes=totals,programs=programs,examples=examples),sort_keys=True,indent=2)+'\n')

@@ -94,6 +94,8 @@ pub enum Claim {
     ItMovedOut { lines: Vec<usize> },
     OldDropped { of: Name, conditional: bool },
     NotMut { what: Name },
+    PassingMutable { what:Name },
+    Assigning { what: Name, noun: String, copies: bool },
     Declared { what: Name, rule: Declaration },
     Reserved { by: By, #[serde(flatten)] loan: Loan },
     Guard { what: Name },
@@ -234,6 +236,9 @@ impl Claim {
             DroppedIfThere => fill!(W::IfPresent),
             ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
             OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else { W::Old },"x"=of),
+            PassingMutable {what} => fill!(W::PassMut,"x"=what),
+            Assigning { what, noun, copies } =>
+                fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun),
             NotMut { what } => fill!(W::NotMut,"x"=what),
             Declared { what, rule } => match rule {
                 Declaration::AlreadyAssigned => fill!(W::AlreadyAssigned,"x"=what),
@@ -343,7 +348,7 @@ mod coverage {
             Holds { what:"x".into(), owns:false, noun:"i32".into() },
             IsReference { what:"r".into(), how:How::Mutable, to:name() },
             IsBorrowing { what:who(), noun:"Option".into(), borrows:vec![loan()] },
-            OtherPathBeside, GetsNew { what:name(), noun:noun() }, CallerGetsThis { noun:noun() },
+            PassingMutable {what:name()}, OtherPathBeside, GetsNew { what:name(), noun:noun() }, CallerGetsThis { noun:noun() },
             ResultIsTemporary { of:"f".into(), noun:noun() }, Passed { noun:noun(), to:name() },
             Moves { what:name(), to:To::Place("y".into()) }, Moves { what:name(), to:To::Into("f".into()) },
             CopiedTo { what:"i".into(), to:"n".into(), into:false },
@@ -365,6 +370,7 @@ mod coverage {
             data.push(Declared { what:"r".into(), rule });
         }
         for b in [false,true] {
+            data.push(Assigning {what:name(),noun:noun(),copies:b});
             data.push(NoValue { what:name(), may:b });
             data.push(OldDropped { of:name(), conditional:b });
             data.push(BorrowEnds { last:Some(who()), loans:loan().into(), branch:b });

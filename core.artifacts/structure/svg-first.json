@@ -1,0 +1,49 @@
+{
+  "counts": {
+    "bad.extra-arrow": 1437,
+    "bad.lost-arrow": 247,
+    "bad.wrong-lane": 2022,
+    "elements.arrow": 50584,
+    "elements.call": 21366,
+    "elements.dot": 128190,
+    "elements.fn": 19944,
+    "elements.line": 180240,
+    "wanted.arrow": 50178,
+    "wanted.call": 22105,
+    "wanted.dot": 176475,
+    "wanted.fn": 19944,
+    "wanted.line": 180240
+  },
+  "examples": {
+    "extra-arrow": [
+      "aggregate_iterator_controls_agg7",
+      [
+        "arrow",
+        3,
+        "\"Returned\"",
+        "\"Caller\"",
+        "{\"Access\":{\"at\":0,\"index\":0}}"
+      ]
+    ],
+    "lost-arrow": [
+      "arrow_tracks_1300",
+      [
+        "arrow",
+        12,
+        "{\"Function\":\"collect\"}",
+        "\"Caller\"",
+        "{\"Access\":{\"at\":11,\"index\":1}}"
+      ]
+    ],
+    "wrong-lane": [
+      "aggregate_hold_end_1941",
+      "selected@L76-80:branch_line:full_privilege_uninit"
+    ]
+  },
+  "files": 4706,
+  "programs": {
+    "extra-arrow": 910,
+    "lost-arrow": 182,
+    "wrong-lane": 952
+  }
+}

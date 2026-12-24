@@ -1,0 +1,53 @@
+part                          changed  contradicted  undecided  confirmed  blind
+argument                        51153         51124          0         29    0.1 %
+arrow                           14609         14325          8        276    1.9 %
+call                             3446          3414          0         32    0.9 %
+collection                        234           234          0          0    0.0 %
+field                             947           947          0          0    0.0 %
+holder                          26015         25480        328        207    2.1 %
+kind                            85490         85406         66         18    0.1 %
+until                           30550         30311         35        204    0.8 %
+whole                            5275          5187          0         88    1.7 %
+
+claim                         changed  contradicted  undecided  confirmed  blind
+Arrow                           14609         14325          8        276    1.9 %
+BorrowEnds                      46388         45738        385        265    1.4 %
+BorrowMade                     101047        100971         44         32    0.1 %
+Borrowed                        22258         22142          0        116    0.5 %
+IsBorrowing                      8954          8946          0          8    0.1 %
+IsReference                     13171         13044          0        127    1.0 %
+Restricted                      11292         11262          0         30    0.3 %
+
+claim, part                   changed  contradicted  undecided  confirmed  blind
+Arrow, arrow                    14609         14325          8        276    1.9 %
+BorrowEnds, argument             9985          9973          0         12    0.1 %
+BorrowEnds, collection            132           132          0          0    0.0 %
+BorrowEnds, holder               8446          8086        284         76    4.3 %
+BorrowEnds, kind                17785         17719         66          0    0.4 %
+BorrowEnds, until                9203          8991         35        177    2.3 %
+BorrowEnds, whole                 837           837          0          0    0.0 %
+BorrowMade, argument            26108         26108          0          0    0.0 %
+BorrowMade, call                 3446          3414          0         32    0.9 %
+BorrowMade, collection             84            84          0          0    0.0 %
+BorrowMade, field                 947           947          0          0    0.0 %
+BorrowMade, holder               4908          4864         44          0    0.9 %
+BorrowMade, kind                47471         47471          0          0    0.0 %
+BorrowMade, until               14228         14228          0          0    0.0 %
+BorrowMade, whole                3855          3855          0          0    0.0 %
+Borrowed, argument               5531          5531          0          0    0.0 %
+Borrowed, holder                 6265          6149          0        116    1.9 %
+Borrowed, kind                  10462         10462          0          0    0.0 %
+IsBorrowing, argument            2352          2348          0          4    0.2 %
+IsBorrowing, holder              2586          2582          0          4    0.2 %
+IsBorrowing, kind                3719          3719          0          0    0.0 %
+IsBorrowing, whole                297           297          0          0    0.0 %
+IsReference, argument            3004          2994          0         10    0.3 %
+IsReference, collection            18            18          0          0    0.0 %
+IsReference, holder              3810          3799          0         11    0.3 %
+IsReference, kind                6053          6035          0         18    0.3 %
+IsReference, whole                286           198          0         88   30.8 %
+Restricted, argument             4173          4170          0          3    0.1 %
+Restricted, until                7119          7092          0         27    0.4 %
+
+all: 217719 changed claims of 4653 programs, blind to 0.6 % (854 confirmed, 437 undecided); not measured: 53 programs
+left out, not shown to be false: field 46, holder 22696, kind 3412, until 14656, whole 173

@@ -100,10 +100,20 @@ fn state(i:&Interval, waiting:bool) -> l::State {
     })
 }
 
-/// A binding, a static or a debug capture owns the column. Projections
-/// still name the full place in their reasons.
-pub(super) fn owner(t:&Table,s:Slot) -> Slot {
-    let v = &t.vars[s];
+/// A field has its own column. A dereference or an indexed element
+/// stands on the reference or collection through which it is reached.
+/// Captures have a named root inside the closure environment.
+pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
+    loop {
+        let v=&t.vars[s];
+        if v.field || v.captured==Some(s) {return s;}
+        let Some(parent)=v.parent else {return s;};
+        s=parent;
+    }
+}
+
+pub(crate) fn family(t:&Table,s:Slot) -> Slot {
+    let v=&t.vars[s];
     v.captured.unwrap_or_else(||v.root())
 }
 
@@ -137,11 +147,18 @@ pub(crate) fn project(t:&Table) -> Plan {
         for p in e.pins() {
             let s = owner(t,p.slot);
             let env = t.vars[s].storage==Storage::Capture && t.vars[s].parent.is_none();
-            if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") { slots.insert(s); }
+            if t.vars[s].storage!=Storage::Return && !(env && p.tag=="param") {
+                slots.insert(family(t,s));
+                slots.insert(s);
+            }
         }
     }
     let mut slots: Vec<_> = slots.into_iter().collect();
-    slots.sort_by_key(|&s| (t.vars[s].row,t.vars[s].span.lo(),s));
+    slots.sort_by_key(|&s| {
+        let parent=family(t,s);
+        let root=&t.vars[parent];
+        (root.row,root.span.lo(),parent,s!=parent,s)
+    });
     crate::bound_cells(slots.len(),t.steps.len());
     let mut ids = BTreeMap::new();
     let mut intervals = Vec::new();
@@ -190,18 +207,27 @@ pub(crate) fn project(t:&Table) -> Plan {
 pub(crate) struct MissingEndpoint { pub key:Key, pub tip:Tip }
 
 impl Plan {
-    fn boundary(&self,t:&Table,c:usize,e:Way) -> Line {
+    fn boundary(&self,t:&Table,c:usize,p:&l::Piece,e:Way) -> Line {
         let s = self.slots[c];
         let v = &t.vars[s];
         let (n,way,status)=if e<t.graph.edges.len() {
             let at=t.graph.edges[e].to;
-            let i=t.entering(s,e,&self.intervals[c]);
-            (at,Some(e),explain::edge(t,s,at,&i))
+            // An arm entering a join is still on its own edge. A
+            // stretch representing all the predecessors has the
+            // compiler's answer at their common destination.
+            let inputs=&t.graph.nodes[at].before;
+            let joined=inputs.len()>1 && inputs.iter().all(|q|p.edges.contains(q));
+            if joined {
+                let i=t.entering(s,e,&self.intervals[c]);
+                (at,None,explain::edge(t,s,At::Before(at),&i))
+            } else {
+                (at,Some(e),explain::edge(t,s,At::Along(e),&self.intervals[c][e]))
+            }
         } else {
-            (0,None,Status::Held {what:v.name.clone(),owns:!v.ty.copy && v.ty.reference.is_none(),noun:explain::noun(v)})
+            (0,None,Status::Held {what:v.name.clone(),owns:v.ty.needs_drop,noun:explain::noun(v)})
         };
         let mut site=Evidence::new(t,Key::Line(s,e),n,way);
-        if way.is_none() {site.row=t.source.first; site.arms.clear();}
+        if e>=t.graph.edges.len() {site.row=t.source.first; site.arms.clear();}
         Line {site,stretch:Stretch::Here(status)}
     }
 
@@ -211,7 +237,7 @@ impl Plan {
             let site=Evidence::new(t,Key::Line(self.slots[c],e),
                 t.graph.edges.get(e).map_or(0,|x|x.to),(e<t.graph.edges.len()).then_some(e));
             Line {site,stretch:Stretch::Elsewhere}
-        } else {self.boundary(t,c,e)}
+        } else {self.boundary(t,c,p,e)}
     }
 
     fn junction(&self,t:&Table,c:usize,d:&l::Drawn,dot:&l::Dot) -> Option<Reason> {
@@ -229,7 +255,7 @@ impl Plan {
         let spans=stretches(d,p);
         let &(a,b)=if above {spans.last()} else {spans.first()}?;
         let edge=d.leaves.entering(p,a,b);
-        let mut line=self.boundary(t,c,edge);
+        let mut line=self.boundary(t,c,p,edge);
         line.site.fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
         line.site.row=dot.row;
         Some(Reason {site:line.site,data:Fact::State(line.stretch)})

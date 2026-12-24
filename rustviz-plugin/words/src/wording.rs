@@ -72,6 +72,9 @@ wordings! {
     20 Signature "The signature of {f} ties {r} to {a} and {b}, so both stay borrowed while {r} is used."
     21 UntilDrop "{s} stays borrowed until {g} is dropped on L{n}."
     22 Lifetime "The type of {x} asks for a borrow that lasts for all of {'a}."
+    23 MoveType "{T} isn't Copy, so assigning or passing {x} moves it."
+    23 CopyType "{T} is Copy, so assigning or passing {x} copies it."
+    23 PassMut "{x} is a mutable reference, so passing it on moves or reborrows it."
 }
 
 #[test]
@@ -84,6 +87,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),57);
-    assert_eq!(kind,22);
+    assert_eq!(actual.len(),60);
+    assert_eq!(kind,23);
 }

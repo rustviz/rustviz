@@ -1,4 +1,4 @@
-# Everything RustViz can say: 22 kinds, 57 wordings
+# Everything RustViz can say: 23 kinds, 60 wordings
 
 This is the whole language of the page. What stands in braces is filled in (names, lines, types, places); `immutable|mutable` is one word for the other. Nothing is put together from pieces: a text that isn't a line of this page can't be made.
 
@@ -102,6 +102,11 @@ This is the whole language of the page. What stands in braces is filled in (name
 
 **22. Kept by a lifetime**
 - The type of {x} asks for a borrow that lasts for all of {'a}.
+
+**23. Copy or move** (on the variable's name; the maintainer's yes on 24 December)
+- {T} isn't Copy, so assigning or passing {x} moves it.
+- {T} is Copy, so assigning or passing {x} copies it.
+- {x} is a mutable reference, so passing it on moves or reborrows it.
 
 **In front, only where one row holds more than one branch (5):** When {condition} is true|false, ... / In the {arm} arm, ... / When ? succeeds|returns early, ... / On each pass, ... / After the last pass, ...
 

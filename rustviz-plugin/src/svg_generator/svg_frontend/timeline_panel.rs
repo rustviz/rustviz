@@ -723,6 +723,7 @@ fn compute_column_layout<'a>(
     // parent reference does not drop its referent.
     let via=|h:&u64|match &visualization_data.timelines[h].resource_access_point {
         ResourceAccessPoint::Owner(owner)=>owner.borrowed_via,
+        rap if rap.is_member()=>Some(rap.get_owner()),
         _=>None,
     };
     let mut borrowed_parents=BTreeSet::new();

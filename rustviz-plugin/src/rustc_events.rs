@@ -171,6 +171,13 @@ fn replay_arrival<'tcx,A:Analysis<'tcx>>(
     }
 }
 
+fn field_type<'tcx>(tcx:TyCtxt<'tcx>, b:&Body<'tcx>, field:&ty::FieldDef,
+                    args:ty::GenericArgsRef<'tcx>) -> ty::Ty<'tcx> {
+    let value=tcx.type_of(field.did).instantiate(tcx,args);
+    tcx.try_normalize_erasing_regions(b.typing_env(tcx),value)
+        .unwrap_or_else(|_| value.skip_norm_wip())
+}
+
 // Form a covering set of move paths for all destructor-bearing
 // parts. Only expand ordinary products without their own destructor.
 // A missing child is not evidence of an uninitialized field: retain
@@ -199,7 +206,7 @@ fn glue_paths<'tcx>(tcx:TyCtxt<'tcx>,body:&Body<'tcx>,moves:&MoveData<'tcx>,p:Pl
         let fields=match *ty.kind(){
             ty::Tuple(fields)=>fields.iter().collect::<Vec<_>>(),
             ty::Adt(def,args) if def.is_struct() && !def.has_dtor(tcx) =>
-                def.non_enum_variant().fields.iter().map(|f|f.ty(tcx,args)).collect(),
+                def.non_enum_variant().fields.iter().map(|f|field_type(tcx,body,f,args)).collect(),
             _=>vec![],
         };
         if fields.is_empty() {
@@ -261,12 +268,12 @@ fn ignored_insert(tcx:TyCtxt<'_>,b:&Body<'_>,at:Location)->bool{
 // Diagnostic only. Walk substituted fields as well as type arguments.
 // A concrete ADT with no lifetime parameters can still store &'static T
 // or a raw pointer. Unknown layouts and type parameters fail closed.
-fn plain<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
+fn plain<'tcx>(tcx: TyCtxt<'tcx>, body:&Body<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
     use ty::TypeVisitableExt;
     if depth == 0 || t.has_param() || t.has_infer() || t.has_aliases() {
         return false;
     }
-    let next = |field| plain(tcx, field, depth - 1);
+    let next = |field| plain(tcx,body,field, depth - 1);
     match *t.kind() {
         ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_) | ty::Float(_) | ty::Never => true,
         ty::Tuple(fields) => fields.iter().all(next),
@@ -275,7 +282,7 @@ fn plain<'tcx>(tcx: TyCtxt<'tcx>, t: ty::Ty<'tcx>, depth: usize) -> bool {
             ty::GenericArgKind::Lifetime(_) => false,
             ty::GenericArgKind::Type(t) => next(t),
             ty::GenericArgKind::Const(_) => true,
-        }) && def.all_fields().all(|f| next(f.ty(tcx,args))),
+        }) && def.all_fields().all(|f| next(field_type(tcx,body,f,args))),
         ty::Closure(_, args) => args.as_closure().upvar_tys().iter().all(next),
         _ => false,
     }
@@ -293,7 +300,7 @@ fn drop_parts<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, p: Place<'tcx>) -> Vec
         let fields = match *ty.kind() {
             ty::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
             ty::Adt(def, args) if def.is_struct() && !def.is_box() => def.non_enum_variant().fields.iter()
-                .map(|f| f.ty(tcx,args)).collect(),
+                .map(|f| field_type(tcx,body,f,args)).collect(),
             _ => Vec::new(),
         };
         pending.extend(fields.into_iter().enumerate().map(|(i, t)| place.project_deeper(&[ProjectionElem::Field(rustc_abi::FieldIdx::from_usize(i), t)], tcx)));
@@ -306,7 +313,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let id = b.source.def_id();
     let props = |place: Place<'tcx>| {
         let t = tcx.erase_and_anonymize_regions(place.ty(b,tcx).ty);
-        json!({"plain":plain(tcx,t,24),"glue":t.needs_drop(tcx,b.typing_env(tcx))})
+        json!({"plain":plain(tcx,b,t,24),"glue":t.needs_drop(tcx,b.typing_env(tcx))})
     };
     let mut events = Vec::new();
     // Keep the source receiver available to raw-inventory consumers.
@@ -968,7 +975,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                     let parts=v.fields.iter_enumerated().flat_map(|(i,f)|{
                                         let child=p.project_deeper(&[
                                             ProjectionElem::Downcast(Some(v.name),idx),
-                                            ProjectionElem::Field(i,f.ty(tcx,args)),
+                                            ProjectionElem::Field(i,field_type(tcx,b,f,args)),
                                         ],tcx);
                                         glue_paths(tcx,b,&moves,child)
                                     }).collect::<Vec<_>>();
@@ -976,7 +983,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                         "empty":v.fields.is_empty() && !adt.has_dtor(tcx),
                                         "destructor":adt.has_dtor(tcx),
                                         "glue":v.fields.iter_enumerated().filter_map(|(i,f)|{
-                                            tcx.erase_and_anonymize_regions(f.ty(tcx,args)).needs_drop(tcx,b.typing_env(tcx)).then_some(i.as_u32())
+                                            tcx.erase_and_anonymize_regions(field_type(tcx,b,f,args)).needs_drop(tcx,b.typing_env(tcx)).then_some(i.as_u32())
                                         }).collect::<Vec<_>>()})
                                 }).collect::<Vec<_>>());
                             }
@@ -999,7 +1006,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                                         "variant":tag.index(),"name":variant.name.to_string(),
                                         "constants":constants,"destructor":def.has_dtor(tcx),
                                     "fields":fields,"arity":arity,
-                                    "glue":variant.fields.iter().any(|f| tcx.erase_and_anonymize_regions(f.ty(tcx,args)).needs_drop(tcx,b.typing_env(tcx)))
+                                    "glue":variant.fields.iter().any(|f| tcx.erase_and_anonymize_regions(field_type(tcx,b,f,args)).needs_drop(tcx,b.typing_env(tcx)))
                                     }))
                                 }
                                 AggregateKind::Tuple => Some(json!({"kind":"tuple","arity":arity,"constants":constants})),

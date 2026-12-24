@@ -66,6 +66,8 @@ fn say<A:Clone>(fact:&Fact<A>) -> Sentence {
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
         Fact::Rule(r) => match r.clone() {
+            Rule::PassingMutable {what} => Claim::PassingMutable {what},
+            Rule::Assigning {what,noun,copies} => Claim::Assigning {what,noun,copies},
             Rule::Immutable {what} => Claim::NotMut {what},
             Rule::Declaration {what,rule} => Claim::Declared {what,rule},
             Rule::Signature {of,result,inputs} => Claim::Signature {of,result,inputs},

@@ -1,0 +1,273 @@
+//! Compiled regression programs with two places, calls or ways that
+//! would be indistinguishable if we kept only names and line numbers.
+use super::*;
+
+fn siblings(t:&Table,label:&str)->[Slot;2] {
+    let ids=t.vars.iter().enumerate().filter_map(|(s,v)|(v.label==label).then_some(s)).collect::<Vec<_>>();
+    let [a,b]=ids[..] else {panic!("{label}: {ids:?}")};
+    assert_ne!(t.vars[a].key.local,t.vars[b].key.local);
+    assert_eq!(t.vars[a].key.projection,t.vars[b].key.projection);
+    [a,b]
+}
+
+#[test]
+fn identity_same_spelled_calls_keep_each_store_result() {
+    with("identity_by_mir_local", |t| {
+        let slots=siblings(t,"slot");
+        let results=siblings(t,"result");
+        let calls=results.map(|s| {
+            let n=stores(t,s).next().unwrap();
+            let call=t.steps[n].call.as_ref().unwrap();
+            (n,call.callee.unwrap(),call.name.rsplit("::").next().unwrap())
+        });
+        assert_ne!(calls[0].0,calls[1].0);
+        assert_ne!(calls[0].1,calls[1].1);
+        assert_eq!(calls[0].2,calls[1].2);
+        let text=var(t,"text");
+        let loan=t.borrows.iter().find(|b|b.place==text).unwrap();
+        let mut seen=BTreeSet::new();
+        for ((n,_,_),slot) in calls.into_iter().zip(slots) {
+            let exit=t.graph.nodes[n].after[0];
+            assert!(t.flow.value(&t.graph,slot,At::Along(exit)).whole());
+            assert!(t.flow.loans(At::Along(exit)).iter().any(|l|l.id==loan.id));
+            seen.insert((loan.id,t.graph.at(n)));
+        }
+        assert_eq!(seen.len(),2);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let columns=slots.map(|s|picture.columns.iter().find(|c|c.slot==s).unwrap().drawn.hash);
+        assert_ne!(columns[0],columns[1]);
+    });
+}
+
+#[test]
+fn typed_table_columns_do_not_read_a_same_named_sibling() {
+    in_body("typed_table_columns","sibling_columns",|t|{
+        let fields=siblings(t,"value.0");
+        let p=crate::drawing::project(t);
+        for (i,&s) in fields.iter().enumerate() {
+            let v=&t.vars[s];
+            let other=fields[1-i];
+            let active=stores(t,v.root()).flat_map(|n|t.graph.nodes[n].after.iter().copied()).collect::<Vec<_>>();
+            assert!(!active.is_empty());
+            for e in active {
+                assert!(t.flow.value(&t.graph,s,At::Along(e)).whole());
+                assert!(!t.flow.value(&t.graph,other,At::Along(e)).stored);
+            }
+            assert!(p.slots.contains(&v.root()));
+        }
+    });
+}
+
+#[test]
+fn issue_1962_let_else_join_follows_the_pattern_store() {
+    in_body("reference_arm_privileges_1962","bind_on_success",|t|{
+        let p=var(t,"p");
+        let xs=stores(t,p).collect::<Vec<_>>();
+        let [n]=xs[..] else {panic!("{xs:?}")};
+        let e=t.graph.nodes[n].after[0];
+        let point=t.graph.edges[e].to;
+        assert_eq!(t.graph.at(n).successor_within_block(),t.graph.at(point));
+        assert!(!t.flow.value(&t.graph,p,At::Before(n)).whole());
+        assert!(t.flow.value(&t.graph,p,At::Along(e)).whole());
+        assert!(t.state(p,At::Before(point)).readable);
+    });
+}
+
+#[test]
+fn issue_1962_call_join_follows_the_return_edge() {
+    in_body("reference_arm_privileges_1962","call_result",|t|{
+        let s=var(t,"result");
+        let inputs=stores(t,s).map(|n|{
+            assert!(t.steps[n].call.is_some());
+            let [e]=t.graph.nodes[n].after[..] else {panic!("call return")};
+            assert!(!t.flow.value(&t.graph,s,At::Before(n)).whole());
+            assert!(t.flow.value(&t.graph,s,At::Along(e)).whole());
+            let join=t.graph.edges[e].to;
+            assert_eq!(t.graph.at(join).statement_index,0);
+            join
+        }).collect::<Vec<_>>();
+        assert_eq!(inputs.len(),2);
+        assert_eq!(inputs[0],inputs[1]);
+        assert!(t.state(s,At::Before(inputs[0])).readable);
+    });
+}
+
+#[test]
+fn issue_1966_switch_release_belongs_to_the_selected_entry() {
+    in_body("else_if_condition_row_1380","repro",|t|{
+        let r=var(t,"r");
+        let loan=t.borrows.iter().find(|b|b.into==r).unwrap();
+        let ends=t.relations.ends.iter().filter(|x|x.loan==loan.id&&t.graph.nodes[x.at].after.len()>1).collect::<Vec<_>>();
+        let [release]=ends[..] else {panic!("{ends:?}")};
+        let e=release.edge.unwrap();
+        assert_eq!(t.graph.edges[e].from,release.at);
+        assert!(!t.source.edges[e].is_empty());
+        assert!(t.flow.loans(At::Before(release.at)).iter().any(|l|l.id==loan.id));
+        for &way in &t.graph.nodes[release.at].after {
+            assert_eq!(t.flow.loans(At::Along(way)).iter().any(|l|l.id==loan.id),way!=e);
+        }
+    });
+}
+
+#[test]
+fn issue_1966_break_cleanup_keeps_its_call_release() {
+    with("while_let_binding_kinds",|t|{
+        let a=var(t,"a");
+        let ends=t.limits.ends.iter().zip(&t.relations.ends)
+            .filter(|(why,end)|why.last.contains(&a)&&t.steps[end.at].call.is_some()).collect::<Vec<_>>();
+        assert!(!ends.is_empty());
+        for (_,end) in ends {
+            let edge=t.graph.edges[end.edge.unwrap()];
+            assert_eq!(edge.from,end.at);
+            assert_eq!(t.graph.at(edge.to).statement_index,0);
+            // The original loan is tracked. A reference made through
+            // a shared reference has a region, but no BorrowSet bit.
+            let tracked = t.borrows[end.loan].tracked;
+            assert_eq!(t.flow.loans(At::Before(end.at)).iter().any(|l|l.id==end.loan),tracked);
+            assert!(!t.flow.loans(At::Before(edge.to)).iter().any(|l|l.id==end.loan));
+            assert!(t.relations.kept[end.at].iter().any(|k|k.loan==end.loan));
+            assert!(!t.relations.kept[edge.to].iter().any(|k|k.loan==end.loan));
+        }
+    });
+}
+
+#[test]
+fn issue_1966_shared_storage_end_keeps_both_inputs() {
+    with("for_copy_elems_1372",|t|{
+        let y=var(t,"y");
+        let mut inputs=BTreeSet::new();
+        for (n,step) in t.steps.iter().enumerate() {
+            if !step.uses.iter().any(|u|u.slot==y&&u.op==Operation::Close) {continue;}
+            let close=t.graph.at(n);
+            let begin=t.graph.id(close.block.start_location()).unwrap();
+            assert!(t.flow.value(&t.graph,y,At::Before(n)).whole());
+            let done=t.graph.nodes[n].after[0];
+            assert_eq!(t.graph.at(t.graph.edges[done].to),close.successor_within_block());
+            assert!(!t.flow.value(&t.graph,y,At::Along(done)).stored);
+            for &e in &t.graph.nodes[begin].before {
+                let edge=t.graph.edges[e];
+                assert!(t.flow.value(&t.graph,y,At::Along(e)).whole());
+                inputs.insert((t.graph.at(edge.from).block.index(),t.graph.at(n).block.index()));
+            }
+        }
+        assert_eq!(inputs,BTreeSet::from([(15,17),(16,17)]));
+    });
+}
+
+#[test]
+fn issue_1966_irrefutable_if_let_keeps_its_selected_join_input() {
+    in_body("dead_else_1873","deferred",|t|{
+        let s=var(t,"value");
+        let assignments=stores(t,s).collect::<Vec<_>>();
+        assert_eq!(assignments.len(),1);
+        let n=assignments[0];
+        assert_eq!(t.graph.nodes[n].row,6);
+        let e=t.graph.nodes[n].after[0];
+        assert!(t.flow.value(&t.graph,s,At::Along(e)).whole());
+        assert!(t.graph.nodes.iter().all(|q|!(8..=10).contains(&q.row)));
+        assert!(!t.source.sites[n].arms.is_empty());
+    });
+}
+
+#[test]
+fn issue_1966_join_inputs_follow_guards_nested_arms_and_break_cleanup() {
+    for (name,counts) in [("guarded_match",&[2][..]),("let_else_store",&[1]),
+                          ("nested_join",&[2,2]),("loop_in_arm",&[2])] {
+        in_body("arm_join_boundaries_1966",name,|t|{
+            let s=var(t,"saved");
+            let mut inputs=vec![];
+            for (n,node) in t.graph.nodes.iter().enumerate() {
+                // With one continuing input the boundary may be
+                // inside a block, immediately following the store.
+                if node.before.len()==1 && counts==[1] {
+                    let e=node.before[0];
+                    if t.steps[t.graph.edges[e].from].dest()==Some(s) {
+                        assert!(t.flow.value(&t.graph,s,At::Along(e)).whole());
+                        assert!(t.state(s,At::Before(n)).readable);
+                        assert_eq!(t.source.edges[e],[1]);
+                        inputs.push(1);
+                    }
+                }
+                if node.before.len()<2 {continue;}
+                let active=node.before.iter().copied().filter(|&e|t.flow.value(&t.graph,s,At::Along(e)).whole()).collect::<Vec<_>>();
+                if !active.is_empty() {
+                    let paths=active.iter().map(|&e|&t.source.edges[e]).collect::<BTreeSet<_>>();
+                    assert_eq!(paths.len(),active.len(),"{name} {paths:?} {active:?}");
+                    inputs.push(active.len());
+                }
+            }
+            assert_eq!(inputs,counts,"{name}");
+        });
+    }
+}
+
+#[test]
+fn owner_arm_join_follows_its_guard_cleanup_1966() {
+    in_body("arm_join_boundaries_1966","owner_after_arm_cleanup",|t|{
+        let s=var(t,"value");
+        let join=t.graph.nodes.iter().position(|q|q.before.len()==2).unwrap();
+        let guard=var(t,"_guard");
+        assert!(t.destruction.iter().any(|(n,_)|t.steps[*n].uses.iter().any(|u|u.slot==guard&&u.op==Operation::Drop)
+            && !t.state(s,At::Before(*n)).readable));
+        for &e in &t.graph.nodes[join].before {
+            let state=t.state(s,At::Along(e));
+            assert!(state.value.whole()&&state.readable&&state.writable,"{state:?}");
+        }
+    });
+}
+
+#[test]
+fn owner_arm_join_has_no_value_after_its_move_1966() {
+    in_body("arm_join_boundaries_1966","owner_moved_before_join",|t|{
+        let s=var(t,"value");
+        let join=t.graph.nodes.iter().position(|q|q.before.len()==2).unwrap();
+        let input=t.graph.nodes[join].before.iter().map(|&e|t.state(s,At::Along(e))).collect::<Vec<_>>();
+        assert_eq!(input.iter().filter(|v|v.value.whole()).count(),1);
+        assert_eq!(input.iter().filter(|v|!v.readable&&!v.lost.is_empty()).count(),1);
+        let at=t.state(s,At::Before(join));
+        assert!(at.value.absent&&at.value.present&&!at.readable);
+    });
+}
+
+#[test]
+fn the_field_acts_on_its_own_column_and_the_whole_loses_a_part() {
+    with("book/c4_14_partial_move_field",|t|{
+        use crate::drawing::{project,End,What};
+        let p=var(t,"p");
+        let field=var(t,"p.name");
+        let age=var(t,"p.age");
+        let n=var(t,"n");
+        let picture=project(t).draw(t).unwrap();
+        let col=|s|picture.columns.iter().position(|c|c.slot==s).unwrap();
+        assert!(col(p)<col(field)&&col(p)<col(age));
+        let endpoints=picture.arrows.iter().filter_map(|a|match (a.from,a.to,a.what) {
+            (End::Dot(src,_),End::Dot(dst,_),What::Move) if dst==col(n)=>Some(src),
+            _=>None,
+        }).collect::<Vec<_>>();
+        assert_eq!(endpoints,[col(field)]);
+        let whole=&picture.columns[col(p)];
+        assert!(whole.lines.iter().flatten().any(|m| matches!(m.stretch,
+            rustviz_words::Stretch::Here(rustviz_words::State::Moved {whole:Some(_),..}))));
+        assert!(picture.columns[col(age)].dots.iter().any(|m|!m.text().is_empty()));
+    });
+}
+
+#[test]
+fn a_line_before_a_join_is_on_the_arm_until_the_arms_meet() {
+    use rustviz_words::{Stretch,State};
+    with("deferred_init_two_ifs", |t|{
+        let s=var(t,"s");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let column=picture.columns.iter().find(|col|col.slot==s).unwrap();
+        let mut own=0;
+        let mut maybe=0;
+        for line in column.lines.iter().flatten() {
+            match line.stretch {
+                Stretch::Here(State::Held{..}) if line.site.row==13 => own+=1,
+                Stretch::Here(State::Empty{may:true,..}) if line.site.row==14 => maybe+=1,
+                _=>{}
+            }
+        }
+        assert_eq!((own,maybe),(1,1));
+    });
+}

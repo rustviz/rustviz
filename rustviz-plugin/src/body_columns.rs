@@ -156,13 +156,25 @@ pub(crate) fn register(
     use ResourceAccessPoint as Rap;
     let mut idx=BodyColumnIndex::default();
     let mut names=BTreeSet::new();
+    let mut groups=BTreeMap::new();
+    let families:BTreeSet<_>=plan.slots.iter().filter_map(|&s| {
+        let parent=crate::drawing::family(t,s);
+        (s!=parent).then_some(parent)
+    }).collect();
     for (c,&s) in plan.slots.iter().enumerate() {
         let v=&t.vars[s];
         let hash=*counter as u64;
         *counter+=1;
         let col=&mut plan.graph.columns[c];
-        let bind=t.source.bindings.get(&s);
-        let mut name=if let Some(b)=bind {
+        let parent=crate::drawing::family(t,s);
+        let field=s!=parent;
+        let member_of=field.then(||groups[&parent]);
+        let bind=t.source.bindings.get(&s).filter(|_|!field);
+        let mut name=if let Some(group)=member_of {
+            let prefix=&idx.hash_to_name[&group];
+            let part=v.label.strip_prefix(&t.vars[parent].label).expect("field prefix");
+            format!("{prefix}{part}")
+        } else if let Some(b)=bind {
             bindings.binding_name(&tcx,b.id)
         } else if v.temporary() {
             idx.temp_counter+=1;
@@ -183,14 +195,18 @@ pub(crate) fn register(
                 drawing.shadow_notes.insert(hash,note.clone());
             }
         }
-        if let Some(def)=v.static_def { idx.by_static.insert(def,pair.clone()); }
+        if families.contains(&s) { groups.insert(s,hash); }
+        if field || families.contains(&s) { idx.struct_or_member.insert(hash); }
+        if let Some(def)=v.static_def.filter(|_|!field) { idx.by_static.insert(def,pair.clone()); }
         if v.parent.is_none() { idx.by_local.insert(v.key.local,pair); }
         idx.by_name.insert(name.clone(),hash);
         idx.hash_to_name.insert(hash,name.clone());
         let (is_mut,pointee_copy)=(v.writable,v.ty.pointee_copy);
         let rap=match v.ty.reference.filter(|_|v.storage!=Storage::Static) {
-            Some(How::Shared)=>Rap::StaticRef(StaticRef { name,hash,is_mut,pointee_copy,member_of:None }),
-            Some(How::Mutable)=>Rap::MutRef(MutRef { name,hash,is_mut,pointee_copy,member_of:None }),
+            Some(How::Shared)=>Rap::StaticRef(StaticRef { name,hash,is_mut,pointee_copy,member_of }),
+            Some(How::Mutable)=>Rap::MutRef(MutRef { name,hash,is_mut,pointee_copy,member_of }),
+            None if field || families.contains(&s) && v.storage!=Storage::Static =>
+                Rap::Struct(Struct {name,hash,owner:member_of.unwrap_or(hash),is_mut,is_member:field,is_copy:v.ty.copy}),
             None=>Rap::Owner(Owner { name,hash,is_mut,is_copy:v.ty.copy, is_static:v.storage==Storage::Static,
                 static_def:v.static_def,borrowed_via:None }),
         };

@@ -1,0 +1,12 @@
+    rustc rejects `let _ = &value;` behind L36 (E0382)
+
+4706 programs (53 not checked), 135289 questions in 0 compiles, 61 s
+until    19599: confirmed 16397 (83.7 %), contradicted 2434 (12.4 %), undecided 768 (3.9 %)
+holder   74451: confirmed 71710 (96.3 %), contradicted 2415 (3.2 %), undecided 326 (0.4 %)
+state   150559: confirmed 148028 (98.3 %), contradicted 1087 (0.7 %), undecided 1444 (1.0 %)
+when     22768: confirmed 14751 (64.8 %), contradicted 605 (2.7 %), undecided 7412 (32.6 %)
+move     96123: confirmed 95313 (99.2 %), contradicted 545 (0.6 %), undecided 265 (0.3 %)
+drop     42465: confirmed 39410 (92.8 %), contradicted 2656 (6.3 %), undecided 399 (0.9 %)
+reason    9202: confirmed 7458 (81.0 %), contradicted 1695 (18.4 %), undecided 49 (0.5 %)
+arrow     1152: contradicted 1152 (100.0 %)
+unread     360: undecided 360 (100.0 %)

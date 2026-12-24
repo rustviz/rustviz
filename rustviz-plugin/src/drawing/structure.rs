@@ -106,8 +106,23 @@ impl Audit {
             for pin in e.pins() {
                 let v=&t.vars[pin.slot];
                 if v.storage==Storage::Return || v.storage==Storage::Capture && v.parent.is_none() && pin.tag=="param" { continue; }
+                if v.field && !events.contains(&(pin.slot,e.fact)) {
+                    self.flag(t,"7.field-dot",(&v.label,e.fact));
+                }
                 if !events.contains(&(super::plan::owner(t,pin.slot),e.fact)) {
                     self.flag(t,"3.no-dot",(&v.label,e.fact));
+                }
+            }
+        }
+        for link in &p.ledger.arrows {
+            if let Some(a)=transfers.get(&link.site.fact) {
+                let (&from,&to)=link.transfer.ends();
+                for (tip,end) in [(from,a.from),(to,a.to)] {
+                    if let Tip::Column(slot,_)=tip {
+                        if t.vars[slot].field && !matches!(end,End::Dot(c,_) if picture.columns[c].slot==slot) {
+                            self.flag(t,"7.field-arrow",(link.site.fact,tip,end));
+                        }
+                    }
                 }
             }
         }

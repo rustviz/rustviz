@@ -236,7 +236,7 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
                 e.facts.push(site.event(t,Event::Transfer(Passage::Parameter {
                     from:Tip::Caller,to:Located::new(Tip::Column(s,0),name(t,s)),noun:noun(v),
                 })));
-            } else {e.state(site,Status::Held {what:name(t,s),owns:false,noun:noun(v)});}
+            } else {e.state(site,Status::Held {what:name(t,s),owns:v.ty.needs_drop,noun:noun(v)});}
             entries.push(e);
         }
     }

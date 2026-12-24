@@ -102,6 +102,8 @@ pub enum Event<A> {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Rule {
+    PassingMutable {what:Name},
+    Assigning { what:Name, noun:String, copies:bool },
     Immutable { what:Name },
     Declaration { what:Name, rule:Declaration },
     Signature { of:String, result:Name, inputs:[Name;2] },

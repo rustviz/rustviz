@@ -147,6 +147,16 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         let end = self.let_end;
         let prev = self.uninitialized;
+        // The successful arm of a refutable binding is the pattern
+        // store. It has no block of its own. Its other arm diverges,
+        // so the next statement is reached only through this store.
+        if let (Some(other), Some(init)) = (l.els, l.init) {
+            let decision = l.span.with_hi(init.span.hi());
+            self.alternatives(decision, vec![
+                (other.span, Case::Arm("else".into())),
+                (l.pat.span, Case::Arm(self.code(l.pat.span))),
+            ]);
+        }
         self.uninitialized = l.init.is_none();
         self.let_end = self.end(l.span);
         intravisit::walk_local(self,l);

@@ -19,6 +19,13 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     let v = &t.vars[s];
     let what = &v.name;
     let mut rules = Vec::new();
+    if !v.temporary() && v.storage!=Storage::Static {
+        if v.ty.reference==Some(How::Mutable) {
+            rules.push(Rule::PassingMutable {what:what.clone()});
+        } else if let Some(ty)=&v.ty.assignment_type {
+            rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy});
+        }
+    }
     if v.ty.reference.is_none() && !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {
         rules.push(Rule::Immutable { what:what.clone() });
     }
@@ -98,14 +105,15 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     if !borrows.is_empty() && (v.ty.reference.is_none() || borrows.len()==1) {
         return Status::Carrier { what:Keeper(name(t,s)), noun:noun(v),borrows:NonEmpty::collect(borrows).unwrap() };
     }
-    Status::Held { what:name(t,s),owns:!v.ty.copy && v.ty.reference.is_none(),noun:noun(v) }
+    Status::Held { what:name(t,s),owns:v.ty.needs_drop,noun:noun(v) }
 }
 
 pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
     lost.iter().map(|m| t.source.sites[m.at].row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Status {
+pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
+    let at=match place {At::Before(n)=>n,At::Along(e)=>t.graph.edges[e].to};
     let state=&interval.state;
     let value=state.value;
     if !value.whole() {
@@ -116,7 +124,7 @@ pub(super) fn edge(t:&Table,s:Slot,at:Point,interval:&Interval) -> Status {
         let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
         let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
         let may=if partial {
-            parts.iter().any(|&p| t.flow.value(&t.graph,p,At::Before(at)).present)
+            parts.iter().any(|&p| t.flow.value(&t.graph,p,place).present)
         } else { value.present };
         let what=if partial { NonEmpty::collect(parts.iter().map(|&p|name(t,p))).unwrap() } else { NonEmpty::one(name(t,s)) };
         return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
