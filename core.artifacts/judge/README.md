@@ -31,3 +31,11 @@ All 705 additional controls stayed in review, including adding a real path aroun
 [2,409 / 862 → 2,270 / 842](review4.json). [The comparison](function_pointer.py) tests the outer constructor of the unshortened type rustc gives the exact local. The binding must be Copy, require no drop, be in the drawn column, and have the corresponding parameter or assignment for an arrival. Of these 139 type claims, 34 have a higher-ranked binder and eight return `!`. These counts can overlap. This proves the noun only.
 
 All 1,249 further alterations stayed in review, including a function item with the same signature, a reference to a function pointer, a closure and an Option containing the same type. Total 10,575. Three more of the hundred are accounted for, all judge errors.
+
+## A loan that ends on one arm
+
+[2,270 / 842 → 2,098 / 812](review5.json). [The check](arm.py) finds a unique normal end from the lender, mode, body, written row and any holder. It computes live transitions from the borrow up to compiler end edges, excluding imaginary edges and invalid switch targets. An overlapping loan that survives the edge blocks the proof. A named or drawn holder needs an actual chain of transfers without a move or replacement on the way to the end.
+
+There were 95 entries on a separate row, 33 conditions matched to a boolean switch and its actual polarity, 32 entries into an empty match arm and 12 loop exits with a returning alternative. An unqualified end on the test row does not pass. All 11 judge errors about releases in the hundred have independent proofs. All seven page errors stay in review.
+
+All 1,557 additional controls stayed in review, including a surviving loan, an imaginary end, moving the end to a sibling, reversing a condition and changing the lender or holder. Total 12,132.
