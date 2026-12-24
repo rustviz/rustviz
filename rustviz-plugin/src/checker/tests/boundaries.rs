@@ -708,9 +708,12 @@ fn a_written_join_includes_analysis_only_moves_and_excludes_sibling_arms() {
         assert_eq!(gap.analysis.len(),1);
         let real=At::Along(*gap.ways.first().unwrap());
         assert!(t.state(s,real).readable);
+        assert!(t.state(s,real).lost.is_empty());
         let position=At::Entering(id,n);
         let at=t.state(s,position);
         assert!(at.value.present && at.value.absent && !at.readable);
+        let origins:Vec<_>=at.lost.iter().map(|m|(m.place,m.row)).collect();
+        assert_eq!(origins,[(s,18)]);
         let p=crate::drawing::project(t).draw(t).unwrap();
         let c=p.columns.iter().find(|c|c.slot==s).unwrap();
         assert!(c.lines.iter().flatten().any(|l|
@@ -812,5 +815,32 @@ fn a_guard_reference_kept_across_a_statement_is_named_as_itself() {
         assert_eq!(what.text,"the temporary &i32");
         assert_eq!(target.text,"what the temporary &i32 points to");
         assert_eq!(what.place,Some(t.vars[c.slot].key.source()));
+    });
+}
+
+#[test]
+fn a_possible_move_of_the_other_field_names_its_own_operand() {
+    with("or_pattern_while_let_different_places", |t| {
+        let field=var(t,"u.1");
+        let before=At::Before(t.source.insertions[&4]);
+        let state=t.state(field,before);
+        assert!(state.value.present && state.value.absent);
+        let &[cause]=state.lost.as_slice() else {panic!("expected only the other alternative")};
+        assert_eq!((cause.place,cause.row),(field,3));
+        assert!(t.graph.id(cause.at).is_none());
+    });
+}
+
+#[test]
+fn one_move_lowers_to_several_disjoint_paths() {
+    in_body("inline/tooltip_array_range_preserves_a_hole","hole", |t| {
+        let a=var(t,"a");
+        let state=t.state(a,At::Before(t.source.insertions[&3]));
+        let parts=state.lost.iter().map(|m|m.place).collect::<BTreeSet<_>>();
+        let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
+        assert_eq!(parts.len(),15);
+        assert_eq!(operands.len(),2);
+        assert!(operands.iter().any(|&s|matches!(t.vars[s].key.projection.last(),
+            Some(Part::Subslice {from:2,to:16,from_end:false}))));
     });
 }

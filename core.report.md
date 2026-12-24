@@ -50,3 +50,5 @@ The [release rerun](core.artifacts/outside/written.md) drew 13,927 of 13,934 acc
 ## The page after the judge repairs
 
 [Pattern outcomes](core.artifacts/round4/README.md) now qualify ends and bindings on the test line. An independent walk of compiler paths confirmed the outcomes of 3,307 changed claims. On all pages the repaired review count fell from 2,098 to 1,836. Disputes over destinations rose by two and drops by one. Undecided questions rose by 1,095. The new conditions also reveal repeated receipts and an end previously combined on one mark.
+
+The [possible-move change](core.artifacts/round4/README.md#why-might-a-value-be-missing) agrees with all 74 earlier moved-value diagnostics. Rustc also confirmed the changed move states in 38 programs. Review fell to 1,822 in 681 programs. All 81 new objections were about a move on a compiler-only path. The count retains them. Undecided rose by seven. Two generated coroutine environment columns disappeared.

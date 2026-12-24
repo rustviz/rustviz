@@ -179,7 +179,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
         (false,Frequency::Always) => Disposal::Dropped {noun:noun(v)},
         (false,Frequency::Sometimes) => Disposal::IfPresent,
         (false,Frequency::Never) => {
-            let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
+            let Some(lines)=NonEmpty::collect(rows(&c.lost)) else {return e};
             Disposal::Moved {lines}
         }
     };

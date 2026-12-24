@@ -144,7 +144,7 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
                 if !a.value.stored { continue; }
                 let flags=[a.readable,a.writable,a.movable,a.assignable];
                 let loans:Vec<_>=a.limits.iter().map(|l| (l.mode,t.vars[t.borrows[l.loan].place].name.text.clone())).collect();
-                let taken:Vec<_>=a.lost.iter().map(|u| t.source.sites[u.at].row).collect();
+                let taken:Vec<_>=a.lost.iter().map(|u| u.row).collect();
                 vars.push(json!([v.label,v.row,s,flags,a.value,v.writable,v.can_move_out,v.ty.copy,loans,taken,a.blocked,v.storage]));
             }
             if with_ids {
@@ -201,7 +201,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
             "original":part.map_or(d.frequency,|p|p.frequency),
-            "moves":c.lost.iter().map(|m|(m.at,t.source.sites[m.at].row)).collect::<Vec<_>>(),
+            "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
     }).collect::<Vec<_>>();
     // The page audit independently walks the normal edges from each

@@ -5,6 +5,71 @@ use super::*;
 use rustc_borrowck::consumers::{Borrows, places_conflict, PlaceConflictBias};
 use rustc_mir_dataflow::{Analysis, ResultsCursor, impls::{self, *}, move_paths::*};
 
+use rustc_index::bit_set::MixedBitSet;
+use rustc_mir_dataflow::{drop_flag_effects_for_location, on_lookup_result_bits, DropFlagState};
+
+/// The move that can account for an uninitialised path. Its instruction
+/// can be on a compiler-only edge and have no point on the drawing graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Taken {
+    /// The part whose drop flag changed, and the operand as written.
+    /// Rustc can split one operand across many disjoint paths.
+    pub place: Slot,
+    pub operand: Slot,
+    #[serde(serialize_with = "location")] pub at: Location,
+    pub row: usize,
+}
+
+type Origins = MixedBitSet<MoveOutIndex>;
+
+/// Keep the cause alongside MaybeUninitializedPlaces. Use the same
+/// effects and the same predecessors, including imaginary ones. A drop
+/// or end of storage can remove a value but is not a move by the user.
+struct MoveOrigins<'a, 'tcx> {
+    body: &'a Body<'tcx>,
+    moves: &'a MoveData<'tcx>,
+}
+
+impl rustc_mir_dataflow::fmt::DebugWithContext<MoveOrigins<'_, '_>> for MoveOutIndex {}
+
+impl MoveOrigins<'_, '_> {
+    fn clear(&self, state: &mut Origins, path: MovePathIndex) {
+        for &i in &self.moves.path_map[path] { state.remove(i); }
+    }
+
+    fn apply(&self, state: &mut Origins, loc: Location, dead: bool) {
+        // Moves of the operands precede the write, even in `x = x`.
+        if !dead {
+            for &i in &self.moves.loc_map[loc] { state.insert(i); }
+        }
+        drop_flag_effects_for_location(self.body, self.moves, loc, |path, effect| {
+            if dead || effect == DropFlagState::Present { self.clear(state, path); }
+        });
+    }
+}
+
+impl<'tcx> Analysis<'tcx> for MoveOrigins<'_, 'tcx> {
+    type Domain = Origins;
+    const NAME: &'static str = "move_origins";
+    fn bottom_value(&self, _: &Body<'tcx>) -> Origins { Origins::new_empty(self.moves.moves.len()) }
+    fn initialize_start_block(&self, _: &Body<'tcx>, _: &mut Origins) {}
+
+    fn apply_primary_statement_effect(&self, state: &mut Origins, stmt: &mir::Statement<'tcx>, loc: Location) {
+        self.apply(state,loc,matches!(stmt.kind,mir::StatementKind::StorageDead(_)));
+    }
+
+    fn apply_primary_terminator_effect<'mir>(&self, state: &mut Origins,
+        term: &'mir mir::Terminator<'tcx>, loc: Location) -> mir::TerminatorEdges<'mir, 'tcx> {
+        self.apply(state,loc,false);
+        term.edges()
+    }
+
+    fn apply_call_return_effect(&self, state: &mut Origins, _: mir::BasicBlock, dest: mir::CallReturnPlaces<'_, 'tcx>) {
+        dest.for_each(|place| on_lookup_result_bits(self.moves, self.moves.rev_lookup.find(place.as_ref()),
+            |path| self.clear(state,path)));
+    }
+}
+
 type Init = <MaybeInitializedPlaces<'static, 'static> as Analysis<'static>>::Domain;
 type Ever = EverInitializedPlacesDomain;
 type Missing = MaybeUninitializedPlacesDomain;
@@ -13,6 +78,7 @@ type Locals = <MaybeLiveLocals as Analysis<'static>>::Domain;
 struct Values {
     has: Init,
     missing: Missing,
+    taken: Origins,
     ever: Ever,
     stored: Locals,
 }
@@ -63,6 +129,7 @@ impl At {
 pub(crate) struct Flow {
     paths: Vec<Option<Path>>,
     roots: Vec<Local>,
+    reasons: Vec<Vec<(MoveOutIndex,Taken)>>,
     before: Vec<Values>,
     joined:BTreeMap<GapId,(Values,Vec<InForce>)>,
     after: BTreeMap<Point, Values>,
@@ -93,6 +160,14 @@ impl Flow {
         let partial = p.exact && present && p.parts.iter().any(|&bit| v.missing.contains(bit));
         Value { stored, ever, present, absent, partial }
     }
+    pub fn moves<'a>(&'a self, g: &Graph, vars: &'a [Variable], slot: Slot, at: At) -> impl Iterator<Item=Taken> + 'a {
+        let taken = &self.values(g, at).taken;
+        let key = &vars[slot].key;
+        self.reasons[self.roots[slot].index()].iter().filter_map(move |&(i,m)| {
+            let other = &vars[m.place].key;
+            (taken.contains(i) && (key.contains(other) || other.contains(key))).then_some(m)
+        })
+    }
     pub fn live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
     pub fn loans(&self, at: At) -> &[InForce] {
         match at { At::Before(n) => &self.borrows[n], At::Along(e) => &self.along[e], At::Entering(id,_)=>&self.joined[&id].1 }
@@ -113,7 +188,8 @@ fn after<'a, 'tcx, A: Analysis<'tcx>>(cursor: &mut ResultsCursor<'a, 'tcx, A>, b
 
 pub(super) fn analyze<'tcx>(
     tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-    p: &Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>, ops:&Operations,
+    p: &Places<'tcx>, loans: &[Borrow], moves: &MoveData<'tcx>,
+    path_slots: &[Slot], source: &BodySource, steps: &[Step], detached: &[Detached],
 ) -> Flow {
     let b = &raw.body;
     let roots = p.raw.iter().map(|q| q.local).collect();
@@ -138,6 +214,28 @@ pub(super) fn analyze<'tcx>(
         Some(Path { bit, exact, parts, inits })
     }).collect();
 
+    let off_graph: BTreeMap<_,_> = detached.iter().map(|d| ((d.at.block,d.at.statement_index),d)).collect();
+    let mut reasons = vec![vec![]; b.local_decls.len()];
+    for (i,m) in moves.moves.iter_enumerated() {
+        let at = m.source;
+        let (row,step) = match g.id(at) {
+            Some(n) => (source.row(n),&steps[n]),
+            None => {
+                let d=off_graph[&(at.block,at.statement_index)];
+                (d.row,&d.step)
+            }
+        };
+        let place = path_slots[m.path.index()];
+        let part=p.raw[place];
+        // A move path can cover one element of a subslice. Use the
+        // original Move at this instruction for the name, keeping the
+        // individual bits for queries about what is still present.
+        let operand = step.uses.iter().filter(|u|u.op==Operation::Move)
+            .find(|u| u.slot==place || places_conflict(tcx,b,part,p.raw[u.slot],PlaceConflictBias::NoOverlap))
+            .map_or(place,|u|u.slot);
+        reasons[part.local.index()].push((i,Taken { place, operand, at, row }));
+    }
+    let mut origins = MoveOrigins { body: b, moves }.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
     let always = impls::always_storage_live_locals(b);
     let mut stored = MaybeStorageLive::new(std::borrow::Cow::Borrowed(&always)).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
     let mut has = MaybeInitializedPlaces::new(tcx, b, moves).iterate_to_fixpoint(tcx, b, None).into_results_cursor(b);
@@ -152,14 +250,16 @@ pub(super) fn analyze<'tcx>(
             after(&mut has, b, at);
             after(&mut absent, b, at);
             after(&mut ever, b, at);
+            after(&mut origins, b, at);
             after(&mut stored, b, at);
         } else {
             has.seek_before_primary_effect(at);
             absent.seek_before_primary_effect(at);
             ever.seek_before_primary_effect(at);
+            origins.seek_before_primary_effect(at);
             stored.seek_before_primary_effect(at);
         }
-        Values { has: has.get().clone(), missing: absent.get().clone(), ever: ever.get().clone(), stored: stored.get().clone() }
+        Values { taken: origins.get().clone(), has: has.get().clone(), missing: absent.get().clone(), ever: ever.get().clone(), stored: stored.get().clone() }
     };
     let mut before = Vec::new();
     let mut exits = BTreeMap::new();
@@ -194,7 +294,7 @@ pub(super) fn analyze<'tcx>(
         }).collect()
     }).collect();
     let mut joined=BTreeMap::new();
-    for (id,n,cut) in ops.joins(g) {
+    for (id,n,cut) in source.ops.joins(g) {
         use rustc_mir_dataflow::JoinSemiLattice;
         let mut prev=g.nodes[n].before.iter().filter(|w|cut.ways.contains(w))
             .map(|&w|g.at(g.edges[w].from)).chain(cut.analysis.iter().copied());
@@ -207,6 +307,7 @@ pub(super) fn analyze<'tcx>(
             value.has.join(&v.has);
             value.missing.join(&v.missing);
             value.ever.join(&v.ever);
+            value.taken.join(&v.taken);
             value.stored.join(&v.stored);
             borrows.seek_after_primary_effect(loc);
             issued.join(borrows.get());
@@ -235,5 +336,5 @@ pub(super) fn analyze<'tcx>(
             places_conflict(tcx, b, q, p.raw[s], PlaceConflictBias::Overlap)
         ).collect()
     }).collect();
-    Flow { paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
+    Flow { reasons, paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
 }

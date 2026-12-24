@@ -1,15 +1,7 @@
-//! Reaching reasons. Borrowck answers whether a use would conflict or
-//! require a moved value. To name the move, or distinguish the two fields
-//! with the same lifetime, keep the operands of the stores that reach it.
-//! In particular, overwriting a field replaces its reference even if the
-//! old lifetime is still needed by the type of the whole struct.
+//! Reaching reference stores. Two fields with the same lifetime may
+//! contain different references. Overwriting one replaces its reference
+//! even if the type of the whole struct still requires the old lifetime.
 use super::*;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct Taken {
-    pub place: Slot,
-    pub at: Point,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Stored {
@@ -72,21 +64,12 @@ impl<T: Ord + Clone> ByLocal<T> {
 
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct History {
-    taken: ByLocal<Taken>,
     references: ByLocal<Stored>,
 }
 
 impl History {
     fn join(&mut self, other: &Self) {
-        self.taken.join(&other.taken);
         self.references.join(&other.references);
-    }
-
-    pub fn moves<'a>(&'a self, vars: &'a [Variable], key: &'a PlaceId) -> impl Iterator<Item=Taken> + 'a {
-        self.taken.get(key.local).into_iter().flatten().copied().filter(|m| {
-            let other = &vars[m.place].key;
-            key.contains(other) || other.contains(key)
-        })
     }
 
     pub fn contents<'a>(&'a self, key: &'a PlaceId) -> impl Iterator<Item=&'a Stored> {
@@ -103,8 +86,7 @@ impl History {
         ts.all(|other| other == Some(first)).then_some(first)
     }
 
-    fn clear(&mut self, vars: &[Variable], key: &PlaceId) {
-        self.taken.remove(key.local, |m| key.contains(&vars[m.place].key));
+    fn clear(&mut self, key: &PlaceId) {
         self.references.remove(key.local, |r| key.contains(&r.in_place));
     }
 
@@ -214,13 +196,12 @@ impl Transfers<'_> {
         for u in &a.uses {
             if matches!(u.op, Operation::Begin | Operation::Close | Operation::Move) {
                 let h = Rc::make_mut(h);
-                h.clear(self.vars, &self.vars[u.slot].key);
-                if u.op == Operation::Move { h.taken.write(self.vars[u.slot].key.local).insert(Taken { place: u.slot, at: n }); }
+                h.clear(&self.vars[u.slot].key);
             }
         }
         if let (Some(dst), Some(writes)) = (dst, writes) {
             let h = Rc::make_mut(h);
-            h.clear(self.vars, &dst);
+            h.clear(&dst);
             if !writes.is_empty() { h.references.write(dst.local).extend(writes); }
         }
         // Conflicts are at Start, kills at Mid. The latter also apply
@@ -245,7 +226,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {
-        crate::work::work(crate::work::Work::Values, state.taken.0.len() + state.references.0.len());
+        crate::work::work(crate::work::Work::Values, state.references.0.len());
         entered[n] = state.clone();
         tr.apply(n, state);
     });

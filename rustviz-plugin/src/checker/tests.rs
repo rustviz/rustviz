@@ -192,10 +192,9 @@ fn reaching_moves_are_killed_by_the_next_store() {
     with("book/c4_12_move_then_reassign", |t| {
         let s = var(t,"s");
         let assign = stores(t,s).nth(1).unwrap();
-        let before = t.reaching.get(&t.graph,At::Before(assign));
-        let after = t.reaching.get(&t.graph,At::Along(t.graph.nodes[assign].after[0]));
-        assert_eq!(before.moves(&t.vars,&t.vars[s].key).count(),1);
-        assert_eq!(after.moves(&t.vars,&t.vars[s].key).count(),0);
+        let moves = |at| t.flow.moves(&t.graph,&t.vars,s,at).count();
+        assert_eq!(moves(At::Before(assign)),1);
+        assert_eq!(moves(At::Along(t.graph.nodes[assign].after[0])),0);
     });
 }
 

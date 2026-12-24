@@ -191,7 +191,7 @@ impl Table {
         let value = self.flow.value(&self.graph, place, at);
         let history = self.reaching.get(&self.graph,at);
         let lost = if value.absent || value.partial {
-            history.moves(&self.vars,&v.key).collect()
+            self.flow.moves(&self.graph,&self.vars,place,at).collect()
         } else { vec![] };
         let limits = self.limits(place, at).collect::<Vec<_>>();
         let mut carries = BTreeSet::new();

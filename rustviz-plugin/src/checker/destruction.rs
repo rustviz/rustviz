@@ -297,7 +297,7 @@ pub(crate) struct Cleanup {
 }
 
 pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
-                          reaching:&Reaching,drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
+                          drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
     let origins=&source.cleanup;
     let mut effects=vec![];
     for (&n,drop) in drops {
@@ -321,7 +321,7 @@ pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flo
             let mut lost=Vec::new();
             if frequency==Frequency::Never && !drop.replaced && !present {
                 for &at in entries {
-                    for m in reaching.get(g,at).moves(vars,&vars[s].key) {
+                    for m in flow.moves(g,vars,s,at) {
                         if !lost.contains(&m) {lost.push(m);}
                     }
                 }

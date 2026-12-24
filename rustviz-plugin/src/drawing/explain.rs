@@ -128,8 +128,8 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     held(t,s)
 }
 
-pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<usize> {
-    lost.iter().map(|m| t.source.row(m.at)).collect::<BTreeSet<_>>().into_iter().collect()
+pub(super) fn rows(lost:&[Taken]) -> Vec<usize> {
+    lost.iter().map(|m| m.row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
@@ -143,8 +143,11 @@ fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
     let may=if partial {
         parts.iter().any(|&p| t.flow.value(&t.graph,p,place).present)
     } else { value.present };
-    let what=if partial { NonEmpty::collect(parts.iter().map(|&p|name(t,p))).unwrap() } else { NonEmpty::one(name(t,s)) };
-    return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
+    let what=if partial {
+        let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
+        NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
+    } else { NonEmpty::one(name(t,s)) };
+    return Status::Moved { what,lines:NonEmpty::collect(rows(&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
         until_new:until_new && !partial };
 }
 
