@@ -17,7 +17,7 @@ def assess(item):
         for a,b,name,k,text,reason in body['marks']:
             if k!='line':continue
             report['line']+=1
-            claims=[s for c in reason['causes'] for s in c['text']]
+            claims=reason["sentences"] if "sentences" in reason else [s for c in reason['causes'] for s in c['text']]
             if len(claims)!=1:report['count-wrong']+=1
             if any('when' in s for s in claims):report['condition']+=1
         for a,b,slot,name,r,n,e,states,sent,edges in body['positions']:

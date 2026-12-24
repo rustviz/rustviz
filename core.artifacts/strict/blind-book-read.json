@@ -1,0 +1,231 @@
+{
+  "causes": {
+    "arrow/confirmed": [
+      15,
+      14
+    ],
+    "holder/undecided": [
+      28,
+      25
+    ],
+    "kind/undecided": [
+      6,
+      2
+    ],
+    "until/confirmed": [
+      14,
+      7
+    ],
+    "whole/confirmed": [
+      1,
+      1
+    ]
+  },
+  "forms": {
+    "argument": {
+      "contradicted": [
+        2294,
+        230
+      ]
+    },
+    "arrow": {
+      "confirmed": [
+        15,
+        14
+      ],
+      "contradicted": [
+        923,
+        250
+      ]
+    },
+    "call": {
+      "contradicted": [
+        218,
+        69
+      ]
+    },
+    "collection": {
+      "contradicted": [
+        2,
+        1
+      ]
+    },
+    "field": {
+      "contradicted": [
+        228,
+        47
+      ]
+    },
+    "holder": {
+      "contradicted": [
+        401,
+        59
+      ],
+      "undecided": [
+        28,
+        25
+      ]
+    },
+    "kind": {
+      "contradicted": [
+        5147,
+        338
+      ],
+      "undecided": [
+        6,
+        2
+      ]
+    },
+    "until": {
+      "confirmed": [
+        14,
+        7
+      ],
+      "contradicted": [
+        1758,
+        250
+      ]
+    },
+    "whole": {
+      "confirmed": [
+        1,
+        1
+      ],
+      "contradicted": [
+        632,
+        111
+      ]
+    }
+  },
+  "groups": {
+    "Arrow": {
+      "confirmed": [
+        15,
+        14
+      ],
+      "contradicted": [
+        923,
+        250
+      ]
+    },
+    "BorrowEnds": {
+      "confirmed": [
+        14,
+        7
+      ],
+      "contradicted": [
+        1340,
+        179
+      ],
+      "undecided": [
+        34,
+        27
+      ]
+    },
+    "BorrowMade": {
+      "contradicted": [
+        7908,
+        338
+      ]
+    },
+    "Borrowed": {
+      "contradicted": [
+        360,
+        99
+      ]
+    },
+    "IsBorrowing": {
+      "contradicted": [
+        790,
+        120
+      ]
+    },
+    "IsReference": {
+      "confirmed": [
+        1,
+        1
+      ],
+      "contradicted": [
+        56,
+        18
+      ]
+    },
+    "Restricted": {
+      "contradicted": [
+        226,
+        88
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      30,
+      21
+    ],
+    "contradicted": [
+      11603,
+      340
+    ],
+    "undecided": [
+      34,
+      27
+    ]
+  },
+  "witnesses": {
+    "arrow/confirmed": {
+      "changed claim": "[{\"claim\": {\"GetsNew\": {\"noun\": \"usize\", \"what\": {\"place\": {\"local\": 20, \"projection\": []}, \"text\": \"average\", \"var\": \"average\"}}}}]",
+      "claim": "Arrow",
+      "mark": "len>(temporary_2)@L18:arrow:copy",
+      "part": "arrow",
+      "program": "c1__shadow_freeze",
+      "proof": "names neither end of the arrow",
+      "reason": "",
+      "text before": "average gets a usize.",
+      "verdict": "confirmed"
+    },
+    "holder/undecided": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Shared\", \"last\": {\"text\": \"anna\", \"var\": \"anna\", \"place\": {\"local\": 1, \"projection\": []}}, \"loans\": [0], \"of\": [{\"place\": {\"local\": 7, \"projection\": []}, \"text\": \"rolls\", \"var\": \"rolls\"}]}}, \"when\": \"After the last pass\"}",
+      "claim": "BorrowEnds",
+      "mark": "roll@b9_p1>rolls@L26:arrow:static_die",
+      "part": "holder",
+      "program": "c1__game_dice_players",
+      "proof": "behind L25 rustc refuses `&mut rolls` while roll is needed, and accepts it while anna is",
+      "reason": "only hidden values keep the borrow of rolls here",
+      "text before": "After the last pass, roll isn’t used after this, so the immutable borrow of rolls ends here.",
+      "verdict": "undecided"
+    },
+    "kind/undecided": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Shared\", \"last\": {\"place\": {\"local\": 4, \"projection\": []}, \"text\": \"account\", \"var\": \"account\"}, \"loans\": [0], \"of\": [{\"place\": {\"local\": 1, \"projection\": [\"deref\"]}, \"text\": \"what self points to\", \"var\": \"self\"}]}}}",
+      "claim": "BorrowEnds",
+      "mark": "account@b7_p1>self@b7_p1@L24:arrow:mutable_die",
+      "part": "kind",
+      "program": "c3__bank_error_enum",
+      "proof": "rustc's loans of it on these rows are all mut",
+      "reason": "no step of its own on this row: what self points to isn't borrowed immutably here",
+      "text before": "account isn’t used after this, so the mutable borrow of what self points to ends here.",
+      "verdict": "undecided"
+    },
+    "until/confirmed": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Shared\", \"last\": {\"place\": {\"local\": 53, \"projection\": []}, \"text\": \"row\", \"var\": \"row\"}, \"loans\": [8], \"of\": [{\"place\": {\"local\": 1, \"projection\": []}, \"text\": \"grid\", \"var\": \"grid\"}]}}, \"when\": \"On L17\"}",
+      "claim": "BorrowEnds",
+      "mark": "grid@L18:dot:return",
+      "part": "until",
+      "program": "c1__matrix_double_all",
+      "proof": "rustc refuses `&mut grid` behind L17 and accepts it behind L18",
+      "reason": "true of a way that passes here",
+      "text before": "row isn’t used after this, so the immutable borrow of grid ends here.",
+      "verdict": "confirmed"
+    },
+    "whole/confirmed": {
+      "changed claim": "{\"claim\": {\"IsReference\": {\"what\": {\"place\": {\"local\": 2, \"projection\": []}, \"text\": \"the temporary on L21\"}, \"noun\": \"immutable reference\", \"to\": {\"place\": {\"local\": 1, \"projection\": [\"deref\"]}, \"text\": \"what self points to\", \"var\": \"self\"}, \"into\": false}}}",
+      "claim": "IsReference",
+      "mark": "(temporary)@L21-22:branch_line:full_privilege",
+      "part": "whole",
+      "program": "e2__replace_state",
+      "proof": "rustc's loans there are of the field, none of the whole",
+      "reason": "",
+      "text before": "The temporary on L21 is an immutable reference to self.state.",
+      "verdict": "confirmed"
+    }
+  }
+}

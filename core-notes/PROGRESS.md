@@ -79,3 +79,8 @@
 2026-12-24T00:34:57Z Applying the six strict patches verbatim only to RUNDIR/strict, so scripts/truth in the worktree stays unchanged (00-task.md). XML control characters verified on both failing programs; both panels parse. New independent test for the compiler Index operand.
 2026-12-24T00:40:31Z structure4 {'calls.hidden': 22564, 'calls.signed': 34120, 'junctions': 6703, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 6 0,0,0,0,0,0 cases/programs 
 2026-12-24T00:41:06Z Account for junctions, argument arrows, reference liveness and MIR index reads in the drawing
+2026-12-24T00:41:06Z 3e8fca204e5f133e58970fcfb186923d5f0ca86d Account for junctions, argument arrows, reference liveness and MIR index reads in the drawing
+ROUND PLEASE 3e8fca204e5f133e58970fcfb186923d5f0ca86d
+2026-12-24T00:41:06Z First request for whole round to find remaining entry-point and contract issues in parallel. 4,706 actual pages with both panels parsing; before SVG independent check. Plan to replace frame text producers and finish typed IDs, coverage, line, borrow, and saved-variable semantics. Not ready for readers yet.
+2026-12-24T00:43:35Z pages1 blind-first {'confirmed': [30, 21], 'contradicted': [11603, 340], 'undecided': [34, 27]} unread {} 5 groups (cases/programs) arrow/confirmed 15/14, holder/undecided 28/25, kind/undecided 6/2, until/confirmed 14/7, whole/confirmed 1/1 of 11667 proven mutations in 347 programs. No program unmeasured. All 4706 underway.
+2026-12-24T00:45:18Z Measure strict borrow and arrow checks on real pages without modifying the judge

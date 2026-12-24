@@ -1,0 +1,52 @@
+
+part                          changed  contradicted  undecided  confirmed  blind
+argument                         2294          2294          0          0    0.0 %
+arrow                             938           923          0         15    1.6 %
+call                              218           218          0          0    0.0 %
+collection                          2             2          0          0    0.0 %
+field                             228           228          0          0    0.0 %
+holder                            429           401         28          0    6.5 %
+kind                             5153          5147          6          0    0.1 %
+until                            1772          1758          0         14    0.8 %
+whole                             633           632          0          1    0.2 %
+
+claim                         changed  contradicted  undecided  confirmed  blind
+Arrow                             938           923          0         15    1.6 %
+BorrowEnds                       1388          1340         34         14    3.5 %
+BorrowMade                       7908          7908          0          0    0.0 %
+Borrowed                          360           360          0          0    0.0 %
+IsBorrowing                       790           790          0          0    0.0 %
+IsReference                        57            56          0          1    1.8 %
+Restricted                        226           226          0          0    0.0 %
+
+claim, part                   changed  contradicted  undecided  confirmed  blind
+Arrow, arrow                      938           923          0         15    1.6 %
+BorrowEnds, argument              268           268          0          0    0.0 %
+BorrowEnds, holder                204           176         28          0   13.7 %
+BorrowEnds, kind                  626           620          6          0    1.0 %
+BorrowEnds, until                 234           220          0         14    6.0 %
+BorrowEnds, whole                  56            56          0          0    0.0 %
+BorrowMade, argument             1644          1644          0          0    0.0 %
+BorrowMade, call                  218           218          0          0    0.0 %
+BorrowMade, collection              2             2          0          0    0.0 %
+BorrowMade, field                 228           228          0          0    0.0 %
+BorrowMade, holder                 32            32          0          0    0.0 %
+BorrowMade, kind                 3846          3846          0          0    0.0 %
+BorrowMade, until                1412          1412          0          0    0.0 %
+BorrowMade, whole                 526           526          0          0    0.0 %
+Borrowed, argument                 91            91          0          0    0.0 %
+Borrowed, holder                   39            39          0          0    0.0 %
+Borrowed, kind                    230           230          0          0    0.0 %
+IsBorrowing, argument             186           186          0          0    0.0 %
+IsBorrowing, holder               152           152          0          0    0.0 %
+IsBorrowing, kind                 404           404          0          0    0.0 %
+IsBorrowing, whole                 48            48          0          0    0.0 %
+IsReference, argument               5             5          0          0    0.0 %
+IsReference, holder                 2             2          0          0    0.0 %
+IsReference, kind                  47            47          0          0    0.0 %
+IsReference, whole                  3             2          0          1   33.3 %
+Restricted, argument              100           100          0          0    0.0 %
+Restricted, until                 126           126          0          0    0.0 %
+
+all: 11667 changed claims of 347 programs, blind to 0.5 % (30 confirmed, 34 undecided); not measured: 0 programs
+left out, not shown to be false: field 4, holder 991, kind 86, until 607, whole 18
