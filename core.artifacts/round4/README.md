@@ -15,6 +15,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Last carrier at the destructor, trial](holders-trial/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
 | [Bind pins to surviving arrows](holders/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
 | [Checked drop and surviving destructor](drop-live/results.json) | 6246/2105 | 4223/1433 | 3402/1075 | 1651/632 | 8173/1372 |
+| [Last use of a tied lifetime](tied/results.json) | 6193/2101 | 4168/1423 | 3347/1065 | 1596/622 | 8170/1370 |
 
 ## Which way did the pattern go?
 
@@ -94,3 +95,15 @@ There was one wrong arrow in [both trials](holders/drop-returns.json.gz). On the
 In the final check 121 releases share 114 arrows. All 47 from bindings and all 74 from temporaries match the compiler. Starting from the visible dots and the two compiler dumps independently required the same 121 releases. All 121 exchanges of the two endpoints fail. In the [pictures](drop-live/written13-shots-drops.png) the return on L8 of the first example now comes from the `Ref`. The last loop of the second example has no new column for the iterator. Relative to the entry-to-binding change the final pages have 52 more arrows, 12 fewer dots and the same number of columns and line pieces.
 
 The independent lifetime audit flagged 421 places, up from 388. The extra 33 in 33 programs are the retained IDs for "the loop". The [identity check](../tools/guard_identity.py) traces them back through rustc's iterator operations. It detected all 33 wrong identities and all 33 changes of name.
+
+## Which use keeps the restriction in force?
+
+In 31 [L70 exchanges the two references](../../../rustviz-plugin/tests/borrow_end_nll.rs#L70). After L71 only `m2` is live. It points into `u`. The lifetime of `w`'s loan is still tied to it. [On L72 both arrows now come from m2](tied/written14-shots-swap.png). [Rustc](tied/swap-queries.json) rejects a new mutable borrow of either owner after L71 with E0499, citing the use of `m2`. Both succeed after L72. Both also succeed after L71 when the use on L72 is removed. [Compile these probes](../tools/check_swap.py).
+
+The constraints used for these explanations come from rustc's `subset_base`. Rustc emits the outlives constraints here and propagates their values through connected components, including across assignments. See `rustc_borrowck/src/polonius/legacy/mod.rs` (emit_outlives_facts) and `rustc_borrowck/src/region_infer/mod.rs` (propagate_constraints). For an actual restriction in force without a live value carrier, the core now records the chain to an origin demanded by a live variable. Only restrictions and their ends use these ties. A tie alone cannot establish what a store receives, what a reference points to or what a function returns.
+
+- [Verify chains](../tools/nll_ties.py) from separate `rustc -Znll-facts` compilations. [All 585](tied/ties.json.gz) in 46 programs match the BorrowSet index, issue point and origin, each outlives constraint, the origin in the type of the last variable, and a path to a use or drop without a redefinition.
+- [Check all 12 changed limits](../tools/tie_changes.py) by inserting a use before their last line. [All 12 diagnostics](tied/check-ties.json.gz) cite that line, with seven E0499, three E0502 and two E0505. In eleven cases a gap follows. The conflicts disappear there. In `repoint_review` the independent E0596 for immutability remains on both sides of L74.
+- The twelfth is the end of the block. [Both new objections](tied/disputes.json.gz) concern `other` in issue 1734. A closure refers to the earlier value of `r` and `r` then receives `&other`. Rustc rejects moving either `s` or `other` at the end and cites the destructor of `m`. [Explicitly dropping m first](../tools/check_tied_drop.py) makes both moves [compile](tied/closure-tie.json). This brings the count of [claims about destruction keeping a loan live](tied/drop-holders.json.gz) to 186, with 173 exact matches, the same eleven assignments and two extra cancellation paths.
+
+Across the 4,706 programs [14 change](tied/claim-changes.json.gz). There are 19 fewer dots and two more arrows. 57 end disputes go away. The duration and holder groups each grow by one. No new structure, insertion, lifetime or geometry failures.

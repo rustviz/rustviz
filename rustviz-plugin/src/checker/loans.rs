@@ -26,8 +26,8 @@ pub(crate) struct Release {
 
 /// The start origin belongs to the loan. The end origin is live because
 /// of a use or a drop. Every adjacent pair is a subset_base fact. The
-/// point-sensitive evidence is membership in origin_contains_loan_at at
-/// the precise point of each Kept, never graph reachability by itself.
+/// evidence at each point distinguishes values in origin_contains_loan_at
+/// from restrictions in force through a live origin of a tied variable.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Chain {
     pub loan: usize,
@@ -39,6 +39,10 @@ pub(crate) struct Chain {
 pub(crate) struct Relations {
     /// A live, possibly temporary local whose type contains the origin.
     pub kept: Vec<Vec<Kept>>,
+    /// A variable whose lifetime keeps a restriction in force even
+    /// when the value that once carried it no longer does. Such a tie
+    /// explains the restriction. It does not imply a store of a pointer.
+    pub tied: Vec<Vec<Kept>>,
     pub chains: Vec<Chain>,
     pub invalidates: Vec<Vec<usize>>,
     /// The borrowed place ceases to denote the storage of this loan.
@@ -53,6 +57,10 @@ pub(crate) struct Relations {
 }
 
 impl Relations {
+    pub fn reasons(&self,n:Point)->impl Iterator<Item=&Kept> {
+        self.kept[n].iter().chain(&self.tied[n])
+    }
+
     pub fn holders(&self, n: Point, loan: usize) -> impl Iterator<Item=Slot> + '_ {
         self.kept[n].iter().filter(move |k| k.loan == loan).map(|k| k.by)
     }
@@ -99,7 +107,7 @@ impl Subsets {
 pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Places<'_>,
                       steps: &[Step], loans: &[Borrow], flow: &Flow) -> Relations {
     let size = g.nodes.len();
-    let mut rel = Relations { kills: vec![vec![]; size], invalidates: vec![vec![]; size], kept: vec![vec![]; size],
+    let mut rel = Relations { kills: vec![vec![]; size], invalidates: vec![vec![]; size], kept: vec![vec![]; size], tied: vec![vec![]; size],
         assigned: vec![vec![]; size], ..Default::default() };
     let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
     if loans.is_empty() { return rel; }
@@ -135,10 +143,11 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         let point = table.start_index(g.at(n));
         let contents = full.origin_contains_loan_at.get(&point);
         let mut kept = BTreeMap::new();
-        for (live, origins, for_drop) in [
+        let liveness = [
             (full.var_drop_live_on_entry.get(&point), &by_drop, true),
             (full.var_live_on_entry.get(&point), &by_use, false),
-        ] {
+        ];
+        for (live, origins, for_drop) in liveness {
             let (Some(live), Some(contents)) = (live, contents) else { continue };
             for &local in live {
                 let Some(regions) = origins.get(&local) else { continue };
@@ -154,14 +163,35 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                 }
             }
         }
-        rel.kept[n] = kept.into_iter().map(|((loan, by), (for_drop,region))| {
+        // Rustc's NLL subtyping constraints survive reassignment.
+        // In particular, exchanging two &mut values can tie their
+        // regions together but leave a value live in only one of them.
+        // Account for loans in force with no live value carrier. The
+        // proof is an outlives chain to an origin live at this point.
+        let mut tied=BTreeMap::new();
+        for force in &flow.borrows[n] {
+            let loan=force.id;
+            if loans[loan].how.is_none() || kept.range((loan,0)..=(loan,usize::MAX)).next().is_some() {continue}
+            let reaches=constraints.from(loans[loan].region);
+            for (live,origins,for_drop) in liveness {
+                for &local in live.into_iter().flatten() {
+                    let Some(regions)=origins.get(&local) else {continue};
+                    if let Some(r)=regions.iter().find(|r|reaches.contains_key(&r.index())) {
+                        tied.insert((loan,local.index()),(for_drop,r.index()));
+                    }
+                }
+            }
+        }
+        let mut proof=|((loan, by), (for_drop,region)):((usize,usize),(bool,usize))| {
             let chain = *ids.entry((loan,region)).or_insert_with(|| {
                 let id = rel.chains.len();
                 rel.chains.push(constraints.chain(&loans[loan],region));
                 id
             });
             Kept { loan, by, for_drop, chain }
-        }).collect();
+        };
+        rel.kept[n]=kept.into_iter().map(&mut proof).collect();
+        rel.tied[n]=tied.into_iter().map(proof).collect();
         if let Some(dst) = step.dest() {
             let var = &places.vars[dst];
             // Ask only about the inputs to this instruction. Constraints

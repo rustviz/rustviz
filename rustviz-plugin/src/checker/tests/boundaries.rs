@@ -759,6 +759,22 @@ fn a_tuple_assignment_moves_from_each_binding_to_the_other() {
             for arg in &arrow.via {operations.insert(t.source.sites[arg.at].statement.unwrap());}
         }
         assert_eq!(moves,BTreeSet::from([(a,b),(b,a)]));
+        // Only m2 is used on L72. Either write between L71 and L72
+        // fails. Distinguish the two restrictions from a stored value.
+        for slot in [var(t,"u"),var(t,"w")] {
+            let loan=t.borrows.iter().find(|l|l.place==slot).unwrap();
+            let (i,r)=t.relations.ends.iter().enumerate().find(|(_,r)|r.loan==loan.id).unwrap();
+            assert_eq!(t.source.row(r.at),72);
+            assert_eq!(t.limits.ends[i].last,[b]);
+            let back=p.arrows.iter().find(|x|x.mark.causes.iter().any(|r|
+                r.fact==crate::drawing::Key::End(i))).unwrap();
+            let (End::Dot(from,_),End::Dot(to,_))=(back.from,back.to) else {panic!("unbound end")};
+            assert_eq!((p.columns[from].slot,p.columns[to].slot),(b,slot));
+            if slot==var(t,"w") {
+                assert!(r.last.is_empty());
+                assert!(t.relations.tied[r.at].iter().any(|k|k.loan==r.loan));
+            } else {assert!(!r.last.is_empty());}
+        }
         assert_eq!(operations.len(),1);
     });
 }

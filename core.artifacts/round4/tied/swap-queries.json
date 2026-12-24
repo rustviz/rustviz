@@ -1,0 +1,144 @@
+[
+  {
+    "insert": null,
+    "before": 0,
+    "both": true,
+    "errors": []
+  },
+  {
+    "insert": "u",
+    "before": 71,
+    "both": true,
+    "errors": [
+      {
+        "code": "E0499",
+        "message": "cannot borrow `u` as mutable more than once at a time",
+        "places": [
+          [
+            68,
+            "first mutable borrow occurs here",
+            "    let mut m1 = &mut u;"
+          ],
+          [
+            71,
+            "second mutable borrow occurs here",
+            "    let _check = &mut u;"
+          ],
+          [
+            72,
+            "first borrow later used here",
+            "    m1.push('1');"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "insert": "u",
+    "before": 72,
+    "both": true,
+    "errors": [
+      {
+        "code": "E0499",
+        "message": "cannot borrow `u` as mutable more than once at a time",
+        "places": [
+          [
+            68,
+            "first mutable borrow occurs here",
+            "    let mut m1 = &mut u;"
+          ],
+          [
+            72,
+            "second mutable borrow occurs here",
+            "    let _check = &mut u;"
+          ],
+          [
+            73,
+            "first borrow later used here",
+            "    m2.push('2');"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "insert": "u",
+    "before": 73,
+    "both": true,
+    "errors": []
+  },
+  {
+    "insert": "u",
+    "before": 72,
+    "both": false,
+    "errors": []
+  },
+  {
+    "insert": "w",
+    "before": 71,
+    "both": true,
+    "errors": [
+      {
+        "code": "E0499",
+        "message": "cannot borrow `w` as mutable more than once at a time",
+        "places": [
+          [
+            69,
+            "first mutable borrow occurs here",
+            "    let mut m2 = &mut w;"
+          ],
+          [
+            71,
+            "second mutable borrow occurs here",
+            "    let _check = &mut w;"
+          ],
+          [
+            73,
+            "first borrow later used here",
+            "    m2.push('2');"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "insert": "w",
+    "before": 72,
+    "both": true,
+    "errors": [
+      {
+        "code": "E0499",
+        "message": "cannot borrow `w` as mutable more than once at a time",
+        "places": [
+          [
+            69,
+            "first mutable borrow occurs here",
+            "    let mut m2 = &mut w;"
+          ],
+          [
+            72,
+            "second mutable borrow occurs here",
+            "    let _check = &mut w;"
+          ],
+          [
+            73,
+            "first borrow later used here",
+            "    m2.push('2');"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "insert": "w",
+    "before": 73,
+    "both": true,
+    "errors": []
+  },
+  {
+    "insert": "w",
+    "before": 72,
+    "both": false,
+    "errors": []
+  }
+]

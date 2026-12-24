@@ -1,0 +1,280 @@
+[
+  [
+    "",
+    []
+  ],
+  [
+    "drop(other);",
+    [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `other` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 298,
+            "byte_end": 303,
+            "line_start": 9,
+            "line_end": 9,
+            "column_start": 10,
+            "column_end": 15,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    drop(other);",
+                "highlight_start": 10,
+                "highlight_end": 15
+              }
+            ],
+            "label": "move out of `other` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 248,
+            "byte_end": 254,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 9,
+            "column_end": 15,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    r = &other;",
+                "highlight_start": 9,
+                "highlight_end": 15
+              }
+            ],
+            "label": "borrow of `other` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 146,
+            "byte_end": 151,
+            "line_start": 4,
+            "line_end": 4,
+            "column_start": 9,
+            "column_end": 14,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let other = String::from(\"x\");",
+                "highlight_start": 9,
+                "highlight_end": 14
+              }
+            ],
+            "label": "binding `other` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 306,
+            "byte_end": 307,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "}",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "borrow might be used here, when `m` is dropped and runs the destructor for type `Box<dyn for<'a> Fn(&'a i32) -> bool>`",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 254,
+                "byte_end": 254,
+                "line_start": 7,
+                "line_end": 7,
+                "column_start": 15,
+                "column_end": 15,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    r = &other;",
+                    "highlight_start": 15,
+                    "highlight_end": 15
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `other` because it is borrowed\n  --> <anon>:9:10\n   |\n 4 |     let other = String::from(\"x\");\n   |         ----- binding `other` declared here\n...\n 7 |     r = &other;\n   |         ------ borrow of `other` occurs here\n 8 |     println!(\"{} {}\", m(&2), r);\n 9 |     drop(other);\n   |          ^^^^^ move out of `other` occurs here\n10 | }\n   | - borrow might be used here, when `m` is dropped and runs the destructor for type `Box<dyn for<'a> Fn(&'a i32) -> bool>`\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n 7 |     r = &other.clone();\n   |               ++++++++\n\n"
+      }
+    ]
+  ],
+  [
+    "drop(s);",
+    [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `s` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 298,
+            "byte_end": 299,
+            "line_start": 9,
+            "line_end": 9,
+            "column_start": 10,
+            "column_end": 11,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    drop(s);",
+                "highlight_start": 10,
+                "highlight_end": 11
+              }
+            ],
+            "label": "move out of `s` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 189,
+            "byte_end": 191,
+            "line_start": 5,
+            "line_end": 5,
+            "column_start": 17,
+            "column_end": 19,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let mut r = &s;",
+                "highlight_start": 17,
+                "highlight_end": 19
+              }
+            ],
+            "label": "borrow of `s` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 114,
+            "byte_end": 115,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 9,
+            "column_end": 10,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s = String::from(\"hi\");",
+                "highlight_start": 9,
+                "highlight_end": 10
+              }
+            ],
+            "label": "binding `s` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 302,
+            "byte_end": 303,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "}",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "borrow might be used here, when `m` is dropped and runs the destructor for type `Box<dyn for<'a> Fn(&'a i32) -> bool>`",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 191,
+                "byte_end": 191,
+                "line_start": 5,
+                "line_end": 5,
+                "column_start": 19,
+                "column_end": 19,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let mut r = &s;",
+                    "highlight_start": 19,
+                    "highlight_end": 19
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `s` because it is borrowed\n  --> <anon>:9:10\n   |\n 3 |     let s = String::from(\"hi\");\n   |         - binding `s` declared here\n 4 |     let other = String::from(\"x\");\n 5 |     let mut r = &s;\n   |                 -- borrow of `s` occurs here\n...\n 9 |     drop(s);\n   |          ^ move out of `s` occurs here\n10 | }\n   | - borrow might be used here, when `m` is dropped and runs the destructor for type `Box<dyn for<'a> Fn(&'a i32) -> bool>`\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n 5 |     let mut r = &s.clone();\n   |                   ++++++++\n\n"
+      }
+    ]
+  ],
+  [
+    "drop(m); drop(other);",
+    []
+  ],
+  [
+    "drop(m); drop(s);",
+    []
+  ]
+]

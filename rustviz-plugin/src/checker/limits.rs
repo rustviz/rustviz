@@ -71,7 +71,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
         |n, last| {
             let mut names = Carriers::new();
-            for k in &rel.kept[n] {
+            for k in rel.reasons(n) {
                 if binder(&vars[k.by]) { names.entry(k.loan).or_default().insert(k.by); }
             }
             let live = |id| flow.borrows[n].iter().any(|b| b.id == id) ||
@@ -103,7 +103,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         // vanishes after its type is revealed. That value is still
         // the final carrier. Only a surviving drop can be promised.
         let checked = drops.get(&r.at).filter(|d|
-            rel.kept[r.at].iter().any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
+            rel.reasons(r.at).any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
         let drop=checked.filter(|d|d.frequency!=Frequency::Never).map(|d|d.place);
         let last = match checked {
             Some(d) => vec![d.place],
@@ -149,7 +149,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
         |n, outward| {
             let mut here=Carriers::new();
-            for k in &rel.kept[n] {
+            for k in rel.reasons(n) {
                 let v=&vars[k.by];
                 if binder(v) || v.storage==Storage::Return || v.temporary() &&
                     (!temporaries.hidden(v) || v.generated==Written::For) {
