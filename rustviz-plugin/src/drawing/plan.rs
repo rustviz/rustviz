@@ -83,7 +83,7 @@ fn state(i:&Interval, waiting:bool) -> l::State {
     }
     if !v.present { return l::State::NOTHING; }
     if !a.blocked.is_empty() { return l::State::of("barred"); }
-    l::State::of(match (v.partial,v.absent,i.mode) {
+    l::State::of(match (v.partial,v.absent,i.mode()) {
         (true,_,Some(Mode::Exclusive)) => "partly+mut",
         (true,_,Some(_)) => "partly+shared",
         (true,_,_) => "partly",

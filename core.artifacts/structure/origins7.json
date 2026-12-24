@@ -1,0 +1,559 @@
+{
+  "cases": {
+    "claim BorrowEnds same": [
+      26504,
+      2756
+    ],
+    "claim BorrowMade same": [
+      46327,
+      4217
+    ],
+    "claim Borrowed same": [
+      14383,
+      2003
+    ],
+    "claim IsBorrowing same": [
+      7679,
+      1359
+    ],
+    "claim Reserved same": [
+      91,
+      30
+    ],
+    "claim UntilDrop same": [
+      122,
+      52
+    ],
+    "fact same": [
+      95885,
+      4217
+    ],
+    "mentions BorrowEnds": [
+      25320,
+      2756
+    ],
+    "mentions BorrowMade": [
+      54831,
+      4287
+    ],
+    "mentions Borrowed": [
+      14383,
+      2003
+    ],
+    "mentions IsBorrowing": [
+      7713,
+      1466
+    ],
+    "mentions Reserved": [
+      91,
+      30
+    ],
+    "mentions UntilDrop": [
+      122,
+      52
+    ],
+    "spelling complex BorrowEnds": [
+      1899,
+      263
+    ],
+    "spelling complex BorrowMade": [
+      864,
+      293
+    ],
+    "spelling complex Borrowed": [
+      232,
+      77
+    ],
+    "spelling complex IsBorrowing": [
+      17,
+      4
+    ],
+    "spelling temporary BorrowEnds": [
+      720,
+      132
+    ],
+    "spelling temporary BorrowMade": [
+      1174,
+      323
+    ],
+    "spelling temporary Borrowed": [
+      487,
+      49
+    ],
+    "untracked BorrowMade": [
+      8504,
+      1618
+    ],
+    "untracked IsBorrowing": [
+      778,
+      190
+    ]
+  },
+  "examples": {
+    "fact same": [
+      "adapter_loops_on_mut_1066",
+      "self@b8_p0@L8-9:line:revoked_privilege",
+      8,
+      0,
+      {
+        "place": {
+          "local": 1,
+          "projection": [
+            "deref",
+            {
+              "field": 0
+            }
+          ]
+        },
+        "text": "self.a",
+        "var": "self"
+      }
+    ],
+    "mentions Borrowed": [
+      "adapter_loops_on_mut_1066",
+      "self@b8_p0@L8-9:line:revoked_privilege"
+    ],
+    "claim Borrowed same": [
+      "adapter_loops_on_mut_1066",
+      "self@b8_p0@L8-9:line:revoked_privilege",
+      [
+        8
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "self.a",
+          "var": "self"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "Mutable"
+        ]
+      ]
+    ],
+    "mentions IsBorrowing": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0@L8-9:line:partial_privilege"
+    ],
+    "claim IsBorrowing same": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0@L8-9:line:partial_privilege",
+      [
+        8
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "self.a",
+          "var": "self"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "Mutable"
+        ]
+      ]
+    ],
+    "mentions BorrowEnds": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die"
+    ],
+    "claim BorrowEnds same": [
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die",
+      [
+        8
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "self.a",
+          "var": "self"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              }
+            ]
+          },
+          "Mutable"
+        ]
+      ]
+    ],
+    "mentions BorrowMade": [
+      "adapter_loops_on_mut_1066",
+      "a@b10_p0@L20:dot:borrow"
+    ],
+    "claim BorrowMade same": [
+      "adapter_loops_on_mut_1066",
+      "a@b10_p0@L20:dot:borrow",
+      [
+        10
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref"
+            ]
+          },
+          "text": "what a points to",
+          "var": "a"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              "deref"
+            ]
+          },
+          "Mutable"
+        ]
+      ]
+    ],
+    "untracked BorrowMade": [
+      "advanced_deref",
+      "y@L9:dot:borrow+return"
+    ],
+    "spelling complex Borrowed": [
+      "aggregate_hold_end_1941",
+      "data@b16_p0@L110-111:line:partial_privilege",
+      [
+        16
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "text": "an element of data",
+          "var": "data"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "spelling complex IsBorrowing": [
+      "aggregate_hold_end_1941",
+      "pair@b16_p3@L110-111:line:partial_privilege",
+      [
+        16
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "text": "an element of data",
+          "var": "data"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "spelling complex BorrowMade": [
+      "aggregate_hold_end_1941",
+      "data@b16_p0>pair@b16_p3@L110:arrow:static_borrow",
+      [
+        16
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "text": "an element of data",
+          "var": "data"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "spelling complex BorrowEnds": [
+      "aggregate_hold_end_1941",
+      "data@b16_p0@L113:dot:return",
+      [
+        16
+      ],
+      0,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "text": "an element of data",
+          "var": "data"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": [
+              {
+                "index": 6
+              }
+            ]
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "mentions UntilDrop": [
+      "aggregate_iterator_controls_agg7",
+      "first@L22:dot:borrow"
+    ],
+    "claim UntilDrop same": [
+      "aggregate_iterator_controls_agg7",
+      "first@L22:dot:borrow",
+      [
+        16
+      ],
+      6,
+      [
+        {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "first",
+          "var": "first"
+        }
+      ],
+      [
+        [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "spelling temporary BorrowMade": [
+      "approx_method_chain_687",
+      "(temporary)@L15:dot:acquire+borrow+owner_go_out_of_scope+return",
+      [
+        4
+      ],
+      4,
+      [
+        {
+          "place": {
+            "local": 29,
+            "projection": []
+          },
+          "text": "the temporary on L15"
+        }
+      ],
+      [
+        [
+          {
+            "local": 29,
+            "projection": []
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "spelling temporary BorrowEnds": [
+      "approx_method_chain_687",
+      "(temporary)@L15:dot:acquire+borrow+owner_go_out_of_scope+return",
+      [
+        4
+      ],
+      4,
+      [
+        {
+          "place": {
+            "local": 29,
+            "projection": []
+          },
+          "text": "the temporary on L15"
+        }
+      ],
+      [
+        [
+          {
+            "local": 29,
+            "projection": []
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "untracked IsBorrowing": [
+      "book__c4_07_first_word_loop",
+      "bytes@L2-3:line:partial_privilege"
+    ],
+    "spelling temporary Borrowed": [
+      "branch_extended_temp_1397",
+      "(temporary)@b11_p2@L49-50:branch_line:partial_privilege",
+      [
+        11
+      ],
+      3,
+      [
+        {
+          "place": {
+            "local": 5,
+            "projection": []
+          },
+          "text": "the temporary on L49"
+        }
+      ],
+      [
+        [
+          {
+            "local": 5,
+            "projection": []
+          },
+          "Shared"
+        ]
+      ]
+    ],
+    "mentions Reserved": [
+      "call_arg_element_copy_1170",
+      "w@L10:dot:borrow+return"
+    ],
+    "claim Reserved same": [
+      "call_arg_element_copy_1170",
+      "w@L10:dot:borrow+return",
+      [
+        4
+      ],
+      3,
+      [
+        {
+          "place": {
+            "local": 8,
+            "projection": []
+          },
+          "text": "w",
+          "var": "w"
+        }
+      ],
+      [
+        [
+          {
+            "local": 8,
+            "projection": []
+          },
+          "Mutable"
+        ]
+      ]
+    ]
+  }
+}

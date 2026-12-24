@@ -102,7 +102,7 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     for &id in &state.carries {
         let b = &t.borrows[id];
         if !t.relations.holders(n,id).any(|h| h==v.root()) || b.source != Source::Reference || b.place==s || t.vars[b.place].temporary() { continue; }
-        if let Some(loan) = b.words(name(t,b.place)) {
+        if let Some(loan) = t.loan(id) {
             if !borrows.iter().any(|l| l.what()==loan.what()) { borrows.push(loan); }
         }
     }
@@ -134,10 +134,10 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
         return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
             until_new:interval.until_new && !partial };
     }
-    let group:Vec<_>=state.limits.iter().filter(|l| Some(l.mode)==interval.mode).collect();
+    let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
-        let lo=|| borrow.words(name(t,s)).unwrap();
+        let lo=|| t.loan(first.loan).unwrap();
         match first.mode {
             Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {

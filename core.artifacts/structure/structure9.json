@@ -1,0 +1,22 @@
+{
+  "activity": {
+    "calls.hidden": 22564,
+    "calls.no-transfer": 1443,
+    "calls.signed": 34120,
+    "junctions": 15875
+  },
+  "causes": {},
+  "examples": {},
+  "files": 4486,
+  "outside": {},
+  "programs": {},
+  "properties": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+}

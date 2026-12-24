@@ -79,7 +79,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
         Operation::Borrow => {
             let id=step.loan.expect("MIR Ref without its origin");
             let b=&t.borrows[id];
-            let loan=b.words(what).unwrap();
+            let loan=t.loan(id).unwrap();
             let (by,duration)=borrow(t,b,r);
             let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
             e.event(t,Event::Transfer(Passage::Lend {
@@ -224,7 +224,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let edge=r.edge.filter(|_|branch);
     let site=edge.map_or_else(||e.site(t),|w|Evidence::crossing(t,e.fact,w));
     let at=site.at;
-    let loan=b.words(name(t,s)).unwrap();
+    let loan=t.loan(b.id).unwrap();
     let event=match reason.last.as_slice() {
         [from] if *from!=s && !t.vars[*from].temporary() => Event::Transfer(Passage::Back {
             from:Located::new(Tip::Column(*from,at),last),to:Located::new(Tip::Column(s,at),loan),branch,

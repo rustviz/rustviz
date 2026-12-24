@@ -143,8 +143,15 @@ impl Borrow {
         self.activation.is_some_and(|a| a.dominates(at, dom) || !self.made.successor_within_block().dominates(at, dom))
     }
 
-    pub fn words(&self, name: Name) -> Option<rustviz_words::Loan> {
-        Some(rustviz_words::Loan::record(name, self.how?, self.tracked.then_some(self.id)))
+}
+
+impl Table {
+    /// The place includes the entire borrowed projection, even when a
+    /// different place has the column affected by this restriction.
+    pub fn loan(&self, id:usize) -> Option<rustviz_words::Loan> {
+        let b=&self.borrows[id];
+        let what=self.vars[b.place].name.clone();
+        Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(id)))
     }
 }
 

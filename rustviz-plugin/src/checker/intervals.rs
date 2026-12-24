@@ -28,7 +28,7 @@ pub(super) fn certain(g: &Graph, flow: &Flow, steps: &[Step]) -> Vec<Rc<Must>> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Interval {
     pub state: State,
-    pub mode: Option<Mode>,
+    restriction: Option<Restriction>,
     pub may: bool,
     pub until: Option<usize>,
     pub until_new: bool,
@@ -37,9 +37,27 @@ pub(crate) struct Interval {
     pub needed: bool,
 }
 
+/// Several loans can impose the same restriction. They can share
+/// holders and an end date only for the very same borrowed place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Restriction { place:Slot, mode:Mode }
+
+impl Restriction {
+    fn of(t:&Table,l:&Limit) -> Self {
+        Self {place:t.borrows[l.loan].place,mode:l.mode}
+    }
+}
+
+impl Interval {
+    pub fn mode(&self) -> Option<Mode> {self.restriction.map(|r|r.mode)}
+    pub fn group<'a>(&'a self,t:&'a Table) -> impl Iterator<Item=&'a Limit> {
+        self.state.limits.iter().filter(|l| Some(Restriction::of(t,l))==self.restriction)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Last {
-    #[default] Unknown, Row(usize), Split,
+    #[default] Unknown, Row(Restriction,usize), Split,
 }
 impl Last {
     fn meet(self, b: Self) -> Self {
@@ -58,9 +76,12 @@ struct Future {
 }
 
 impl State {
-    pub fn mode(&self) -> Option<Mode> {
-        self.limits.iter().map(|l| l.mode).max_by_key(|m| match m {
-            Mode::Fixed=>0, Mode::Reserved=>1, Mode::Shared=>2, Mode::Exclusive=>3,
+    fn restriction(&self, t:&Table, slot:Slot) -> Option<Restriction> {
+        self.limits.iter().map(|l|Restriction::of(t,l)).max_by_key(|r| {
+            let rank=match r.mode {
+                Mode::Fixed=>0, Mode::Reserved=>1, Mode::Shared=>2, Mode::Exclusive=>3,
+            };
+            (rank,r.place==slot,std::cmp::Reverse(r.place))
         })
     }
 }
@@ -76,14 +97,14 @@ impl Table {
         };
         let before=&self.graph.nodes[n].before;
         let state=self.state(slot,At::Before(n));
-        let mode=state.mode();
-        let may=mode.is_some() && !state.limits.iter().any(|l| Some(l.mode)==mode &&
+        let restriction=state.restriction(self,slot);
+        let may=restriction.is_some() && !state.limits.iter().any(|l| Some(Restriction::of(self,l))==restriction &&
             before.iter().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
                 .is_some_and(|s|s.contains(&l.loan))));
-        let until=before.iter().find_map(|&e| on[e].until.filter(|_|on[e].mode==mode));
+        let until=before.iter().find_map(|&e| on[e].until.filter(|_|on[e].restriction==restriction));
         let until_new=!state.value.whole() && before.iter().any(|&e|on[e].until_new);
         let needed=before.iter().any(|&e|on[e].needed);
-        std::borrow::Cow::Owned(Interval { state,mode,may,until,until_new,needed })
+        std::borrow::Cow::Owned(Interval { state,restriction,may,until,until_new,needed })
     }
 
     /// One answer per edge. Compute the next assignment and the common
@@ -92,11 +113,11 @@ impl Table {
         let g = &self.graph;
         let mut intervals: Vec<_> = g.edges.iter().enumerate().map(|(e,edge)| {
             let state = self.state(slot, At::Along(e));
-            let mode = state.mode();
+            let restriction = state.restriction(self,slot);
             let must = self.limits.certain[edge.from].0.as_ref();
-            let may = mode.is_some() && !state.limits.iter().any(|l|
-                Some(l.mode)==mode && must.is_some_and(|s| s.contains(&l.loan)));
-            Interval { state, mode, may, until:None, until_new:false,needed:false }
+            let may = restriction.is_some() && !state.limits.iter().any(|l|
+                Some(Restriction::of(self,l))==restriction && must.is_some_and(|s| s.contains(&l.loan)));
+            Interval { state, restriction, may, until:None, until_new:false,needed:false }
         }).collect();
         let v = &self.vars[slot];
         let future = g.solve(Direction::Backward,Future::default(),
@@ -113,23 +134,21 @@ impl Table {
                     step.form!=Form::Diverge { a.assigned = true; a.store=true; }
 
                 let node = &g.nodes[n];
-                let mut incoming = node.before.iter().map(|&e| intervals[e].mode);
+                let mut incoming = node.before.iter().map(|&e| intervals[e].restriction);
                 let first = incoming.next().flatten();
-                let mode = if incoming.any(|m| m!=first) {
-                    self.state(slot,At::Before(n)).mode()
+                let restriction = if incoming.any(|m| m!=first) {
+                    self.state(slot,At::Before(n)).restriction(self,slot)
                 } else { first };
-                if mode.is_none() {
-                    a.last = Last::Split;
-                } else {
-                    let same = node.after.iter().filter(|&&e| intervals[e].mode==mode).count();
+                if let Some(limit)=restriction {
+                    let same = node.after.iter().filter(|&&e| intervals[e].restriction==restriction).count();
                     if same==0 {
-                        a.last = Last::Row(self.source.sites[n].row);
+                        a.last = Last::Row(limit,self.source.sites[n].row);
                     } else if same!=node.after.len() ||
-                        node.after.iter().any(|&e| mode==Some(Mode::Shared) &&
+                        node.after.iter().any(|&e| limit.mode==Mode::Shared &&
                             (!intervals[e].state.readable || !intervals[e].state.direct_read_known)) {
                         a.last = Last::Split;
                     }
-                }
+                } else {a.last=Last::Split;}
                 if a != **out { *out = Rc::new(a); }
             });
         for (i,edge) in g.edges.iter().enumerate() {
@@ -137,8 +156,8 @@ impl Table {
             let a = &mut intervals[i];
             a.needed = future.store || self.flow.live(slot,edge.to);
             a.until_new = !a.state.value.whole() && future.assigned;
-            if let Last::Row(row) = future.last {
-                if row > 0 && a.mode.is_some() { a.until = Some(row); }
+            if let Last::Row(limit,row) = future.last {
+                if row > 0 && a.restriction==Some(limit) { a.until = Some(row); }
             }
         }
         intervals

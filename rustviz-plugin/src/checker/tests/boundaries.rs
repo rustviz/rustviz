@@ -396,3 +396,25 @@ fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
         assert_eq!(exits,BTreeMap::from([(9,Some(Case::When {test:"r.is_empty()".into(),yes:true})),(15,None)]));
     });
 }
+
+#[test]
+fn replacing_the_binding_and_replacing_its_referent_are_different_operations() {
+    use rustviz_words::{Stretch,State as Status};
+    in_body("p4_replay_review","reborrow_after_repoint",|t|{
+        let slot=var(t,"r");
+        let point=t.source.insertions[&6];
+        let before=t.state(slot,At::Before(point));
+        assert!(before.assignable);
+        let loan=before.limits.iter().find(|l|l.mode==Mode::Shared).unwrap().loan;
+        let subject=t.borrows[loan].place;
+        assert_eq!(t.vars[subject].key.projection,vec![Part::Deref]);
+        assert!(!t.state(subject,At::Before(point)).assignable);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let column=picture.columns.iter().find(|c|c.slot==slot).unwrap();
+        let line=column.lines.iter().flatten().find(|l|l.site.at==point &&
+            matches!(&l.stretch,Stretch::Here(Status::Lent{..}))).unwrap();
+        let Stretch::Here(Status::Lent{loan:reason,..})=&line.stretch else {unreachable!()};
+        assert_eq!(reason.what(),&t.vars[subject].name);
+        assert_eq!(reason.what().text,"what r points to");
+    });
+}

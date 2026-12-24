@@ -453,9 +453,9 @@ fn a_borrow_can_be_uncertain_but_restrict_the_joined_line() {
         for name in ["a","b"] {
             let x = var(t,name);
             let intervals = t.intervals(x);
-            assert!(intervals.iter().any(|a| a.mode==Some(Mode::Shared) &&
+            assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) &&
                 a.may && a.until==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
-            assert!(intervals.iter().any(|a| a.mode==Some(Mode::Shared) && !a.may));
+            assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) && !a.may));
         }
     });
 }
