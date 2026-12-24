@@ -125,6 +125,11 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     let v=&t.vars[s];
     let step=&t.steps[n];
     if step.form==Form::Diverge || s==0 && v.ty.unit {return;}
+    if t.source.parameters.contains(&n) {
+        return e.event(t,Event::Transfer(Passage::Parameter {
+            from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
+        }));
+    }
     let init=t.flow.value(&t.graph,s,At::Before(n));
     if step.call.is_some() && !v.ty.unit {
         let target=match t.routes.result[n] {

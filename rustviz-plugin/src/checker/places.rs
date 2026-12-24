@@ -181,7 +181,7 @@ impl<'tcx> Places<'tcx> {
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
             let named=names.get(&local).filter(|_|decl.is_user_variable() || arg);
-            let origin=syntax.declaration(local,decl,named);
+            let origin=syntax.declaration(local,decl,named,names_in_body);
             let (storage, label) = if local == mir::RETURN_PLACE {
                 (Storage::Return, "the return value".to_string())
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
@@ -225,6 +225,8 @@ impl<'tcx> Places<'tcx> {
                 // Debug info joins captured fields with two underscores.
                 // The projected HIR place keeps the actual field names.
                 let root=upvar.get_root_variable();
+                if names_in_body.binding_names(&tcx,root.owner).forwarded.get(&root)
+                    .is_some_and(|&target|syntax.forward(id,target)) {continue}
                 let field=upvar.to_string(tcx);
                 let field=field.trim_start_matches('*');
                 let tail=&field[field.find('.').unwrap_or(field.len())..];

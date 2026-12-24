@@ -11,6 +11,11 @@ pub(super) fn row(tcx:TyCtxt<'_>,span:Span) -> usize {
     if s.is_dummy() {0} else {tcx.row_of(s).0}
 }
 
+pub(crate) fn written_identifier(tcx:TyCtxt<'_>,id:rustc_span::Ident)->bool {
+    !id.span.from_expansion() && tcx.sess.source_map().span_to_snippet(id.span)
+        .is_ok_and(|code|code.trim_start_matches("r#")==id.name.as_str())
+}
+
 pub(crate) fn expansion(span: Span) -> Option<(String, Option<DefId>)> {
     use rustc_span::hygiene::ExpnKind;
     let mut inner = span;
@@ -134,6 +139,7 @@ pub(crate) struct BodySource {
     pub coroutine: bool,
     pub owner: Option<LocalDefId>,
     pub bindings: BTreeMap<Slot,Binding>,
+    pub parameters: BTreeSet<Point>,
     pub sites: Vec<Site>,
     /// Lexical positions between statements, including a block's
     /// final expression. There need not be a unique MIR destination.
@@ -244,6 +250,7 @@ impl BodySource {
 
 pub(super) struct Surface<'tcx> {
     named: BTreeMap<Slot,Binding>,
+    forwarded:BTreeMap<Slot,Slot>,
     tcx: TyCtxt<'tcx>,
     bindings: Vec<Binding>,
     ops: Operations,
@@ -334,6 +341,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
         if let PatKind::Binding(_,id,ident,_) = p.kind {
+            if !written_identifier(self.tcx,ident) {return intravisit::walk_pat(self,p);}
             let local=self.local.filter(|l| contains(l.pat.span,p.span));
             let init=local.and_then(|l|l.init);
             let visible_from=init.map_or(0,|e| self.end(e.span));
@@ -596,11 +604,20 @@ impl Surface<'_> {
         }
     }
 
+    /// Keep the one source parameter at the end of its path
+    /// through the generated wrapper and the closure environment.
+    pub(super) fn forward(&mut self,field:Slot,id:hir::HirId)->bool {
+        let Some((&local,_))=self.named.iter().find(|(_,binding)|binding.id==id) else {return false};
+        self.forwarded.insert(local,field);
+        true
+    }
+
     /// Debug names belong to compiler locals. To use one in the
     /// drawing we need a binding identifier in the reader's source.
     /// An entire desugared pattern can include a genuine identifier,
     /// and a synthetic binding can have a user expression as its span.
-    pub(super) fn declaration(&mut self,local:Local,decl:&mir::LocalDecl<'_>,name:Option<&String>)->Declaration {
+    pub(super) fn declaration(&mut self,local:Local,decl:&mir::LocalDecl<'_>,name:Option<&String>,
+        cache:&crate::expr_visitor_utils::BindingNameCache)->Declaration {
         let span=decl.source_info.span;
         let mut spans=vec![span];
         if let mir::LocalInfo::User(mir::BindingForm::Var(form))=decl.local_info() {
@@ -608,9 +625,8 @@ impl Surface<'_> {
             spans.push(form.pat_span);
         }
         let binding=name.filter(|_|!decl.is_ref_for_guard()).and_then(|name|
-            self.bindings.iter().filter(|x| x.name==*name && !x.span.from_expansion()
-                && spans.iter().any(|&s|contains(s,x.span))
-                && self.code(x.span).trim_start_matches("r#")==name)
+            self.bindings.iter().filter(|x| x.name==*name && spans.iter().any(|&s|contains(s,x.span)) &&
+                !cache.binding_names(&self.tcx,x.id.owner).forwarded.contains_key(&x.id))
             .min_by_key(|x| x.span.lo().0.abs_diff(span.lo().0)));
         let implicit=binding.is_none();
         if let Some(b)=binding {self.named.insert(local.index(),b.clone());}
@@ -622,7 +638,7 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {tcx,named:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],tests_with_bindings:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     syntax
@@ -639,6 +655,10 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
     let bindings=std::mem::take(&mut syntax.named);
+    let parameters=steps.iter().enumerate().filter_map(|(n,step)| {
+        let field=*syntax.forwarded.get(&step.dest()?)?;
+        step.inputs().any(|u|u.slot==field && matches!(u.op,Operation::Move|Operation::Copy)).then_some(n)
+    }).collect();
     let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(g,steps,n)).collect();
     for (n,step) in steps.iter().enumerate() {
         for u in &step.uses {
@@ -762,7 +782,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource { ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource { ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

@@ -1261,3 +1261,25 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         assert!(!dropped.mark.text().words().contains("x₂"));
     });
 }
+
+#[test]
+fn a_parameter_keeps_one_column_across_an_implicit_transfer_to_an_inner_body() {
+    use crate::drawing::End;
+    in_body("approx_async_135","get",|t| {
+        let outer=var(t,"s");
+        assert_eq!(t.vars[outer].storage,Storage::Generated);
+        assert!(!crate::drawing::project(t).slots.contains(&outer));
+    });
+    in_body("approx_async_135","get::{closure#0}",|t| {
+        let plan=crate::drawing::project(t);
+        let s=var(t,"s");
+        assert!(t.source.bindings.contains_key(&s));
+        let [entry]=stores(t,s).collect::<Vec<_>>()[..] else {panic!()};
+        assert_eq!(t.source.parameters,BTreeSet::from([entry]));
+        assert_eq!(plan.slots,[s]);
+        let pic=plan.draw(t).unwrap();
+        assert_eq!(pic.columns[0].drawn.name,"s");
+        assert_eq!(pic.arrows.iter().filter(|a|matches!((a.from,a.to),(End::Caller,End::Dot(0,_)))).count(),1);
+        assert!(t.destruction.values().any(|d| d.place==s && d.frequency==Frequency::Always));
+    });
+}

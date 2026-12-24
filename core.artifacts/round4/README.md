@@ -26,6 +26,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Keep alternative sources](names/results.json) | 6242/2098 | 4238/1419 | 3417/1063 | 1666/621 | 8163/1369 |
 | [Written identifiers](identifiers/results.json) | 6280/2097 | 4201/1408 | 3380/1052 | 1636/612 | 5688/1130 |
 | [One label for header and caption](labels/results.json) | 6460/2123 | 4381/1438 | 3538/1088 | 1796/655 | 5700/1131 |
+| [Forwarded parameters](parameter/results.json) | 6426/2123 | 4370/1438 | 3527/1088 | 1785/654 | 5676/1129 |
 
 ## Which way did the pattern go?
 
@@ -184,3 +185,11 @@ In [13](labels/written24-shots-labels.png) the payload in `a` moves to `x₂`. I
 - [Comparing all 545,230 marks](../tools/label_changes.py) with multiplicity, body, end places and conditions, allowing a change of subscript, left [40 differences](labels/labels.json.gz) in a single file, `geometry_routes_sibling_brush_raw_identifier`. These claims also acquired the written `r#` prefix. [Compiler controls](labels/prefixes.json) remove the prefix from each declaration. Rustc refuses each one. No other claim or endpoint differs. Seven structure tests, source markers, SVG checks and borrow targets remain clean.
 - [Review](labels/disputes.json.gz) grew by 160. 211 additions and 51 removals. Operand destinations gained 142, passage endpoints six, holders four, insertion state three, parameters two, scope placement two and destruction one. All 152 additions in operand destinations include a subscript or raw prefix. For example, `pair₂ is copied to copy₂` was rejected because the judge expected `copy`. I kept every new objection. The independent count of insertion probes on a part or referent decreased from 1,664 to 1,662, with one fewer agreement each on mutable borrow and read.
 - The [previous naming scheme](labels/before-names.json.gz) could number an already numbered name. The change makes this visible in captions too. 44 programs have captions with two subscript digits, for example `s₂₂` after `s₂` in `geometry_routes_approach_after_two_guards`.
+
+## How many parameters did the reader declare?
+
+The rendering of `approx_async_135` showed three columns for `s`. The outer function receives the argument and moves it into the generated body. Its first use there is a move from the captured field to the local under the same written identifier. Now there is [one column](parameter/written25-shots-param.png), at that local. The parameter arrow reaches it. This also applies when rustc copies a reference into and then out of the future.
+
+[Checking the two stores independently](../tools/forwarded.py) finds [nine of these parameters in six inputs](parameter/forwarded.json). On all nine, the operand number in the return aggregate matches the field read, and the assignment receives precisely that field. The byte span of the name matches at all three places. For `&self` the capture names the four-byte identifier, the two bindings include the leading `&`. Changing any of the three places failed on each of the nine paths. The [column count](parameter/columns.json.gz) reports eight fewer outer arguments under written spans and one under expansion. The inner bindings keep their columns. 18 headers and 18 arrows go away in all, with 142 claims out and 18 in. The explicit return arrow for creation of the future remains on the function line.
+
+The nine new endpoint disputes from the previous change and two other destination objections are gone. Eight destruction objections persist with changed IDs. Undecided questions fell from 5,700 to 5,676. All 1,501 raw lifetime flags have proofs, all 63,740 operation markers still agree, and neither structure nor SVG checks found a new fault.

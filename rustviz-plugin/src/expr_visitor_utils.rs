@@ -109,6 +109,9 @@ pub struct BindingNames {
   /// Name of each binding, by the binding pattern's `HirId` (what a
   /// path's `Res::Local` points to).
   pub by_hir: HashMap<HirId, String>,
+  /// A single written argument may enter a generated body via
+  /// an outer parameter and a field with the very same identifier.
+  pub(crate) forwarded: HashMap<HirId,HirId>,
   /// MIR consumers enter through the compiler local. HIR ids above are
   /// used only at the compiler's binding-to-local bridge and by HIR visitors.
   /// (A closure's locals are numbered anew: by their body too.)
@@ -293,15 +296,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     fn visit_pat(&mut self, p: &'v Pat<'v>) {
       match p.kind {
         PatKind::Binding(mode, hir_id, ident, sub) => {
-          // Desugaring / macro locals (`iter` of a `for` loop, `val`
-          // of `?`, `args` of `println!`) never get a column.
-          // Lowered loop bindings can have a dummy identifier span while
-          // the binding pattern carries rustc's desugaring provenance.
-          let async_arg=p.span.is_desugaring(rustc_span::DesugaringKind::Async) &&
-              matches!(self.tcx.hir_parent_iter(hir_id).next(),Some((_,rustc_hir::Node::Param(_)))) &&
-              self.tcx.sess.source_map().span_to_snippet(p.span).ok()
-                  .is_some_and(|s|s.split(|c:char|!c.is_alphanumeric() && c!='_').any(|x|x==ident.name.as_str()));
-          if !ident.span.from_expansion() && !p.span.from_expansion() || async_arg {
+          if crate::checker::written_identifier(*self.tcx,ident) {
             // A binding of a shape `binding_scope` doesn't know is
             // taken to stay in scope to the end of the fn.
             let scope = binding_scope(self.tcx, hir_id, self.body_span)
@@ -389,6 +384,11 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     // (An async function's coroutine binds its arguments anew: one variable,
     // written once.)
     if let Some(j) = (0..i).find(|&j| c.out[j].span == c.out[i].span && c.out[j].ident == c.out[i].ident) {
+      let (outer,inner)=(&c.out[j],&c.out[i]);
+      if outer.body!=inner.body &&
+          matches!(tcx.hir_parent_iter(outer.hir_id).next(),Some((_,rustc_hir::Node::Param(_)))) {
+        names.forwarded.insert(outer.hir_id,inner.hir_id);
+      }
       let name = col_names[j].clone();
       col_names.push(name);
       continue;

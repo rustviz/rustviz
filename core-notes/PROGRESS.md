@@ -2096,3 +2096,6 @@ written25 written names {'files': 4706, 'counts': {'header span': [35659, 4700],
 written25 bindings on 4706 inputs (locals/programs) {'written': [25588, 4606], 'written argument': [7750, 2899], 'written argument column': [7714, 2874], 'written argument no column': [36, 27], 'written lost': [8, 5], 'written no store': [14, 9], 'written no store column': [2, 2], 'written no store no column': [12, 7], 'written off-path only': [4, 3], 'written off-path only no column': [4, 3], 'written received': [17820, 4313], 'written received column': [17565, 4311], 'written received no column': [255, 185], 'written unchanged': [25580, 4606]}
 prefix changes with compiler refusals 4
 2026-12-24T08:55:58Z Give each written binding the same label in its heading and every claim
+2026-12-24T08:55:58Z b82573b60924bf5935fcbcf138bf7a0f60df6e66 Give each written binding the same label in its heading and every claim
+written25 parameters at one span 9 in 6 control changes caught 27 Counter({((0, 2, 1), (0,)): 9}) -> Counter({((2,), (2,)): 9})
+2026-12-24T08:56:39Z Draw one parameter at the written binding receiving it through the environment
