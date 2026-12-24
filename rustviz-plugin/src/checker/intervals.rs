@@ -35,6 +35,17 @@ pub(crate) struct Interval {
     /// The binding, as distinct from its present value, still has
     /// a use. A reassignment is also a use of the binding.
     pub needed: bool,
+    pub tenure: Tenure,
+}
+
+/// Is this value still available for a line? StorageLive and
+/// StorageDead delimit storage, while liveness and invalidations
+/// delimit the part of it where a loan holder can be used again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Tenure {
+    Within,
+    AfterUse,
+    Spent,
 }
 
 /// Several loans can impose the same restriction. They can share
@@ -87,10 +98,14 @@ struct Future {
     last:BTreeMap<Restriction,Option<Box<Finish>>>,
     assigned:bool,
     store:bool,
+    /// Some continuation invalidates a loan of this value before
+    /// assigning another one. Backward propagation stops at its use.
+    expires:bool,
 }
 impl Future {
     fn meet(&mut self,other:&Self) {
         self.store|=other.store;
+        self.expires|=other.expires;
         self.assigned&=other.assigned;
         for (&limit,end) in &other.last {
             self.last.entry(limit).and_modify(|a|Finish::meet(a,end)).or_insert_with(||end.clone());
@@ -99,6 +114,8 @@ impl Future {
 }
 
 impl State {
+    pub fn spent(&self) -> bool { !self.blocked.is_empty() }
+
     fn restriction(&self, t:&Table, slot:Slot) -> Option<Restriction> {
         self.limits.iter().map(|l|Restriction::of(t,l)).max_by_key(|r| {
             let rank=match r.mode {
@@ -130,7 +147,11 @@ impl Table {
             .reduce(|mut a,b| {Finish::meet(&mut a,&b);a}).flatten();
         let until_new=!state.value.whole() && before.clone().any(|&e|on[e].until_new);
         let needed=before.clone().any(|&e|on[e].needed);
-        std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed })
+        let tenure=if state.spent() {Tenure::Spent}
+            else if before.clone().any(|&e|on[e].tenure==Tenure::Within) {Tenure::Within}
+            else if before.clone().any(|&e|on[e].tenure==Tenure::Spent) {Tenure::Spent}
+            else if before.clone().next().is_none() {Tenure::Within} else {Tenure::AfterUse};
+        std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
     /// One answer per edge. Compute the next assignment and the common
@@ -143,7 +164,7 @@ impl Table {
             let must = self.limits.certain[edge.from].0.as_ref();
             let may = restriction.is_some() && !state.limits.iter().any(|l|
                 Some(Restriction::of(self,l))==restriction && must.is_some_and(|s| s.contains(&l.loan)));
-            Interval { state, restriction, may, finish:None, until_new:false,needed:false }
+            Interval { state, restriction, may, finish:None, until_new:false,needed:false,tenure:Tenure::Within }
         }).collect();
         let v = &self.vars[slot];
         let future = g.solve(Direction::Backward,Future::default(),
@@ -160,6 +181,18 @@ impl Table {
                     step.form!=Form::Diverge { a.assigned = true; a.store=true; }
 
                 let node = &g.nodes[n];
+                // Before a join, the arm whose own loan survived must
+                // also stop if a read *at the join* would be rejected.
+                // StorageDead can be that very join. It has no outgoing
+                // edge still carrying the loan.
+                if !self.flow.live(slot,n) {
+                    let incoming=node.before.iter().any(|&e|intervals[e].state.spent());
+                    let reset=step.uses.iter().any(|u|
+                        matches!(u.op,Operation::Begin|Operation::Close|Operation::Store|Operation::Move)
+                        && self.vars[u.slot].key.contains(&v.key));
+                    a.expires=incoming || !reset &&
+                        (out.expires || node.after.iter().any(|&e|intervals[e].state.spent()));
+                }
                 let here=|e:Way|intervals[e].state.limits.iter().map(|l|Restriction::of(self,l));
                 for limit in node.before.iter().flat_map(|&e|here(e)) {
                     if !matches!(limit.mode,Mode::Exclusive|Mode::Shared) || a.last.contains_key(&limit) {continue}
@@ -203,7 +236,13 @@ impl Table {
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
-            a.needed = future.store || self.flow.live(slot,edge.to);
+            let live=self.flow.live(slot,edge.to);
+            a.needed = future.store || live;
+            a.tenure=if a.state.spent() ||
+                (!live && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
+                Tenure::Spent
+            } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
+            else { Tenure::Within };
             a.until_new = !a.state.value.whole() && future.assigned;
             a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref())
                 .filter(|end|self.source.ops.ahead(i,end.row)).cloned();

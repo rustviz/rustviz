@@ -65,7 +65,7 @@ src/checker/tokens.rs	0	0
 src/drawing/events.rs	0	11
 src/drawing/explain.rs	0	5
 src/drawing/hide.rs	0	0
-src/drawing/inspect.rs	10	4
+src/drawing/inspect.rs	0	4
 src/drawing/ledger.rs	0	1
 src/drawing/mod.rs	0	0
 src/drawing/plan.rs	0	1

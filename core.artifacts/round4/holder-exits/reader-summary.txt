@@ -1,0 +1,16 @@
+Checked 4706 pages (+ 3988 rustc probes, 12 skipped) in 35.13s -> 490 findings
+     190  agree_column_subject
+      67  story_move_line_mismatch
+      66  story_drop_contradicts_state
+      45  story_certainty_flip
+      44  source_phantom_column
+      26  story_borrow_not_reflected
+      14  hover_self_transfer
+      10  story_after_scope_end
+       8  hover_contradict_drop
+       4  hover_kept_by_drop_wrong_line
+       4  hover_dangling_if_it_does
+       4  story_reappear_without_gets
+       4  predict_rustc_disagree
+       2  story_until_no_end
+       2  agree_header_mut

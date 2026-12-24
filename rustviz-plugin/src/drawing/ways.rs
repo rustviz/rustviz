@@ -4,7 +4,7 @@
 use super::{graph_lines::lines::Visit, ledger::*};
 use crate::checker::*;
 use rustviz_page::rows::ModelRow;
-use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,To};
+use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,ScopeDrop,To};
 use std::collections::{BTreeMap,BTreeSet};
 
 /// A receipt is independent of the instruction that supplied its
@@ -15,6 +15,7 @@ enum Meaning<'a> {
     Give(&'a Name,&'a To,Method),
     Lend(&'a Name,How,&'a By,&'a Duration),
     Read(&'a Name),
+    Exit(&'a Name),
     End(usize),
     Other(&'a Event<Tip>),
 }
@@ -27,6 +28,7 @@ fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
         Event::Transfer(Passage::Lend {from,to,duration})=>
             Meaning::Lend(from.value.what(),from.value.how(),&to.value,duration),
         Event::Inspect {what,..}=>Meaning::Read(what),
+        Event::Leaves {what,..}=>Meaning::Exit(what),
         // This restriction belongs to the loan at the same access.
         Event::UntilDrop {..}=>return None,
         _=>if let Key::End(i)=r.fact {Meaning::End(t.relations.ends[i].loan)} else {Meaning::Other(what)},
@@ -82,6 +84,7 @@ pub(super) struct Occurrences {
     /// Rows of actual dots by compiler release, after contraction.
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     pub possible:BTreeSet<(Key,Option<Point>)>,
+    exits:BTreeMap<(Key,Option<Point>),ScopeDrop>,
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
@@ -114,6 +117,7 @@ impl Occurrences {
         let mut occurrences=vec![];
         let mut at:Vec<Paths>=Vec::with_capacity(steps.len());
         let mut all=Paths::default();
+        let mut exits=BTreeMap::<usize,ExitEffect>::new();
         let mut writes=BTreeMap::new();
         let mut replaced=BTreeSet::new();
         let mut prior=Vec::new();
@@ -166,6 +170,9 @@ impl Occurrences {
                 if matches!(r.fact,Key::End(_)) {
                     seen.retain(|x|!matches!(x,Encounter::Gap(_)));
                 }
+                if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
+                    exits.entry(id).or_default().include(then,seen.contains(&Encounter::Event(id)));
+                }
                 seen.insert(Encounter::Event(id));
                 occurrences.push((r,step.jump,id));
             }
@@ -190,7 +197,11 @@ impl Occurrences {
                 linked.insert(id);
             }
         }
+        let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result())).collect();
         for (r,jump,id) in occurrences {
+            if let Some(end)=exits.get(&id) {
+                self.exits.insert((r.fact,jump),end.clone());
+            }
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
             if classes[id].1.is_some() || all.common.as_ref().is_some_and(|a|a.contains(&Encounter::Event(id))) {continue;}
             self.possible.insert((r.fact,jump));
@@ -199,7 +210,10 @@ impl Occurrences {
     }
     pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
         let mut r=placed(r,t,row,jump);
-        if let Fact::Event {may,..}=&mut r.data {
+        if let Fact::Event {may,what,..}=&mut r.data {
+            if let Event::Leaves {then,..}=what {
+                *then=self.exits[&(r.site.fact,jump)].clone();
+            }
             *may=self.possible.contains(&(r.site.fact,jump));
         }
         r

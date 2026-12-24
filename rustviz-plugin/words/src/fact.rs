@@ -95,6 +95,13 @@ pub enum Frequency { Always, Conditional }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
     Old { of:Name, frequency:Frequency },
+}
+
+/// A consequence belongs to the scope end that justifies it. Its
+/// condition and certainty can only come from that same event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ScopeDrop {
+    None,
     Dropped { noun:TypeName },
     IfPresent,
     Moved { lines:NonEmpty<Row> },
@@ -108,7 +115,7 @@ pub enum Event<A> {
     Change { what:Name, through:Option<Name> },
     /// No named holder to give this loan back.
     End { last:Option<Keeper>, loan:Loan, branch:bool },
-    Leaves { what:Name },
+    Leaves { what:Name, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
     UntilDrop { loan:Loan, holder:Keeper, line:Row },

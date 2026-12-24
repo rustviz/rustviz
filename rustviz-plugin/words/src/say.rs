@@ -52,12 +52,9 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Change {what,through:None} => Claim::Changes {what},
         Event::Change {what,through:Some(through)} => Claim::ChangesThrough {what,through},
         Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
-        Event::Leaves {what} => Claim::OutOfScope {what},
+        Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:frequency==Frequency::Conditional},
-            Destruction::Dropped {noun} => Claim::ItsDropped {noun},
-            Destruction::IfPresent => Claim::DroppedIfThere,
-            Destruction::Moved {lines} => Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
@@ -168,6 +165,15 @@ pub fn with_limits<'a,A:Clone+'a>(
         let n=groups.iter().position(|g|g.facts[0].when==sentence.when)
             .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
         groups[n].add(sentence,limit);
+        if let Fact::Event {what:Event::Leaves {then,..},when,may}=fact {
+            let claim=match then {
+                ScopeDrop::None=>continue,
+                ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
+                ScopeDrop::IfPresent=>Claim::DroppedIfThere,
+                ScopeDrop::Moved {lines}=>Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
+            };
+            groups[n].add(Sentence {when:*when,may:*may,claim},None);
+        }
     }
     let mut ordered=Vec::<Explanation>::new();
     for sentence in groups.into_iter().flat_map(Group::ordered) {

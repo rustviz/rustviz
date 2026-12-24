@@ -349,3 +349,39 @@ pub(super) fn occurrences(g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flo
     }
     effects
 }
+
+/// Combine the checker occurrences of one scope end. A destructor
+/// ladder may contain a drop, a skip due to a move, or both. A
+/// StorageDead alone contributes no drop. A preceding Drop on the
+/// same way already supplies that information.
+#[derive(Default)]
+pub(crate) struct ExitEffect {
+    dropped: Option<rustviz_words::TypeName>,
+    conditional: bool,
+    moved: BTreeSet<rustviz_words::Row>,
+    bare: bool,
+}
+
+impl ExitEffect {
+    pub fn include(&mut self, effect:&rustviz_words::ScopeDrop, already_ended:bool) {
+        use rustviz_words::ScopeDrop::*;
+        match effect {
+            None => self.bare|=!already_ended,
+            Dropped { noun } => self.dropped=Some(noun.clone()),
+            IfPresent => self.conditional=true,
+            Moved { lines } => self.moved.extend(lines.as_slice()),
+        }
+    }
+    pub fn result(self)->rustviz_words::ScopeDrop {
+        use rustviz_words::{NonEmpty,ScopeDrop as E};
+        if self.conditional {return E::IfPresent;}
+        if let Some(noun)=self.dropped {
+            return if self.moved.is_empty() && !self.bare {E::Dropped{noun}}
+                   else {E::IfPresent};
+        }
+        if !self.bare {
+            if let Some(lines)=NonEmpty::collect(self.moved) {return E::Moved {lines};}
+        }
+        E::None
+    }
+}

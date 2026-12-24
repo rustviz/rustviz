@@ -1,0 +1,23 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/graph_lines/lines.rs	993	936	5	52	0	19	955
+page/src/plan.rs	232	228	0	4	0	30	258
+src/checker/calls.rs	160	149	0	11	2	39	190
+src/checker/destruction.rs	337	337	0	0	3	31	371
+src/checker/intervals.rs	198	195	0	3	0	40	235
+src/checker/inventory.rs	219	212	1	6	1	33	246
+src/checker/limits.rs	323	323	0	0	0	7	330
+src/checker/mod.rs	118	117	0	1	0	1	118
+src/checker/source.rs	1118	1110	0	8	0	28	1138
+src/checker/tests/boundaries.rs	1705	1701	0	4	0	4	1705
+src/drawing/events.rs	280	267	0	13	2	19	288
+src/drawing/inspect.rs	145	114	2	29	0	49	163
+src/drawing/ledger.rs	225	220	0	5	0	7	227
+src/drawing/mod.rs	14	13	0	1	0	1	14
+src/drawing/plan.rs	398	385	0	13	0	29	414
+src/drawing/structure.rs	338	337	0	1	0	26	363
+src/drawing/ways.rs	199	197	0	2	0	16	213
+src/plugin.rs	327	326	0	1	0	5	331
+words/src/callee.rs	89	88	0	1	0	4	92
+words/src/fact.rs	128	127	0	1	0	7	134
+words/src/say.rs	228	224	0	4	0	10	234
+changed files	7774	7606	8	160	8	405	8019

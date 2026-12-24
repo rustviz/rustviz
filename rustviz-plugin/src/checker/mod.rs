@@ -43,7 +43,7 @@ pub(crate) use temporaries::*;
 mod history;
 pub(crate) use history::*;
 mod intervals;
-pub(crate) use intervals::Interval;
+pub(crate) use intervals::{Interval,Tenure};
 mod expansions;
 mod limits;
 pub(crate) use limits::*;

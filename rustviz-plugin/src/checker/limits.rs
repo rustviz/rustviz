@@ -218,6 +218,14 @@ impl Table {
         v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
     }
 
+    /// Storage can outlast the value visible to a reader. A reference
+    /// ends at its last use. A container of references also ends there
+    /// if a later access invalidates a loan stored inside it.
+    pub fn scope_end(&self,s:Slot,at:At)->bool {
+        self.vars[s].ty.reference.is_none() && self.in_scope(s,at) &&
+            !self.state(s,at).spent()
+    }
+
     fn common_end(&self,n:Point,loan:usize)->Option<usize> {
         let exits=self.limits.future[n].get(&loan)?;
         let i=*exits.first()?;

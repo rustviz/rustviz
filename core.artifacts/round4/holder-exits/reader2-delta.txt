@@ -1,0 +1,51 @@
+written50e reader2 written49b -> written50e
+total: 1921 -> 586
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 67 -> 67 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 2 -> 2 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 4 -> 4 (still nonzero)
+story_certainty_flip: 44 -> 45
+story_drop_contradicts_state: 29 -> 66
+story_after_scope_end: 10 -> 10 (still nonzero)
+story_borrow_not_reflected: 0 -> 0
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 450 -> 0
+agree_line_style: 813 -> 0
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 2 -> 2 (still nonzero)
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 261 -> 261 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 0 -> 0
+hover_contradict_drop: 24 -> 8
+hover_dangling_if_it_does: 111 -> 0
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 4 -> 4 (still nonzero)
+type_unreadable_name: 0 -> 0
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 0 -> 0
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+source_missing_tail_return: 0 -> 0
+source_missing_method_call: 3 -> 3 (still nonzero)
+source_missing_fn_arg: 0 -> 0
+source_missing_drop_mark: 0 -> 0
+geom_segment_overlap: 0 -> 0
+geom_timeline_gap: 0 -> 17
+geom_arrow_reversed: 0 -> 0
+type_rustc_mismatch: 0 -> 0
+copy_rustc_mismatch: 0 -> 0
+ref_target_rustc_mismatch: 6 -> 6 (still nonzero)
+borrow_holder_rustc_mismatch: 26 -> 26 (still nonzero)
+predict_rustc_disagree: 7 -> 7 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0

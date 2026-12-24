@@ -1,0 +1,25 @@
+{
+  "start": "HEAD",
+  "totals": {
+    "before": 7774,
+    "same path": 7606,
+    "moved out": 8,
+    "removed or rewritten": 160,
+    "moved in": 8,
+    "added or rewritten": 405,
+    "after": 8019
+  },
+  "destinations": {
+    "page/src/graph_lines/lines.rs": {
+      "src/checker/destruction.rs": 3,
+      "src/drawing/events.rs": 2
+    },
+    "src/checker/inventory.rs": {
+      "src/checker/calls.rs": 1
+    },
+    "src/drawing/inspect.rs": {
+      "src/checker/calls.rs": 1,
+      "src/checker/inventory.rs": 1
+    }
+  }
+}

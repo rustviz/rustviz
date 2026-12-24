@@ -4,7 +4,7 @@
 use super::{explain::*, ledger::*};
 use crate::checker::*;
 use rustviz_words::{By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
-use rustviz_words::{Destruction as Disposal,Frequency as Rate,State as Status};
+use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
 fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
@@ -171,17 +171,25 @@ fn destruction(t:&Table,id:usize,c:&Cleanup) -> Entry {
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
-    let effect=match (d.replaced,c.frequency) {
-        (true,Frequency::Never) => return e,
-        (true,f) => Disposal::Old {of:name(t,s),frequency:if f==Frequency::Always {Rate::Always} else {Rate::Conditional}},
-        (false,Frequency::Always) => Disposal::Dropped {noun:noun(v)},
-        (false,Frequency::Sometimes) => Disposal::IfPresent,
-        (false,Frequency::Never) => {
-            let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
-            Disposal::Moved {lines}
-        }
+    let event=if d.replaced {
+        let frequency=match c.frequency {
+            Frequency::Never=>return e,
+            Frequency::Always=>Rate::Always,
+            Frequency::Sometimes=>Rate::Conditional,
+        };
+        Event::Destruction(Disposal::Old {of:name(t,s),frequency})
+    } else {
+        let then=match c.frequency {
+            Frequency::Always=>ScopeDrop::Dropped {noun:noun(v)},
+            Frequency::Sometimes=>ScopeDrop::IfPresent,
+            Frequency::Never=>{
+                let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
+                ScopeDrop::Moved {lines}
+            }
+        };
+        Event::Leaves {what:name(t,s),then}
     };
-    e.event(t,Event::Destruction(effect));
+    e.event(t,event);
     e
 }
 
@@ -202,8 +210,8 @@ fn access(t:&Table,i:Input) -> Entry {
         // A reference's visible lifetime ends with its last use.
         // StorageDead still has its inventory entry, but neither
         // consumes a reference nor ends any of its active loans.
-        Operation::Close if v.ty.reference.is_none() && t.in_scope(s,At::Before(n)) =>
-            e.event(t,Event::Leaves {what:name(t,s)}),
+        Operation::Close if t.scope_end(s,At::Before(n)) =>
+            e.event(t,Event::Leaves {what:name(t,s),then:ScopeDrop::None}),
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => e.includes.push(Key::Drop(n)),
         Operation::Move if step.form==Form::Return && v.storage==Storage::Return => {}
@@ -262,9 +270,9 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
         if step.form==Form::Return {
             for &s in &arguments {
-                if t.vars[s].ty.reference.is_none() && t.routes.uses[s].closes.is_empty() {
+                if t.routes.uses[s].closes.is_empty() && t.scope_end(s,At::Before(n)) {
                     let mut e=Entry::new(Key::Scope(n,s),n,s);
-                    e.event(t,Event::Leaves {what:name(t,s)});
+                    e.event(t,Event::Leaves {what:name(t,s),then:ScopeDrop::None});
                     entries.push(e);
                 }
             }

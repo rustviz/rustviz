@@ -5,7 +5,7 @@
 use super::*;
 use rustc_hir::{def::Res, Expr, ExprKind as E, QPath};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
-use rustc_span::{BytePos, DesugaringKind};
+use rustc_span::BytePos;
 use rustviz_words::Callee;
 use std::collections::HashMap;
 
@@ -56,6 +56,31 @@ fn operator(tcx: TyCtxt<'_>, token: Span) -> Option<(Callee, Span)> {
 
 fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<WrittenCall> {
     if e.span.from_expansion() {
+        if matches!(e.kind, E::Call(..))
+            && matches!(
+                Written::origin(e.span).1,
+                Some(super::source::Spelling::Keyword("try"))
+            )
+        {
+            for (_, node) in tcx.hir_parent_iter(e.hir_id) {
+                let rustc_hir::Node::Expr(block) = node else {
+                    continue;
+                };
+                if !matches!(block.kind, E::Block(..)) {
+                    continue;
+                }
+                if text(tcx, block.span).is_some_and(|s| s.starts_with("try")) {
+                    let (name, token) =
+                        path(tcx, block.span.with_hi(block.span.lo() + BytePos(3)))?;
+                    return Some(WrittenCall {
+                        name,
+                        token: Some(token),
+                        span: e.span,
+                    });
+                }
+                break;
+            }
+        }
         return None;
     }
     let (span, token) = match e.kind {
@@ -87,20 +112,25 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
 }
 
 fn expansion_name(tcx: TyCtxt<'_>, span: Span) -> Option<(Callee, Span)> {
+    use super::source::Spelling::*;
+    let (_, spelling) = Written::origin(span);
     let call = span.source_callsite();
     let code = text(tcx, call)?;
-    let (start, end, sign) = match span.desugaring_kind() {
-        Some(DesugaringKind::ForLoop) => {
-            let i = code.find("for")?;
-            (i, i + 3, false)
+    let (start, end, sign) = match spelling? {
+        Macro => (0, code.find('!')? + 1, false),
+        Keyword(word) => {
+            let i = code.match_indices(word).find_map(|(i, _)| {
+                let prev = code[..i].chars().next_back();
+                let next = code[i + word.len()..].chars().next();
+                let ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+                (!prev.is_some_and(ident) && !next.is_some_and(ident)).then_some(i)
+            })?;
+            (i, i + word.len(), false)
         }
-        Some(DesugaringKind::QuestionMark) => {
-            let i = code.rfind('?')?;
-            (i, i + 1, true)
-        }
-        _ => {
-            let i = code.find('!')?;
-            (0, i + 1, false)
+        Operator(sign) => {
+            let i = code.rfind(sign)?;
+            let eq = sign == ".." && code[i..].starts_with("..=");
+            (i, i + sign.len() + usize::from(eq), true)
         }
     };
     let name = if sign {

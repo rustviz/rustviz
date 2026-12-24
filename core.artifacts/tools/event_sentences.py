@@ -52,7 +52,7 @@ def event(x, may):
             return 'Changes', dict(what=y['what'])
         return 'ChangesThrough', y
     if name == 'Leaves':
-        return 'OutOfScope', y
+        return 'OutOfScope', dict(what=y['what'])
     if name == 'Destruction':
         t, v = one(y)
         if t == 'Old':

@@ -1,0 +1,11 @@
+Checked 37 pages in 37.64s (static 0.40s; types=328, copy=108, 1.3/1.4=25, 5.x=31, pred=860/860 [0 skipped]) -> 17 findings
+       9  agree_column_subject
+       3  source_phantom_column
+       2  ref_target_rustc_mismatch
+       2  borrow_holder_rustc_mismatch
+       1  geom_timeline_gap
+
+Prediction disagreement rate by kind of place (excl. ref_not_mut | incl. ref_not_mut):
+  straight  :    0/  805 ( 0.00%) | incl ref_not_mut:    0/  805 ( 0.00%)
+  branch    :    0/   21 ( 0.00%) | incl ref_not_mut:    0/   21 ( 0.00%)
+  closure   :    0/   34 ( 0.00%) | incl ref_not_mut:    0/   34 ( 0.00%)

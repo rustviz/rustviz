@@ -42,16 +42,38 @@ pub(crate) enum Opening {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Written { User, Macro, For, Try, Await, Compiler }
+/// Identify compiler-provided syntax once. Only a visible operator or
+/// keyword is a callee, and only an actual macro call can supply a bang.
+pub(super) enum Spelling { Keyword(&'static str), Operator(&'static str), Macro }
+
 impl Written {
-    fn at(span: Span) -> Self {
-        match span.desugaring_kind() {
-            Some(DesugaringKind::ForLoop) => Self::For,
-            Some(DesugaringKind::QuestionMark | DesugaringKind::TryBlock | DesugaringKind::YeetExpr) => Self::Try,
-            Some(DesugaringKind::Await | DesugaringKind::Async) => Self::Await,
-            _ if expansion(span).is_some() => Self::Macro,
-            _ if span.from_expansion() || span.is_dummy() => Self::Compiler,
-            _ => Self::User,
-        }
+    fn at(span: Span) -> Self { Self::origin(span).0 }
+
+    pub(super) fn origin(span: Span) -> (Self, Option<Spelling>) {
+        use DesugaringKind as D;
+        use Spelling::*;
+        let (kind,spelling)=match span.desugaring_kind() {
+            Some(D::ForLoop) => (Self::For, Some(Keyword("for"))),
+            Some(D::QuestionMark) => (Self::Try, Some(Operator("?"))),
+            Some(D::TryBlock) => (Self::Try, Some(Keyword("try"))),
+            Some(D::YeetExpr) => (Self::Try, Some(Keyword("yeet"))),
+            Some(D::Await) => (Self::Await, Some(Operator("await"))),
+            Some(D::Async) => (Self::Await, Some(Keyword("async"))),
+            Some(D::WhileLoop) => (Self::Compiler, Some(Keyword("while"))),
+            Some(D::RangeExpr) => (Self::Compiler, Some(Operator(".."))),
+            // Type syntax and compiler contracts have no expression
+            // callee. A formatting expansion may have an outer macro.
+            Some(D::OpaqueTy | D::BoundModifier | D::PatTyRange | D::Contract |
+                 D::FormatLiteral { .. }) | None => {
+                if span.from_expansion() || span.is_dummy() { (Self::Compiler,None) }
+                else { (Self::User,None) }
+            }
+        };
+        // A macro can itself introduce an operator. Only the outer
+        // call is written. Keep the lowering kind for the control flow.
+        if expansion(span).is_some() {
+            (if kind==Self::Compiler {Self::Macro} else {kind},Some(Macro))
+        } else {(kind,spelling)}
     }
 }
 

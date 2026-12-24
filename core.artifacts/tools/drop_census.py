@@ -205,7 +205,8 @@ def drawn(q):
                 if "Cleanup" not in c["fact"]:
                     continue
                 i = c["fact"]["Cleanup"]
-                what = c["data"]["Event"]["what"]["Destruction"]
+                event = c["data"]["Event"]["what"]
+                what = event["Leaves"]["then"] if "Leaves" in event else event["Destruction"]
                 claims = q["claims"].get(mid, [])
                 text = html.unescape(tag.get("data-tooltip-text", ""))
                 proof = caption(what, claims, text)

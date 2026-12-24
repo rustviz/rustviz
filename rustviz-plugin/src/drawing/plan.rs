@@ -12,7 +12,6 @@ use std::collections::{BTreeMap,BTreeSet};
 #[derive(Clone)]
 pub(super) struct GapAnswer {
     pub status:rustviz_words::State,
-    ink:l::State,
     pub loans:Vec<usize>,
 }
 
@@ -27,8 +26,10 @@ pub(crate) struct Plan {
     pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At,ModelRow),GapAnswer>>,
 }
 
-fn state(i:&Interval, waiting:bool) -> l::State { paint(i,waiting,i.mode()) }
-fn paint(i:&Interval, waiting:bool,restriction:Option<Mode>) -> l::State {
+/// The graph needs to know where lanes meet before it knows which
+/// source gaps to label. Only the kind of resource, no text, goes in.
+fn state(i:&Interval, waiting:bool) -> l::State {
+    let restriction=i.mode();
     let a = &i.state;
     let v = a.value;
     if !v.stored { return l::State::NOTHING; }
@@ -38,7 +39,6 @@ fn paint(i:&Interval, waiting:bool,restriction:Option<Mode>) -> l::State {
             else { l::State::NOTHING };
     }
     if !v.present { return l::State::NOTHING; }
-    if !a.blocked.is_empty() { return l::State::of("barred"); }
     l::State::of(match (v.partial,v.absent,restriction) {
         (true,_,Some(Mode::Exclusive)) => "partly+mut",
         (true,_,Some(_)) => "partly+shared",
@@ -49,6 +49,21 @@ fn paint(i:&Interval, waiting:bool,restriction:Option<Mode>) -> l::State {
         (_,_,Some(Mode::Exclusive)) => "own+mut",
         (_,_,Some(_)) => "own+shared",
         _ => "own",
+    })
+}
+
+/// The tooltip and stroke on a written gap share this exact state.
+fn ink(status:&rustviz_words::State) -> l::State {
+    use rustviz_words::State::*;
+    l::State::of(match status {
+        Empty {may:false,..} => "soon",
+        Empty {may:true,..} => "maybe",
+        Moved {whole:Some(_),..} => "partly",
+        Moved {may:true,..} => "maybe",
+        Moved {..} => "moved",
+        Lent(l) if l.loan.how()==How::Mutable => "own+mut",
+        Lent(_) | Reserved {..} | Guard {..} => "own+shared",
+        Held {..} | Carrier {..} | Reference {..} => "own",
     })
 }
 
@@ -121,12 +136,13 @@ pub(crate) fn project(t:&Table) -> Plan {
         let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
         let mut states:Vec<_> = on.iter().map(|i|state(i,waiting)).collect();
         let mut idle=BTreeSet::new();
-        if v.ty.reference.is_some() {
-            for (e,i) in on.iter().enumerate() {
-                if states[e]!=l::State::NOTHING && !i.needed {
-                    states[e]=l::State::NOTHING;
-                    idle.insert(e);
-                }
+        let mut stopped=BTreeSet::new();
+        for (e,i) in on.iter().enumerate() {
+            match i.tenure {
+                Tenure::Within=>{},
+                Tenure::AfterUse if states[e]==l::State::NOTHING=>{},
+                Tenure::AfterUse=>{states[e]=l::State::NOTHING;idle.insert(e);}
+                Tenure::Spent=>{states[e]=l::State::NOTHING;stopped.insert(e);}
             }
         }
         let given = matches!(v.storage,Storage::Argument|Storage::Static|Storage::Capture);
@@ -137,7 +153,7 @@ pub(crate) fn project(t:&Table) -> Plan {
         g.columns.push(l::Column { name,hash:(c+1) as u64,places:format!("_{}",s),reference:reference.into(),
             visible_from:t.source.visible_from(v),
             needs_drop:v.ty.needs_drop,writable:v.writable,enters,given,states,
-            idle,marks:vec![] });
+            idle,stopped,marks:vec![] });
         intervals.push(on);
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
@@ -189,7 +205,8 @@ impl Plan {
         if let Some((above,below))=span {
             return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
         }
-        let GapAnswer {status,ink,..}=self.gap(t,ways,c,at,row);
+        let GapAnswer {status,..}=self.gap(t,ways,c,at,row);
+        let ink=ink(&status);
         (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(ink))
     }
 
@@ -199,8 +216,7 @@ impl Plan {
         self.gaps.borrow_mut().entry((c,at,ModelRow(row))).or_insert_with(|| {
             let s=self.slots[c];
             let interval=t.interval(s,at,&self.intervals[c]);
-            let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
-            GapAnswer {status:explain::edge(t,s,at,ways.deadline(t,ModelRow(row),&interval),&interval),ink:state(&interval,waiting),
+            GapAnswer {status:explain::edge(t,s,at,ways.deadline(t,ModelRow(row),&interval),&interval),
                 loans:interval.group(t).map(|l|l.loan).collect()}
         }).clone()
     }
@@ -312,7 +328,7 @@ impl Plan {
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
             Reason {site:site.clone(),data:Fact::Rule(rule)}).collect(),..Default::default()};
         let mut dots=Vec::new();
-        for dot in &d.dots {
+        for dot in &mut d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 self.add(t,ways,dot.row,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
@@ -326,6 +342,7 @@ impl Plan {
                 };
                 (rank,0,false)
             });
+            (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
         let lines=self.lines(t,ways,c,&mut d);

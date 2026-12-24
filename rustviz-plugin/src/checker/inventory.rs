@@ -107,17 +107,47 @@ pub(crate) fn owners(tcx: TyCtxt<'_>) -> Vec<LocalDefId> {
 pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
     let mut report = Inventory::default();
     report.many("owners",tcx.hir_body_owners().count());
-    for d in owners(tcx) {
-        let omitted=session::begin(tcx,d);
-        if let Some(reason) = omitted {
-            report.skipped.push(format!("{} {reason:?}",tcx.def_path_str(d)));
-            continue;
-        }
-        let t = read(tcx,d);
-        report.add(&t,&session::facts(tcx,d).body,full);
-    }
-    crate::checker::budget::finish();
+    report.skipped = tables(tcx, |d,t| report.add(t,&session::facts(tcx,d).body,full));
     report
+}
+
+/// Both inspectors visit precisely the tables admitted by the driver.
+fn tables(tcx: TyCtxt<'_>, mut visit: impl FnMut(LocalDefId, &Table)) -> Vec<String> {
+    let mut skipped = Vec::new();
+    for d in owners(tcx) {
+        if let Some(reason) = session::begin(tcx,d) {
+            skipped.push(format!("{} {reason:?}",tcx.def_path_str(d)));
+        } else {
+            visit(d, &read(tcx,d));
+        }
+    }
+    super::budget::finish();
+    skipped
+}
+
+/// Written locations for independent checks on the full drawing.
+pub(crate) struct Anchors<'a> {
+    pub source: Option<&'a str>,
+    pub bindings: BTreeMap<Slot, &'a (String, usize)>,
+    pub instructions: Vec<Json>,
+}
+
+pub(crate) fn projections(
+    tcx: TyCtxt<'_>, full: bool, mut visit: impl FnMut(&Table, Option<Anchors<'_>>),
+) -> Vec<String> {
+    let names = full.then(|| anchors::Names::scan(tcx));
+    tables(tcx, |_,t| {
+        if let Some(names) = &names {
+            let file = tcx.sess.source_map().lookup_source_file(t.source.span.lo());
+            visit(t, Some(Anchors {
+                source: file.src.as_ref().map(|src| src.as_str()),
+                bindings: names.columns(tcx,t),
+                instructions: (0..t.steps.len()).map(|n| anchors::place(tcx,t,n)).collect(),
+            }));
+        } else {
+            visit(t, None);
+        }
+    })
 }
 
 /// Test adapter for copies of programs with an argument-free marker

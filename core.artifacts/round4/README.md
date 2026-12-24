@@ -404,3 +404,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## Written call names
 
 [Run 49b](written-callees/README.md) replaces the annotation visitors with binding identities, written operations and overload adjustments from the same body visit. Compiler references outside the checker fell to 144. The 37-rule and 49-rule readers both found zero unwritten callee names and zero repeated sentences. Their totals are 1,839 and 1,921. The strict judge flags many of these marks because its expected destination is a compiler method. Its raw count rose from 6,839 to 9,657, the review set from 2,588 to 5,417, undecided from 1,872 to 1,885, and confirmed fell from 403,153 to 399,936.
+
+### 50e
+
+[One state for stroke and sentence, one outcome for exit and triangle](holder-exits/README.md). The raw 49-rule count fell from 1,921 to 586. There are 66 drop-state warnings, up from 29. The first cut for a spent holder lost 618 explanations of moves and 25 of borrows. A separate MIR check now accounts for all 2,728 disputed operator and indirect call transfers.

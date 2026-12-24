@@ -25,6 +25,7 @@ def identity(r,w):
     f=r['fact']
     if 'End' in f:return ('release',w['releases'][f['End']]['loan'])
     ev=r['data']['Event']['what']
+    if 'then' in ev.get('Leaves',{}):return ('scope',key(ev['Leaves']['what']))
     if 'Store' in ev:return ('receipt',key(ev['Store']))
     if 'Inspect' in ev:return ('read',key(ev['Inspect']['what']))
     if 'Transfer' in ev:
@@ -197,6 +198,12 @@ def check(f):
                     note('omitted deadline on possible loan',ref)
                 else:
                     wanted.append((tag,key(fields),when,may))
+                    # The only scope consequence has exactly the parent's
+                    # certainty and case. Demand both claims separately.
+                    end=ev['what'].get('Leaves',{}).get('then','None')
+                    if end!='None':
+                        t,v=event({'Destruction':end},may)
+                        wanted.append((t,key(v),when,may))
                 i=r['fact'].get('End')
                 if i is not None:
                     reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i,row)

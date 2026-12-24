@@ -30,6 +30,14 @@ impl Audit {
             let s=col.slot;
             let v=&t.vars[s];
             let d=&col.drawn;
+            for node in &t.graph.nodes {
+                if node.before.len()<2 { continue; }
+                let mut incoming=node.before.iter().map(|&e|&p.intervals[c][e].state);
+                if incoming.clone().any(|i|i.spent()) &&
+                    incoming.any(|i|i.readable && !i.carries.is_empty()) {
+                    *self.totals.entry("holder.spent.join".into()).or_default()+=1;
+                }
+            }
             // In display coordinates every stroke touching the same
             // endpoint meets there, even where there is no event.
             let mut seen=BTreeMap::new();
@@ -40,12 +48,21 @@ impl Audit {
             };
             let x=|lane:usize|lane as f64*25.;
             let y=|row:usize|row as f64*30.;
-            for a in super::graph_lines::strokes::strokes(d,&x,&y) {
+            let strokes=super::graph_lines::strokes::strokes(d,&x,&y);
+            for a in &strokes {
                 let piece=&d.pieces[a.of.0];
                 if a.rows.0==d.rows[&piece.from] {meet(piece.from,a.points[0]);}
                 if a.rows.1==d.rows[&piece.to] {meet(piece.to,*a.points.last().unwrap());}
             }
             for dot in &d.dots {meet(dot.node,(x(dot.lane),y(dot.row)));}
+            for a in &strokes {
+                use super::graph_lines::strokes::Brush;
+                use rustviz_words::{State,Stretch};
+                let state=&col.lines[a.of.0][a.of.1].stretch;
+                let missing=matches!(state,Stretch::Here(State::Empty{..}|State::Moved{whole:None,..}));
+                let short=a.brush==Brush::Unusable && !a.waits;
+                if short!=missing {self.flag(t,"5.style",(&v.label,a.rows,state,a.brush));}
+            }
             if d.dots.len()!=col.dots.len() {self.flag(t,"3.orphan-dot",&v.label);}
             for (dot,m) in d.dots.iter().zip(&col.dots) {
                 if dot.marks.is_empty() || m.causes.is_empty() || m.text().is_empty()
@@ -86,6 +103,11 @@ impl Audit {
                 for (m,(a,b)) in words.iter().zip(spans) {
                     let insertion=(a+1..=b).any(|r|t.source.gaps.contains(&r));
                     let length=m.mark().text().len();
+                    if let Stretch::Here(_)=m.stretch {
+                        if t.state(s,m.point()).spent() {
+                            self.flag(t,"4.spent-gap",(&v.label,a,b,m.point()));
+                        }
+                    }
                     match &m.stretch {
                         Stretch::Inside {above,below} => {
                             *self.totals.entry("expression interiors".into()).or_default()+=1;
@@ -109,6 +131,9 @@ impl Audit {
                 }
                 for &e in &piece.edges {
                     let Some(_edge)=t.graph.edges.get(e) else { continue };
+                    if p.intervals[c][e].tenure==Tenure::Spent {
+                        self.flag(t,"4.spent-line",(&v.label,a,b,e));
+                    }
                     if v.ty.reference.is_some() && !p.intervals[c][e].needed {
                         self.flag(t,"4.after-last-use",(&v.label,a,b,e));
                     }

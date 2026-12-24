@@ -9,6 +9,6 @@ mod plan;
 mod ways;
 pub(crate) use plan::*;
 mod inspect;
-pub(crate) use inspect::inspect;
+pub(crate) use inspect::Inspection;
 #[cfg(test)] pub(crate) use ledger::{Key,What};
 mod structure;

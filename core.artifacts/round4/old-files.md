@@ -112,3 +112,7 @@ The existing body visitor now handles written paths, direct calls, operators, ov
 | src/expr_visitor_utils.rs | 104 | 175 |
 
 [Compared to 9fe4b775](written-callees/lineage.tsv), across all changed files 339 lines moved, 1,025 were removed or rewritten and 651 were added or rewritten. Net change −374 nonblank lines. The compiler reference count outside checker fell from 259 to 144, including 7 in bins, 10 in drawing/inspect, 66 in lib, 4 in loan_flow and 57 in plugin. String literals fell from 219 to 215.
+
+### 50e
+
+The drawing inspector takes source slices and anchors as data. It and the compiler-only census share one checker table traversal. [Against a16339f9](holder-exits/lineage.tsv) the changed Rust files have 8 matching lines at different paths, 160 removed or rewritten and 405 added or rewritten, net +245. The [boundary report](holder-exits/boundaries.tsv) counts 134 compiler references, down from 144. There are 66 in lib, 57 in plugin, 7 in the bins and 4 in loan_flow. The drawing inspector went from 10 to zero. String literals went from 215 to 214.

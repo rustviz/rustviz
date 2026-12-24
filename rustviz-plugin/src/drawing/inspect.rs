@@ -1,51 +1,43 @@
 //! Inspect the marks before the SVG renderer assigns any coordinates.
 use super::*;
 use super::graph_lines::{lines,svg,strokes::stretches};
-use crate::{checker::{self,inventory::owners}};
-use crate::checker::session;
-use rustc_middle::ty::TyCtxt;
+use crate::checker::{self, inventory::Anchors};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
-    use checker::inventory::anchors;
-    let names=anchors::Names::scan(tcx);
-    let mut audit=super::structure::Audit::default();
-    let mut counts = BTreeMap::<String,usize>::new();
-    let mut unknown=vec![];
-    let mut skipped=vec![];
-    let mut bodies=vec![];
-    let mut missing=BTreeMap::<String,usize>::new();
-    for def in owners(tcx) {
-        let omitted=session::begin(tcx,def);
-        if let Some(reason)=omitted {
-            skipped.push(format!("{} {reason:?}",tcx.def_path_str(def)));
-            continue;
-        }
-        let t=checker::read(tcx,def);
-        let mut p=project(&t);
+#[derive(Default)]
+pub(crate) struct Inspection {
+    audit: super::structure::Audit,
+    counts: BTreeMap<String,usize>,
+    unknown: Vec<(String,String)>,
+    bodies: Vec<Value>,
+    missing: BTreeMap<String,usize>,
+}
+
+impl Inspection {
+    pub fn body(&mut self, t:&checker::Table, anchors:Option<Anchors<'_>>) {
+        let Self { audit, counts, unknown, bodies, missing } = self;
+        let full = anchors.is_some();
+        let mut p=project(t);
         for a in &t.steps {
             if let Some(cause) = a.unlisted { *missing.entry(format!("{cause:?}")).or_default()+=1; }
         }
-        if full {
-            let file = tcx.sess.source_map().lookup_source_file(t.source.span.lo());
-            if let Some(src) = &file.src {
-                let data:Vec<_> = src.lines().collect();
-                for (row,_,s) in &mut p.graph.source {
-                    if let Some(text)=data.get(row.saturating_sub(1)) { *s=text.to_string(); }
-                }
+        if let Some(src) = anchors.as_ref().and_then(|a| a.source) {
+            let data:Vec<_> = src.lines().collect();
+            for (row,_,s) in &mut p.graph.source {
+                if let Some(text)=data.get(row.saturating_sub(1)) { *s=text.to_string(); }
             }
         }
-        let picture=match p.draw(&t) {
+        let picture=match p.draw(t) {
             Ok(picture)=>picture,
             Err(cause)=>{
                 unknown.push((t.name.clone(),format!("{cause:?}")));
                 *counts.entry("structure.2.missing-end".into()).or_default()+=1;
                 audit.examples.entry("2.missing-end").or_insert_with(||format!("{} {cause:?}",t.name));
-                continue;
+                return;
             }
         };
-        audit.body(&t,&p,&picture);
+        audit.body(t,&p,&picture);
         for (r,&n) in &picture.hidden.by { *counts.entry(format!("hidden.{r:?}")).or_default()+=n; }
         let mut marks=vec![];
         let mut positions=vec![];
@@ -87,24 +79,26 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             let n=a.at;
             let label=|tip| match tip {
                 End::Dot(c,_)=>picture.columns[c].drawn.name.clone(),
-                End::Call(q)=>explain::call_name(&t,q).label().to_owned(),
+                End::Call(q)=>explain::call_name(t,q).label().to_owned(),
                 End::Caller=>"caller".to_string(),
                 End::Expression{..}=>"return".to_string(),
             };
             record(format!("{} → {}",label(a.from),label(a.to)),"arrow",t.source.sites[n].row,t.source.sites[n].row,&a.mark);
         }
-        if full {
+        if let Some(a) = anchors {
             let drawn:Vec<_> = picture.columns.into_iter().map(|c| c.drawn).collect();
-            let keys=(0..t.steps.len()).map(|n|anchors::place(tcx,&t,n)).collect::<Vec<_>>();
-            bodies.push(json!({"name":t.name,"gaps":t.source.gaps,"insertions":t.source.insertions,"bindings":names.columns(tcx,&t),"instructions":keys,
+            bodies.push(json!({"name":t.name,"gaps":t.source.gaps,"insertions":t.source.insertions,"bindings":a.bindings,"instructions":a.instructions,
                 "arms":t.source.sites.iter().map(|s|&s.arms).collect::<Vec<_>>(),"ledger":p.ledger,"arrows":picture.arrows,
                 "positions":positions,"graph":p.graph.to_text(),"lines":lines::to_text(&drawn),"marks":marks,
                 "svg":svg::render(&p.graph,&drawn),"hidden":picture.hidden}));
         }
     }
-    crate::checker::budget::finish();
-    counts.extend(audit.totals);
-    json!({"counts":counts,"violations":audit.examples,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
+
+    pub fn finish(self, skipped: Vec<String>) -> Value {
+        let Self { audit, mut counts, unknown, bodies, missing } = self;
+        counts.extend(audit.totals);
+        json!({"counts":counts,"violations":audit.examples,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
+    }
 }
 
 /// Audit the gap table independently of the reasons selected for an
@@ -142,6 +136,32 @@ impl Plan {
             (self.slots[c],at,limit,&answer.loans,row)
         }).collect::<Vec<_>>();
         let omitted=self.hidden.entries.iter().map(|(reason,e)|(e.fact,reason)).collect::<Vec<_>>();
-        json!({"slots":slots,"states":table,"omitted":omitted})
+        // The reader can distinguish a real gap from missing ink.
+        // Record the actual incoming ways and the MIR stores even
+        // when they are on the same row as another assignment.
+        let stops=self.slots.iter().enumerate().filter_map(|(c,&s)| {
+            let column=&self.graph.columns[c];
+            if column.stopped.is_empty() { return None; }
+            let place=&t.vars[s].key;
+            let on=&self.intervals[c];
+            let stopped=column.stopped.iter().map(|&e| {
+                let state=&on[e].state;
+                (e,&state.blocked,&state.carries)
+            }).collect::<Vec<_>>();
+            let joins=t.graph.nodes.iter().enumerate().filter_map(|(n,node)| {
+                if node.before.len()<2 || !node.before.iter().any(|&e|on[e].state.spent()) {return None;}
+                let usable=node.before.iter().copied().filter(|&e| {
+                    let state=&on[e].state;
+                    state.readable && !state.carries.is_empty()
+                }).collect::<Vec<_>>();
+                (!usable.is_empty()).then_some((n,usable))
+            }).collect::<Vec<_>>();
+            let stores=t.steps.iter().enumerate().filter_map(|(n,q)| {
+                let k=&t.vars[q.dest()?].key;
+                (k.contains(place) || place.contains(k)).then_some((n,k))
+            }).collect::<Vec<_>>();
+            Some((s,&column.name,column.hash,place,stopped,stores,joins))
+        }).collect::<Vec<_>>();
+        json!({"slots":slots,"states":table,"omitted":omitted,"stops":stops})
     }
 }

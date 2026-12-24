@@ -48,7 +48,7 @@ pub(super) fn placed(mut r:Reason,t:&Table,row:usize,jump:Option<Point>) -> Reas
 }
 
 pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
-    use rustviz_words::{Destruction,Frequency,State};
+    use rustviz_words::{Destruction,Frequency,ScopeDrop,State};
     use Appearance::*;
     match &r.data {
         Fact::Rule(_) => Rule,
@@ -70,13 +70,15 @@ pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
             Event::Inspect {..} => Dot("test"),
             Event::Change {..} => Dot("change"),
             Event::End {..} => Dot("back"),
-            Event::Leaves {..} => Dot("scope"),
+            Event::Leaves {then,..} => Dot(match then {
+                ScopeDrop::None=>"scope",
+                ScopeDrop::Dropped {..}=>"drop",
+                ScopeDrop::IfPresent=>"drop-if",
+                ScopeDrop::Moved {..}=>"never",
+            }),
             Event::Destruction(d) => Dot(match d {
                 Destruction::Old {frequency:Frequency::Always,..} => "old",
                 Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
-                Destruction::Dropped {..} => "drop",
-                Destruction::IfPresent => "drop-if",
-                Destruction::Moved {..} => "never",
             }),
             Event::Address {..} => Dot("raw"),
             Event::UntilDrop {..} => Dot("lend"),

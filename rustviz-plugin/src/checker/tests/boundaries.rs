@@ -520,7 +520,7 @@ fn the_raw_address_follows_the_actual_recipient() {
 
 #[test]
 fn shared_cleanup_consults_each_incoming_value_before_the_join() {
-    use rustviz_words::{Fact,Event,Destruction as End};
+    use rustviz_words::{Fact,Event,ScopeDrop as End};
     use crate::drawing::{project,Key,graph_lines::lines::Falls};
     crate::body_failure_tests::with_tcx_at(concat!(env!("CARGO_MANIFEST_DIR"),"/fixtures/exit_value_on_way_into_cleanup.rs"),|tcx| {
         let t=&read(tcx,tcx.entry_fn(()).unwrap().0.expect_local());
@@ -530,7 +530,7 @@ fn shared_cleanup_consults_each_incoming_value_before_the_join() {
         let mut answers=BTreeMap::new();
         for (dot,m) in c.drawn.dots.iter().zip(&c.dots) {
             for r in &m.causes {
-                let (Key::Cleanup(i),Fact::Event {what:Event::Destruction(d),..})=(r.fact,&r.data) else {continue};
+                let (Key::Cleanup(i),Fact::Event {what:Event::Leaves{then:d,..},..})=(r.fact,&r.data) else {continue};
                 let effect=&t.cleanup[i];
                 assert_eq!(effect.place,second);
                 let drops=matches!(d,End::Dropped{..});
@@ -551,13 +551,13 @@ fn shared_cleanup_consults_each_incoming_value_before_the_join() {
 
 #[test]
 fn only_a_remaining_field_has_a_destructor_in_the_ladder() {
-    use rustviz_words::{Fact,Event,Destruction as End};
+    use rustviz_words::{Fact,Event,ScopeDrop as End};
     in_body("bkfix3_review","fields",|t| {
         let root=var(t,"t");
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let effects=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
             .flat_map(|c| c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
-                if let Fact::Event {what:Event::Destruction(End::Dropped{noun}),..}=&r.data {
+                if let Fact::Event {what:Event::Leaves{then:End::Dropped{noun},..},..}=&r.data {
                     Some((t.vars[c.slot].label.as_str(),serde_json::to_value(noun).unwrap()))
                 } else {None})).collect::<Vec<_>>();
         assert_eq!(effects,vec![("t.items",serde_json::json!("Vec"))]);

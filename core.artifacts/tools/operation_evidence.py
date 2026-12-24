@@ -6,7 +6,7 @@ rustc event dump. An unrecognized operation is left undecided. No verdict or
 threshold of the strict judge changes.
 """
 
-import gzip, json, os, sys
+import gzip, json, os, re, sys
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -59,6 +59,26 @@ def sign(block, site, source):
     a, b = site["callsite"]
     code = source[a:b].decode(errors="replace")
     kind = block.get("call_source")
+    if site.get("macros"):
+        # rustc reports inner expansions first. Only accept the outer
+        # one, with an actual macro invocation in the callsite span.
+        outer = site["macros"][-1][1].split("::")[-1]
+        written = re.match(r"(?P<path>(?:::)?(?:[\w#]+::)*[\w#]+)\s*!", code)
+        if written and written["path"].split("::")[-1].removeprefix("r#") == outer:
+            return written["path"] + "!"
+        return None
+    if "Desugaring(RangeExpr)" in site["lowering"]:
+        if "::RangeInclusive::" in path and path.endswith("::new") and "..=" in code:
+            return "..="
+        if "::Range::" in path and ".." in code and "..=" not in code:
+            return ".."
+        return None
+    if (
+        "Desugaring(ForLoop)" in site["lowering"]
+        and fn in ("IntoIterator::into_iter", "Iterator::next")
+        and re.match(r"for\b", code)
+    ):
+        return "the loop"
     if kind == "OverloadedOperator" and fn in operators:
         sign = operators[fn]
         if (
@@ -126,15 +146,29 @@ def words(q):
                 yield v["what"], "Copy", v["to"]["text"]
 
 
+def from_column(m, what):
+    column = (m.get("on") or {}).get("Column", {})
+    for key in column.get("places", []):
+        if what["place"] == key:
+            return "same place"
+        # An explicit dereference leaves the reference's column. Check
+        # the complete projected operand again against MIR in check_path.
+        deref = dict(key, projection=key["projection"] + ["deref"])
+        if (
+            what["place"] == deref
+            and what["text"] == "what " + column["label"] + " points to"
+        ):
+            return "one dereference"
+    return None
+
+
 def prove(q, data, source):
     m = data["marks"]["list"][dict(data["marks"]["elements"])[q["id"]]]
     for what, method, dest in words(q):
         if "place" not in what:
             continue
         if q["cause"] != "dest" and (
-            m["to"] != {"Function": dest}
-            or what["place"]
-            not in (m.get("on") or {}).get("Column", {}).get("places", [])
+            m["to"] != {"Function": dest} or not from_column(m, what)
         ):
             continue
         for body, bundle in (m.get("reason") or {}).get("parts", []):
@@ -189,6 +223,9 @@ def prove(q, data, source):
                             route=[loc[i] for i in path],
                             span=site["callsite"],
                             sign=dest,
+                            source_column=from_column(m, what),
+                            lowering=site["lowering"],
+                            macros=site.get("macros", []),
                         )
     return None
 
@@ -219,7 +256,10 @@ if __name__ == "__main__":
         if row[0] == "review" and row[6] in ("dest", "one end", "arrow"):
             q = json.loads(lq)
             if any(
-                s in set(operators.values()) | {"?", ".await", "the call"}
+                s
+                in set(operators.values())
+                | {"?", ".await", "..", "..=", "the call", "the loop"}
+                or s.endswith("!")
                 for _, _, s in words(q)
             ):
                 asks[q["file"]].append(q)

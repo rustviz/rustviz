@@ -160,15 +160,41 @@ pub struct Mark {
     pub omitted: BTreeSet<Key>,
 }
 impl Mark {
+    /// One notch for the consequence at this place. A separate
+    /// departing lane has its own notch on the tick. In particular a
+    /// write through a reference can drop the old referent even though
+    /// the reference's *own* type has no destructor.
+    pub fn drops(&self, spur:bool) -> (l::Falls,l::Falls) {
+        use l::Falls;
+        use rustviz_words::{Destruction,Event,Frequency,ScopeDrop};
+        let mut main=Falls::Never;
+        let mut exit=Falls::Never;
+        for r in self.explained() {
+            let Fact::Event {what,may,when}=&r.data else {continue};
+            let (conditional,leaves)=match what {
+                Event::Leaves {then:ScopeDrop::Dropped{..},..}=>(false,true),
+                Event::Leaves {then:ScopeDrop::IfPresent,..}=>(true,true),
+                Event::Destruction(Destruction::Old{frequency,..})=>(*frequency==Frequency::Conditional,false),
+                _=>continue,
+            };
+            let notch=if *may || conditional {Falls::Sometimes} else {Falls::Always};
+            if spur && leaves && r.jump.is_some() && when.is_some() {
+                exit=exit.max(notch);
+            } else {
+                main=main.max(notch);
+            }
+        }
+        (main,exit)
+    }
+    fn explained(&self) -> impl Iterator<Item=&Reason> {
+        self.causes.iter().filter(|r| !self.omitted.contains(&r.fact) && explanation(r))
+    }
     pub fn text(&self) -> Caption {
         Self::together(std::iter::once(self))
     }
     pub fn together<'a>(parts: impl Iterator<Item = &'a Self>) -> Caption {
         rustviz_words::with_limits(parts.flat_map(|m| {
-            m.causes
-                .iter()
-                .filter(|r| !m.omitted.contains(&r.fact) && explanation(r))
-                .map(move |r| {
+            m.explained().map(move |r| {
                     let limit = match r.fact {
                         Key::End(i) => m.following.get(&i).map(|f| &f.limit),
                         _ => None,

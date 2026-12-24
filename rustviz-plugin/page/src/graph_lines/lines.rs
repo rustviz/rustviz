@@ -63,6 +63,9 @@ pub struct Column {
     /// The edges without a state on which its value is still there, only not
     /// needed any more.
     pub idle: BTreeSet<usize>,
+    /// A holder cannot be read again until it gets another value.
+    /// No lane bridges this cut, even when its binding continues.
+    pub stopped: BTreeSet<usize>,
     pub marks: Vec<Mark>,
 }
 #[derive(Clone, Debug, Default)]
@@ -623,8 +626,14 @@ fn beginnings(u: &Unrolled, group: &[usize], row: &[usize], states: &[State], c:
     let stores: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "init").map(|m| m.node).collect();
     if stores.is_empty() { return BTreeMap::new(); }
     let arrives: BTreeSet<usize> = u.edges.iter().zip(states).filter(|(x, s)| value(s) && group[x.0] != group[x.1]).map(|(x, _)| group[x.1]).collect();
+    // A replacement starts a new value only after evaluation of its
+    // RHS. Moving it up to the written LHS can cross a gap where the
+    // previous value already lost a loan.
+    let resumes: BTreeSet<_>=u.edges.iter().filter(|x|c.stopped.contains(&x.2))
+        .map(|x|group[x.1]).collect();
     let mut out: BTreeMap<usize, usize> = BTreeMap::new();
     for (n, &(node, jump)) in u.nodes.iter().enumerate().filter(|(_, x)| stores.contains(&x.0)) {
+        if resumes.contains(&group[n]) {continue;}
         let (own, kind) = u.kinds[n];
         let own=own.max(c.visible_from);
         if kind == Kind::Code && jump.is_none() && own < row[n] && stores.contains(&node) && !arrives.contains(&group[n]) {
@@ -679,7 +688,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     for (&(a, b, e), &state) in u.edges.iter().zip(&states) {
         let (from, to) = (group[a], group[b]);
         // (Nothing leads to a beginning.)
-        if from == to || begins.contains_key(&to) { continue; }
+        if from == to || begins.contains_key(&to) || c.stopped.contains(&e) { continue; }
         let state = if g.dead.get(e) == Some(&true) { state.unrun() } else { state };
         match known.get(&(from, to, state)) {
             Some(&q) => { pieces[q].edges.insert(e); }
@@ -733,7 +742,8 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let mut quiet: BTreeSet<usize> = BTreeSet::new();
     for (&n, all) in common.members.iter().filter(|(n, _)| !marks.contains_key(n)) {
         let comes: BTreeSet<usize> = all.iter().copied().filter(|&m| u.into[m].iter().any(|&i| here(&states[i]))).collect();
-        if comes.is_empty() || c.reference == "own" && !c.places.starts_with('*') || all.iter().any(|&m| again(m)) || all.iter().any(|&m| u.out[m].iter().any(|&i| group[u.edges[i].1] != n && states[i] != State::NOTHING)) { continue; }
+        let stops=all.iter().any(|&m|u.out[m].iter().any(|&i|c.stopped.contains(&u.edges[i].2)));
+        if comes.is_empty() || !stops && c.reference == "own" && !c.places.starts_with('*') || all.iter().any(|&m| again(m)) || all.iter().any(|&m| u.out[m].iter().any(|&i| group[u.edges[i].1] != n && states[i] != State::NOTHING)) { continue; }
         quiet.insert(n);
         acts.entry(n).or_default().extend(comes);
     }
@@ -771,7 +781,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     // (An assignment ends what was there before, too, but not the scope.)
     let given = |n: usize| marks.get(&n).is_some_and(|m| m.contains("init"));
     let over: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "scope").flat_map(|m| &common.copies_of[m.node]).map(|&n| group[n]).filter(|&n| !given(n)).collect();
-    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")) && falls(g, u, common, group, &states, c, n, false).0 == Falls::Sometimes, &|n| over.contains(&n));
+    let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")), &|n| over.contains(&n));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
     // (A reference that gets a new value on this way still has the old one.)
     // Until something it isn't used after any more makes it unusable: a write
@@ -827,16 +837,18 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
             true
         }));
         let gone = ["move", "part"].iter().any(|w| what.contains(*w)) || c.needs_drop && what.contains("never");
-        let leaves = gone || falls(g, u, common, group, &states, c, n, true).1 != Falls::Never || alone();
+        let leaves = gone || what.contains("drop") || what.contains("drop-if") || alone();
         let spur = spurs.contains(&n) && leaves && !waits && kept.iter().any(|p| p.lane == lane && value(&p.state) && at(p.from) <= at(n) && at(n) < at(p.to));
         if !structure && !spur && what.iter().all(|w| w=="end") { continue; }
         let mut near = kept.iter().filter(|p| p.from == n || p.to == n).peekable();
         let unrun = near.peek().is_some() && near.all(|p| p.state.starts_with(UNRUN)) || !structure && !common.run.contains(&n);
-        let (falls, tick_falls) = falls(g, u, common, group, &states, c, n, spur);
+        // Geometry does not decide whether the owner still has a value.
+        // The same fact as the hover supplies any notches after grouping.
+        let (falls, tick_falls) = (Falls::Never, Falls::Never);
         // (A field's line ends with that of the whole: a dot there says that
         // something of it is dropped.)
         let field = c.places.contains('.');
-        if field && !spur && falls == Falls::Never && ["scope", "drop", "drop-if"].iter().any(|w| what.contains(*w)) && what.iter().all(|w| matches!(w.as_str(), "scope" | "end" | "gives" | "drop" | "drop-if")) && structure && !kept.iter().any(|p| p.from == n) { continue; }
+        if field && !spur && what.contains("scope") && what.iter().all(|w| matches!(w.as_str(), "scope" | "end" | "gives")) && structure && !kept.iter().any(|p| p.from == n) { continue; }
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, falls, tick_falls, nodes: common.members.get(&n).into_iter().flatten().map(|&m| u.nodes[m].0).collect(),
             marks: pins, unrun });
     }
@@ -852,57 +864,6 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
     let visits=visits(u,common,&at,&states,&pins);
     Drawn { visits, name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
-}
-
-/// What becomes of the value on the ways through a dot: each way that goes on
-/// or ends there counts once, by the most that is dropped on it.
-fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[State], c: &Column, dot: usize, ticks: bool) -> (Falls, Falls) {
-    if !c.needs_drop { return (Falls::Never, Falls::Never); }
-    // (A way that never runs isn't counted, unless there is no other.)
-    let runs = |i: &&usize| g.dead.get(u.edges[**i].2) != Some(&true);
-    let every = !(0..group.len()).filter(|&n| group[n] == dot).any(|n| u.into[n].iter().chain(&u.out[n]).any(|i| runs(&i)));
-    let out = |n: usize| u.out[n].iter().filter(move |i| every || runs(i)).map(|&i| (&u.edges[i], &states[i]));
-    let into = |n: usize| u.into[n].iter().filter(move |i| every || runs(i)).map(|&i| (&u.edges[i], &states[i]));
-    let here = |n: usize| -> Falls {
-        if n == 0 { return Falls::Never; }
-        let (orig, jump) = u.nodes[n];
-        let all: Vec<&Mark> = c.marks.iter().filter(|m| m.node == orig && (m.what.starts_with("drop") || m.what.starts_with("old") || m.what == "scope")).collect();
-        let own = all.into_iter().filter(|m| m.exit.on(jump));
-        if into(n).all(|(_, s)| *s == State::NOTHING) && into(n).next().is_some() { return Falls::Never; }
-        own.map(|m| match m.what.as_str() { "drop" | "old" => Falls::Always, "drop-if" | "old-if" => Falls::Sometimes, _ => Falls::Never }).max().unwrap_or_default()
-    };
-    // (What only a guard can read isn't here yet.)
-    let has = |s: &str| value(s) && !seen(s).starts_with("read");
-    // From the group's first nodes on: (node, dropped so far, whether it ever held a value).
-    let members = common.members.get(&dot).map_or(&[][..], |m| m);
-    let mut work: Vec<(usize, Falls, bool)> = members.iter().copied().filter(|&n| !into(n).any(|(x, _)| group[x.0] == dot))
-        .map(|n| (n, Falls::Never, into(n).any(|(_, s)| has(s)))).collect();
-    work.extend(members.iter().copied().filter(|&n| into(n).any(|(x, _)| group[x.0] == dot) && into(n).any(|(x, _)| group[x.0] != dot))
-        .map(|n| (n, Falls::Never, into(n).any(|(x, s)| group[x.0] != dot && has(s)))));
-    let mut been: BTreeSet<(usize, Falls, bool)> = BTreeSet::new();
-    let (mut on, mut end): (BTreeSet<Falls>, BTreeSet<Falls>) = Default::default();
-    // (Its scope ends here too on a way where it moved out further up and its
-    // line ended there: nothing is left to drop on that one.)
-    let left = |n: usize| n != 0 && u.nodes[n].1.is_none() && c.marks.iter().any(|m| m.node == u.nodes[n].0 && m.what == "scope" && m.exit.on(None));
-    while let Some((n, so_far, held)) = work.pop() {
-        if !been.insert((n, so_far, held)) { continue; }
-        let now = so_far.max(here(n));
-        if !held && now == Falls::Never && left(n) { end.insert(now); }
-        let mut any = false;
-        for (x, s) in out(n) {
-            any = true;
-            let held = held || has(s);
-            if group[x.1] == dot { work.push((x.1, now, held)); continue; }
-            if value(s) { on.insert(now); } else if held || now > Falls::Never { end.insert(now); }
-        }
-        if !any && (held || now > Falls::Never) && !g.fails.contains(&u.nodes[n].0) { end.insert(now); }
-    }
-    let all = |w: &BTreeSet<Falls>| match (w.first(), w.last()) {
-        (_, None | Some(Falls::Never)) => Falls::Never,
-        (Some(Falls::Always), _) => Falls::Always,
-        _ => Falls::Sometimes,
-    };
-    if ticks { (all(&on), all(&end)) } else { (all(&(&on | &end)), Falls::Never) }
 }
 
 pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
@@ -1014,7 +975,7 @@ impl Graph {
                 "J" => g.jumps.push(n(1)?),
                 "F" => g.fails.push(n(1)?),
                 "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", visible_from: n(10).unwrap_or_default(), needs_drop: f[2] == "1", writable: f[3] == "1", enters: State::of(f[4]),
-                    states: f[5].split(' ').map(State::of).collect(), idle: BTreeSet::new(), marks: Vec::new() }),
+                    states: f[5].split(' ').map(State::of).collect(), idle: BTreeSet::new(), stopped: BTreeSet::new(), marks: Vec::new() }),
                 "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: match f.get(3).copied() { Some("normal")=>Occurs::Only(None),Some(k) if !k.is_empty()=>Occurs::Only(Some(n(3)?)),_=>Occurs::Every } }),
                 _ => return None,
             }

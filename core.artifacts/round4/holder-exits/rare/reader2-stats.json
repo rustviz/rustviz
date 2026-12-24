@@ -1,0 +1,169 @@
+{
+  "elapsed_sec": 37.64,
+  "static_sec": 0.4,
+  "pages": 37,
+  "type_pairs_checked": 328,
+  "copy_claims_checked": 108,
+  "ref_target_cases_checked": 25,
+  "borrow_holder_cases_checked": 31,
+  "pred_total_eligible": 860,
+  "pred_eligible_by_place_kind": {
+    "straight": 805,
+    "closure": 34,
+    "branch": 21
+  },
+  "pred_tested": 860,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "branch": [
+      21,
+      0,
+      0
+    ],
+    "straight": [
+      805,
+      0,
+      0
+    ],
+    "closure": [
+      34,
+      0,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      325,
+      0,
+      0
+    ],
+    "move": [
+      210,
+      0,
+      0
+    ],
+    "read": [
+      325,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      618,
+      0,
+      0
+    ],
+    "lent_imm": [
+      43,
+      0,
+      0
+    ],
+    "moved": [
+      114,
+      0,
+      0
+    ],
+    "lent_mut": [
+      85,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "branch:change": [
+      8,
+      0,
+      0
+    ],
+    "branch:move": [
+      5,
+      0,
+      0
+    ],
+    "branch:read": [
+      8,
+      0,
+      0
+    ],
+    "straight:change": [
+      302,
+      0,
+      0
+    ],
+    "straight:move": [
+      201,
+      0,
+      0
+    ],
+    "straight:read": [
+      302,
+      0,
+      0
+    ],
+    "closure:change": [
+      15,
+      0,
+      0
+    ],
+    "closure:move": [
+      4,
+      0,
+      0
+    ],
+    "closure:read": [
+      15,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "branch:alive": [
+      18,
+      0,
+      0
+    ],
+    "straight:alive": [
+      569,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      43,
+      0,
+      0
+    ],
+    "branch:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:moved": [
+      108,
+      0,
+      0
+    ],
+    "closure:alive": [
+      31,
+      0,
+      0
+    ],
+    "closure:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      85,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "agree_column_subject": 9,
+    "source_phantom_column": 3,
+    "geom_timeline_gap": 1,
+    "ref_target_rustc_mismatch": 2,
+    "borrow_holder_rustc_mismatch": 2
+  }
+}

@@ -16,7 +16,7 @@ enum Operation {
 
 const OPERATORS: &[&str] = &[
     "*", "!", "-", "+", "/", "%", "^", "&", "|", "<<", ">>", "==", "!=", "<", "<=", ">=", ">",
-    "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=", ">>=", "[]", "?",
+    "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<=", ">>=", "[]", "?", ".await", "..", "..=",
 ];
 
 fn identifier(word: &str) -> bool {
@@ -43,6 +43,8 @@ impl Callee {
         let token = source.get(span)?;
         let token = if token.starts_with('[') && token.ends_with(']') {
             "[]"
+        } else if token == "await" {
+            ".await"
         } else {
             token
         };
@@ -88,6 +90,7 @@ mod tests {
         assert_eq!(Callee::operator(s, 14..17).unwrap().label(), "[]");
         assert_eq!(Callee::operator(s, 18..19).unwrap().label(), "?");
         assert!(Callee::written(s, 0..18).is_none());
+        assert_eq!(Callee::operator("f.await", 2..7).unwrap().label(), ".await");
         assert!(Callee::operator("index", 0..5).is_none());
         assert!(Callee::written("x", 0..2).is_none());
         assert_eq!(Callee::indirect().label(), "the call");

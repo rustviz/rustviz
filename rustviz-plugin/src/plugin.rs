@@ -29,7 +29,11 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
     return;
   }
   if let Some(mode) = std::env::var_os("RV3_PROJECTION") {
-    let answer = crate::leaving_out_failures(tcx, || crate::drawing::inspect(tcx,mode=="table"));
+    let answer = crate::leaving_out_failures(tcx, || {
+      let mut inspection = crate::drawing::Inspection::default();
+      let skipped = crate::checker::inventory::projections(tcx, mode=="table", |t,a| inspection.body(t,a));
+      inspection.finish(skipped)
+    });
     println!("{answer}");
     return;
   }

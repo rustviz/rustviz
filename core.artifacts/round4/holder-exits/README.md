@@ -1,0 +1,24 @@
+# The line of a holder and the end of a value
+
+This is an intermediate result (50e). All 4,706 pages and 37 separate fixtures rendered. All seven checks before layout passed on 4,523 test programs. The active tests were 155 in the plugin, 33 in page and 14 in words. Three plugin tests were ignored. The latest no-crash result is still 13,930 of 13,934 on 45b.
+
+## What changed
+
+* The checker records whether a holder remains usable, its binding is idle after a last use, or a conflict ends the line until a new assignment. The drawing carries the edges that must stay empty through contraction. The old conversion from a barred read to a short dash is gone. A painted stroke takes its style and hover from the same interval. The structural check compares the short dash with moved or empty in both directions and checks the original edge and the selected gap.
+* Scope end, the old value's fate, the certainty of this occurrence and the destruction triangle now travel together. A StorageDead following a Drop on the same way supplies no second destruction. The separate decision from incoming line styles is gone, including for replacement behind a reference. [The independent path check](event-coverage.json) found 12 omitted old values on possible writes with uncertain contents, in six programs. This includes the 11 from the pilot. Another four possible borrows have no unconditional deadline. [The reverse check](drop-census.json) follows 13,766 normal Drop terminators and 523 Box cleanups, and keeps its missing cases.
+* Desugarings have an exhaustive spelling decision. A written macro takes precedence over its expansion. The tests cover `.await`, `..=` and a macro introducing `?`. [All 2,728 disputed operator and indirect call transfers](operations.json) in 491 programs had a matching call site, operand and chain of transfers in the separate MIR records. The strict figures are unaltered.
+* The checker visits the same accepted tables for both inspection modes. The drawing inspector receives source text, binding ids and instruction anchors. It no longer asks rustc.
+
+## Measured results
+
+The raw [37 rules](reader.json) fell from 1,839 to 490. The [49 rules](reader2.json) fell from 1,921 to 586. Both fell from 813 style warnings and 450 triangle warnings to zero. The dangling condition count fell from 111 to zero in the 49-rule check, from 115 to four in the 37-rule check. The four remaining examples follow “may assign to”, which the earlier grammar does not parse as a possible assignment. The new grammar does. [The corrected place parser](reader2-places.json) changes 261 column subjects to six, 44 phantom columns to zero and three missing methods to zero. The original findings remain in both reports. All rule deltas, including unchanged nonzero counts, are in [the progress log](../../../core-notes/PROGRESS.md).
+
+Drop-state warnings rose from 29 to 66 and certainty changes from 44 to 45. The 37-rule prediction count worsened from one to four disagreements. In the larger sample seven of 40,157 predictions disagree, all in closures or async bodies. The previous sample had seven in 40,178. There were zero mismatches in 73,031 type checks or 22,890 Copy checks. The [37 separate fixtures](rare/reader2-summary.txt) had 860 predictions and no disagreement. The [code panel check](code-panel.json) covered both sets.
+
+The [strict judge](results.json) moved from 9,657 to 9,568 raw disagreements, from 7,643 to 7,554 after matching, and from 7,031 to 6,942 under the frozen controls. Review fell from 5,417 to 5,328 in 1,429 programs, undecided from 1,885 to 1,626 in 625. Confirmed fell from 399,936 to 399,140. `no_crash/type_names_itself` is still unchecked (E0391).
+
+## A real loss of coverage
+
+[Starting at rustc refusals](silent.json), the number attached to a stroke declined from 89,491 to 88,833. Previously explained move refusals fell from 48,878 to 48,260 and borrow refusals from 37,346 to 37,321. Silent moves fell from 810 to 795. A moved part can leave an invalidated loan on the parent, and a reborrow can be live even after the last direct use of the local. The next change tests these two distinctions. `learner/y20.rs` loses the line explaining the move from `r`.
+
+[The holder table](holder-gaps.json) found 174 joins in 104 programs where only some incoming paths have a spent loan. In [the iterator example](../../../rustviz-plugin/tests/rare/holder_join_and_restart.rs) the left arm writes the lender. Reading the iterator immediately before line 11 gets E0502. A read after the assignment succeeds. The [evidence](holder-gaps.json.gz) includes all 17 reported gaps plus the one separate fixture, with MIR assignments, invalidations and every insertion tried. All 18 have a candidate cut and store, and 11 have a refused read in these trials. This is evidence to investigate the gaps, not proof that all 18 are drawn correctly.
