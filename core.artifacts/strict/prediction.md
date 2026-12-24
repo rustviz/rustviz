@@ -27,3 +27,7 @@ These are estimates of net decreases, in questions. An early return can affect s
 | **Total** | **5,180** | **2,253** | **2,927** | |
 
 The original baseline remains 9,157 raw, 6,993 on the first match and 5,180 on the ten instruction proofs. The judge, translation and proofs stay fixed. Wrong judgments in the sample are still in the denominator. The seven structural checks, SVG and marker checks remain independent requirements.
+
+## Change to the stopping rule before the switch
+
+Note 40 arrived after I committed these estimates and before I started the new table. The previous mark of 2,590 remains in the comparison. The deciding test now estimates misleading **claims on the page** from [100 fresh questions](../tools/sample_hundred.py), seed 20261225, sampled without replacement from the full post-switch review population. I will count both Page and Both and multiply their fraction of the sample by the review count. The limit is **1,350**, without rounding for the comparison. The question file goes to the coordinator separately from my judgments.
