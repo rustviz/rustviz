@@ -103,7 +103,8 @@ impl Table {
         let may=restriction.is_some() && !state.limits.iter().any(|l| Some(Restriction::of(self,l))==restriction &&
             before.clone().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
                 .is_some_and(|s|s.contains(&l.loan))));
-        let until=before.clone().find_map(|&e| on[e].until.filter(|_|on[e].restriction==restriction));
+        let until=before.clone().filter(|&&e|on[e].restriction==restriction).map(|&e|on[e].until)
+            .reduce(|a,b|if a==b {a} else {None}).flatten();
         let until_new=!state.value.whole() && before.clone().any(|&e|on[e].until_new);
         let needed=before.clone().any(|&e|on[e].needed);
         std::borrow::Cow::Owned(Interval { state,restriction,may,until,until_new,needed })
@@ -144,7 +145,7 @@ impl Table {
                 if let Some(limit)=restriction {
                     let same = node.after.iter().filter(|&&e| intervals[e].restriction==restriction).count();
                     if same==0 {
-                        a.last = Last::Row(limit,self.source.row(n));
+                        a.last = Last::Row(limit,self.source.limit_end(n));
                     } else if same!=node.after.len() ||
                         node.after.iter().any(|&e| limit.mode==Mode::Shared &&
                             (!intervals[e].state.readable || !intervals[e].state.direct_read_known)) {
@@ -159,7 +160,7 @@ impl Table {
             a.needed = future.store || self.flow.live(slot,edge.to);
             a.until_new = !a.state.value.whole() && future.assigned;
             if let Last::Row(limit,row) = future.last {
-                if row > 0 && a.restriction==Some(limit) { a.until = Some(row); }
+                if a.restriction==Some(limit) && self.source.ops.ahead(i,row) { a.until = Some(row); }
             }
         }
         intervals

@@ -1393,3 +1393,20 @@ fn a_coercion_delivers_a_different_loan_from_the_one_it_started_with() {
         assert!(pic.arrows.iter().any(|a|a.mark.text().words().contains("rr borrows x immutably")));
     });
 }
+
+#[test]
+fn a_deadline_names_the_exit_and_never_the_previous_pass() {
+    use rustviz_words::{State,Stretch};
+    with("for_iter_method_borrow_1347",|t| {
+        let s=var(t,"v");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        let mut until=c.lines.iter().flatten().filter_map(|l|{
+            let Stretch::Here(State::Lent(limit))=&l.stretch else {return None};
+            Some(limit.line)
+        }).collect::<Vec<_>>();
+        until.sort();
+        // The second loop can break earlier than the last test.
+        assert_eq!(until,[None,None,Some(9),Some(9),Some(19),Some(19)]);
+    });
+}

@@ -1,0 +1,2161 @@
+[
+  {
+    "file": "e_loop",
+    "before": null,
+    "command": null,
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": null,
+    "command": null,
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "rtfix1_rt18_iter_mut_break_keep_ref",
+    "before": null,
+    "command": null,
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "e_loop",
+    "before": 3,
+    "command": "let _ = &grid;",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "e_loop",
+    "before": 4,
+    "command": "let _ = &grid;",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as immutable because it is also borrowed as mutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 102,
+            "byte_end": 107,
+            "line_start": 4,
+            "line_end": 4,
+            "column_start": 9,
+            "column_end": 14,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let _ = &grid;",
+                "highlight_start": 9,
+                "highlight_end": 14
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "mutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 185,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "let _ = &grid;",
+                    "highlight_start": 1,
+                    "highlight_end": 15
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `grid` as immutable because it is also borrowed as mutable\n --> <anon>:4:9\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                mutable borrow occurs here\n  |                mutable borrow later used here\n4 | let _ = &grid;\n  |         ^^^^^ immutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 5,
+    "command": "let _ = &grid;",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as immutable because it is also borrowed as mutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 139,
+            "byte_end": 144,
+            "line_start": 5,
+            "line_end": 5,
+            "column_start": 9,
+            "column_end": 14,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let _ = &grid;",
+                "highlight_start": 9,
+                "highlight_end": 14
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "mutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 185,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "let _ = &grid;",
+                    "highlight_start": 1,
+                    "highlight_end": 15
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `grid` as immutable because it is also borrowed as mutable\n --> <anon>:5:9\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                mutable borrow occurs here\n  |                mutable borrow later used here\n4 |         for cell in row.iter_mut() {\n5 | let _ = &grid;\n  |         ^^^^^ immutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 6,
+    "command": "let _ = &grid;",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as immutable because it is also borrowed as mutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 163,
+            "byte_end": 168,
+            "line_start": 6,
+            "line_end": 6,
+            "column_start": 9,
+            "column_end": 14,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let _ = &grid;",
+                "highlight_start": 9,
+                "highlight_end": 14
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "mutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 185,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "let _ = &grid;",
+                    "highlight_start": 1,
+                    "highlight_end": 15
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `grid` as immutable because it is also borrowed as mutable\n --> <anon>:6:9\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                mutable borrow occurs here\n  |                mutable borrow later used here\n...\n6 | let _ = &grid;\n  |         ^^^^^ immutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 7,
+    "command": "let _ = &grid;",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as immutable because it is also borrowed as mutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 173,
+            "byte_end": 178,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 9,
+            "column_end": 14,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let _ = &grid;",
+                "highlight_start": 9,
+                "highlight_end": 14
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "mutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 185,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "let _ = &grid;",
+                    "highlight_start": 1,
+                    "highlight_end": 15
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `grid` as immutable because it is also borrowed as mutable\n --> <anon>:7:9\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                mutable borrow occurs here\n  |                mutable borrow later used here\n...\n7 | let _ = &grid;\n  |         ^^^^^ immutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 8,
+    "command": "let _ = &grid;",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "e_loop",
+    "before": 3,
+    "command": "grid.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "e_loop",
+    "before": 4,
+    "command": "grid.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 94,
+            "byte_end": 98,
+            "line_start": 4,
+            "line_end": 4,
+            "column_start": 1,
+            "column_end": 5,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "grid.clear();",
+                "highlight_start": 1,
+                "highlight_end": 5
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 184,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "grid.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 14
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `grid` as mutable more than once at a time\n --> <anon>:4:1\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                first mutable borrow occurs here\n  |                first borrow later used here\n4 | grid.clear();\n  | ^^^^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 5,
+    "command": "grid.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 131,
+            "byte_end": 135,
+            "line_start": 5,
+            "line_end": 5,
+            "column_start": 1,
+            "column_end": 5,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "grid.clear();",
+                "highlight_start": 1,
+                "highlight_end": 5
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 184,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "grid.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 14
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `grid` as mutable more than once at a time\n --> <anon>:5:1\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                first mutable borrow occurs here\n  |                first borrow later used here\n4 |         for cell in row.iter_mut() {\n5 | grid.clear();\n  | ^^^^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 6,
+    "command": "grid.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 155,
+            "byte_end": 159,
+            "line_start": 6,
+            "line_end": 6,
+            "column_start": 1,
+            "column_end": 5,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "grid.clear();",
+                "highlight_start": 1,
+                "highlight_end": 5
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 184,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "grid.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 14
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `grid` as mutable more than once at a time\n --> <anon>:6:1\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                first mutable borrow occurs here\n  |                first borrow later used here\n...\n6 | grid.clear();\n  | ^^^^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 7,
+    "command": "grid.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `grid` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 80,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 165,
+            "byte_end": 169,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 1,
+            "column_end": 5,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "grid.clear();",
+                "highlight_start": 1,
+                "highlight_end": 5
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 76,
+            "byte_end": 91,
+            "line_start": 3,
+            "line_end": 3,
+            "column_start": 16,
+            "column_end": 31,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for row in grid.iter_mut() {",
+                "highlight_start": 16,
+                "highlight_end": 31
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 65,
+                "byte_end": 184,
+                "line_start": 3,
+                "line_end": 8,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for row in grid.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 33
+                  },
+                  {
+                    "text": "        for cell in row.iter_mut() {",
+                    "highlight_start": 1,
+                    "highlight_end": 37
+                  },
+                  {
+                    "text": "            *cell *= 2;",
+                    "highlight_start": 1,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        }",
+                    "highlight_start": 1,
+                    "highlight_end": 10
+                  },
+                  {
+                    "text": "grid.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 14
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `grid` as mutable more than once at a time\n --> <anon>:7:1\n  |\n3 |     for row in grid.iter_mut() {\n  |                ---------------\n  |                |\n  |                first mutable borrow occurs here\n  |                first borrow later used here\n...\n7 | grid.clear();\n  | ^^^^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "e_loop",
+    "before": 8,
+    "command": "grid.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 8,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 297,
+            "byte_end": 298,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 14,
+            "column_end": 15,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for x in v.iter_mut() {",
+                "highlight_start": 14,
+                "highlight_end": 15
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 312,
+            "byte_end": 313,
+            "line_start": 8,
+            "line_end": 8,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 297,
+            "byte_end": 309,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 14,
+            "column_end": 26,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for x in v.iter_mut() {",
+                "highlight_start": 14,
+                "highlight_end": 26
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 288,
+                "byte_end": 349,
+                "line_start": 7,
+                "line_end": 10,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for x in v.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 28
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "        x.push('?');",
+                    "highlight_start": 1,
+                    "highlight_end": 21
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `v` as mutable more than once at a time\n --> <anon>:8:1\n  |\n7 |     for x in v.iter_mut() {\n  |              ------------\n  |              |\n  |              first mutable borrow occurs here\n  |              first borrow later used here\n8 | v.clear();\n  | ^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 9,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 297,
+            "byte_end": 298,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 14,
+            "column_end": 15,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for x in v.iter_mut() {",
+                "highlight_start": 14,
+                "highlight_end": 15
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 333,
+            "byte_end": 334,
+            "line_start": 9,
+            "line_end": 9,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 297,
+            "byte_end": 309,
+            "line_start": 7,
+            "line_end": 7,
+            "column_start": 14,
+            "column_end": 26,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for x in v.iter_mut() {",
+                "highlight_start": 14,
+                "highlight_end": 26
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 288,
+                "byte_end": 349,
+                "line_start": 7,
+                "line_end": 10,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for x in v.iter_mut() {",
+                    "highlight_start": 5,
+                    "highlight_end": 28
+                  },
+                  {
+                    "text": "        x.push('?');",
+                    "highlight_start": 1,
+                    "highlight_end": 21
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `v` as mutable more than once at a time\n --> <anon>:9:1\n  |\n7 |     for x in v.iter_mut() {\n  |              ------------\n  |              |\n  |              first mutable borrow occurs here\n  |              first borrow later used here\n8 |         x.push('?');\n9 | v.clear();\n  | ^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 10,
+    "command": "v.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 11,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable because it is also borrowed as immutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 363,
+            "byte_end": 372,
+            "line_start": 11,
+            "line_end": 11,
+            "column_start": 1,
+            "column_end": 10,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 10
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 352,
+            "byte_end": 353,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 14,
+            "column_end": 15,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for y in v.iter() {",
+                "highlight_start": 14,
+                "highlight_end": 15
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 352,
+            "byte_end": 360,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 14,
+            "column_end": 22,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for y in v.iter() {",
+                "highlight_start": 14,
+                "highlight_end": 22
+              }
+            ],
+            "label": "immutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 343,
+                "byte_end": 413,
+                "line_start": 10,
+                "line_end": 13,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for y in v.iter() {",
+                    "highlight_start": 5,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "        if y.len() > 3 { break; }",
+                    "highlight_start": 1,
+                    "highlight_end": 34
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable\n  --> <anon>:11:1\n   |\n10 |     for y in v.iter() {\n   |              --------\n   |              |\n   |              immutable borrow occurs here\n   |              immutable borrow later used here\n11 | v.clear();\n   | ^^^^^^^^^ mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 12,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable because it is also borrowed as immutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 397,
+            "byte_end": 406,
+            "line_start": 12,
+            "line_end": 12,
+            "column_start": 1,
+            "column_end": 10,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 10
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 352,
+            "byte_end": 353,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 14,
+            "column_end": 15,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for y in v.iter() {",
+                "highlight_start": 14,
+                "highlight_end": 15
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 352,
+            "byte_end": 360,
+            "line_start": 10,
+            "line_end": 10,
+            "column_start": 14,
+            "column_end": 22,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for y in v.iter() {",
+                "highlight_start": 14,
+                "highlight_end": 22
+              }
+            ],
+            "label": "immutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 343,
+                "byte_end": 413,
+                "line_start": 10,
+                "line_end": 13,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for y in v.iter() {",
+                    "highlight_start": 5,
+                    "highlight_end": 24
+                  },
+                  {
+                    "text": "        if y.len() > 3 { break; }",
+                    "highlight_start": 1,
+                    "highlight_end": 34
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `v` as mutable because it is also borrowed as immutable\n  --> <anon>:12:1\n   |\n10 |     for y in v.iter() {\n   |              --------\n   |              |\n   |              immutable borrow occurs here\n   |              immutable borrow later used here\n11 |         if y.len() > 3 { break; }\n12 | v.clear();\n   | ^^^^^^^^^ mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 13,
+    "command": "v.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 18,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 529,
+            "byte_end": 535,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 14,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for z in &mut v {",
+                "highlight_start": 14,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 538,
+            "byte_end": 539,
+            "line_start": 18,
+            "line_end": 18,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 529,
+            "byte_end": 535,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 14,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for z in &mut v {",
+                "highlight_start": 14,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 520,
+                "byte_end": 575,
+                "line_start": 17,
+                "line_end": 20,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for z in &mut v {",
+                    "highlight_start": 5,
+                    "highlight_end": 22
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "        z.push('!');",
+                    "highlight_start": 1,
+                    "highlight_end": 21
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `v` as mutable more than once at a time\n  --> <anon>:18:1\n   |\n17 |     for z in &mut v {\n   |              ------\n   |              |\n   |              first mutable borrow occurs here\n   |              first borrow later used here\n18 | v.clear();\n   | ^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 19,
+    "command": "v.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `v` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 529,
+            "byte_end": 535,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 14,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for z in &mut v {",
+                "highlight_start": 14,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 559,
+            "byte_end": 560,
+            "line_start": 19,
+            "line_end": 19,
+            "column_start": 1,
+            "column_end": 2,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "v.clear();",
+                "highlight_start": 1,
+                "highlight_end": 2
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 529,
+            "byte_end": 535,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 14,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for z in &mut v {",
+                "highlight_start": 14,
+                "highlight_end": 20
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "<anon>",
+                "byte_start": 520,
+                "byte_end": 575,
+                "line_start": 17,
+                "line_end": 20,
+                "column_start": 5,
+                "column_end": 6,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "    for z in &mut v {",
+                    "highlight_start": 5,
+                    "highlight_end": 22
+                  },
+                  {
+                    "text": "        z.push('!');",
+                    "highlight_start": 1,
+                    "highlight_end": 21
+                  },
+                  {
+                    "text": "v.clear();",
+                    "highlight_start": 1,
+                    "highlight_end": 11
+                  },
+                  {
+                    "text": "    }",
+                    "highlight_start": 1,
+                    "highlight_end": 6
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              },
+              "macro_decl_name": "desugaring of `for` loop",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `v` as mutable more than once at a time\n  --> <anon>:19:1\n   |\n17 |     for z in &mut v {\n   |              ------\n   |              |\n   |              first mutable borrow occurs here\n   |              first borrow later used here\n18 |         z.push('!');\n19 | v.clear();\n   | ^ second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "for_iter_method_borrow_1347",
+    "before": 20,
+    "command": "v.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  },
+  {
+    "file": "rtfix1_rt18_iter_mut_break_keep_ref",
+    "before": 14,
+    "command": "words.clear();",
+    "returncode": 1,
+    "diagnostics": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `words` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 201,
+            "byte_end": 206,
+            "line_start": 8,
+            "line_end": 8,
+            "column_start": 14,
+            "column_end": 19,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    for w in words.iter_mut() {",
+                "highlight_start": 14,
+                "highlight_end": 19
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 317,
+            "byte_end": 322,
+            "line_start": 14,
+            "line_end": 14,
+            "column_start": 1,
+            "column_end": 6,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "words.clear();",
+                "highlight_start": 1,
+                "highlight_end": 6
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 357,
+            "byte_end": 363,
+            "line_start": 15,
+            "line_end": 15,
+            "column_start": 26,
+            "column_end": 32,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    if let Some(found) = target {",
+                "highlight_start": 26,
+                "highlight_end": 32
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `words` as mutable more than once at a time\n  --> <anon>:14:1\n   |\n 8 |     for w in words.iter_mut() {\n   |              ----- first mutable borrow occurs here\n...\n14 | words.clear();\n   | ^^^^^ second mutable borrow occurs here\n15 |     if let Some(found) = target {\n   |                          ------ first borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "file": "rtfix1_rt18_iter_mut_break_keep_ref",
+    "before": 17,
+    "command": "words.clear();",
+    "returncode": 0,
+    "diagnostics": []
+  }
+]
