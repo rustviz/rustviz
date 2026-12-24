@@ -308,3 +308,19 @@ The [first trial](skipped-move/results.json) changed 73 definite statements in 2
 [Checking all 73 again](moved-fields/move-coverage.json.gz) by [walking the incoming raw MIR](../tools/check_skipped.py) found 35 fields in five programs moved on every path. These retained the definite form in the [second trial](moved-fields/results.json). The other 38 in 19 programs have an incoming path without a move. Every reversal of the conclusion failed the check. The ten discrepancies at or-pattern joins are gone. [On the page](moved-fields/written36-shots-joins.png) both alternatives transfer into the one `s`.
 
 The review, matched, frozen and raw counts stayed at 2,333, 4,577, 3,965 and 6,576 on both trials. Confirmed went from 402,872 to 402,889. Undecided went from 1,711 to 1,694, all 17 in the state group. The [counts by kind](outcomes.md) include every other undecided question. The first trial's 35 mistakes made no difference to these totals.
+
+### Where the compiler refuses a use and the line gives no reason
+
+[The new comparison](../tools/silent_states.py) starts with **every** answer in the supplied gzip file. There are 712,576 answers in 4,457 files with at least one question. This is four fewer than the headline. `ask.py` adds to the headline before excluding failed files. The archive has 4,486 file records. One records failure instead of answers, `type_ever_larger.rs` at L9.
+
+[Before the change](silent-before/silent.json), 96,337 questions have a relevant diagnostic at the inserted statement. Of these, 89,491 have a matching body, declaration and solid line. The rest are grouped separately, including other lanes and insertions with no named line. A single question can have several diagnostic codes. A point here is a file, variable and insertion row. [The log](silent-before/silent.jsonl.gz) retains the other cases, including declarations we cannot match. Replacing each correct explanation by a neutral holding claim must make the detector fire.
+
+| Reason at the insertion | Matched questions | Reason given | Different reason | Silent | Silent points | Programs with silence |
+|---|---:|---:|---:|---:|---:|---:|
+| Borrow | 37,451 | 36,602 | 105 | 744 | 300 | 97 |
+| Moved | 50,316 | 48,878 | 572 | 866 | 866 | 259 |
+| Uninitialized | 2,424 | 2,412 | 12 | 0 | 0 | 0 |
+
+The 744 include 300 mutable borrows, 270 moves and 174 assignments. The permissions already forbade all 744. The flags are useful in locating the fault but a learner cannot see them. Another 105 borrow questions concern lines already explaining an unavailable value. [Recompiling](../tools/loop_probes.py) every disputed move probe with full labels found that [all 1,438](silent-before/self-moves.json.gz) in 373 programs moved **at the probe itself** on the previous iteration. The original program has no such move. Twelve E0381 questions at six points in one program get a different reason. Check those separately.
+
+1,504 reads at matched gaps cause a conflict at an earlier line with a label on the insertion. The checker calls 1,157 unreadable and 347 readable. These errors point at the earlier code and need their own comparison. The baseline judge still gives 2,333 in review, 1,694 undecided and 402,889 confirmed, with [all groups](outcomes.md).
