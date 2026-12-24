@@ -103,3 +103,62 @@ def check_sentence_set(expected, sentences, mid, note):
             note('rejected added may' if changed['may'] else 'rejected lost may')
             if t=='BorrowEnds' and not changed['may']:
                 note('rejected definite end on some paths')
+
+
+def replacements(raw, w, part, claims, note):
+    old=[]
+    writes={}
+    for cause in part['causes']:
+        data=cause['data'].get('Event')
+        if not data:continue
+        what=data['what']
+        if 'Old' in what.get('Destruction',{}) and data['may']:
+            old.append(cause)
+        elif 'Store' in what or 'Change' in what or 'Result' in what.get('Transfer',{}):
+            to=what.get('Transfer',{}).get('Result',{}).get('to',{})
+            point=to.get('at',{}).get('Column') if isinstance(to.get('at'),dict) else None
+            loc=w['locations'][point[1] if point else cause['at']]
+            tag,v=event(what,data['may'])
+            writes[tuple(loc)]=(tag,key(v))
+    if not old:
+        if part.get('omitted'):note('error omission without possible replacement',part['omitted'])
+        return set()
+
+    # Each replacing drop terminator has a unique normal target. Use
+    # the raw drop-flag analysis and all competitors for that receipt.
+    drops={tuple(e['at']):e for e in raw['events']if e['k']=='DropSite' and e['replace']}
+    incoming={tuple(e['normal']):e for e in drops.values() if e['normal']}
+    hidden=set()
+    for cause in old:
+        drop=drops[tuple(w['locations'][cause['at']])]
+        at=tuple(drop['normal'])
+        receipt=writes.get(at)
+        mates=[incoming.get(loc) for loc,claim in writes.items() if claim==receipt]
+        # Inactive subfields do not make destruction of the identified
+        # place itself conditional.
+        possible=bool(mates) and all(e and e['place'] not in e['absent'] for e in mates)
+        if not possible:
+            hidden.add(key(cause['fact']))
+            if len(mates)>1:note('several writes behind the receipt',receipt)
+            continue
+        said=list(sent(claims))
+        def positions(sequence):
+            i=next((i for i,(t,v,s) in enumerate(sequence) if (t,v)==receipt and s.get('may')),None)
+            j=next((i for i,(t,v,s) in enumerate(sequence) if t=='OldDropped' and s.get('may') and
+                    s['claim'][t]['of']==cause['data']['Event']['what']['Destruction']['Old']['of']),None)
+            return i,j
+        i,j=positions(said)
+        if i is None or j!=i+1:
+            note('error consequence separated from receipt',[i,j,claims,at])
+        else:
+            note('consequence directly after receipt',receipt)
+            said[i],said[j]=said[j],said[i]
+            a,b=positions(said)
+            note('error accepted reversed receipt' if a is not None and b==a+1 else 'rejected reversed receipt')
+    observed=set(map(key,part.get('omitted',[])))
+    if observed!=hidden:note('error unwarranted omission',[part,sorted(hidden)])
+    for cause in old:
+        test=key(cause['fact'])
+        changed=observed.symmetric_difference({test})
+        note('error accepted wrong drop coverage' if changed==hidden else 'rejected wrong drop coverage')
+    return hidden

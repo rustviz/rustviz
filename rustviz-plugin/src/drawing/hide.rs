@@ -94,3 +94,12 @@ impl Hidden {
         self.entries.push((reason,e));
     }
 }
+
+/// The mark keeps the operation for the drawing and its witnesses.
+/// These two consequences have no unqualified wording on other ways.
+pub(super) fn explanation(r:&super::ledger::Reason)->bool {
+    use rustviz_words::{Destruction,Event,Fact,Frequency};
+    !matches!(&r.data,Fact::Event {may:true,what:
+        Event::UntilDrop{..} |
+        Event::Destruction(Destruction::Old {frequency:Frequency::Conditional,..}),..})
+}

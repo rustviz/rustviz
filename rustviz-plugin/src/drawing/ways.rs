@@ -3,7 +3,7 @@
 //! edge cuts and separate occurrences of a common exit.
 use super::{graph_lines::lines::Visit, ledger::*};
 use crate::checker::*;
-use rustviz_words::{By,Case,Duration,Event,Fact,How,Method,Name,Passage,Receipt,To};
+use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,To};
 use std::collections::{BTreeMap,BTreeSet};
 
 /// A receipt is independent of the instruction that supplied its
@@ -73,6 +73,9 @@ pub(super) struct Occurrences {
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
     /// A gap crossed by every way after the alternatives meet on this row.
     pub joined:BTreeMap<usize,At>,
+    /// A possible write and its definite consequence are one group.
+    /// The second key places the consequence directly after that write.
+    pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
 }
 impl Occurrences {
     pub fn row(&mut self,t:&Table,row:usize,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
@@ -80,6 +83,9 @@ impl Occurrences {
         let mut occurrences=vec![];
         let mut at:Vec<Paths>=Vec::with_capacity(steps.len());
         let mut all=Paths::default();
+        let mut writes=BTreeMap::new();
+        let mut replaced=BTreeSet::new();
+        let mut prior=Vec::new();
 
         for step in steps {
             let mut here=Paths::default();
@@ -106,6 +112,25 @@ impl Occurrences {
                     classes.push(pair);
                     classes.len()-1
                 });
+                // The normal successor of a replacing Drop is the
+                // assignment. Match the instruction, never its caption.
+                match &classes[id].0 {
+                    Meaning::Receipt(Receipt::Into{..})|Meaning::Other(Event::Change{..})=>{
+                        writes.insert((step.point,step.jump),id);
+                    }
+                    Meaning::Other(Event::Destruction(Destruction::Old{..}))=>{
+                        let Key::Cleanup(i)=r.fact else {unreachable!()};
+                        let c=&t.cleanup[i];
+                        if let [e]=t.graph.nodes[c.at].after[..] {
+                            let write=(t.graph.edges[e].to,step.jump);
+                            if c.frequency==Frequency::Always {
+                                replaced.insert((write,c.place));
+                            }
+                            prior.push((r.fact,step.jump,write,c.place));
+                        }
+                    }
+                    _=>{}
+                }
                 let seen=here.common.as_mut().unwrap();
                 if matches!(r.fact,Key::End(_)) {
                     seen.retain(|x|!matches!(x,Encounter::Gap(_)));
@@ -123,7 +148,19 @@ impl Occurrences {
         let joined=all.common.iter().flatten().find_map(|x|match x {
             Encounter::Gap(at)=>Some(*at), _=>None,
         });
+        // Several writes can have one receipt. "If it does" is true
+        // only if every write behind it drops that place for certain.
+        let mut linked=BTreeSet::new();
+        for (old,jump,write,place) in prior {
+            let Some(&id)=writes.get(&write) else {continue};
+            if !all.common.as_ref().is_some_and(|a|a.contains(&Encounter::Event(id))) &&
+                writes.iter().all(|(&site,&k)|k!=id || replaced.contains(&(site,place))) {
+                self.replacement.insert((old,jump),(id,true));
+                linked.insert(id);
+            }
+        }
         for (r,jump,id) in occurrences {
+            if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
             if classes[id].1.is_some() || all.common.as_ref().is_some_and(|a|a.contains(&Encounter::Event(id))) {continue;}
             self.possible.insert((r.fact,jump));
             if let (Key::End(i),Some(at))=(r.fact,joined) {self.joined.insert(i,at);}

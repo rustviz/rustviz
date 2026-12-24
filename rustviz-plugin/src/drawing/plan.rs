@@ -21,13 +21,15 @@ pub(crate) struct Mark {
     pub causes: Vec<Reason>,
     #[serde(skip_serializing_if="BTreeMap::is_empty")]
     pub following: BTreeMap<usize,Following>,
+    #[serde(skip_serializing_if="BTreeSet::is_empty")]
+    pub omitted: BTreeSet<Key>,
 }
 impl Mark {
     pub(crate) fn text(&self) -> Caption {
         Self::together(std::iter::once(self))
     }
     pub(crate) fn together<'a>(parts:impl Iterator<Item=&'a Self>)->Caption {
-        rustviz_words::with_limits(parts.flat_map(|m|m.causes.iter().map(move |r| {
+        rustviz_words::with_limits(parts.flat_map(|m|m.causes.iter().filter(|r|!m.omitted.contains(&r.fact) && hide::explanation(r)).map(move |r| {
             let limit=match r.fact {
                 Key::End(i)=>m.following.get(&i).map(|f|&f.limit),
                 _=>None,
@@ -318,9 +320,10 @@ impl Plan {
     }
 
     fn add(&self,t:&Table,ways:&Occurrences,mark:&mut Mark,reason:Reason) {
-        // An optional loan cannot give its own holder's deadline to
-        // the other way. The common gap shows the resulting limit.
-        if matches!(reason.data,Fact::Event {what:Event::UntilDrop{..},may:true,..}) {return;}
+        if matches!(reason.data,Fact::Event {may:true,what:Event::Destruction(
+            rustviz_words::Destruction::Old{..}),..}) && !ways.replacement.contains_key(&(reason.fact,reason.jump)) {
+            mark.omitted.insert(reason.fact);
+        }
         if let Key::End(i)=reason.fact {
             let after=if matches!(reason.data,Fact::Event {may:true,..}) {
                 self.after_join(t,i,ways)
@@ -397,10 +400,14 @@ impl Plan {
             for &(m,jump) in &dot.marks {
                 self.add(t,ways,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
             }
-            mark.causes.sort_by_key(|r| match &r.data {
-                Fact::Event {what:Event::Leaves {..},..} => 1,
-                Fact::Event {what:Event::Destruction(_),..} => 2,
-                _=>0,
+            mark.causes.sort_by_key(|r| {
+                if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after);}
+                let rank=match &r.data {
+                    Fact::Event {what:Event::Leaves {..},..} => 2,
+                    Fact::Event {what:Event::Destruction(_),..} => 3,
+                    _=>1,
+                };
+                (rank,0,false)
             });
             dots.push(mark);
         }

@@ -5,7 +5,7 @@ Read `$RUNDIR/dirs/task/00-task.md` in full, then `inbox/design.md`, `wordings.m
 ## Current work
 
 <!-- now -->
-In work, written34, 4,706 drawn. 167 lib passed, three ignored. All 7 structure and SVG checks pass after verifying guard starts and arrows by jump. 6,576 raw, 2,333 repaired objections in 980 files, 1,711 undecided in 687, 402,884 confirmed. One combined compilation fails on type_names_itself. Next implement note 56 for eleven uncertain overwrites, keep the facts and omit the old-value explanation. Check joined states for possible events. Add a seventh independent judge proof for the 676 new objections about the omitted old holder, with both mutations, in a separate commit. Then finish 45–46. After that note 54 returns and skips, then note 55. No sample yet.
+In work at written35b. 4,706 drawn, 169 lib passed and three ignored. Seven structural and SVG checks pass. Eleven marks in six programs omit uncertain old values. 6,576 raw, 2,333 repaired objections in 980 files, 1,711 undecided in 687, 402,872 confirmed. One combined compilation fails on type_names_itself. Next fix ten fields at or-pattern joins, see may-first/after-events.json and 48 compiler probes. RUNDIR/move36 sets up independent tracking of paths skipping the move. Test with round single36 only36 then round written36 with-states 36 35b skipped-move "…". Add a seventh independent judge proof for the 676 new objections to omitted old holder with both mutations, in a separate commit. First trial in RUNDIR/rule7. Then finish 45–46. After that note 54 returns and skips, then 55. No sample yet.
 <!-- end now -->
 
 ## Where the answers come from
@@ -134,3 +134,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T09:56:47Z Notes 50–51. The FOR A NEW SESSION section is in place. While written33 runs, no draft product files have been staged. Update between the now comments with python3 -IB "$RUNDIR/new-current" before subsequent steps.
 2026-12-24T10:02:56Z written33. 165 lib passed, three ignored. All seven structure tests zero. Strict and first reverse coverage in round4/may-trial. Next preserve the jump on 11 return arrows and fix the overlapping-cut proof.
 2026-12-24T10:14:01Z written34. Actual arrow, guard and diagnostic evidence in round4/visits. guards34b repeats the seven checks. No strict rule changed. 56 next and a separate judge proof.
+2026-12-24T10:32:27Z written35b. Eleven uncertain overwrites omitted. Check ten mistaken definite moves at or-pattern joins next.

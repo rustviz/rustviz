@@ -13,7 +13,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(Path(__file__).parent))
 from next_limits import key, Gaps, verify
-from event_sentences import check_sentence_set, event
+from event_sentences import check_sentence_set, event, replacements
 
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
 FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
@@ -83,6 +83,7 @@ def proofs(w,gaps,note):
                     r=pins[m]
                     if roles and roles[m]=='gives':continue
                     if 'Event' not in r['data']:continue
+                    if 'UntilDrop' in r['data']['Event']['what']:continue
                     when=introduction(w,r,row,j)
                     tag=identity(r,w),when
                     groups[tag].add(i)
@@ -174,6 +175,7 @@ def check(f):
         for body,part in item['reason']['parts']:
             if body not in tables:continue
             w,results,gaps=tables[body]
+            suppressed=replacements(raw[body],w,part,claims,lambda label,v=None:note(label,[mid,v]))
             for r in part['causes']:
                 ev=r['data'].get('Event')
                 if not ev:continue
@@ -186,7 +188,13 @@ def check(f):
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
                 tag,fields=event(ev['what'],may)
-                wanted.append((tag,key(fields),when,may))
+                if key(r['fact']) in suppressed:
+                    if not (may and tag=='OldDropped'):note('error hidden event',ref)
+                    note('omitted uncertain old value on possible write',ref)
+                elif tag=='UntilDrop' and may:
+                    note('omitted deadline on possible loan',ref)
+                else:
+                    wanted.append((tag,key(fields),when,may))
                 i=r['fact'].get('End')
                 if i is not None:
                     reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i)

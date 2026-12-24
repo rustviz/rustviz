@@ -1502,3 +1502,28 @@ fn two_breaks_visit_one_drop_and_each_return_can_be_checked() {
         assert_eq!(errors["structure.1.missing-return-visit"],1);
     });
 }
+
+#[test]
+fn a_possible_replacement_can_also_find_no_old_value() {
+    use rustviz_words::{Destruction,Event,Fact,Frequency};
+    in_body("edition2024/join_write_review","chain",|t|{
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+        let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|matches!(r.data,
+            Fact::Event {may:true,what:Event::Destruction(Destruction::Old {
+                frequency:Frequency::Conditional,..}),..}))).unwrap();
+        assert_eq!(mark.text().words(),"s may get a String.");
+    });
+}
+
+#[test]
+fn one_receipt_for_two_writes_cannot_promise_a_drop_from_only_one() {
+    with("rv3_1916_same_row_assignment",|t|{
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+        let (dot,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==8).unwrap();
+        assert_eq!(dot.row,8);
+        assert_eq!(mark.omitted.len(),2);
+        assert_eq!(mark.text().words(),"s may get a String.");
+    });
+}

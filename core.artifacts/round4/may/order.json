@@ -1,0 +1,92 @@
+[
+ [
+  "edition2024__box_write_in_condition_1391",
+  "b@L21:dot:acquire+borrow+drop",
+  "The value inside b may get a String. len may borrow the value inside b immutably until it returns. If it does, the old value of the value inside b is dropped.",
+  "The value inside b may get a String. If it does, the old value of the value inside b is dropped. len may borrow the value inside b immutably until it returns."
+ ],
+ [
+  "edition2024__chain_assign_then_move_603",
+  "z@L8:dot:acquire+drop+move",
+  "z may get a String. z may move into take. If it does, the old value of z is dropped.",
+  "z may get a String. If it does, the old value of z is dropped. z may move into take."
+ ],
+ [
+  "edition2024__chain_field_write_returns_1349",
+  "r@b5_p0@L9:dot:acquire+borrow+drop",
+  "This line may change p through r. len may reborrow what r points to immutably until it returns. If it does, the old value of what r points to is dropped.",
+  "This line may change p through r. If it does, the old value of what r points to is dropped. len may reborrow what r points to immutably until it returns."
+ ],
+ [
+  "edition2024__chain_field_write_returns_1349",
+  "r@b6_p1.name@L20:dot:acquire+borrow+drop",
+  "This line may change r.name. len may reborrow r.name immutably until it returns. If it does, the old value of r.name is dropped.",
+  "This line may change r.name. If it does, the old value of r.name is dropped. len may reborrow r.name immutably until it returns."
+ ],
+ [
+  "edition2024__chain_write_then_move_603",
+  "b@L4:dot:acquire+drop+move",
+  "The value inside b may get a String. b may move to c. If it does, the old value of the value inside b is dropped.",
+  "The value inside b may get a String. If it does, the old value of the value inside b is dropped. b may move to c."
+ ],
+ [
+  "edition2024__if_let_chain_assign_owner",
+  "z@L10:dot:acquire+borrow+drop",
+  "z may get a String. len may borrow z immutably until it returns. If it does, the old value of z is dropped.",
+  "z may get a String. If it does, the old value of z is dropped. len may borrow z immutably until it returns."
+ ],
+ [
+  "edition2024__if_let_chain_box_write",
+  "b@L7:dot:acquire+borrow+drop",
+  "The value inside b may get a String. len may borrow the value inside b immutably until it returns. If it does, the old value of the value inside b is dropped.",
+  "The value inside b may get a String. If it does, the old value of the value inside b is dropped. len may borrow the value inside b immutably until it returns."
+ ],
+ [
+  "edition2024__if_let_chain_deref_write",
+  "r@L11:dot:acquire+borrow+drop",
+  "This line may change n through r. len may reborrow what r points to immutably until it returns. If it does, the old value of what r points to is dropped.",
+  "This line may change n through r. If it does, the old value of what r points to is dropped. len may reborrow what r points to immutably until it returns."
+ ],
+ [
+  "edition2024__if_let_chain_field_write",
+  "r.name@L10:dot:acquire+borrow+drop",
+  "This line may change r.name. len may reborrow r.name immutably until it returns. If it does, the old value of r.name is dropped.",
+  "This line may change r.name. If it does, the old value of r.name is dropped. len may reborrow r.name immutably until it returns."
+ ],
+ [
+  "known_bugs__1677_drop_holder_rhs",
+  "h@b16_p2@L60:dot:acquire+drop+return",
+  "h may get an H. The immutable borrow of old may end here. If it does, the old value of h is dropped.",
+  "h may get an H. If it does, the old value of h is dropped. The immutable borrow of old may end here."
+ ],
+ [
+  "rv3_1916_drop_holder_short_circuit_release",
+  "h@L7:dot:acquire+drop+return",
+  "h may get an H. The immutable borrow of b may end here. If it does, the old value of h is dropped.",
+  "h may get an H. If it does, the old value of h is dropped. The immutable borrow of b may end here."
+ ],
+ [
+  "rv3_1916_same_row_assignment",
+  "s@L8:dot:acquire+drop",
+  "s may get a String. If it does, the old value of s is dropped.",
+  "s may get a String."
+ ],
+ [
+  "rv3_issues__1714_while_chain_overwrite_order",
+  "o@L3:dot:acquire+borrow+drop+return",
+  "x borrows o immutably. o may get an Option. The immutable borrow of o ends here. The immutable borrow of o ends here. If it does, the old value of o is dropped.",
+  "o may get an Option. If it does, the old value of o is dropped. x borrows o immutably. The immutable borrow of o ends here. The immutable borrow of o ends here."
+ ],
+ [
+  "rv3_issues__1743_return_if_rebox",
+  "b@L5:dot:acquire+drop+move+owner_go_out_of_scope",
+  "b may get a Box. b may move to the caller. b goes out of scope. If it does, the old value of b is dropped. If it still has its value, that is dropped here.",
+  "b may get a Box. If it does, the old value of b is dropped. b may move to the caller. b goes out of scope. If it still has its value, that is dropped here."
+ ],
+ [
+  "rv3_issues__1787_box_emptied_return_if",
+  "b@L5:dot:acquire+drop+move+owner_go_out_of_scope",
+  "b may get a Box. b may move to the caller. b goes out of scope. If it does, the old value of b is dropped. If it still has its value, that is dropped here.",
+  "b may get a Box. If it does, the old value of b is dropped. b may move to the caller. b goes out of scope. If it still has its value, that is dropped here."
+ ]
+]

@@ -38,6 +38,8 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Dots only at events](events-only/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
 | [Paths through one row, trial](may-trial/results.json) | 6575/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
 | [Return arrows per visit](visits/results.json) | 6576/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
+| [Possible overwrites, trial](may-first/results.json) | 6576/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
+| [Consequences of the write](may/results.json) | 6576/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
 
 ## Which way did the pattern go?
 
@@ -280,3 +282,19 @@ An arrow now uses the jump of the actual transfer on the dot. All 11 unmatched v
 The [first count](visits/results.json) also failed 240 guard dots on the projected program set and [245 in the rendered set](visits/svg.json). These mark the start of a limit. In `repeated_guard` a write to `value.0` gets E0510 in the guard and is accepted on either side. [All 277 operations](visits/svg-checked.json) match a FakeLoan with that place and point. Removing the compiler operation or changing its target [fails in all 191 programs](visits/geometry-trials.json). [All seven checks](visits/structure-checked.json) now pass. The same pages were used throughout.
 
 [Checking the printed assertions](visits/event-coverage.json) against the reverse walk rejected 218,409 extra and 12,384 lost flags. Possible ends have no reason. Limits on possible loans lost four premature deadlines. The new old-value wording occurs when the replacement is possible and the old value is certain. Eleven cases in six programs remain where both are uncertain. The wire assertions changed on 45 programs. This measure does not count changes in wording with identical data. Review remained at 2,333 in 980 files, undecided at 1,711 in 687. Confirmations fell from 402,891 to 402,884. Raw objections rose by one for the new return without a holder in the words.
+
+### Does this possible write always replace an old value?
+
+Eleven marks in six programs say the write can happen. Two things can prevent a drop. Even on a path taking the write, the variable might still be empty. All eleven former sentences were **confirmed** by the supplied judge. The [first change](may-first/results.json) kept the compiler facts on the mark and omitted the extra sentence. It removed 11 confirmations and no objections.
+
+Reading the actual text exposed two problems. In `rv3_1916_same_row_assignment` L8 two separate stores produce one receipt. The second always drops a value, the first can find no value. Saying "If it does" for the second is too definite for the combined receipt. And when a borrow, move or end followed the write on the same mark, "If it does" could follow that event and appear to give its consequence.
+
+The normal successor of rustc's replacing drop identifies the write. The drawing groups the write with the old-value explanation and gives it only where **every** store in that receipt replaces the old value. The [eleven omissions](may/omitted.md) cover twelve compiler operations. Four other limits, on possible loans, leave the deadline to the next gap. Of the 38 possible replacements still explained in the trial, [14 changed position and one left](may/order.json). All 37 that remain stand immediately after their write.
+
+The [coverage check](may/event-coverage.json) rejected all 37 reversed pairs and 49 wrong conclusions about replacement. The supplied judge lost one more confirmation in the second trial. The counts are now 402,872 confirmed, 1,711 undecided, 2,333 in review under the six independent rules. [Undecided by kind](outcomes.md) did not change. There are 6,576 raw objections.
+
+### Can the other alternative skip a move?
+
+[An independent walk back from a line](../tools/after_events.py) checks what arrived on the ways after a possible event. The [first run](may-first/after-events.json) found 835 loans, 2,174 moved states and 49 absent values correctly qualified at joins. It could not check 125 loan questions in 99 programs by local loan index. Ten more moved states in six programs were definite despite a way avoiding the move.
+
+The [48 compiler probes](may-first/alternative-probes.json.gz) keep the two patterns together, reverse them and take them one at a time. A use of either field after the combined pattern gives E0382. With the alternatives separated, one field remains usable each time. The field of the missing variant may be uninitialized without a move. The absence of an initialized field cannot decide that it moved.
