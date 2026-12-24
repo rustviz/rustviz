@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub(crate) mod inventory;
+// Second extraction for the independent completeness checks only.
+// The product reads no records from this module.
+pub(crate) mod inspect;
 mod graph;
 pub(crate) use graph::*;
 mod places;

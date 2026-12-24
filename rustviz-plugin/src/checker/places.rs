@@ -2,7 +2,7 @@
 use super::*;
 use mir::{LocalInfo, ProjectionElem as Projection, VarDebugInfoContents};
 use rustc_middle::ty::{TypeVisitableExt, TypeFoldable, TypeSuperFoldable};
-use rustviz_words::{TypeName, TypeForm as Form};
+use rustviz_words::{Binding, TypeName, TypeForm as Form};
 
 pub(crate) type Slot = usize;
 
@@ -65,7 +65,9 @@ pub(crate) struct Variable {
     pub generated: Written,
     pub parent: Option<Slot>,
     pub writable: bool,
-    pub requires_mut: Option<bool>,
+    /// Only a binding has a `mut` declaration. An environment
+    /// receiver can restrict writes independently of that declaration.
+    pub binding: Option<Binding>,
     pub can_move_out: bool,
     pub behind_ref: Option<How>,
     pub field: bool,
@@ -80,9 +82,12 @@ pub(crate) struct Variable {
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
     pub(super) fn dereferenced(&self)->String {
-        if self.ty.is_box {format!("the value inside {}",self.name.text)}
-        else {format!("what {} points to",self.name.text)}
+        if self.ty.is_box {self.name.inside().text} else {self.name.pointed_to().text}
     }
+    pub fn borrowed_capture(&self, slot: Slot) -> bool {
+        self.captured == Some(slot) && self.behind_ref.is_some() && !self.can_move_out && !self.ty.copy
+    }
+
     pub fn root(&self) -> Slot { self.key.local.index() }
     pub fn temporary(&self) -> bool {
         matches!(self.storage, Storage::Temporary | Storage::Generated)
@@ -322,7 +327,12 @@ impl<'tcx> Places<'tcx> {
                 key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None, capture:None,
                 static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},
                 row:origin.row,generated:origin.generated, parent: None, span,
-                writable: decl.mutability.is_mut(), requires_mut: crate::portable::uses_its_mut(body, local),
+                writable: decl.mutability.is_mut(),
+                binding: matches!(storage, Storage::Binding | Storage::Argument).then(|| {
+                    if decl.mutability.is_mut() {
+                        Binding::Mutable { used: crate::portable::uses_its_mut(body, local) }
+                    } else { Binding::Fixed }
+                }),
                 can_move_out: true, behind_ref: None,
             });
             debug_assert_eq!(id, local.index());
@@ -341,7 +351,11 @@ impl<'tcx> Places<'tcx> {
                 Projection::Field(i, _) => upvars.get(i.index()),
                 _ => None,
             }) {
-                v.writable &= upvar.mutability.is_mut();
+                let mutable = upvar.mutability.is_mut();
+                v.writable &= mutable;
+                v.binding = upvar.place.projections.is_empty().then_some(
+                    if mutable { Binding::Mutable { used:None } } else { Binding::Fixed }
+                );
                 v.capture=match upvar.info.capture_kind {
                     ty::UpvarCapture::ByRef(ty::BorrowKind::Immutable)=>Some(How::Shared),
                     ty::UpvarCapture::ByRef(_)=>Some(How::Mutable),
@@ -352,11 +366,48 @@ impl<'tcx> Places<'tcx> {
                 let root=upvar.get_root_variable();
                 if names_in_body.binding_names(&tcx,root.owner).forwarded.get(&root)
                     .is_some_and(|&target|syntax.forward(id,target)) {continue}
-                let field=upvar.to_string(tcx);
-                let field=field.trim_start_matches('*');
-                let tail=&field[field.find('.').unwrap_or(field.len())..];
                 let heading=names_in_body.binding_name(&tcx,root);
-                (field.to_owned(),format!("{}{tail}",crate::expr_visitor_utils::display_text(&heading)))
+                let mut text=v.name.clone();
+                text.text=crate::expr_visitor_utils::display_text(&heading);
+                let mut label=tcx.hir_name(root).to_string();
+                let place=&upvar.place;
+                // Rust field access auto-dereferences the base. Only
+                // dereferences following the last field name the referent.
+                let mut tail=0;
+                for (i,p) in place.projections.iter().enumerate() {
+                    use rustc_middle::hir::place::ProjectionKind::*;
+                    match p.kind {
+                        Field(index, variant) => {
+                            let field=match *place.ty_before_projection(i).kind() {
+                                ty::Adt(def,_) => def.variant(variant).fields[index].name.to_string(),
+                                ty::Tuple(_) => index.index().to_string(),
+                                _ => unreachable!(),
+                            };
+                            label.push('.');
+                            label.push_str(&field);
+                            text.text.push('.');
+                            text.text.push_str(&field);
+                            tail=i+1;
+                        }
+                        Deref | OpaqueCast | UnwrapUnsafeBinder => {}
+                        Index | Subslice => unreachable!(),
+                    }
+                }
+                let mut depth=0;
+                for (i,p) in place.projections.iter().enumerate().skip(tail) {
+                    if p.kind!=rustc_middle::hir::place::ProjectionKind::Deref {continue}
+                    if place.ty_before_projection(i).is_box() {
+                        for _ in 0..depth {text=text.pointed_to();}
+                        text=text.inside();
+                        depth=0;
+                    } else {depth+=1;}
+                }
+                if depth>1 && v.ty.reference.is_none() {
+                    text=text.transitively_pointed_to();
+                } else {
+                    for _ in 0..depth {text=text.pointed_to();}
+                }
+                (label,text.text)
             } else {(label.clone(),label)};
             v.captured=Some(id);
             v.name.text=text;
@@ -406,6 +457,7 @@ impl<'tcx> Places<'tcx> {
             let ty = self.ty(current.ty(self.body, tcx).ty);
             let mut v = self.vars[slot].clone();
             v.parent = Some(slot);
+            v.binding = None;
             v.field = false;
             let part = match e {
                 Projection::Field(field, _) => {

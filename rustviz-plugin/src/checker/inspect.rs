@@ -318,7 +318,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     let mut events = Vec::new();
     // Keep the source receiver available to raw-inventory consumers.
     // A bare receiver and an explicit &*r have different HIR nodes.
-    struct Receivers<'v>(Vec<(Span,Span)>,Vec<Span>,TyCtxt<'v>,Vec<(Span,ty::Ty<'v>)>,Option<&'v ty::TypeckResults<'v>>);
+    struct Receivers<'v>(Vec<(Span,Span)>,Vec<Span>,TyCtxt<'v>,Vec<(Span,ty::Ty<'v>)>,Option<&'v ty::TypeckResults<'v>>,Vec<Value>);
     impl<'v> rustc_hir::intravisit::Visitor<'v> for Receivers<'v>{
         fn visit_stmt(&mut self,s:&'v rustc_hir::Stmt<'v>){
             if let rustc_hir::StmtKind::Let(l)=s.kind {
@@ -340,6 +340,13 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 }
             }
             }
+            if let ExprKind::Assign(left,_,_) | ExprKind::AssignOp(_,left,_) = e.kind {
+                self.5.push(json!({
+                    "assign_op":matches!(e.kind,ExprKind::AssignOp(..)),
+                    "expr":source(self.2,e.span),
+                    "left":source(self.2,left.span),
+                }));
+            }
             if let ExprKind::MethodCall(_,r,args,_)=e.kind{
                 if args.is_empty() && !e.span.from_expansion() && !r.span.from_expansion()
                     && matches!(r.kind,ExprKind::Path(..)){
@@ -350,7 +357,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         }
     }
     let typeck=id.as_local().filter(|&d|tcx.has_typeck_results(d)).map(|d|tcx.typeck(d));
-    let mut receivers=Receivers(vec![],vec![],tcx,vec![],typeck);
+    let mut receivers=Receivers(vec![],vec![],tcx,vec![],typeck,vec![]);
     if let Some(h)=id.as_local().and_then(|d|tcx.hir_maybe_body_owned_by(d)){
         rustc_hir::intravisit::Visitor::visit_body(&mut receivers,h);
     }
@@ -570,6 +577,36 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         }
         v["ref"]=json!(d.ty.is_ref());
         v["guard_ref"]=json!(d.is_ref_for_guard());
+        v["mutable"]=json!(d.mutability.is_mut());
+        // Observe the original capture, independently of the place table.
+        // Debug names alone cannot distinguish the reference from its target.
+        if l.index()==1 && tcx.is_closure_like(id) {
+            let fields=tcx.closure_captures(id.expect_local()).iter().map(|up| {
+                let kind = match up.info.capture_kind {
+                    ty::UpvarCapture::ByValue => "Value",
+                    ty::UpvarCapture::ByUse => "Use",
+                    ty::UpvarCapture::ByRef(ty::BorrowKind::Immutable) => "Shared",
+                    ty::UpvarCapture::ByRef(ty::BorrowKind::UniqueImmutable) => "Unique",
+                    ty::UpvarCapture::ByRef(ty::BorrowKind::Mutable) => "Mutable",
+                };
+                let path=up.place.projections.iter().enumerate().map(|(i,step)| {
+                    use rustc_middle::hir::place::ProjectionKind::*;
+                    match step.kind {
+                        Field(field,variant) => json!({"field":field.index(),"variant":variant.index()}),
+                        Deref if up.place.ty_before_projection(i).is_box() => json!("box"),
+                        Deref => json!("deref"),
+                        Index => json!("index"),
+                        Subslice => json!("subslice"),
+                        OpaqueCast => json!("opaque"),
+                        UnwrapUnsafeBinder => json!("unwrap"),
+                    }
+                }).collect::<Vec<_>>();
+                json!({"source":source(tcx,up.var_ident.span),"root":up.var_ident.name.as_str(),
+                    "path":path,"place":up.to_string(tcx),"mode":kind,
+                    "mutable":up.mutability.is_mut(),"reference":up.place.ty().is_ref()})
+            }).collect::<Vec<_>>();
+            v["captures"]=Value::Array(fields);
+        }
         if let ty::Closure(owner,args)=*d.ty.kind(){
             v["closure"]=json!(owner.index.as_u32());
             v["drop_fields"]=json!(args.as_closure().upvar_tys().iter().enumerate()
@@ -1546,6 +1583,9 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     }
     if !constant_inputs.is_empty() {
         record["constant_inputs"] = json!(constant_inputs);
+    }
+    if !receivers.5.is_empty() {
+        record["assignments"] = Value::Array(receivers.5);
     }
     if !projected_refs.is_empty() {
         record["projected_refs"] = json!(projected_refs);

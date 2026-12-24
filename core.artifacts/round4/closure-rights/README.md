@@ -1,0 +1,5 @@
+# Binding and receiver
+
+The declaration answers whether a name has `mut`. The receiver answers whether the current call permits writing the capture and moving it out. Rustc also records which place was captured. A field and the target of a reference have no binding declaration of their own. [Four drawings](headers.png) show a reference, a mutable capture, an owned capture and a value inside a Box. All 644 hovers on the 19 additional fixtures parsed after decisions 72 and 73. The corresponding reader updates are [reproducible from the supplied originals](../../reader-check/README.md).
+
+The second compiler inventory, previously `src/rustc_events.rs` and its `c9` module, lives in `checker/inspect.rs` and `checker/inspect/c9.rs`. Its only consumers are the two inspection entry points of the driver. The page does not use it. The observer now records MIR declaration mutability, raw HIR capture paths and assignment spans. That move accounts for 277 of the 280 fewer compiler mentions outside the checker. Strings with spaces outside words fell from 230 to 226. The new totals are 411 and 226.

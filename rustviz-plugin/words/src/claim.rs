@@ -11,6 +11,21 @@ pub struct Name {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub var: Option<String>,
 }
+impl Name {
+    pub fn closure() -> Self { Self::from("the closure") }
+
+    pub fn pointed_to(&self) -> Self {
+        Self { text: format!("what {} points to", self.text), ..self.clone() }
+    }
+
+    pub fn transitively_pointed_to(&self) -> Self {
+        Self { text: format!("what {} transitively points to", self.text), ..self.clone() }
+    }
+
+    pub fn inside(&self) -> Self {
+        Self { text: format!("the value inside {}", self.text), ..self.clone() }
+    }
+}
 impl From<String> for Name { fn from(text: String) -> Self { Self { text, place: None, var: None } } }
 impl From<&str> for Name { fn from(s: &str) -> Self { s.to_owned().into() } }
 impl std::fmt::Display for Name {

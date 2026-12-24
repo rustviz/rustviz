@@ -1041,7 +1041,7 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         assert_eq!(f.limit.line.map(|d|d.row().number().get()),Some(until));
                         assert!(f.gaps==*t.source.following(r.edge.unwrap()));
                         let text=m.text().words();
-                        let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can read {lender} but not change or move it.");
+                        let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can only read {lender} or borrow it immutably.");
                         assert!(text.ends_with(&words),"{text}");
                         if lender=="s5" {
                             assert_eq!(text,format!("The immutable borrow of s5 ends here. {words}"));
@@ -1069,7 +1069,7 @@ fn a_shared_end_dot_uses_the_common_gap_after_both_alternatives() {
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
         let mark=col.dots.iter().find(|m|m.following.len()==2).unwrap();
         let text=mark.text().words();
-        let expected="The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can read s2 but not change or move it.";
+        let expected="The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably.";
         assert_eq!(text,expected);
         let arrows=p.arrows.iter().filter(|a|a.mark.following.keys().any(|k|mark.following.contains_key(k))).collect::<Vec<_>>();
         assert_eq!(arrows.len(),2);
@@ -1107,7 +1107,7 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
             let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
             let text=mark.text().words();
             let start=text.find("ends here.").unwrap();
-            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can read s9 here but not change or move it.")).unwrap();
+            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can only read s9 or borrow it immutably here.")).unwrap();
             assert!(!text.contains(&format!("Until L{row}")),"{text}");
             let after=mark.following.values().next().unwrap();
             let intervals=t.intervals(s);
@@ -1679,4 +1679,76 @@ fn type_names_use_the_argument_tree_and_never_a_closure_location() {
         }
         assert!(found);
     });
+}
+
+fn header_for(t: &Table, s: Slot) -> String {
+    let picture = crate::drawing::project(t).draw(t).unwrap();
+    picture.columns.iter().find(|c| c.slot == s).unwrap().header.text().words()
+}
+
+#[test]
+fn access_is_to_the_binding_and_not_to_its_contents() {
+    use rustviz_words::Binding;
+    with("rare/fixed_bindings", |t| {
+        for key in ["r", "shared", "cell", "another"] {
+            let s = var(t, key);
+            assert_eq!(t.vars[s].binding, Some(Binding::Fixed));
+            let header = header_for(t, s);
+            let expected = format!("{key} isn’t mut, so you can’t reassign it or borrow it mutably.");
+            assert!(header.contains(&expected), "{header}");
+        }
+        for key in ["v", "replaceable"] {
+            let s = var(t, key);
+            assert!(matches!(t.vars[s].binding, Some(Binding::Mutable { .. })));
+            assert!(!header_for(t, s).contains("isn’t mut"));
+        }
+    });
+}
+
+#[test]
+fn access_through_a_closure_depends_on_both_the_capture_and_the_receiver() {
+    use rustviz_words::Binding;
+    let cases = [
+        ("rare/closure_mutable_loan", "main", "s", Some(How::Mutable), true, true, false),
+        ("rare/closure_mutable_loan", "main", "count", Some(How::Mutable), true, true, true),
+        ("rare/owned_through_receiver", "counter", "prefix", None, false, false, false),
+        ("rare/fn_owns_mut_binding", "main", "s", None, true, false, false),
+        ("rare/fn_once_owns_fixed", "main", "s", None, false, false, true),
+    ];
+    for (fixture,owner,key,capture,mutable,writable,movable) in cases {
+        in_body(fixture, &format!("{owner}::{{closure#0}}"), |t| {
+            let s = var(t, key);
+            let v = &t.vars[s];
+            assert_eq!(v.captured, Some(s));
+            assert_eq!(v.capture, capture, "{fixture}");
+            assert_eq!(v.binding == Some(Binding::Fixed), !mutable, "{fixture}");
+            let st = t.state(s, At::Before(0));
+            assert_eq!((st.readable, st.writable, st.movable), (true, writable, movable), "{fixture} {st:?}");
+            let header = header_for(t,s);
+            assert_eq!(header.contains("isn’t mut"), !mutable, "{fixture} {header}");
+            let limit = format!("{key} can’t be moved out through the closure.");
+            assert_eq!(header.contains(&limit), !movable, "{fixture} {header}");
+        });
+    }
+}
+
+#[test]
+fn access_to_the_captured_place_uses_the_full_projection() {
+    for (fixture, label, name) in [
+        ("captured_referent", "r", "what r points to"),
+        ("captured_chain", "f", "what f transitively points to"),
+        ("capture_through_box", "b", "the value inside b"),
+        ("box_and_member_capture", "b.0", "b.0"),
+    ] {
+        in_body(&format!("rare/{fixture}"), "main::{closure#0}", |t| {
+            let s = var(t,label);
+            let v = &t.vars[s];
+            assert_eq!(v.name.text, name, "{fixture}");
+            assert_eq!(v.binding, None);
+            assert_eq!(serde_json::to_value(&v.ty.spelling).unwrap(), "String");
+            let header = header_for(t,s);
+            assert!(header.contains("can’t be moved out through the closure."), "{header}");
+            assert!(!header.contains("isn’t mut"), "{header}");
+        });
+    }
 }

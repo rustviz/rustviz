@@ -159,7 +159,7 @@ pub(crate) fn render_crate(
   use crate::{checker,drawing,body_columns};
   use crate::svg_generator::svg_frontend::{page_texts,timeline_panel::single::{self,SingleBody}};
   use crate::svg_generator::data::ResourceTy;
-  crate::rustc_events::dump(tcx, &in_target);
+  crate::checker::inspect::dump(tcx, &in_target);
   let export=std::env::var_os("RV3_FACTS").filter(|v|!v.is_empty() && v!="0");
   let mut inventory=checker::inventory::Inventory::default();
   let mut single_bodies=Vec::new();
@@ -438,7 +438,7 @@ pub(crate) fn render_crate(
       .map_err(|e|eprintln!("{e}")).ok()?;
   rv.notes=reader_notes;
   if checking {
-    rv.checks=Some(serde_json::json!({"rows":ctx.rows.as_ref().map(|r|r.printed()),"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
+    rv.checks=Some(serde_json::json!({"rows":ctx.rows.as_ref().map(|r|r.printed()),"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::checker::inspect::records(tcx,&in_target),"hidden":hidden}));
   }
   let texts=page_texts::Texts::from_marks(&ctx.marks);
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(texts.claims(&ctx.marks)); }

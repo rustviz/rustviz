@@ -11,9 +11,7 @@ pub(super) fn noun(v: &Variable) -> TypeName {
 
 pub(super) fn name(t:&Table,s:Slot) -> Name { t.vars[s].name.clone() }
 pub(super) fn point_to(v:&Variable) -> Name {
-    let mut what = v.name.clone();
-    what.text = format!("what {} points to",v.name.text);
-    what
+    v.name.pointed_to()
 }
 
 pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
@@ -21,18 +19,21 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     let what = &v.name;
     let mut rules = Vec::new();
     if !v.temporary() && v.storage!=Storage::Static {
-        use rustviz_words::Binding;
-        let binding = v.parent.is_none().then_some(if v.writable {
-            Binding::Mutable {used:v.requires_mut}
-        } else {Binding::Fixed});
+        let binding = v.binding;
         if v.ty.reference==Some(How::Mutable) {
             rules.push(Rule::PassingMutable {what:what.clone(),binding});
         } else if let Some(ty)=&v.ty.assignment_type {
             rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy,binding});
         }
     }
-    if v.ty.reference.is_none() && !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {
+    if v.binding == Some(rustviz_words::Binding::Fixed) {
         rules.push(Rule::Immutable { what:what.clone() });
+    }
+    if v.borrowed_capture(s) {
+        rules.push(Rule::Declaration {
+            what: Name::closure(),
+            rule: Declaration::BehindReference { target: what.clone() },
+        });
     }
     let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
     if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
@@ -98,7 +99,7 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
 
 fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
     let by=match access {
-        SharedAccess::Environment=>NonEmpty::one(Keeper("the closure".into())),
+        SharedAccess::Environment=>NonEmpty::one(Keeper(Name::closure())),
         SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
     };
     let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);

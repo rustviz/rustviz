@@ -10,6 +10,13 @@ from xml.etree import ElementTree
 import gzip, sys, os, json, importlib.util, re
 
 reader = Path(__file__).resolve().parents[1] / "reader-check/reader_check.py"
+if "RV_READER_72" in os.environ:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from reader_current import current
+
+    active = Path(os.environ["RV_READER_72"]) / "reader_check.py"
+    assert active.read_bytes() == current(reader.read_bytes())
+    reader = active
 spec = importlib.util.spec_from_file_location("reader_check", reader)
 parse = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = parse

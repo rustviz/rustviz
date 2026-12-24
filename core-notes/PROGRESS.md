@@ -3412,3 +3412,7 @@ rare43b all hovers / programs {'parsed with caption': [644, 19], 'sentences': [7
 written43 boundary files 80 compiler tokens 411 strings 226
 2026-12-24T12:46:13Z written43 ended with signal 15 after 183 active library tests passed. Retrying identical product as 43b.
 2026-12-24T12:46:35Z Check all type slots and prove the four new closure endpoints against MIR
+2026-12-24T12:46:35Z 5bc48820130856b6400f354c44d065df1bd90933 Check all type slots and prove the four new closure endpoints against MIR
+2026-12-24T12:47:25Z written43b Repeat full inventory. Capture, guard, shared access and fixed bindings.
+written43b boundary files 80 compiler tokens 411 strings 226
+2026-12-24T12:48:18Z Separate the capture, its receiver and its mut declaration in closure headers

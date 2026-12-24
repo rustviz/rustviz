@@ -113,7 +113,7 @@ pub enum Event<A> {
     Address { pointer:Name, target:Name },
     UntilDrop { loan:Loan, holder:Keeper, line:Row },
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Binding {
     Fixed,
     Mutable { used: Option<bool> },

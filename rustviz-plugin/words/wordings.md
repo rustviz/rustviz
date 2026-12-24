@@ -24,13 +24,13 @@ This is the whole language of the page. What stands in braces is filled in (name
 
 **5. Borrowed**
 - {s} is borrowed mutably by {r}. Until L{n}, you can't use {s}.
-- {s} is borrowed immutably by {r}. Until L{n}, you can read {s} but not change or move it.
+- {s} is borrowed immutably by {r}. Until L{n}, you can only read {s} or borrow it immutably.
 - {s} may be borrowed mutably by {r}. Until L{n}, you can't use {s}.
-- {s} may be borrowed immutably by {r}. Until L{n}, you can read {s} but not change or move it.
+- {s} may be borrowed immutably by {r}. Until L{n}, you can only read {s} or borrow it immutably.
 - {s} is borrowed mutably by {r}. You can't use {s} here.
-- {s} is borrowed immutably by {r}. You can read {s} here but not change or move it.
+- {s} is borrowed immutably by {r}. You can only read {s} or borrow it immutably here.
 - {s} may be borrowed mutably by {r}. You can't use {s} here.
-- {s} may be borrowed immutably by {r}. You can read {s} here but not change or move it.
+- {s} may be borrowed immutably by {r}. You can only read {s} or borrow it immutably here.
 
 **6. Other path**
 - The code beside this belongs to another path.
@@ -95,7 +95,7 @@ This is the whole language of the page. What stands in braces is filled in (name
 - If {x} still has its old value, that is dropped here.
 
 **16. Allowed at all**
-- {x} isn't mut, so you can't change it.
+- {x} isn't mut, so you can't reassign it or borrow it mutably.
 - {x} isn't mut and may already have its value, so you can't assign to it.
 - {r} is an immutable reference, so you can only read {place}.
 - {place} can't be moved out through {r}.
@@ -106,7 +106,7 @@ This is the whole language of the page. What stands in braces is filled in (name
 - {f} borrows {v} mutably. Until its arguments are done, {v} can still be read.
 
 **18. Guard**
-- Until the guard is done, {x} can't be changed.
+- Until the guard is done, {x} can't be reassigned or borrowed mutably.
 
 **19. Raw pointer**
 - {p} gets a raw pointer to {n}. {n} isn't borrowed by it.

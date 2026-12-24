@@ -1,6 +1,6 @@
 """Count the independent reader's output, preserving its script and findings."""
 
-import json, gzip, sys, hashlib
+import json, gzip, sys, hashlib, os
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -13,6 +13,15 @@ if second:
     tools = tools / "v2"
 detector = (tools / "reader_check.py").read_bytes()
 assert detector == (source / "reader_check.py").read_bytes()
+if "RV_READER_72" in os.environ:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from reader_current import current
+
+    active = Path(os.environ["RV_READER_72"])
+    if second:
+        active = active / "v2"
+    assert (active / "reader_check.py").read_bytes() == current(detector)
+    detector = current(detector)
 rules = (tools / "rules.txt").read_text().splitlines()
 assert len(rules) == len(set(rules)) == (49 if second else 37)
 
