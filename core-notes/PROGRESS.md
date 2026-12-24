@@ -6659,3 +6659,14 @@ op57d raw acceptances 25 sources 8 {'shared to owned': 5, 'shared to mutable': 2
 58 {'ok': 58} 0.87
 {'arrow': 424, 'header': 289, 'line': 1157, 'dot': 823, 'fn': 159, 'bracket': 71, 'branch_line': 81, 'line.no-claim': 159, '5.states': 176, 'call': 111, 'header.no-claim': 14, 'closure_frame': 15, 'closure_frame.no-claim': 15, 'bracket.no-claim': 7, 'branch_line.no-claim': 17}
 2026-12-24T20:59:42Z Read 41,000 compiler probes with and without the continuation and preserve all three answers
+2026-12-24T20:59:42Z 0af61d15fcb86ddb921ad195a6eb370db6030908 Read 41,000 compiler probes with and without the continuation and preserve all three answers
+written57d programs in the original cohort 4706 additional 58 total 4764
+2026-12-24T21:00:22Z written57d SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T21:00:25Z written57d end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6757/2089, compiler end 23510/2438, end occurrences 23510/2438, marks 20555/2438, reasonless 1298/696, shortened arrow ID 1/1
+2026-12-24T21:00:28Z written57d borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T21:00:32Z written57d unnamed places 4706 files, 3 error groups. Cases/programs drop blocks only 4/3, drop matched twice 1112/564, error column without lifetime 733/489, error keeper 2/2, error name without lifetime 787/527, lifetime hidden 386/295, named place 2301/1216, same type and row 28/27, sole keeper at boundary 396/283, visible place 1868/968
+2026-12-24T21:00:40Z written57d cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 1119/535, confirmed by second compiler dump 1039/500, destruction of field 340/171, field 330/166, on parent 58/28, confirmed through lowered pointer 40/28, confirmed destructor call 38/22, exit Always 26/16, Always to Sometimes 8/4, exit Sometimes 5/4, Sometimes to Always 3/2, confirmed through captured field 2/2, complete owner with internal glue 1/1
+2026-12-24T21:00:45Z written57d interior checks cases/programs blank pieces 16702/2359, positive span 16702/2359, silent-over-statement trials 2359/2359, silent-state trials 2359/2359, silent-hover trials 2359/2359, silent-line trials 2357/2357 missed 0
+2026-12-24T21:01:20Z written57d rustc probes inside blank sections, rows/programs refused 7090/2318, accepted 416/125, accepted, unreachable 7/7
+2026-12-24T21:01:35Z written57d accepted insertion in MIR rows/programs another body 420/124, same function unreachable 1/1, same function 2/1
+2026-12-24T21:01:37Z Count repeated questions on one stroke and correct 57b to 853 state disagreements

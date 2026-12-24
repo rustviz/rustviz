@@ -1,0 +1,253 @@
+{
+  "state": {
+    "counts": {
+      "old": 850,
+      "new": 853,
+      "old keys": 848,
+      "new keys": 853,
+      "paired": 848,
+      "additional": 5,
+      "fewer": 2,
+      "new keys only": 5,
+      "old keys only": 0
+    },
+    "changes": [
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/else_if_join_1294.rs",
+          "in_loop",
+          86,
+          "s",
+          [
+            "in_loop",
+            1
+          ],
+          "move"
+        ],
+        "before": [],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              85,
+              86
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/join_dot_fallback_1612.rs",
+          "in_loop",
+          57,
+          "s",
+          [
+            "in_loop",
+            0
+          ],
+          "move"
+        ],
+        "before": [],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              56,
+              57
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/known_bugs/1677_drop_holder_rhs.rs",
+          "loop_rhs",
+          60,
+          "new",
+          [
+            "loop_rhs",
+            2
+          ],
+          "move"
+        ],
+        "before": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              59,
+              60
+            ]
+          },
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              59,
+              60
+            ]
+          }
+        ],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              59,
+              60
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/learner/iter_peekable_digits.rs",
+          "main",
+          17,
+          "tokens",
+          [
+            "main",
+            2
+          ],
+          "move"
+        ],
+        "before": [],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              16,
+              17
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/loop_break_after_move.rs",
+          "with_else",
+          30,
+          "t",
+          [
+            "with_else",
+            0
+          ],
+          "move"
+        ],
+        "before": [],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              29,
+              30
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/loop_break_reassign_drop.rs",
+          "main",
+          14,
+          "a",
+          [
+            "main",
+            0
+          ],
+          "move"
+        ],
+        "before": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              13,
+              14
+            ]
+          },
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              13,
+              14
+            ]
+          }
+        ],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              13,
+              14
+            ]
+          }
+        ]
+      },
+      {
+        "key": [
+          "state",
+          "rustviz-plugin/tests/loop_break_value_in_branch.rs",
+          "main",
+          22,
+          "b",
+          [
+            "main",
+            3
+          ],
+          "move"
+        ],
+        "before": [],
+        "after": [
+          {
+            "cause": "probe met itself in loop",
+            "answer": "E0382",
+            "claim": "Holds",
+            "rows": [
+              21,
+              22
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "word": {
+    "counts": {
+      "old": 31,
+      "new": 31,
+      "old keys": 31,
+      "new keys": 31,
+      "paired": 31,
+      "additional": 0,
+      "fewer": 0,
+      "new keys only": 0,
+      "old keys only": 0
+    },
+    "changes": []
+  },
+  "before": "op56p",
+  "after": "op57b"
+}

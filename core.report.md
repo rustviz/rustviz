@@ -181,6 +181,8 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 
 The same strict review rose from 5,771 to 5,787 findings. The [22 additions and six removals](core.artifacts/round4/arm-starts/branch-review.json) have separate evidence. The 37-rule reader fell from 368 to 364, while the 49-rule reader stayed at 551. All 192 active plugin tests passed. Three were ignored. [Counting all three crates](core.artifacts/round4/arm-starts/README.md#current-size) gives 23,280 lines by the supplied measure.
 
+A count correction on 57b brings state disagreements from 850 to 853 in 258 programs. I had counted 855 by preserving both copies of two earlier probes on the same line. [The comparison by binding and occurrence](core.artifacts/round4/arm-starts/probe-counts.json) shows five additions and two fewer copies. The 31 wording disagreements are unchanged.
+
 ## Which use does the compiler reject?
 
 [The fourth independent reader on 57b](core.artifacts/round4/arm-starts/reader4/README.md) disputes 48 of 40,187 predictions, all in closures. Including every diagnostic naming the variable increases the count to 2,983 of 40,981. A move can break a later use. Ending the path avoids that problem but can also let a loan die. Checking availability without a continuation and loans with one gives 40,940 agreements, seven disagreements, 49 unresolved errors and four interrupted compiler processes. Moving a vector after moving the owner of the references inside it exposed a conflict missed by the other tests.
