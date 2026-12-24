@@ -59,7 +59,6 @@ fn event<A>(e:Event<A>) -> Claim {
             Destruction::Moved {lines} => Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
-        Event::Guard {what} => Claim::Guard {what},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
     }
 }

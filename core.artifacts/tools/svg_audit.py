@@ -63,6 +63,11 @@ def audit(page):
     m=data['marks']
     ids=dict(m['elements'])
     insertions={w['body']:set(w['gaps'])|set(map(int,w['insertions'])) for w in data['witnesses'] if 'gaps' in w}
+    locations={b['body']:b['locations'] for b in data['witnesses']}
+    # A guard restriction starts with a real MIR FakeBorrow, on
+    # exactly the projected place that the printed text names.
+    protected={(b['body'],tuple(e['at']),identify(e['place']))
+               for b in data['rustc'] for e in b['events'] if e['k']=='FakeLoan'}
     groups=defaultdict(list)
     for node in ET.fromstring(page['timeline_panel']).iter():
         if 'data-rv-id' in node.attrib:
@@ -112,11 +117,23 @@ def audit(page):
             # geometry. Each needs a printed claim and an event witness.
             if missing:miss('dot-without-tooltip',mid)
             if not claims:miss('dot-without-claim',mid)
-            def real(r):
+            def real(body,r):
                 f,d=r['fact'],r['data']
-                return 'Event' in d or 'State' in d and ('Entry' in f or
-                    'Access' in f and 'Empty' in d['State'].get('Here',{}))
-            if any(not part['causes'] or not all(map(real,part['causes'])) for _,part in parts):
+                if 'Event' in d:return True
+                if 'State' not in d:return False
+                if 'Entry' in f:return True
+                if 'Access' not in f or not isinstance(d['State'],dict):return False
+                here=d['State'].get('Here',{})
+                if 'Empty' in here:return True
+                if 'Guard' not in here:return False
+                at=f['Access']['at']
+                what=here['Guard']['what']
+                if at!=r['at'] or at>=len(locations[body]):return False
+                evidence=body,tuple(locations[body][at]),identify(what.get('place'))
+                if evidence not in protected:return False
+                counts['verified.guard-start']+=1
+                return any(s['claim']=={'Guard':here['Guard']} for s in claims)
+            if any(not part['causes'] or not all(real(b,r) for r in part['causes']) for b,part in parts):
                 miss('non-event-dot',mid)
         junction=None
         if k=='dot' and len(parts)==1 and len(parts[0][1]['causes'])==1:

@@ -1,10 +1,11 @@
-"""Freeze both samples before any change to the new judge or page.
+"""Freeze three samples before the new reading.
 
 For disputed statements the unit remains the review record, as in the
 previous 100. For undisputed statements use a sentence at a specific mark
 whose original checks all agree and which has no outstanding objection in
 the new review. Undecided rows, including unread claims, are ineligible
-for the latter sample. A mark or file can occur more than once. No
+for the confirmed sample. The third population is every undecided
+question, including unread claims and repeated questions on a mark. A mark or file can occur more than once. No
 example is removed because it was present in an earlier round.
 """
 import argparse,gzip,json,random,re
@@ -12,8 +13,8 @@ from collections import defaultdict
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-SEEDS={'disputed':20261226,'undisputed':20261227}
-SIZES={'disputed':100,'undisputed':50}
+SEEDS={'disputed':20261226,'undisputed':20261227,'undecided':20261228}
+SIZES={'disputed':100,'undisputed':50,'undecided':30}
 
 def survey(root,review):
     veto=set()
@@ -25,7 +26,10 @@ def survey(root,review):
     for f in sorted((root/'truth-programs').glob('*.json.gz')):
         k=f.name[:-8]
         decisions=defaultdict(list)
-        for mid,sentence,kind,form,verdict,why,way,cause in json.load(gzip.open(f))['rows']:
+        for i,row in enumerate(json.load(gzip.open(f))['rows']):
+            mid,sentence,kind,form,verdict,why,way,cause=row
+            if verdict=='undecided':
+                yield 'undecided',['undecided',kind,k,mid,kind,form,cause or '',sentence or '',[i,why,way]]
             if sentence:decisions[mid,sentence].append((kind,form,verdict))
         for (mid,s),values in decisions.items():
             if (k,mid)not in veto and all(v[2]=='confirmed'for v in values):
@@ -68,4 +72,7 @@ if __name__=='__main__':
     a=p.parse_args()
     pop=defaultdict(list)
     for group,record in survey(a.root,a.review):pop[group].append(record)
+    if (a.root/'truth-all.json').exists():
+        totals=json.loads((a.root/'truth-all.json').read_text())['questions_programs']
+        assert len(pop['undecided'])==totals['undecided'][0]
     for group in SIZES:present(a.root,a.out,group,pop[group])

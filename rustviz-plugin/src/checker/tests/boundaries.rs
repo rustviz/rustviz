@@ -1450,3 +1450,55 @@ fn another_borrow_can_change_the_displayed_subject_without_ending_the_first_loan
         });
     }
 }
+
+#[test]
+fn a_return_arrow_belongs_to_the_same_break_as_its_dots() {
+    use crate::drawing::{project,End,Key};
+    in_body("arm_join_boundaries_1966","loop_in_arm",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let mut breaks=0;
+        for arrow in &picture.arrows {
+            for r in &arrow.mark.causes {
+                if !matches!(r.fact,Key::End(_)) || r.jump.is_none() {continue;}
+                for end in [arrow.from,arrow.to] {
+                    let End::Dot(c,i)=end else {panic!("{end:?}")};
+                    assert_eq!(picture.columns[c].drawn.dots[i].row,80);
+                    assert!(picture.columns[c].dots[i].causes.contains(r));
+                }
+                breaks+=1;
+            }
+        }
+        assert_eq!(breaks,1);
+    });
+}
+
+#[test]
+fn two_breaks_visit_one_drop_and_each_return_can_be_checked() {
+    use crate::drawing::{project,End,Key};
+    in_body("p4_loop_review","cleanup_before_continuation",|t| {
+        let p=project(t);
+        let mut picture=p.draw(t).unwrap();
+        let mut exits=Vec::new();
+        for (i,arrow) in picture.arrows.iter().enumerate() {
+            for reason in &arrow.mark.causes {
+                let Key::End(end)=reason.fact else {continue};
+                let Some(jump)=reason.jump else {continue};
+                let End::Dot(c,j)=arrow.to else {continue};
+                assert!(picture.columns[c].dots[j].causes.contains(reason));
+                exits.push((picture.columns[c].drawn.dots[j].row,end,jump,i));
+            }
+        }
+        exits.sort();
+        assert_eq!(exits.iter().map(|x|x.0).collect::<Vec<_>>(),[113,116]);
+        assert_eq!(exits[0].1,exits[1].1);
+        assert_ne!(exits[0].2,exits[1].2);
+        assert!(!p.checked_structure(t,&picture).keys().any(|s|s.starts_with("structure.")));
+        let wrong=picture.arrows[exits[0].3].clone();
+        // A second copy on the first break leaves the other break
+        // without its own return. Both mistakes must be detected.
+        picture.arrows[exits[1].3]=wrong;
+        let errors=p.checked_structure(t,&picture);
+        assert_eq!(errors["structure.2.duplicate"],1);
+        assert_eq!(errors["structure.1.missing-return-visit"],1);
+    });
+}

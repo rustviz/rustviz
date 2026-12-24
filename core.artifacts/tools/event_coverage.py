@@ -13,11 +13,12 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(Path(__file__).parent))
 from next_limits import key, Gaps, verify
+from event_sentences import check_sentence_set, event
 
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
 FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
-       'ChangesThrough','BorrowMade','BorrowEnds','OutOfScope','ItsDropped'}
-MAY=re.compile(r'\bmay (?:get|move|be copied|read|change|borrow|reborrow|end|go out)\b|[Ii]f it does, its ')
+       'ChangesThrough','BorrowMade','BorrowEnds','OutOfScope','ItsDropped','OldDropped'}
+MAY=re.compile(r'\bmay (?:get|move|be copied|read|change|borrow|reborrow|end|go out)\b|[Ii]f it does, (?:its |the old value of )')
 
 def identity(r,w):
     f=r['fact']
@@ -70,7 +71,6 @@ def proofs(w,gaps,note):
             exits={i:es for i,(_,_,_,es,_) in enumerate(nodes) if es}
             groups=defaultdict(set)
             facts=defaultdict(set)
-            reached=set()
             for i,(p,j,ins,es,ids) in enumerate(nodes):
                 for prev,e,on in ins:
                     if e<len(w['edges']):
@@ -88,11 +88,17 @@ def proofs(w,gaps,note):
                     groups[tag].add(i)
                     facts[tag].add((key(r['fact']),j))
             gate=defaultdict(set)
-            for lo,hi,_,ways,_ in w['cuts']:
-                if lo<=row+1<=hi:
-                    for e in ways:
-                        for at in gaps.cuts[e]:
-                            gate[at].add(e)
+            # One edge can also lead to a gap on another row. Construct
+            # this cut's own boundary, never use all cuts sharing that edge.
+            for ident,(lo,hi,points,ways,analysis) in enumerate(w['cuts']):
+                if not lo<=row+1<=hi:continue
+                for point in points:
+                    before=gaps.pred[point]
+                    incoming=before.intersection(ways)
+                    if incoming==before:at={'Before':point}
+                    elif len(incoming)==1 and not analysis:at={'Along':next(iter(incoming))}
+                    else:at={'Entering':[ident,point]}
+                    if incoming:gate[key(at)].update(incoming)
             shared=[at for at,edges in gate.items() if not paths(nodes,exits,set(),edges)]
             if len(shared)>1:note('error multiple joined gaps',[row,shared])
             reached=shared[0] if shared else None
@@ -100,6 +106,12 @@ def proofs(w,gaps,note):
                 _,lane=tag
                 got=paths(nodes,exits,sites)
                 if True not in got:note('error no witness',[slot,row,tag])
+                if tag[0][0]=='release':
+                    # Invent an additional possible end on a row without
+                    # any such release. All the visits and exits survive.
+                    changed=paths(nodes,exits,set())
+                    if True in changed:note('error accepted fictitious end',[slot,row,tag])
+                    else:note('rejected end on no path')
                 if lane:
                     note('lane '+lane,[slot,row,tag])
                     if False in got:note('lane limits domain',[slot,row,tag])
@@ -151,11 +163,14 @@ def check(f):
             tag=next(iter(s['claim'])) if isinstance(s['claim'],dict) else s['claim']
             if s.get('when') not in LANES:note('error unknown prefix',[mid,s])
             if s.get('may'):
-                if tag not in FORMS:note('no separate wording '+tag,[mid,words])
+                if tag in ('ItMovedOut','DroppedIfThere'):
+                    note('qualifies a possible scope end '+tag,[mid,words])
+                elif tag not in FORMS:note('no separate wording '+tag,[mid,words])
                 else:said+=1
                 if tag=='BorrowEnds' and (s['claim'][tag]['last'] or s['claim'][tag]['branch']):
                     note('error reason for possible end',[mid,s])
         if said!=len(MAY.findall(words)):note('error words disagree',[mid,said,words])
+        wanted=[]
         for body,part in item['reason']['parts']:
             if body not in tables:continue
             w,results,gaps=tables[body]
@@ -170,7 +185,8 @@ def check(f):
                 ref=[mid,link,words,row]
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
-                else:note('rejected added may' if not may else 'rejected lost may',ref)
+                tag,fields=event(ev['what'],may)
+                wanted.append((tag,key(fields),when,may))
                 i=r['fact'].get('End')
                 if i is not None:
                     reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i)
@@ -178,6 +194,7 @@ def check(f):
                     if not verify(stops,label,after) or label and label[0] not in words:
                         note('error continuation '+reason,[*ref,stops,after,label])
                     else:note(('possible ' if may else 'plain ')+reason,ref)
+        check_sentence_set(wanted,claims,mid,note)
     return counts,examples
 
 if __name__=='__main__':

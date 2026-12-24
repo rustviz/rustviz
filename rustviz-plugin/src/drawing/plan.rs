@@ -318,6 +318,9 @@ impl Plan {
     }
 
     fn add(&self,t:&Table,ways:&Occurrences,mark:&mut Mark,reason:Reason) {
+        // An optional loan cannot give its own holder's deadline to
+        // the other way. The common gap shows the resulting limit.
+        if matches!(reason.data,Fact::Event {what:Event::UntilDrop{..},may:true,..}) {return;}
         if let Key::End(i)=reason.fact {
             let after=if matches!(reason.data,Fact::Event {may:true,..}) {
                 self.after_join(t,i,ways)
@@ -425,9 +428,9 @@ impl Plan {
         let mut points=BTreeMap::new();
         for (c,col) in columns.iter().enumerate() {
             for (d,dot) in col.drawn.dots.iter().enumerate() {
-                for &(m,_) in &dot.marks {
+                for &(m,jump) in &dot.marks {
                     let node=self.graph.columns[c].marks[m].node;
-                    points.insert((c,node),End::Dot(c,d));
+                    points.insert((c,node,jump),End::Dot(c,d));
                 }
             }
         }
@@ -438,7 +441,7 @@ impl Plan {
                     (_,Some(e))=>self.graph.cuts[&e],
                     _=>n,
                 };
-                self.column[s].and_then(|c|points.get(&(c,node)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip})
+                self.column[s].and_then(|c|points.get(&(c,node,fact.jump)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip})
             }
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
@@ -449,16 +452,13 @@ impl Plan {
         let mut arrows=Vec::<Arrow>::new();
         let mut backs=BTreeMap::<(End,End,bool),usize>::new();
         for directed in &self.ledger.arrows {
-                let fact=directed.reason();
-                let what=directed.what;
-                let (&a,&b)=directed.transfer.ends();
+            let what=directed.what;
+            let (&a,&b)=directed.transfer.ends();
+            let visits=ways.transfers.get(&directed.site.fact)
+                .ok_or(MissingEndpoint {key:directed.site.fact,tip:a})?;
+            for &(row,jump) in visits {
+                let fact=ways.place(t,directed.reason(),row,jump);
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
-                let row=match (from,to) {
-                    (_,End::Dot(c,i)) if matches!(what,What::Back {..})=>columns[c].drawn.dots[i].row,
-                    (End::Dot(c,i),_)|(_,End::Dot(c,i))=>columns[c].drawn.dots[i].row,
-                    _=>fact.row,
-                };
-                let fact=ways.place(t,fact,row,None);
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
@@ -474,6 +474,7 @@ impl Plan {
                 let at=fact.at;
                 self.add(t,&ways,&mut mark,fact);
                 arrows.push(Arrow {from,to,what,at,via,mark});
+            }
         }
         Ok(Picture {columns,arrows,caller,hidden:self.hidden.counts.clone()})
     }

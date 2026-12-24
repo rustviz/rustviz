@@ -1,0 +1,30 @@
+{
+  "activity": {
+    "calls.hidden": 23030,
+    "calls.no-transfer": 1443,
+    "calls.signed": 33654
+  },
+  "causes": {
+    "1.missing-return-visit": 22
+  },
+  "examples": {
+    "1.missing-return-visit": [
+      "rustviz-plugin/tests/aggregate_iterator_controls_agg7.rs",
+      "main (End(2), None)"
+    ]
+  },
+  "files": 4486,
+  "outside": {},
+  "programs": {
+    "1.missing-return-visit": 11
+  },
+  "properties": [
+    22,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ]
+}

@@ -1,4 +1,4 @@
-# Everything RustViz can say: 23 kinds, 76 wordings
+# Everything RustViz can say: 23 kinds, 77 wordings
 
 This is the whole language of the page. What stands in braces is filled in (names, lines, types, places); `immutable|mutable` is one word for the other. Nothing is put together from pieces: a text that isn't a line of this page can't be made.
 
@@ -91,6 +91,7 @@ This is the whole language of the page. What stands in braces is filled in (name
 - If it still has its value, that is dropped here.
 - Its value moved on L{n}, so nothing is dropped here.
 - The old value of {x} is dropped here.
+- If it does, the old value of {x} is dropped.
 - If {x} still has its old value, that is dropped here.
 
 **16. Allowed at all**

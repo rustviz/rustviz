@@ -1,5 +1,7 @@
 # What the page says after repairing the judge
 
+The [confirmed, undecided and review counts](outcomes.md) include all undecided groups for every product round.
+
 All product changes below use the same 4,706 inputs. Counts are statements / programs. Raw means objections from the supplied check. Matched and frozen apply the two earlier sets of compiler proofs. Repaired applies the six additional proofs documented [here](../judge/README.md). None of the four tests changes with the pages. `type_names_itself` is drawn and fails to compile in the supplied check's combined file. Each row includes the breakdown, SVG and structure results in `results.json` and a record of changed objections in `disputes.json.gz`. A changed caption counts as an exit and an entry.
 
 | Product | Raw | Matched | Frozen | Repaired | Undecided |
@@ -35,6 +37,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Detached lines, rejected](disconnected-trial/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
 | [Dots only at events](events-only/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
 | [Paths through one row, trial](may-trial/results.json) | 6575/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
+| [Return arrows per visit](visits/results.json) | 6576/2196 | 4577/1582 | 3965/1376 | 2333/980 | 1711/687 |
 
 ## Which way did the pattern go?
 
@@ -269,3 +272,11 @@ I removed the names of tests and patterns from the source table and from the wor
 Review increased from 1,639 to 2,333 in 980 programs. The [changed objections](may-trial/disputes.json.gz) include 680 new ones against arrow endpoints and five that left. Of the additions 676 are return arrows. The check demands a name for the old holder. The approved possible ending cannot give this reason on the other path. Other groups also rose, including 42 more objections about reads and 29 more about releases. Undecided fell by 3,773. All these counts stand.
 
 The [reverse walk](may-trial/event-coverage.json) found avoiding paths for 7,024 events in 1,747 programs. On 161 possible ends the gap after the join supplies the limit, on 200 it has none, and on 2,723 the ways do not meet there. This first walk left eleven arrows without a matching visit. In `learner/drops_guard_with_break` the end on the break borrows the introduction from the loop. Two multiple-gap reports conflate cuts with the same incoming edge. The two rejected-flag counts in this first file count comparisons only. Separate mutations, the unaccounted arrows, the five kinds without a distinct possible wording and confirmation of the subsequent state still need checking.
+
+### Which break owns this arrow?
+
+An arrow now uses the jump of the actual transfer on the dot. All 11 unmatched visits are accounted for. One more arrow became visible. There are 23,856 returns on dots and arrows with real compiler edges and 6,746 back arrows. In `p4_loop_review::cleanup_before_continuation` the destructor at one instruction runs on the two ways out through L113 and L116. Rustc refuses a read with E0502 before either break and accepts it before the guard, before the third break and after the loop. See the [29 compilations](visits/visit-probes.json). Counting one arrow per MIR instruction marked this as a duplicate. I now check each exit, each pair of dots and the converse. Repeating the arrow on L113 in place of L116 fails twice. [22 visits](visits/hidden-returns.json) of hidden holders have no source dot. Their release on the lender stays.
+
+The [first count](visits/results.json) also failed 240 guard dots on the projected program set and [245 in the rendered set](visits/svg.json). These mark the start of a limit. In `repeated_guard` a write to `value.0` gets E0510 in the guard and is accepted on either side. [All 277 operations](visits/svg-checked.json) match a FakeLoan with that place and point. Removing the compiler operation or changing its target [fails in all 191 programs](visits/geometry-trials.json). [All seven checks](visits/structure-checked.json) now pass. The same pages were used throughout.
+
+[Checking the printed assertions](visits/event-coverage.json) against the reverse walk rejected 218,409 extra and 12,384 lost flags. Possible ends have no reason. Limits on possible loans lost four premature deadlines. The new old-value wording occurs when the replacement is possible and the old value is certain. Eleven cases in six programs remain where both are uncertain. The wire assertions changed on 45 programs. This measure does not count changes in wording with identical data. Review remained at 2,333 in 980 files, undecided at 1,711 in 687. Confirmations fell from 402,891 to 402,884. Raw objections rose by one for the new return without a holder in the words.

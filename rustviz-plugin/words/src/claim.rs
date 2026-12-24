@@ -236,7 +236,7 @@ impl Claim {
             ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun),
             DroppedIfThere => fill!(W::IfPresent),
             ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
-            OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else { W::Old },"x"=of),
+            OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else if may { W::MayOld } else { W::Old },"x"=of),
             PassingMutable {what,..} => fill!(W::PassMut,"x"=what),
             Assigning { what, noun, copies,.. } =>
                 fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun),

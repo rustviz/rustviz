@@ -15,9 +15,31 @@ def one(f):
     ids=dict(marks['elements'])
     tree=ET.fromstring(d['timeline_panel'])
     trials=Counter()
-    def test(issue):
-        trials[issue]+=1
-        if 'bad.'+issue not in audit(d)[0]:trials['missed '+issue]+=1
+    def test(issue,mutation=None):
+        tag=mutation or issue
+        trials[tag]+=1
+        if 'bad.'+issue not in audit(d)[0]:trials['missed '+tag]+=1
+    if any('Guard' in s['claim'] for cs in d['claims'].values() for s in cs):
+        # A guard text at a dot needs a real compiler operation on
+        # the protected place. Change the evidence, leaving words intact.
+        guards=[r for m in marks['list'] if m['kind']=='Dot'
+                for _,part in m['reason']['parts'] for r in part['causes']
+                if 'Access' in r['fact'] and 'Guard' in r['data'].get('State',{}).get('Here',{})]
+        if guards:
+            x=guards[0]['data']['State']['Here']['Guard']['what']
+            here=x['place']
+            x['place']=dict(here,local=-1)
+            test('non-event-dot','guard on a different place')
+            x['place']=here
+            actual=[]
+            for body in d['checks']['rustc']:
+                for row in body['events']:
+                    if row['k']=='FakeLoan':
+                        actual.append(row)
+                        row['k']='Borrow'
+            test('non-event-dot','guard without FakeLoan')
+            for row in actual:row['k']='FakeLoan'
+
     for el in tree.iter():
         k=el.get('data-rv-kind')
         if k not in ('dot','bracket'):continue

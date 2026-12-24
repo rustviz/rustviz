@@ -75,6 +75,7 @@ wordings! {
     15 IfPresent "If it still has its value, that is dropped here."
     15 NoDrop "Its value moved on L{n}, so nothing is dropped here."
     15 Old "The old value of {x} is dropped here."
+    15 MayOld "If it does, the old value of {x} is dropped."
     15 IfOld "If {x} still has its old value, that is dropped here."
     16 NotMut "{x} isn't mut, so you can't change it."
     16 AlreadyAssigned "{x} isn't mut and may already have its value, so you can't assign to it."
@@ -103,6 +104,6 @@ fn the_whole_list_and_nothing_else() {
     }
     let actual: Vec<_> = Wording::ALL.iter().map(|w| (w.number(),w.template())).collect();
     assert_eq!(actual,approved);
-    assert_eq!(actual.len(),76);
+    assert_eq!(actual.len(),77);
     assert_eq!(kind,23);
 }

@@ -26,6 +26,8 @@ fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
         Event::Transfer(Passage::Lend {from,to,duration})=>
             Meaning::Lend(from.value.what(),from.value.how(),&to.value,duration),
         Event::Inspect {what,..}=>Meaning::Read(what),
+        // This restriction belongs to the loan at the same access.
+        Event::UntilDrop {..}=>return None,
         _=>if let Key::End(i)=r.fact {Meaning::End(t.relations.ends[i].loan)} else {Meaning::Other(what)},
     })
 }
@@ -66,6 +68,9 @@ impl Paths {
 #[derive(Clone,Default)]
 pub(super) struct Occurrences {
     pub possible:BTreeSet<(Key,Option<Point>)>,
+    /// A shared cleanup may run on the way out of several jumps.
+    /// An arrow belongs to a visit of its transfer, just like a dot.
+    pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
     /// A gap crossed by every way after the alternatives meet on this row.
     pub joined:BTreeMap<usize,At>,
 }
@@ -92,6 +97,9 @@ impl Occurrences {
                 if column.is_some_and(|c|c.marks[pin].what=="gives") {continue;}
                 let r=&pins[pin];
                 let Some(event)=meaning(t,r) else {continue};
+                if matches!(&r.data,Fact::Event {what:Event::Transfer(_),..}) {
+                    self.transfers.entry(r.fact).or_default().insert((row,step.jump));
+                }
                 let lane=t.source.occurrence(&mut r.arms.clone(),row,r.row,step.jump);
                 let pair=(event,lane);
                 let id=classes.iter().position(|p|*p==pair).unwrap_or_else(||{

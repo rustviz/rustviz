@@ -76,7 +76,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let what=name(t,s);
     let from=Tip::Column(s,n);
     if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
-        return e.event(t,Event::Guard {what});
+        return e.state(e.site(t),Status::Guard {what});
     }
     match operand.op {
         Operation::Borrow => {

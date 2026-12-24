@@ -111,7 +111,6 @@ pub enum Event<A> {
     Leaves { what:Name },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
-    Guard { what:Name },
     UntilDrop { loan:Loan, holder:Keeper, line:usize },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

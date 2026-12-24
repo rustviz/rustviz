@@ -23,6 +23,8 @@ impl Audit {
         }
         let mut events = BTreeSet::new();
         let mut transfers = BTreeMap::new();
+        let mut returned = BTreeSet::new();
+        let mut expected_returns = BTreeSet::new();
         let mut calls = BTreeSet::new();
         for (c,col) in picture.columns.iter().enumerate() {
             let s=col.slot;
@@ -50,6 +52,15 @@ impl Audit {
                     || m.causes.iter().any(|r|match (r.fact,&r.data) {
                         (Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>true,
                         (_,rustviz_words::Fact::Event {..})=>false,
+                        // A match guard starts a restriction at a specific
+                        // compiler read. It is not a transfer or a line.
+                        (Key::Access(i),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
+                            rustviz_words::State::Guard {what})))=> {
+                            let read=t.operand(i);
+                            read.op!=Operation::Inspect || i.at!=r.at ||
+                                !t.steps[r.at].loan.is_some_and(|l|t.borrows[l].guard.is_some()) ||
+                                t.vars[read.slot].name!=*what
+                        }
                         (Key::Entry(_),rustviz_words::Fact::State(_))=>false,
                         (Key::Access(_),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
                             rustviz_words::State::Empty {..})))=>false,
@@ -57,7 +68,16 @@ impl Audit {
                     }) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
                 }
-                for r in &m.causes { events.insert((s,r.fact)); }
+                for r in &m.causes {
+                    events.insert((s,r.fact));
+                    if let Appearance::Transfer(_,What::Back{..},pass)=r.appearance() {
+                        // An omitted temporary has no dot at which to
+                        // start an arrow. Its lender still has the end.
+                        if super::hide::arrow(t,pass).is_none() {
+                            expected_returns.insert((r.fact,r.jump));
+                        } else {*self.totals.entry("hidden return visits".into()).or_default()+=1;}
+                    }
+                }
             }
             for (piece,words) in d.pieces.iter().zip(&col.lines) {
                 use rustviz_words::{State,Stretch};
@@ -136,10 +156,27 @@ impl Audit {
                 }
             }
             for r in &a.mark.causes {
-                if transfers.insert(r.fact,a).is_some() {self.flag(t,"2.duplicate",r.fact);}
+                let seen=transfers.insert(r.fact,a).is_some();
+                if let Key::End(i)=r.fact {
+                    // A shared drop has one MIR edge, but a separate
+                    // return arrow and two dots on every drawn exit.
+                    let occurrence=(r.fact,r.jump);
+                    if !returned.insert(occurrence) {self.flag(t,"2.duplicate",occurrence);}
+                    if !expected_returns.remove(&occurrence) {self.flag(t,"2.wrong-exit",occurrence);}
+                    if !matches!(a.what,What::Back{..}) {self.flag(t,"2.end-kind",i);}
+                    for tip in [a.from,a.to] {
+                        if let End::Dot(c,j)=tip {
+                            let col=&picture.columns[c];
+                            if !col.dots[j].causes.contains(r) {
+                                self.flag(t,"2.unrelated-dot",(tip,occurrence));
+                            }
+                        }
+                    }
+                } else if seen {self.flag(t,"2.duplicate",r.fact);}
             }
             if a.mark.causes.is_empty() { self.flag(t,"2.orphan",a.at); }
         }
+        for missing in expected_returns {self.flag(t,"1.missing-return-visit",missing);}
         let hidden:BTreeSet<_>=p.hidden.entries.iter().map(|(_,e)|e.fact)
             .chain(p.hidden.arrows.iter().map(|(_,a)|a.site.fact)).collect();
         let mut omitted_calls=BTreeSet::new();

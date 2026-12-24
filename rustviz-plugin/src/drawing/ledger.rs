@@ -91,6 +91,7 @@ impl Reason {
         use Appearance::*;
         match &self.data {
             Fact::Rule(_) => Rule,
+            Fact::State(Stretch::Here(State::Guard{..})) if matches!(self.fact,Key::Access(_)) => Dot("guard"),
             Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
             Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
             Fact::State(_) => Line,
@@ -117,7 +118,6 @@ impl Reason {
                     Destruction::Moved {..} => "never",
                 }),
                 Event::Address {..} => Dot("raw"),
-                Event::Guard {..} => Dot("guard"),
                 Event::UntilDrop {..} => Dot("lend"),
             },
         }

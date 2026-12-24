@@ -8,7 +8,7 @@ The new core draws all 127 Book programs. All 4,486 programs in `rustviz-plugin/
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
 2. `rustviz-plugin/src/drawing` puts these entries in a ledger. It checks the inventory against the compiler accesses before splitting out hidden entries. `ledger.rs` says how to draw each fact. A passage has two ends. A stretch is one state or a wait for another arm. Each event records whether it happens on every visit of that variable to its row.
-3. `rustviz-plugin/words` prints captions. It has no compiler dependency. The data read by the independent judge and the words come from the same value. A test compares all 76 templates in the agreed 23 kinds with `wordings.md`.
+3. `rustviz-plugin/words` prints captions. It has no compiler dependency. The data read by the independent judge and the words come from the same value. A test compares all 77 templates in the agreed 23 kinds with `wordings.md`.
 
 ## Evidence so far
 
@@ -90,3 +90,5 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 [Dots only at events](core.artifacts/round4/README.md#where-do-the-lines-meet) leaves 107,219 dots, each with a tooltip. I rejected a version that disconnected 6,369 line segments in 1,927 files. The corrected drawing removes 16,672 silent dots with no change in the bends, claims or words. Review went from 1,640 in 620 programs to 1,639 in 619 because one unchanged drop claim switched to undecided.
 
 [The first run with “may”](core.artifacts/round4/README.md#which-ways-reach-this-variable) removed the source conditions and changed 2,093 programs. All 16 new forms occurred. Review rose from 1,639 to 2,333 in 980 programs, including 676 new objections against the names on return arrows. Eleven arrows lost the identity of the jump leading to their dot. This step is in work.
+
+[Return arrows now follow their dots](core.artifacts/round4/README.md#which-break-owns-this-arrow). The 11 missing paths are accounted for. A shared end gained its second arrow. Guards are restrictions, verified against 277 compiler operations. Eleven possible overwrites still need less said about the old value. [Outcomes by round](core.artifacts/round4/outcomes.md) now include confirmed questions and all undecided groups. Of 1,711 undecided questions 553 concern states and 446 destruction. The judge confirmed 402,884 and 2,333 objections remain in review. The third sample is fixed before drawing, with 30 undecided questions and seed 20261228.
