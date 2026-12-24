@@ -1,0 +1,373 @@
+{
+  "causes": {
+    "argument/confirmed": [
+      34,
+      14
+    ],
+    "arrow/confirmed": [
+      266,
+      171
+    ],
+    "arrow/undecided": [
+      20,
+      15
+    ],
+    "call/confirmed": [
+      32,
+      12
+    ],
+    "holder/confirmed": [
+      226,
+      75
+    ],
+    "holder/undecided": [
+      310,
+      122
+    ],
+    "kind/confirmed": [
+      18,
+      6
+    ],
+    "kind/undecided": [
+      67,
+      24
+    ],
+    "until/confirmed": [
+      475,
+      245
+    ],
+    "until/undecided": [
+      54,
+      26
+    ],
+    "whole/confirmed": [
+      89,
+      34
+    ]
+  },
+  "forms": {
+    "argument": {
+      "confirmed": [
+        34,
+        14
+      ],
+      "contradicted": [
+        55719,
+        3145
+      ]
+    },
+    "arrow": {
+      "confirmed": [
+        266,
+        171
+      ],
+      "contradicted": [
+        16371,
+        3362
+      ],
+      "undecided": [
+        20,
+        15
+      ]
+    },
+    "call": {
+      "confirmed": [
+        32,
+        12
+      ],
+      "contradicted": [
+        3478,
+        701
+      ]
+    },
+    "collection": {
+      "contradicted": [
+        238,
+        42
+      ]
+    },
+    "field": {
+      "contradicted": [
+        949,
+        215
+      ]
+    },
+    "holder": {
+      "confirmed": [
+        226,
+        75
+      ],
+      "contradicted": [
+        27584,
+        1333
+      ],
+      "undecided": [
+        310,
+        122
+      ]
+    },
+    "kind": {
+      "confirmed": [
+        18,
+        6
+      ],
+      "contradicted": [
+        91607,
+        4198
+      ],
+      "undecided": [
+        67,
+        24
+      ]
+    },
+    "until": {
+      "confirmed": [
+        475,
+        245
+      ],
+      "contradicted": [
+        32324,
+        3142
+      ],
+      "undecided": [
+        54,
+        26
+      ]
+    },
+    "whole": {
+      "confirmed": [
+        89,
+        34
+      ],
+      "contradicted": [
+        6020,
+        861
+      ]
+    }
+  },
+  "groups": {
+    "Arrow": {
+      "confirmed": [
+        266,
+        171
+      ],
+      "contradicted": [
+        16371,
+        3362
+      ],
+      "undecided": [
+        20,
+        15
+      ]
+    },
+    "BorrowEnds": {
+      "confirmed": [
+        508,
+        230
+      ],
+      "contradicted": [
+        47938,
+        2499
+      ],
+      "undecided": [
+        383,
+        145
+      ]
+    },
+    "BorrowMade": {
+      "confirmed": [
+        32,
+        12
+      ],
+      "contradicted": [
+        103258,
+        4202
+      ],
+      "undecided": [
+        44,
+        15
+      ]
+    },
+    "Borrowed": {
+      "confirmed": [
+        133,
+        59
+      ],
+      "contradicted": [
+        27018,
+        1903
+      ],
+      "undecided": [
+        4,
+        2
+      ]
+    },
+    "IsBorrowing": {
+      "confirmed": [
+        9,
+        5
+      ],
+      "contradicted": [
+        9960,
+        1198
+      ]
+    },
+    "IsReference": {
+      "confirmed": [
+        134,
+        54
+      ],
+      "contradicted": [
+        16472,
+        1024
+      ]
+    },
+    "Restricted": {
+      "confirmed": [
+        58,
+        33
+      ],
+      "contradicted": [
+        13273,
+        1710
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      1140,
+      523
+    ],
+    "contradicted": [
+      234290,
+      4500
+    ],
+    "undecided": [
+      451,
+      175
+    ]
+  },
+  "witnesses": {
+    "argument/confirmed": {
+      "changed claim": "{\"claim\": {\"IsReference\": {\"what\": {\"place\": {\"local\": 4, \"projection\": []}, \"text\": \"r20\", \"var\": \"r20\"}, \"noun\": \"mutable reference\", \"to\": {\"text\": \"a20\", \"var\": \"a20\", \"place\": {\"local\": 2, \"projection\": []}}, \"into\": false}}}",
+      "claim": "IsReference",
+      "mark": "r20@L6-7:branch_line:full_privilege",
+      "part": "argument",
+      "program": "1751_ref_moved_one_arm_read_other",
+      "proof": "rustc has no loan of it on these rows",
+      "reason": "true of a way that passes here",
+      "text before": "r20 is a mutable reference to b20.",
+      "verdict": "confirmed"
+    },
+    "arrow/confirmed": {
+      "changed claim": "[{\"claim\": {\"ResultIsTemporary\": {\"noun\": \"Option\", \"of\": \"nth\"}}}]",
+      "claim": "Arrow",
+      "mark": "std::env::args>(temporary_2)@L5:arrow:move",
+      "part": "arrow",
+      "program": "1626_let_else_repoint_return",
+      "proof": "names neither end of the arrow",
+      "reason": "",
+      "text before": "The result of nth is a temporary Option.",
+      "verdict": "confirmed"
+    },
+    "arrow/undecided": {
+      "changed claim": "[{\"claim\": {\"GetsNew\": {\"noun\": \"u32\", \"what\": {\"place\": {\"local\": 5, \"projection\": []}, \"text\": \"x\", \"var\": \"x\"}}}, \"when\": \"In the Some(x) arm\"}]",
+      "claim": "Arrow",
+      "mark": "get>(temporary)@L5:arrow:copy",
+      "part": "arrow",
+      "program": "1816_letelse_receiver_temp",
+      "proof": "names neither end of the arrow",
+      "reason": "the source has no such test: In the Some(x) arm",
+      "text before": "In the Some(x) arm, x gets a u32.",
+      "verdict": "undecided"
+    },
+    "call/confirmed": {
+      "changed claim": "{\"claim\": {\"BorrowMade\": {\"by\": {\"Call\": \"is_empty\"}, \"how\": \"Shared\", \"reborrow\": true, \"then\": \"OnlyHere\", \"what\": {\"place\": {\"local\": 4, \"projection\": [\"deref\"]}, \"text\": \"what s points to\", \"var\": \"s\"}}}}",
+      "claim": "BorrowMade",
+      "mark": "s@L3:call:pass_by_static_reference",
+      "part": "call",
+      "program": "arm_occurrences_guard_start_clears_the_call_symbol_at_release",
+      "proof": "no argument of is_empty has a region this loan flows into",
+      "reason": "",
+      "text before": "len reborrows what s points to immutably until it returns.",
+      "verdict": "confirmed"
+    },
+    "holder/confirmed": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Shared\", \"last\": {\"text\": \"n\", \"var\": \"n\", \"place\": {\"local\": 5, \"projection\": []}}, \"loans\": [0], \"of\": [{\"place\": {\"local\": 1, \"projection\": []}, \"text\": \"s\", \"var\": \"s\"}]}}}",
+      "claim": "BorrowEnds",
+      "mark": "h@b11_p2>s@b11_p3@L64:arrow:static_die",
+      "part": "holder",
+      "program": "1580_repoint_later_use",
+      "proof": "behind L63 rustc refuses `&mut s` while h is needed, and accepts it while n is",
+      "reason": "",
+      "text before": "h isn’t used after this, so the immutable borrow of s ends here.",
+      "verdict": "confirmed"
+    },
+    "holder/undecided": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": true, \"how\": \"Shared\", \"last\": {\"text\": \"a\", \"var\": \"a\", \"place\": {\"local\": 1, \"projection\": []}}, \"loans\": [1], \"of\": [{\"place\": {\"local\": 3, \"projection\": []}, \"text\": \"s\", \"var\": \"s\"}]}}, \"when\": \"When a is true\"}",
+      "claim": "BorrowEnds",
+      "mark": "r2>s@L8:arrow:static_die",
+      "part": "holder",
+      "program": "1581_nested_shared_ends",
+      "proof": "behind L7 rustc refuses `&mut s` while r2 is needed, and accepts it while a is",
+      "reason": "no step of its own on this row: on L8 the borrow of s is kept by r, r2, not by a",
+      "text before": "When a is true, r2 isn’t used on this branch, so the immutable borrow of s ends here.",
+      "verdict": "undecided"
+    },
+    "kind/confirmed": {
+      "changed claim": "{\"claim\": {\"IsReference\": {\"what\": {\"place\": {\"local\": 18, \"projection\": []}, \"text\": \"x\", \"var\": \"x\"}, \"noun\": \"mutable reference\", \"to\": {\"place\": {\"local\": 14, \"projection\": [{\"downcast\": 1}, {\"field\": 0}]}, \"text\": \"the value inside Some\", \"var\": \"t\"}, \"into\": false}}}",
+      "claim": "IsReference",
+      "mark": "x₂@L4-5:line:partial_privilege",
+      "part": "kind",
+      "program": "break_track_break_track_from_a_guarded_arm",
+      "proof": "the type is a shared reference",
+      "reason": "",
+      "text before": "x is an immutable reference to the value inside Some.",
+      "verdict": "confirmed"
+    },
+    "kind/undecided": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": true, \"how\": \"Shared\", \"last\": {\"place\": {\"local\": 5, \"projection\": []}, \"text\": \"cell\", \"var\": \"cell\"}, \"loans\": [0], \"of\": [{\"place\": {\"local\": 1, \"projection\": [\"deref\", {\"index\": 6}, {\"index\": 8}]}, \"text\": \"an element of an element of what board points to\", \"var\": \"board\"}]}}, \"when\": \"When *cell != ' ' is true\"}",
+      "claim": "BorrowEnds",
+      "mark": "board@b3_p0@L3:dot:return",
+      "part": "kind",
+      "program": "arrays_place_mark",
+      "proof": "rustc's loans of it on these rows are all mut",
+      "reason": "rustc keeps no loan for this borrow",
+      "text before": "When *cell != ' ' is true, cell isn’t used on this branch, so the mutable borrow of an element of an element of what board points to ends here.",
+      "verdict": "undecided"
+    },
+    "until/confirmed": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Mutable\", \"last\": null, \"loans\": [0], \"of\": [{\"place\": {\"local\": 1, \"projection\": []}, \"text\": \"v\", \"var\": \"v\"}]}}, \"when\": \"On L7\"}",
+      "claim": "BorrowEnds",
+      "mark": "v@L8:dot:return",
+      "part": "until",
+      "program": "1129_for_over_mut_ref",
+      "proof": "rustc refuses `&mut v` behind L7 and accepts it behind L8",
+      "reason": "true of a way that passes here",
+      "text before": "The mutable borrow of v ends here.",
+      "verdict": "confirmed"
+    },
+    "until/undecided": {
+      "changed claim": "{\"claim\": {\"BorrowEnds\": {\"branch\": false, \"how\": \"Mutable\", \"last\": {\"place\": {\"local\": 3, \"projection\": []}, \"text\": \"value\", \"var\": \"value\"}, \"loans\": [1], \"of\": [{\"place\": {\"local\": 2, \"projection\": []}, \"text\": \"b\", \"var\": \"b\"}]}}, \"when\": \"On L48\"}",
+      "claim": "BorrowEnds",
+      "mark": "b@b21_p0@L49:dot:return",
+      "part": "until",
+      "program": "1689_kept_field_loans",
+      "proof": "rustc refuses `&mut b` behind L48 and accepts it behind L49",
+      "reason": "no way passes here (code that never runs, or no code)",
+      "text before": "value isn’t used after this, so the mutable borrow of b ends here.",
+      "verdict": "undecided"
+    },
+    "whole/confirmed": {
+      "changed claim": "{\"claim\": {\"IsReference\": {\"what\": {\"place\": {\"local\": 2, \"projection\": []}, \"text\": \"x\", \"var\": \"x\"}, \"noun\": \"immutable reference\", \"to\": {\"place\": {\"local\": 1, \"projection\": [\"deref\"]}, \"text\": \"what b points to\", \"var\": \"b\"}, \"into\": false}}}",
+      "claim": "IsReference",
+      "mark": "x@L13-14:line:partial_privilege",
+      "part": "whole",
+      "program": "1762_ref_valued_field_borrows",
+      "proof": "rustc's loans there are of the field, none of the whole",
+      "reason": "",
+      "text before": "x is an immutable reference to b.s.",
+      "verdict": "confirmed"
+    }
+  }
+}

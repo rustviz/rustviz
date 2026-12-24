@@ -1,0 +1,64 @@
+type_names_itself: NOT MEASURED:   |
+6 | fn declares() {
+  | ^^^^^^^^^^^^^
+  = note: see https://rustc-dev-guide.rust-lang.org/overview.html#queries and https://rustc-dev-guide.rust-lang.org/query.html for more information
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0391`.
+
+
+part                          changed  contradicted  undecided  confirmed  blind
+argument                        55753         55719          0         34    0.1 %
+arrow                           16657         16371         20        266    1.7 %
+call                             3510          3478          0         32    0.9 %
+collection                        238           238          0          0    0.0 %
+field                             949           949          0          0    0.0 %
+holder                          28120         27584        310        226    1.9 %
+kind                            91692         91607         67         18    0.1 %
+until                           32853         32324         54        475    1.6 %
+whole                            6109          6020          0         89    1.5 %
+
+claim                         changed  contradicted  undecided  confirmed  blind
+Arrow                           16657         16371         20        266    1.7 %
+BorrowEnds                      48829         47938        383        508    1.8 %
+BorrowMade                     103334        103258         44         32    0.1 %
+Borrowed                        27155         27018          4        133    0.5 %
+IsBorrowing                      9969          9960          0          9    0.1 %
+IsReference                     16606         16472          0        134    0.8 %
+Restricted                      13331         13273          0         58    0.4 %
+
+claim, part                   changed  contradicted  undecided  confirmed  blind
+Arrow, arrow                    16657         16371         20        266    1.7 %
+BorrowEnds, argument            10504         10492          0         12    0.1 %
+BorrowEnds, collection            140           140          0          0    0.0 %
+BorrowEnds, holder               8697          8355        266         76    3.9 %
+BorrowEnds, kind                18563         18500         63          0    0.3 %
+BorrowEnds, until                9987          9513         54        420    4.7 %
+BorrowEnds, whole                 938           938          0          0    0.0 %
+BorrowMade, argument            26741         26741          0          0    0.0 %
+BorrowMade, call                 3510          3478          0         32    0.9 %
+BorrowMade, collection             80            80          0          0    0.0 %
+BorrowMade, field                 949           949          0          0    0.0 %
+BorrowMade, holder               5001          4957         44          0    0.9 %
+BorrowMade, kind                48567         48567          0          0    0.0 %
+BorrowMade, until               14512         14512          0          0    0.0 %
+BorrowMade, whole                3974          3974          0          0    0.0 %
+Borrowed, argument               6838          6838          0          0    0.0 %
+Borrowed, holder                 6864          6731          0        133    1.9 %
+Borrowed, kind                  12869         12865          4          0    0.0 %
+Borrowed, whole                   584           584          0          0    0.0 %
+IsBorrowing, argument            2785          2780          0          5    0.2 %
+IsBorrowing, holder              2870          2866          0          4    0.1 %
+IsBorrowing, kind                4003          4003          0          0    0.0 %
+IsBorrowing, whole                311           311          0          0    0.0 %
+IsReference, argument            3908          3894          0         14    0.4 %
+IsReference, collection            18            18          0          0    0.0 %
+IsReference, holder              4688          4675          0         13    0.3 %
+IsReference, kind                7690          7672          0         18    0.2 %
+IsReference, whole                302           213          0         89   29.5 %
+Restricted, argument             4977          4974          0          3    0.1 %
+Restricted, until                8354          8299          0         55    0.7 %
+
+all: 235881 changed claims of 4705 programs, blind to 0.7 % (1140 confirmed, 451 undecided); not measured: 1 programs
+left out, not shown to be false: field 48, holder 25914, kind 3570, until 15751, whole 718
