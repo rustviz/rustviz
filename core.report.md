@@ -28,3 +28,9 @@ The new core draws all 127 Book programs. All 4,486 programs in `rustviz-plugin/
 - The first release run found ten failures of rustc itself. Of the 13,934 inputs accepted by rustc, 13,922 were drawn. Seven exceeded a size limit, two took too long, two produced XML with control characters and one had an unmatched endpoint. All failures of the render were repeated before investigation. The target is at least 13,930 drawn with size as the only remaining limit.
 
 All the source programs were compiled for analysis or rendering only. No example was executed.
+
+## Written operations
+
+The [strict check at each product commit](core.artifacts/strict/round2/history.md) reached 5,180 disputed statements, missing the second round's target of 4,160. The largest regressions were 379 more operand-destination questions and 184 more loan-release questions in `576e5f76`. In a [fixed sample of forty](core.artifacts/strict/sample/README.md), 15 were page errors, 19 judge errors and six involved both. [The forecast](core.artifacts/strict/prediction.md) predates the source table. The next decision uses a separate sample of 100 and a limit of 1,350 estimated page faults.
+
+The [written-position proof](core.artifacts/written/README.md) covers both sides of 49,816 operations. All 63,740 reachable markers agreed on the point and incoming edges. All three planted errors were found. The proof accounts separately for unreachable code, test-only functions and edits that would change an expression's value.
