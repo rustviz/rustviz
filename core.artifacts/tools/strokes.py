@@ -18,12 +18,18 @@ def assess(item):
             if k!='line':continue
             report['line']+=1
             claims=reason["sentences"] if "sentences" in reason else [s for c in reason['causes'] for s in c['text']]
-            if len(claims)!=1:report['count-wrong']+=1
+            if len(claims)!=1:
+                report['raw-count-wrong']+=1
+                causes=reason.get('proof',{}).get('causes',[])
+                gap={'State':{'Inside':{'above':a,'below':b}}}
+                if not claims and len(causes)==1 and causes[0]['data']==gap and not any(
+                    a<int(r)<=b for r in body['gaps']):report['expression interior']+=1
+                else:report['count-wrong']+=1
             if any('when' in s for s in claims):report['condition']+=1
         for a,b,slot,name,r,n,e,states,sent,edges in body['positions']:
-            c=sent['claim']
+            c=sent['claim'] if sent else {}
             if c=='OtherPathBeside':report['other-path']+=1;continue
-            k,p=next(iter(c.items()))
+            k,p=next(iter(c.items()),(None,None))
             categorised=False
             for row in range(a+1,b+1):
                 q=item.get('lines',{}).get(str(row))

@@ -47,7 +47,7 @@ fn state(stroke:&Stroke) -> State {
     }
 }
 
-fn paint(s: &Stroke, hash: u64, rv: &str) -> String {
+fn paint(s: &Stroke, hash: u64, rv: &str, interactive:bool) -> String {
     let dash = |d: &str| if d.is_empty() { String::new() } else { format!(" stroke-dasharray: {d};") };
     let waits = if s.waits { "9 5" } else { "" };
     let line = |class: &str, p: &[Xy], dash: String| format!("<polyline data-hash=\"{hash}\" class=\"{class}\" points=\"{}\" style=\"fill: none; stroke-linejoin: round;{dash}\"/>", points(p));
@@ -60,6 +60,9 @@ fn paint(s: &Stroke, hash: u64, rv: &str) -> String {
         Brush::Lent => line("lent", &s.points, dash(waits)),
         Brush::Part => line("part", &s.points, dash(waits)),
     };
+    if !interactive {
+        return format!("        <g data-tooltip-text=\"\"{rv}>{ink}</g>\n");
+    }
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
     format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
 }
@@ -105,10 +108,12 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     let name = &d.name;
     let mut ink = String::new();
     for s in strokes(d, &x, &y) {
-        let mark = c.lines[s.of.0][s.of.1].mark();
+        let line=&c.lines[s.of.0][s.of.1];
+        let interactive=!matches!(line.stretch,rustviz_words::Stretch::Inside{..});
+        let mark=line.mark();
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
-        ink.push_str(&paint(&s, hash, &rv));
+        ink.push_str(&paint(&s, hash, &rv,interactive));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
     let mut rails = String::new();

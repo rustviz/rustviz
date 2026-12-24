@@ -24,7 +24,9 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     let mut out = String::with_capacity(svg.len() * 2);
     let mut rest = svg;
     while let Some(end) = rest.find('<').and_then(|at| tag_end(&rest[at..]).map(|n| at + n)) {
-        let (tag, after) = rest.split_at(end);
+        let (chunk, after) = rest.split_at(end);
+        let (before,tag)=chunk.split_at(chunk.find('<').unwrap());
+        out.push_str(before);
         rest = after;
         let value = |name: &str| { let from = tag.find(name)? + name.len(); Some((from, from + tag[from..].find('"')?)) };
         let mark = value("data-rv-id=\"").and_then(|(a, b)| {
@@ -126,6 +128,9 @@ mod tests {
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
         let svg = "<g><circle data-tooltip-text=\"\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
         let out = put(svg, &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()] });
+        let gaps=svg.replace("<g data-", "\n  <g data-");
+        let silent=put(&gaps,&marks,&Texts {of:vec![String::new();3]});
+        assert!(silent.contains("\n  <g pointer-events=\"none\" data-"),"{silent}");
         // An id as the drawing writes it today, its `>` not escaped.
         let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()] });
         assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");

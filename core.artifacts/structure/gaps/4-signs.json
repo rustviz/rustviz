@@ -1,0 +1,146 @@
+{
+  "programs": 4486,
+  "before": 34001,
+  "after": 33555,
+  "cases": {
+    "lost name or projection Lend": [
+      282,
+      79
+    ],
+    "lost Temporary Result": [
+      271,
+      202
+    ],
+    "gained Temporary Result": [
+      110,
+      65
+    ],
+    "lost Generated Lend": [
+      7,
+      2
+    ],
+    "gained name or projection Lend": [
+      4,
+      4
+    ],
+    "gained name or projection Result": [
+      2,
+      2
+    ],
+    "lost Generated Result": [
+      2,
+      2
+    ]
+  },
+  "examples": {
+    "lost Temporary Result": [
+      "arm_one_line_borrow_return_710",
+      3,
+      19,
+      [
+        [
+          "Temporary",
+          "Result",
+          "get>(temporary)@L3:arrow:copy"
+        ],
+        [
+          "Temporary",
+          "Result",
+          "get>(temporary)@L3:fn:copy"
+        ]
+      ]
+    ],
+    "gained Temporary Result": [
+      "arrow_tracks_1300",
+      20,
+      20,
+      [
+        [
+          "Temporary",
+          "Result",
+          "pair>the_temporary_(String,_String)@L92:arrow:move"
+        ],
+        [
+          "Temporary",
+          "Result",
+          "pair>the_temporary_(String,_String)@L92:fn:move"
+        ]
+      ]
+    ],
+    "lost name or projection Lend": [
+      "assert_macro_args_817",
+      3,
+      217,
+      [
+        [
+          "name or projection",
+          "Lend",
+          "left_val\u2083@L10:call:pass_by_static_reference"
+        ],
+        [
+          "name or projection",
+          "Lend",
+          "right_val\u2083@L10:call:pass_by_static_reference"
+        ]
+      ]
+    ],
+    "lost Generated Lend": [
+      "book__c5_12_dbg_macro",
+      3,
+      114,
+      [
+        [
+          "Generated",
+          "Lend",
+          "(temporary_2)@L13:call:pass_by_static_reference"
+        ]
+      ]
+    ],
+    "gained name or projection Lend": [
+      "box_deref_call_lender_1505",
+      13,
+      22,
+      [
+        [
+          "name or projection",
+          "Lend",
+          "b@b13_p0@L28:call:pass_by_static_reference"
+        ]
+      ]
+    ],
+    "gained name or projection Result": [
+      "learner__box_walk_to_the_end",
+      6,
+      35,
+      [
+        [
+          "name or projection",
+          "Result",
+          "unwrap>stop@L11:arrow:move"
+        ],
+        [
+          "name or projection",
+          "Result",
+          "unwrap>stop@L11:fn:move"
+        ]
+      ]
+    ],
+    "lost Generated Result": [
+      "rv3_closure_review",
+      32,
+      345,
+      [
+        [
+          "Generated",
+          "Result",
+          "read_raw_slot>left_val\u2087@L100:arrow:copy"
+        ],
+        [
+          "Generated",
+          "Result",
+          "read_raw_slot>left_val\u2087@L100:fn:copy"
+        ]
+      ]
+    ]
+  }
+}

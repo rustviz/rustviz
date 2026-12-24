@@ -32,6 +32,12 @@ impl Surface<'_> {
             }
             above=above.max(self.end(region));
         }
+        // A value-producing tail is the result of this block. Putting
+        // another statement after it would change that result to ().
+        if let Some(expr)=b.expr {
+            let types=self.tcx.typeck(expr.hir_id.owner);
+            if !types.expr_ty_adjusted(expr).is_unit() {return;}
+        }
         let last=self.end(b.span);
         if above<=last {
             let (region,side)=match tail {
@@ -50,7 +56,10 @@ impl Surface<'_> {
 /// enter one point. If there are multiple distinct destinations (e.g.
 /// expansion or inlining), there is no single answer at that boundary.
 pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],tails:&[(Point,Point)])
-    -> (BTreeMap<usize,Point>,BTreeSet<Point>) {
+    -> (BTreeSet<usize>,BTreeMap<usize,Point>,BTreeSet<Point>) {
+    // HIR says where an insertion is possible, even if lowering
+    // produced several entrances with the span of that statement.
+    let rows=gaps.iter().flat_map(|g|g.first..=g.last).collect();
     let mut instructions=BTreeMap::<_,Vec<Point>>::new();
     for (n,node) in graph.nodes.iter().enumerate() {
         let s=node.span.source_callsite();
@@ -100,5 +109,5 @@ pub(super) fn locate(gaps:&[Gap],graph:&Graph,steps:&[Step],sites:&mut [Site],ta
             for r in first..=last {places.insert(r,point);}
         }
     }
-    (places,boundaries)
+    (rows,places,boundaries)
 }

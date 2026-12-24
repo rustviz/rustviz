@@ -50,7 +50,9 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         let mut positions=vec![];
         let mut record = |label:String,kind:&str,first:usize,last:usize,mark:&Mark| {
             let text=mark.text();
-            if text.is_empty() { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
+            let inside=matches!(&mark.causes[..],[r] if matches!(r.data,rustviz_words::Fact::State(
+                rustviz_words::Stretch::Inside{above,below}) if above==first && below==last && kind=="line"));
+            if text.is_empty()!=inside { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
             for w in text.wordings() {
                 *counts.entry(format!("kind.{}",w.number())).or_default()+=1;
                 *counts.entry(format!("word.{}",w.id())).or_default()+=1;
@@ -93,7 +95,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         if full {
             let drawn:Vec<_> = picture.columns.into_iter().map(|c| c.drawn).collect();
             let keys=(0..t.steps.len()).map(|n|anchors::place(tcx,&t,n)).collect::<Vec<_>>();
-            bodies.push(json!({"name":t.name,"insertions":t.source.insertions,"bindings":names.columns(tcx,&t),"instructions":keys,
+            bodies.push(json!({"name":t.name,"gaps":t.source.gaps,"insertions":t.source.insertions,"bindings":names.columns(tcx,&t),"instructions":keys,
                 "arms":t.source.sites.iter().map(|s|&s.arms).collect::<Vec<_>>(),"ledger":p.ledger,"arrows":picture.arrows,
                 "positions":positions,"graph":p.graph.to_text(),"lines":lines::to_text(&drawn),"marks":marks,
                 "svg":svg::render(&p.graph,&drawn),"hidden":picture.hidden}));

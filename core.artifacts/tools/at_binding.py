@@ -57,12 +57,13 @@ def one(item):
                 incoming[j]+=1
         instructions=body['instructions']
         for a,b,slot,name,decl,n,e,flags,sentence,strokes in body['positions']:
-            claim=sentence['claim']
+            claim=sentence['claim'] if sentence else {}
+            if not sentence:counts['without words']+=1
             if claim=='OtherPathBeside':
                 counts['dashed']+=1
                 continue
             counts['solid']+=1
-            tag,data=next(iter(claim.items()))
+            tag,data=next(iter(claim.items()),(None,None))
             expected={}
             if tag in ('MovedOut','NoValue'):expected['read']=False
             if tag=='Borrowed':

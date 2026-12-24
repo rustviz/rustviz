@@ -24,7 +24,7 @@ for prog,issues in prior.items():
     for body in json.load(file.open())['bodies'] if file.exists() else []:
         for above,below,s,label,_,_,_,_,word,_ in body['positions']:
             key=body['bindings'].get(str(s))
-            if key and word['claim']!='OtherPathBeside':
+            if key and (word is None or word['claim']!='OtherPathBeside'):
                 candidate[body["name"],label,tuple(key)].append((above,below))
     rest=collections.defaultdict(set)
     for curr in after[prog]:

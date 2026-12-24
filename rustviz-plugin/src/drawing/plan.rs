@@ -72,7 +72,8 @@ pub(crate) struct Plan {
     column:Vec<Option<usize>>,
 }
 
-fn state(i:&Interval, waiting:bool) -> l::State {
+fn state(i:&Interval, waiting:bool) -> l::State { paint(i,waiting,i.mode()) }
+fn paint(i:&Interval, waiting:bool,restriction:Option<Mode>) -> l::State {
     let a = &i.state;
     let v = a.value;
     if !v.stored { return l::State::NOTHING; }
@@ -83,7 +84,7 @@ fn state(i:&Interval, waiting:bool) -> l::State {
     }
     if !v.present { return l::State::NOTHING; }
     if !a.blocked.is_empty() { return l::State::of("barred"); }
-    l::State::of(match (v.partial,v.absent,i.mode()) {
+    l::State::of(match (v.partial,v.absent,restriction) {
         (true,_,Some(Mode::Exclusive)) => "partly+mut",
         (true,_,Some(_)) => "partly+shared",
         (true,_,_) => "partly",
@@ -227,7 +228,7 @@ impl Plan {
         } else {At::Along(e)}
     }
 
-    fn boundary(&self,t:&Table,c:usize,at:At,wait:bool) -> (Line,l::Ink) {
+    fn boundary(&self,t:&Table,c:usize,at:At,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
         let s=self.slots[c];
         let (n,way)=match at {
             At::Before(n)=>(n,None),
@@ -236,8 +237,15 @@ impl Plan {
         let site=Evidence::new(t,Key::Line(s,at),n,way);
         if wait {return (Line {site,stretch:Stretch::Elsewhere},l::Ink::Wait)}
         let interval=t.interval(s,at,&self.intervals[c]);
-        let status=explain::edge(t,s,at,&interval);
         let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
+        if let Some((above,below))=span {
+            if interval.mode().is_some() && interval.state.value.whole() &&
+                !t.source.gaps.range(above+1..).next().is_some_and(|&r| r<=below) {
+                let stretch=Stretch::Inside{above,below};
+                return (Line {site,stretch},l::Ink::Here(paint(&interval,waiting,None)));
+            }
+        }
+        let status=explain::edge(t,s,at,&interval);
         (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(state(&interval,waiting)))
     }
 
@@ -266,7 +274,7 @@ impl Plan {
                     let point=t.source.insertions.get(&r).copied().filter(|&n|
                         t.flow.value(&t.graph,s,At::Before(n)).stored);
                     let on=point.is_some_and(|n|t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k)));
-                    if r>a+1 && cut!=point {
+                    if r>a+1 && (cut!=point || t.source.gaps.contains(&r)!=t.source.gaps.contains(&(r-1))) {
                         parts.push((start,r-1,own,false,cut));
                         start=r-1;
                     }
@@ -281,10 +289,10 @@ impl Plan {
         for (p,parts) in d.pieces.iter_mut().zip(spans) {
             let (text,ink)=parts.into_iter().map(|(a,b,own,wait,point)| {
                 p.rows.extend([a,b]);
-                let Some(n)=point else {return self.boundary(t,c,own,wait);};
+                let Some(n)=point else {return self.boundary(t,c,own,wait,Some((a,b)));};
                 let other=through.range(a+1..=b).next().is_some() && !t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k));
-                if other {self.boundary(t,c,own,true)}
-                else {self.boundary(t,c,At::Before(n),false)}
+                if other {self.boundary(t,c,own,true,None)}
+                else {self.boundary(t,c,At::Before(n),false,None)}
             }).unzip();
             d.ink.push(ink);
             lines.push(text);
@@ -307,7 +315,7 @@ impl Plan {
         let spans=stretches(d,p);
         let &(a,b)=if above {spans.last()} else {spans.first()}?;
         let edge=d.leaves.entering(p,a,b);
-        let (mut line,_)=self.boundary(t,c,Self::on_piece(t,p,edge),false);
+        let (mut line,_)=self.boundary(t,c,Self::on_piece(t,p,edge),false,None);
         line.site.fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
         line.site.row=dot.row;
         Some(Reason {site:line.site,data:Fact::State(line.stretch)})

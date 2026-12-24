@@ -60,11 +60,12 @@ fn event<A>(e:Event<A>) -> Claim {
     }
 }
 
-fn say<A:Clone>(fact:&Fact<A>) -> Sentence {
+fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
     let claim=match fact {
-        Fact::Event {what,when} => return Sentence {when:when.clone(),claim:event(what.clone())},
+        Fact::Event {what,when} => return Some(Sentence {when:when.clone(),claim:event(what.clone())}),
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
+        Fact::State(Stretch::Inside{..}) => return None,
         Fact::Rule(r) => match r.clone() {
             Rule::PassingMutable {what,binding} => Claim::PassingMutable {what,binding},
             Rule::Assigning {what,noun,copies,binding} => Claim::Assigning {what,noun,copies,binding},
@@ -74,7 +75,7 @@ fn say<A:Clone>(fact:&Fact<A>) -> Sentence {
             Rule::Lifetime {what,lifetime} => Claim::Lifetime {what,lifetime},
         },
     };
-    claim.into()
+    Some(claim.into())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -92,7 +93,7 @@ impl Caption {
 pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
     let mut groups:Vec<Vec<Sentence>>=vec![];
     for fact in facts {
-        let sentence=say(fact);
+        let Some(sentence)=say(fact) else {continue};
         let Some(group)=groups.iter_mut().find(|g|g[0].when==sentence.when) else {
             groups.push(vec![sentence]);
             continue;

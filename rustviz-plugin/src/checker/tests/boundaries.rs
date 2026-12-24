@@ -597,6 +597,42 @@ fn a_lowered_pointer_retains_its_field_and_the_owners_siblings() {
 }
 
 #[test]
+fn an_expression_interior_has_no_place_for_a_loan_limit() {
+    use rustviz_words::Stretch;
+    in_body("unused_arm_binding_move_1503","on_tuple",|t| {
+        let p=var(t,"p");
+        assert!(!t.source.insertions.contains_key(&40));
+        assert!(t.source.insertions.contains_key(&41));
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let c=picture.columns.iter().find(|c|c.slot==p).unwrap();
+        let mut found=false;
+        for line in c.lines.iter().flatten() {
+            if let Stretch::Inside{above:39,below:40}=line.stretch {
+                found=true;
+                let mark=line.mark();
+                assert_eq!(mark.causes.len(),1);
+                assert!(mark.text().is_empty());
+            }
+        }
+        assert!(found);
+    });
+}
+
+#[test]
+fn a_statement_can_precede_a_tail_with_several_lowered_entrances() {
+    use rustviz_words::{Stretch,State};
+    in_body("assign_branch_reborrow_holder_1482","ctor",|t| {
+        let x=var(t,"a");
+        assert!(t.source.gaps.contains(&78));
+        assert!(!t.source.gaps.contains(&79));
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let c=picture.columns.iter().find(|c|c.slot==x).unwrap();
+        assert!(c.lines.iter().flatten().any(|l| matches!(&l.stretch,
+            Stretch::Here(State::Lent{loan,..}) if loan.what().text=="a")));
+    });
+}
+
+#[test]
 fn a_captured_string_remains_the_same_place_in_the_coroutine_frame() {
     in_body("learner/async_move_block_and_borrow","save::{closure#0}",|t| {
         let path=var(t,"path");

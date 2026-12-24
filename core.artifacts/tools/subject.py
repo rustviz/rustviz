@@ -39,7 +39,7 @@ def one(item):
     for body in json.loads(sheet.read_bytes())['bodies']:
         fn=body['name']
         for a,b,s,label,decl,n,e,ops,caption,edges in body['positions']:
-            claim=caption['claim']
+            claim=caption['claim'] if caption else {}
             if 'Borrowed' not in claim:continue
             info=claim['Borrowed']
             what=info['what']

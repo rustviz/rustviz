@@ -1,0 +1,77 @@
+{
+  "cases": {
+    "same function": [
+      118,
+      94
+    ],
+    "same function unreachable": [
+      77,
+      71
+    ],
+    "another body": [
+      120,
+      39
+    ]
+  },
+  "examples": {
+    "same function": [
+      "same function",
+      "aggregate_hold_end_1941",
+      153,
+      [
+        "repeated_guard"
+      ],
+      [
+        "repeated_guard"
+      ],
+      [
+        [
+          20,
+          "value@L151-153:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.0@L151-153:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.1@L151-153:line:partial_privilege"
+        ]
+      ]
+    ],
+    "same function unreachable": [
+      "same function unreachable",
+      "branch_holder_1435",
+      119,
+      [
+        "loop_breaks"
+      ],
+      [
+        "loop_breaks"
+      ],
+      [
+        [
+          13,
+          "u@b13_p6@L118-120:line:partial_privilege"
+        ]
+      ]
+    ],
+    "another body": [
+      "another body",
+      "clos1_body_local",
+      7,
+      [
+        "main"
+      ],
+      [
+        "main::{closure#0}"
+      ],
+      [
+        [
+          3,
+          "s@b3_p0@L6-9:line:partial_privilege"
+        ]
+      ]
+    ]
+  }
+}

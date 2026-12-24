@@ -1,0 +1,35 @@
+{
+  "state persists": [
+    883,
+    267,
+    [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      "main",
+      152,
+      "store.items",
+      "move"
+    ]
+  ],
+  "unexplained-read persists": [
+    9,
+    9,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      "read"
+    ]
+  ],
+  "word persists": [
+    15,
+    10,
+    [
+      "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+      "main",
+      13,
+      "r",
+      "assign"
+    ]
+  ]
+}

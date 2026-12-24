@@ -54,9 +54,24 @@ impl Audit {
                 for r in &m.causes { events.insert((s,r.fact)); }
             }
             for (piece,words) in d.pieces.iter().zip(&col.lines) {
-                for m in words {
-                    if m.mark().text().len()!=1 {
-                        self.flag(t,"5.states",(&v.label,d.rows[&piece.from]));
+                use rustviz_words::{State,Stretch};
+                let spans=super::graph_lines::strokes::stretches(d,piece);
+                if words.len()!=spans.len() {self.flag(t,"5.missing-state",&v.label);}
+                for (m,(a,b)) in words.iter().zip(spans) {
+                    let insertion=(a+1..=b).any(|r|t.source.gaps.contains(&r));
+                    let length=m.mark().text().len();
+                    match &m.stretch {
+                        Stretch::Inside {above,below} => {
+                            *self.totals.entry("expression interiors".into()).or_default()+=1;
+                            if (*above,*below)!=(a,b) || insertion || length!=0 {
+                                self.flag(t,"5.silent-insertion",(&v.label,a,b));
+                            }
+                        }
+                        Stretch::Here(State::Lent{..}|State::Guard{..}|State::Reserved{..}) if !insertion=>
+                            self.flag(t,"5.limit-inside-expression",(&v.label,a,b)),
+                        Stretch::Here(_)|Stretch::Elsewhere if length!=1=>
+                            self.flag(t,"5.states",(&v.label,a,b)),
+                        _=>{}
                     }
                 }
                 let a=d.rows[&piece.from];

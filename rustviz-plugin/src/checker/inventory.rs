@@ -204,6 +204,6 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
     }).collect::<Vec<_>>();
     json!({"body":t.def.index.as_u32(),"locations":locations,"releases":releases,
-        "cleanup":cleanup,"insertions":t.source.insertions,
+        "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "temporaries":temporaries,"lifetimes":lifetimes})
 }

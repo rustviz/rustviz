@@ -59,6 +59,7 @@ def audit(page):
     for key,n in expected.items(): counts['wanted.'+key[0]]+=n
     m=data['marks']
     ids=dict(m['elements'])
+    insertions={w['body']:set(w['gaps'])|set(map(int,w['insertions'])) for w in data['witnesses'] if 'gaps' in w}
     groups=defaultdict(list)
     for node in ET.fromstring(page['timeline_panel']).iter():
         if 'data-rv-id' in node.attrib:
@@ -71,14 +72,36 @@ def audit(page):
         if mid not in ids:
             miss('unbound-'+k,mid)
             continue
-        if not all(n.get('data-tooltip-text') for n in nodes): miss('no-text-'+k,mid)
         mark=m['list'][ids[mid]]
         parts=mark['reason']['parts']
         if not parts: miss('no-reason-'+k,mid)
         claims=page['claims'].get(mid,[])
-        if not claims:miss('silent-'+k,mid)
+        missing=not all(n.get('data-tooltip-text') for n in nodes)
+        if missing:counts['raw.no-text-'+k]+=1
+        if not claims:counts['raw.silent-'+k]+=1
+        inside=None
         if k=='line':
-            if len(claims)!=1: miss('states',mid)
+            if len(claims)!=1:counts['raw.states']+=1
+            if len(parts)==1 and len(parts[0][1]['causes'])==1:
+                body,part=parts[0]
+                cause=part['causes'][0]
+                state=cause['data'].get('State')
+                if state is None or 'Line' not in cause['fact']:miss('untyped-state',mid)
+                elif isinstance(state,dict):inside=state.get('Inside')
+            else:miss('state-identity',mid)
+        if inside is not None:
+            a,b=inside['above'],inside['below']
+            counts['inside-expression']+=1
+            if b<a or body not in insertions or any(a<r<=b for r in insertions[body]):miss('silent-over-statement',mid)
+            if claims or mark['state']['waits']:miss('silent-state',mid)
+            if any(n.get('data-tooltip-text') or 'tooltip-trigger' in n.get('class','') or
+                   n.get('pointer-events')!='none' or any('pointer-events: stroke' in child.get('style','')
+                   for child in n.iter()) for n in nodes):miss('silent-hover',mid)
+        else:
+            if missing:miss('no-text-'+k,mid)
+            if not claims:miss('silent-'+k,mid)
+            if k=='line' and len(claims)!=1:miss('states',mid)
+        if k=='line':
             if any('when' in c for c in claims):miss('condition',mid)
             if any((c['claim']=='OtherPathBeside')!=mark['state']['waits'] for c in claims):
                 miss('wrong-lane',mid)

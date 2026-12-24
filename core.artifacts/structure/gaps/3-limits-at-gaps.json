@@ -1,0 +1,125 @@
+{
+  "cases": {
+    "shown": [
+      12179,
+      1854
+    ],
+    "same body": [
+      11840,
+      1841
+    ],
+    "no accepted insertion": [
+      284,
+      115
+    ],
+    "not located": [
+      53,
+      26
+    ],
+    "file not asked": [
+      2,
+      1
+    ]
+  },
+  "examples": {
+    "no accepted insertion": [
+      "no accepted insertion",
+      "rustviz-plugin/tests/aggregate_hold_end_1941.rs",
+      "repeated_guard",
+      "value",
+      156,
+      157,
+      66,
+      67,
+      {
+        "Guard": {
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "value",
+            "var": "value"
+          }
+        }
+      },
+      []
+    ],
+    "not located": [
+      "not located",
+      "rustviz-plugin/tests/branch_holder_1435.rs",
+      "loop_breaks",
+      "s",
+      124,
+      125,
+      43,
+      43,
+      {
+        "Borrowed": {
+          "by": [
+            {
+              "place": {
+                "local": 7,
+                "projection": []
+              },
+              "text": "k",
+              "var": "k"
+            }
+          ],
+          "how": "Shared",
+          "line": 126,
+          "loan": 1,
+          "may": true,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        }
+      },
+      [
+        null
+      ]
+    ],
+    "file not asked": [
+      "file not asked",
+      "rustviz-plugin/tests/no_crash/type_ever_larger.rs",
+      "main",
+      "name",
+      6,
+      7,
+      9,
+      null,
+      {
+        "Borrowed": {
+          "by": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "nest",
+              "var": "nest"
+            }
+          ],
+          "how": "Shared",
+          "line": 8,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "name",
+            "var": "name"
+          }
+        }
+      },
+      []
+    ]
+  }
+}

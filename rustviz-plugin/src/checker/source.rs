@@ -67,6 +67,9 @@ pub(crate) struct BodySource {
     pub owner: Option<LocalDefId>,
     pub bindings: BTreeMap<Slot,Binding>,
     pub sites: Vec<Site>,
+    /// Lexical positions between statements, including a block's
+    /// final expression. There need not be a unique MIR destination.
+    pub gaps: BTreeSet<usize>,
     pub insertions: BTreeMap<usize,Point>,
     /// Statement boundaries, including consecutive statements on one line.
     pub boundaries: BTreeSet<Point>,
@@ -416,6 +419,6 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                 true
             });
     }
-    let (insertions,boundaries)=boundaries::locate(&syntax.gaps,g,steps,&mut sites,&tails);
-    BodySource { span, first, last, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
+    let (gaps,insertions,boundaries)=boundaries::locate(&syntax.gaps,g,steps,&mut sites,&tails);
+    BodySource { span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
 }

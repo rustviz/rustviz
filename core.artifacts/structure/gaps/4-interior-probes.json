@@ -1,0 +1,65 @@
+{
+  "cases": {
+    "refused": [
+      581,
+      330
+    ],
+    "accepted": [
+      117,
+      39
+    ],
+    "accepted, unreachable": [
+      3,
+      3
+    ]
+  },
+  "examples": {
+    "refused": [
+      "aggregate_hold_end_1941",
+      152,
+      [
+        [
+          20,
+          "value@L151-152:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.0@L151-152:line:partial_privilege"
+        ],
+        [
+          20,
+          "value.1@L151-152:line:partial_privilege"
+        ]
+      ],
+      false,
+      false,
+      "expected pattern, found `let`"
+    ],
+    "accepted": [
+      "clos1_body_local",
+      7,
+      [
+        [
+          3,
+          "s@b3_p0@L6-9:line:partial_privilege"
+        ]
+      ],
+      true,
+      false,
+      null
+    ],
+    "accepted, unreachable": [
+      "learner__closures_called_in_while",
+      6,
+      [
+        [
+          3,
+          "fuel@b3_p0@L3-9:line:full_privilege"
+        ]
+      ],
+      true,
+      true,
+      null
+    ]
+  }
+}

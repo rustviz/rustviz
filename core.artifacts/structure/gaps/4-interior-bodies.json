@@ -1,0 +1,27 @@
+{
+  "cases": {
+    "another body": [
+      120,
+      39
+    ]
+  },
+  "examples": {
+    "another body": [
+      "another body",
+      "clos1_body_local",
+      7,
+      [
+        "main"
+      ],
+      [
+        "main::{closure#0}"
+      ],
+      [
+        [
+          3,
+          "s@b3_p0@L6-9:line:partial_privilege"
+        ]
+      ]
+    ]
+  }
+}

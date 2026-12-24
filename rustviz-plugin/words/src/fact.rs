@@ -19,7 +19,13 @@ impl<T> NonEmpty<T> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub enum Stretch { Here(State), Elsewhere }
+pub enum Stretch {
+    Here(State),
+    Elsewhere,
+    /// Geometry within an expression. There is no position here for
+    /// the reader to insert a statement and test a restriction.
+    Inside { above:usize,below:usize },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum State {

@@ -1,0 +1,98 @@
+{
+  "cases": {
+    "shown": [
+      11895,
+      1842
+    ],
+    "same body": [
+      11840,
+      1841
+    ],
+    "not located": [
+      53,
+      26
+    ],
+    "file not asked": [
+      2,
+      1
+    ]
+  },
+  "examples": {
+    "not located": [
+      "not located",
+      "rustviz-plugin/tests/branch_holder_1435.rs",
+      "loop_breaks",
+      "s",
+      124,
+      125,
+      43,
+      43,
+      {
+        "Borrowed": {
+          "by": [
+            {
+              "place": {
+                "local": 7,
+                "projection": []
+              },
+              "text": "k",
+              "var": "k"
+            }
+          ],
+          "how": "Shared",
+          "line": 126,
+          "loan": 1,
+          "may": true,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        }
+      },
+      [
+        null
+      ]
+    ],
+    "file not asked": [
+      "file not asked",
+      "rustviz-plugin/tests/no_crash/type_ever_larger.rs",
+      "main",
+      "name",
+      6,
+      7,
+      9,
+      null,
+      {
+        "Borrowed": {
+          "by": [
+            {
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "text": "nest",
+              "var": "nest"
+            }
+          ],
+          "how": "Shared",
+          "line": 8,
+          "loan": 0,
+          "may": false,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "name",
+            "var": "name"
+          }
+        }
+      },
+      []
+    ]
+  }
+}
