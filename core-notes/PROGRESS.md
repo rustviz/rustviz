@@ -108,3 +108,30 @@ pages2 SVGs 4706 3 issue groups (cases/programs) extra-arrow 1437/910, lost-arro
 2026-12-24T01:18:25Z 29 read. Route pricing experiment set aside under route0. The loop arrows on coincident ends are in verification. Next establish the exact marker binding and insertion cut on the unmodified graph, then check arm joins and exits.
 2026-12-24T01:19:58Z pages4 SVGs 4706 0 issue groups (cases/programs) 
 2026-12-24T01:20:21Z Carry return expressions and moves to the same place through SVG routing
+2026-12-24T01:20:21Z 881c9db90f06a497d18aabd2905a674e520a01dd Carry return expressions and moves to the same place through SVG routing
+2026-12-24T01:22:20Z original7 {'calls.hidden': 22564, 'calls.signed': 34120, 'junctions': 15506, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T01:24:11Z original7 raw 3 groups (cases/programs) state 3690/780, unexplained-read 401/264, word 648/209
+original7 exact 3 groups (cases/programs) state 2410/636, unexplained-read 345/243, word 152/78
+original7 q 4 groups (cases/programs) matched 144954/4447, no solid line 28024/2760, other binding 649/126, unreachable 4517/849
+original7 point 3 groups (cases/programs) bound 145298/4447, different body 1086/146, different declaration 629/118
+original7 state 12 groups (cases/programs) after next ScopeEnd 5/2, before previous ScopeEnd 4/1, different body 774/93, different declaration 506/83, one input of join 480/168, other row Code 95/41, other row ScopeEnd 197/69, other row Silent 2/1, point also disagrees 37/17, probe met itself in loop 784/239, same row Code 40/17, same row ScopeEnd 766/193
+original7 unexplained-read 10 groups (cases/programs) after next ScopeEnd 1/1, before previous ScopeEnd 1/1, different body 37/15, different declaration 19/11, one input of join 190/144, other row Code 4/4, other row ScopeEnd 23/18, same row Code 1/1, same row ScopeEnd 124/90, word disagrees with chosen instruction 1/1
+original7 word 9 groups (cases/programs) different body 269/71, different declaration 227/64, one input of join 28/20, other row Code 38/18, other row ScopeEnd 18/13, other row Silent 2/1, same row Code 13/7, same row ScopeEnd 45/26, word disagrees with chosen instruction 8/4
+2026-12-24T01:36:32Z Development of the question probes. Counts are failed compilations/programs by first error (no drawings or answers omitted from subsequent runs).
+anchors1 734 failures, 12 first causes error[E0434] 2/2, error[E0506] 51/51, error[E0502] 431/431, error[E0505] 103/103, error[E0503] 20/20, error[E0499] 96/96, error[E0597] 2/2, error[E0382] 12/12, error[E0501] 5/5, error[E0524] 1/1, error 10/10, error[E0283] 1/1
+anchors2 3 failures, 2 first causes error[E0434] 2/2, error 1/1
+anchors3 0 failures, 0 first causes 
+anchors1 looked up all names in the call copy. This adds uses and can extend a lifetime. anchors2 stops the name copy before type checking, anchors3 also quotes raw identifiers and records lexically illegal captures separately. E0434 11 lookups in 2 programs.
+2026-12-24T01:37:01Z structure8 {'calls.hidden': 22564, 'calls.signed': 34120, 'junctions': 15617, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T01:37:04Z structure8 raw 3 groups (cases/programs) state 2163/423, unexplained-read 65/35, word 511/142
+structure8 exact 3 groups (cases/programs) state 883/267, unexplained-read 9/9, word 15/10
+structure8 q 4 groups (cases/programs) matched 145716/4447, no solid line 27265/2679, other binding 646/126, unreachable 4517/849
+structure8 point 3 groups (cases/programs) bound 145983/4447, different body 1086/146, different declaration 629/118
+structure8 state 9 groups (cases/programs) different body 774/93, different declaration 506/83, one input of join 3/1, other row Code 10/5, other row ScopeEnd 5/2, other row Silent 9/4, point also disagrees 38/17, probe met itself in loop 793/239, same row ScopeEnd 25/11
+structure8 unexplained-read 6 groups (cases/programs) different body 37/15, different declaration 19/11, one input of join 1/1, other row Code 1/1, other row Silent 4/4, same row ScopeEnd 3/3
+structure8 word 6 groups (cases/programs) different body 269/71, different declaration 227/64, other row Code 4/3, other row ScopeEnd 1/1, same row ScopeEnd 3/3, word disagrees with chosen instruction 7/3
+2026-12-24T01:37:14Z original7 to structure8 disposition (cases/programs) state agrees 1545/430, state newly found 24/15, state no solid line 6/3, state persists 859/265, unexplained-read newly found 4/4, unexplained-read no conflict 340/238, unexplained-read persists 5/5, word newly found 2/2, word no conflict 137/68, word no solid line 2/2, word persists 13/8
+2026-12-24T01:37:26Z Lines round 2. Raw 976+247 -> 648+401 -> 511+65=576 (< half of 1223), including the same 496+56 other bindings. Same body, same binding 152+345 -> 15+9=24. Of 497, 477 no conflict, 18 persist, 2 lost solid line. Six newly found. Locations with a question and line 144954 -> 145716. State mismatches on comparable lines 2410 (784 previous iteration) -> 883 (793 previous iteration), leaving 90. One general change: carry lexical insertion points from HIR and MIR through the projection, taking rustc's joined state between statements.
+2026-12-24T01:39:08Z pages5 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T01:40:23Z 110 unit tests pass, 3 ignored. New proof first selected both stretches ending at the same instruction, failing once. Now verifies the two by source interval, inside arm and after join.
+2026-12-24T01:40:23Z Locate sentence boundaries in HIR and use the compiler point for both line and words

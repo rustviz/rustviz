@@ -4,6 +4,7 @@ use super::*;
 use rustc_hir::{self as hir, ExprKind as E, MatchSource, PatKind, intravisit::{self,Visitor}};
 use rustc_span::DesugaringKind;
 use rustviz_words::Case;
+mod boundaries;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Written { User, Macro, For, Try, Await, Compiler }
@@ -66,6 +67,7 @@ pub(crate) struct BodySource {
     pub owner: Option<LocalDefId>,
     pub bindings: BTreeMap<Slot,Binding>,
     pub sites: Vec<Site>,
+    pub insertions: BTreeMap<usize,Point>,
     pub arms: Vec<Arm>,
     pub edges: Vec<Vec<usize>>,
     pub tails: Vec<(Point,Point)>,
@@ -83,6 +85,7 @@ impl BodySource {
 struct Surface<'tcx> {
     tcx: TyCtxt<'tcx>,
     bindings: Vec<Binding>,
+    gaps: Vec<boundaries::Gap>,
     arms: Vec<Arm>,
     jumps: Vec<(Span,Jump)>,
     loops: Vec<Span>,
@@ -144,6 +147,10 @@ impl Surface<'_> {
 }
 
 impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
+    fn visit_block(&mut self, b:&'tcx hir::Block<'tcx>) {
+        self.block(b);
+        intravisit::walk_block(self,b);
+    }
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         let end = self.let_end;
         let prev = self.uninitialized;
@@ -297,7 +304,7 @@ impl Surface<'_> {
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, arms: vec![], jumps: vec![], loops: vec![], tests:vec![], bindings: vec![], let_end: 0, uninitialized:false };
+    let mut syntax = Surface { tcx, gaps:vec![], arms: vec![], jumps: vec![], loops: vec![], tests:vec![], bindings: vec![], let_end: 0, uninitialized:false };
     let body = tcx.hir_body_owned_by(d);
     syntax.visit_body(body);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -368,5 +375,6 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                 true
             });
     }
-    BodySource { span, first, last, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
+    let insertions=boundaries::locate(&syntax.gaps,g,steps,&mut sites,&tails);
+    BodySource { span, first, last, insertions, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails }
 }

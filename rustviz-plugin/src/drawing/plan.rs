@@ -3,7 +3,7 @@
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*};
 use crate::checker::*;
-use rustviz_words::{Caption,Event,Fact,How,Stretch,State as Status};
+use rustviz_words::{Caption,Event,Fact,How,Stretch};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -203,37 +203,80 @@ pub(crate) fn project(t:&Table) -> Plan {
 pub(crate) struct MissingEndpoint { pub key:Key, pub tip:Tip }
 
 impl Plan {
-    fn boundary(&self,t:&Table,c:usize,p:&l::Piece,e:Way) -> Line {
-        let s = self.slots[c];
-        let v = &t.vars[s];
-        let (n,way,status)=if e<t.graph.edges.len() {
-            let at=t.graph.edges[e].to;
-            // An arm entering a join is still on its own edge. A
-            // stretch representing all the predecessors has the
-            // compiler's answer at their common destination.
-            let inputs=&t.graph.nodes[at].before;
-            let joined=inputs.len()>1 && inputs.iter().all(|q|p.edges.contains(q));
-            if joined {
-                let i=t.entering(s,e,&self.intervals[c]);
-                (at,None,explain::edge(t,s,At::Before(at),&i))
-            } else {
-                (at,Some(e),explain::edge(t,s,At::Along(e),&self.intervals[c][e]))
-            }
-        } else {
-            (0,None,Status::Held {what:v.name.clone(),owns:v.ty.needs_drop,noun:explain::noun(v)})
-        };
-        let mut site=Evidence::new(t,Key::Line(s,e),n,way);
-        if e>=t.graph.edges.len() {site.row=t.source.first; site.arms.clear();}
-        Line {site,stretch:Stretch::Here(status)}
+    /// In the interior of an expression the geometric piece carries
+    /// its own edge. A piece representing every entrance to a join
+    /// carries the state at that point instead.
+    fn on_piece(t:&Table,p:&l::Piece,e:Way) -> At {
+        let Some(q)=t.graph.edges.get(e) else { return At::Before(0); };
+        let inputs=&t.graph.nodes[q.to].before;
+        if inputs.len()>1 && inputs.iter().all(|k|p.edges.contains(k)) {
+            At::Before(q.to)
+        } else {At::Along(e)}
     }
 
-    fn piece(&self,t:&Table,c:usize,d:&l::Drawn,p:&l::Piece,a:usize,b:usize) -> Line {
-        let e=d.leaves.entering(p,a,b);
-        if l::waits(d,p.from,a,b) {
-            let site=Evidence::new(t,Key::Line(self.slots[c],e),
-                t.graph.edges.get(e).map_or(0,|x|x.to),(e<t.graph.edges.len()).then_some(e));
-            Line {site,stretch:Stretch::Elsewhere}
-        } else {self.boundary(t,c,p,e)}
+    fn boundary(&self,t:&Table,c:usize,at:At,wait:bool) -> (Line,l::Ink) {
+        let s=self.slots[c];
+        let (n,way)=match at {
+            At::Before(n)=>(n,None),
+            At::Along(e)=>(t.graph.edges[e].to,Some(e)),
+        };
+        let site=Evidence::new(t,Key::Line(s,at),n,way);
+        if wait {return (Line {site,stretch:Stretch::Elsewhere},l::Ink::Wait)}
+        let interval=t.interval(s,at,&self.intervals[c]);
+        let status=explain::edge(t,s,at,&interval);
+        let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
+        (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(state(&interval,waiting)))
+    }
+
+    /// A source gap belongs to the instruction that would follow an
+    /// insertion there, even when contraction removed that instruction.
+    /// Split only where this point changes. Waiting spans survive the
+    /// split. Of two lanes at the same height, the one through that
+    /// point is active and its sibling waits.
+    fn lines(&self,t:&Table,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
+        let s=self.slots[c];
+        let mut through=BTreeSet::new();
+        let mut spans=Vec::new();
+        for p in &d.pieces {
+            let mut parts=Vec::new();
+            for (a,b) in stretches(d,p) {
+                let e=d.leaves.entering(p,a,b);
+                let own=Self::on_piece(t,p,e);
+                let wait=l::waits(d,p.from,a,b);
+                if wait || a>=b {
+                    parts.push((a,b,own,wait,None));
+                    continue;
+                }
+                let mut start=a;
+                let mut cut=None;
+                for r in a+1..=b {
+                    let point=t.source.insertions.get(&r).copied().filter(|&n|
+                        t.flow.value(&t.graph,s,At::Before(n)).stored);
+                    let on=point.is_some_and(|n|t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k)));
+                    if r>a+1 && cut!=point {
+                        parts.push((start,r-1,own,false,cut));
+                        start=r-1;
+                    }
+                    cut=point;
+                    if on {through.insert(r);}
+                }
+                parts.push((start,b,own,false,cut));
+            }
+            spans.push(parts);
+        }
+        let mut lines=Vec::new();
+        for (p,parts) in d.pieces.iter_mut().zip(spans) {
+            let (text,ink)=parts.into_iter().map(|(a,b,own,wait,point)| {
+                p.rows.extend([a,b]);
+                let Some(n)=point else {return self.boundary(t,c,own,wait);};
+                let other=through.range(a+1..=b).next().is_some() && !t.graph.nodes[n].before.iter().any(|k|p.edges.contains(k));
+                if other {self.boundary(t,c,own,true)}
+                else {self.boundary(t,c,At::Before(n),false)}
+            }).unzip();
+            d.ink.push(ink);
+            lines.push(text);
+        }
+        lines
     }
 
     fn junction(&self,t:&Table,c:usize,d:&l::Drawn,dot:&l::Dot) -> Option<Reason> {
@@ -251,7 +294,7 @@ impl Plan {
         let spans=stretches(d,p);
         let &(a,b)=if above {spans.last()} else {spans.first()}?;
         let edge=d.leaves.entering(p,a,b);
-        let mut line=self.boundary(t,c,p,edge);
+        let (mut line,_)=self.boundary(t,c,Self::on_piece(t,p,edge),false);
         line.site.fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
         line.site.row=dot.row;
         Some(Reason {site:line.site,data:Fact::State(line.stretch)})
@@ -286,9 +329,7 @@ impl Plan {
             dots.push(mark);
         }
         d.dots=kept;
-        let lines=d.pieces.iter().map(|p|
-            stretches(&d,p).into_iter().map(|(a,b)|self.piece(t,c,&d,p,a,b)).collect()
-        ).collect();
+        let lines=self.lines(t,c,&mut d);
         Shown {slot:s,header,drawn:d,dots,lines}
     }
 

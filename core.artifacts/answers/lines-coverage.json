@@ -1,0 +1,135 @@
+{
+  "state agrees": [
+    1545,
+    430,
+    [
+      "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+      "match_or",
+      63,
+      "m",
+      "read"
+    ]
+  ],
+  "state newly found": [
+    24,
+    15,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      [
+        "in_while",
+        1
+      ],
+      "read"
+    ]
+  ],
+  "state no solid line": [
+    6,
+    3,
+    [
+      "rustviz-plugin/tests/arm_local_lender_outer_holder_1498.rs",
+      "if_let_else",
+      80,
+      "o",
+      "read"
+    ]
+  ],
+  "state persists": [
+    859,
+    265,
+    [
+      "rustviz-plugin/tests/shapes/v13_s39_big150.rs",
+      "main",
+      152,
+      "store.items",
+      "move"
+    ]
+  ],
+  "unexplained-read newly found": [
+    4,
+    4,
+    [
+      "rustviz-plugin/tests/loop_move_before_break_980.rs",
+      "in_while",
+      71,
+      "w",
+      [
+        "in_while",
+        1
+      ],
+      "read"
+    ]
+  ],
+  "unexplained-read no conflict": [
+    340,
+    238,
+    [
+      "rustviz-plugin/tests/known_bugs/1595_struct_arm_parts_moved.rs",
+      "match_or",
+      63,
+      "m",
+      "read"
+    ]
+  ],
+  "unexplained-read persists": [
+    5,
+    5,
+    [
+      "rustviz-plugin/tests/loop_break_call_arg.rs",
+      "one_break",
+      42,
+      "g",
+      "read"
+    ]
+  ],
+  "word newly found": [
+    2,
+    2,
+    [
+      "rustviz-plugin/tests/geometry_1907/rv3_1907_2711_15_arrow_along_leg.rs",
+      "run",
+      21,
+      "o",
+      [
+        "run",
+        1
+      ],
+      "read"
+    ]
+  ],
+  "word no conflict": [
+    137,
+    68,
+    [
+      "rustviz-plugin/tests/loop_back_edge_move_992.rs",
+      "cont_join",
+      65,
+      "r",
+      "read"
+    ]
+  ],
+  "word no solid line": [
+    2,
+    2,
+    [
+      "rustviz-plugin/tests/arm_local_lender_outer_holder_1498.rs",
+      "if_let_else",
+      80,
+      "o",
+      "read"
+    ]
+  ],
+  "word persists": [
+    13,
+    8,
+    [
+      "rustviz-plugin/tests/reborrow_outlives_repoint_1182.rs",
+      "main",
+      13,
+      "r",
+      "assign"
+    ]
+  ]
+}

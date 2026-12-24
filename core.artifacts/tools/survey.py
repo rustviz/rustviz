@@ -16,6 +16,8 @@ parser.add_argument('out',type=Path)
 parser.add_argument('--toolchain',type=Path,default=os.environ.get('TC'))
 parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
 parser.add_argument('--limit',type=int)
+parser.add_argument('--anchors',action='store_true',
+    help='Ask rustc to resolve the roots of the proposed uses to HIR bindings')
 parser.add_argument('--again',action='store_true')
 args=parser.parse_args()
 args.out.mkdir(parents=True,exist_ok=True)
@@ -24,15 +26,23 @@ driver=str(args.bin.resolve()/'rv-plugin-driver')
 procs=Procs(2048,20)
 env={k:v for k,v in os.environ.items() if not k.startswith(('RV3_','RUSTVIZ','PLUGIN_ARGS','RV_'))}
 env.update(CARGO_PRIMARY_PACKAGE='1',PLUGIN_ARGS='{"write_to_cwd":false,"file":null}',
-           RV3_SURVEY='1',RV3_STRICT='1',RUSTVIZ_DEBUG='1',LD_LIBRARY_PATH=str(tc/'lib'),DYLD_LIBRARY_PATH=str(tc/'lib'))
+           RV3_SURVEY='anchors' if args.anchors else '1',RV3_STRICT='1',RUSTVIZ_DEBUG='1',LD_LIBRARY_PATH=str(tc/'lib'),DYLD_LIBRARY_PATH=str(tc/'lib'))
 
 def path(item):
     return args.out/'states'/(item['program']+'.json')
 def one(item):
     source=(ROOT/item['program']).read_text().split('\n')
+    lookup=list(source)
+    # Raw identifiers keep their spelling even for a keyword of 2024.
+    def probe_name(n):return n if n in ('self','Self','crate','super') else 'r#'+n
     for r,info in item.get('lines',{}).items():
         if info['vars']:
-            source[int(r)-1]='__rustviz_boundary(); '+source[int(r)-1]
+            probe='__rustviz_boundary(); '
+            if args.anchors:
+                roots=sorted({n.split('.')[0] for n in info['vars']})
+                lookup[int(r)-1]=''.join(f'let _ = {probe_name(name)}; ' for name in roots)+lookup[int(r)-1]
+                probe+='/*rv-cut*/ '
+            source[int(r)-1]=probe+source[int(r)-1]
     source.append('#[allow(unused)] fn __rustviz_boundary() {}')
     dst=path(item)
     dst.parent.mkdir(parents=True,exist_ok=True)
@@ -41,6 +51,35 @@ def one(item):
         src.write_text('\n'.join(source)+'\n')
         flags=['--edition=2024','--crate-name=sample','--crate-type=lib','--emit=metadata',
                f'--sysroot={tc}',f'--out-dir={tmp}',str(src)]
+        if args.anchors:
+            src.write_text('\n'.join(lookup)+'\n')
+            got=procs.run([driver,*flags,'--error-format=json'],tmp,dict(env,RV3_SURVEY='resolve'),60)
+            if got['code']==1:
+                # A nested function cannot capture locals from its
+                # outer function. Keep these name-resolution errors.
+                rejected=[]
+                for l in got['err'].splitlines():
+                    if not l.startswith('{'):continue
+                    m=json.loads(l)
+                    if (m.get('code') or {}).get('code')!='E0434':continue
+                    for sp in m['spans']:
+                        if not sp['is_primary']:continue
+                        row=sp['line_start']
+                        word=sp['text'][0]['text'][sp['column_start']-1:sp['column_end']-1]
+                        needle=f'let _ = {probe_name(word.removeprefix("r#"))}; '
+                        if needle in lookup[row-1]:
+                            lookup[row-1]=lookup[row-1].replace(needle,'',1)
+                            rejected.append([row,word,'E0434'])
+                if rejected:
+                    dst.with_suffix('.rejected').write_text(json.dumps(rejected))
+                    src.write_text('\n'.join(lookup)+'\n')
+                    got=procs.run([driver,*flags],tmp,dict(env,RV3_SURVEY='resolve'),60)
+            if got['code']:
+                dst.with_suffix('.resolver.log').write_text(got['err'])
+                return (item['program'],got['code'],first_error(got['err']))
+            resolved=json.loads(got['out'])
+            dst.with_suffix('.lookup').write_bytes(got['out'])
+            src.write_text('\n'.join(source)+'\n')
         result=procs.run([driver,*flags],tmp,env,60)
         if result['code']:
             dst.with_suffix('.log').write_text(result['err'])
@@ -61,6 +100,10 @@ with ThreadPoolExecutor(max_workers=int(os.environ['STEVEDORE_THREADS'])) as poo
         if i%500==0 or i==len(todo):print(f'{i}/{len(todo)} {time.monotonic()-clock:.1f}s {len(failures)} errors',flush=True)
 (args.out/'failed.json').write_text(json.dumps(failures,indent=2)+'\n')
 if failures: print(failures[:5],flush=True)
+
+if args.anchors:
+    # Fact checking takes place separately, on the unmodified graph.
+    sys.exit(0)
 
 # The explanations and state flags are checked separately. A use that
 # breaks a *different* line does not count as a refusal at this point.

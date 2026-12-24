@@ -1,6 +1,7 @@
 //! A compiler-only entry for the outside corpus and point probes.
 //! No graph is contracted, no entry is hidden, no SVG is built.
 use super::*;
+pub(crate) mod anchors;
 use crate::portable;
 use serde_json::{json, Value as Json};
 
@@ -124,10 +125,13 @@ pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
 /// table as the uninstrumented page, never an answer file.
 pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
     let mut report=vec![];
+    let names=anchors::Names::scan(tcx);
+    let with_ids=std::env::var("RV3_SURVEY").as_deref()==Ok("anchors");
     for d in owners(tcx) {
         crate::working_on(Some(d));
         if portable::left_out(tcx,d).is_some() { continue; }
         let t=read(tcx,d);
+        let ids=names.columns(tcx,&t);
         for (n,step) in t.steps.iter().enumerate() {
             if !step.call.as_ref().is_some_and(|c| c.name=="__rustviz_boundary") { continue; }
             let site=&t.source.sites[n];
@@ -142,7 +146,10 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
                 let taken:Vec<_>=a.lost.iter().map(|u| t.source.sites[u.at].row).collect();
                 vars.push(json!([v.label,v.row,s,flags,a.value,v.writable,v.can_move_out,v.ty.copy,loans,taken,a.blocked,v.storage]));
             }
-            report.push(json!([site.row,t.name,n,vars]));
+            if with_ids {
+                let nearby=anchors::neighbours(tcx,&t,n);
+                report.push(json!([site.row,t.name,n,vars,ids,site.arms,nearby]));
+            } else {report.push(json!([site.row,t.name,n,vars]));}
         }
     }
     crate::working_on(None);

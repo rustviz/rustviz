@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum Key {
-    Entry(Slot), Header(Slot), Line(Slot,Way), Access(Input),
+    Entry(Slot), Header(Slot), Line(Slot,At), Access(Input),
     OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point),
     Saved(usize), Scope(Point,Slot), Junction {slot:Slot,node:usize,change:Change},
 }

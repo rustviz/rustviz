@@ -177,6 +177,21 @@ impl rustc_driver::Callbacks for RVCallbacks {
         rustc_session::lint::Level::Allow);
     }
 
+    // A separate resolver-only pass for the insertion tests. Even
+    // `let _ = x` can extend a lifetime. Never ask for its borrowck MIR.
+    fn after_expansion<'tcx>(
+      &mut self,
+      _compiler: &rustc_interface::interface::Compiler,
+      tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    ) -> rustc_driver::Compilation {
+      if std::env::var("RV3_SURVEY").as_deref() != Ok("resolve") {
+        return rustc_driver::Compilation::Continue;
+      }
+      let names = checker::inventory::anchors::Names::scan(tcx);
+      println!("{}", serde_json::to_string(&names.resolved()).unwrap());
+      rustc_driver::Compilation::Stop
+    }
+
     fn after_analysis<'tcx>(
       &mut self,
       _compiler: &rustc_interface::interface::Compiler,

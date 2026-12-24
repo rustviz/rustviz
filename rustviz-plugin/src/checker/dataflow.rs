@@ -43,7 +43,7 @@ pub(crate) struct InForce {
     pub active: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum At { Before(Point), Along(Way) }
 
 /// Results for a body. Bit sets keep large sparse programs affordable.

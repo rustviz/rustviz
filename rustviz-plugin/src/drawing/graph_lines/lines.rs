@@ -103,6 +103,11 @@ pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<Stri
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(crate) enum Falls { #[default] Never, Sometimes, Always }
 
+/// The path either carries one state at the point between these
+/// source rows, or it waits for code on a different path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ink { Here(State), Wait }
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Drawn {
     pub name: String,
@@ -110,6 +115,7 @@ pub(crate) struct Drawn {
     pub reference: String,
     pub writable: bool,
     pub pieces: Vec<Piece>,
+    pub ink: Vec<Vec<Ink>>,
     pub dots: Vec<Dot>,
     pub lanes: usize,
     /// The rows on which some path runs code.
@@ -782,7 +788,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let before = kept.iter().map(|p| p.from).collect::<BTreeSet<_>>().into_iter().map(|from| (from, common.before(u, row, from))).collect();
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, dots: dots.into_values().collect(), lanes, rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
 }
 
 /// What becomes of the value on the ways through a dot: each way that goes on

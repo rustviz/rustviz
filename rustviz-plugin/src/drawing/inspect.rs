@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
+    use checker::inventory::anchors;
+    let names=anchors::Names::scan(tcx);
     let mut audit=super::structure::Audit::default();
     let mut counts = BTreeMap::<String,usize>::new();
     let mut unknown=vec![];
@@ -90,7 +92,9 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
         }
         if full {
             let drawn:Vec<_> = picture.columns.into_iter().map(|c| c.drawn).collect();
-            bodies.push(json!({"name":t.name,"ledger":p.ledger,"arrows":picture.arrows,
+            let keys=(0..t.steps.len()).map(|n|anchors::place(tcx,&t,n)).collect::<Vec<_>>();
+            bodies.push(json!({"name":t.name,"insertions":t.source.insertions,"bindings":names.columns(tcx,&t),"instructions":keys,
+                "arms":t.source.sites.iter().map(|s|&s.arms).collect::<Vec<_>>(),"ledger":p.ledger,"arrows":picture.arrows,
                 "positions":positions,"graph":p.graph.to_text(),"lines":lines::to_text(&drawn),"marks":marks,
                 "svg":svg::render(&p.graph,&drawn),"hidden":picture.hidden}));
         }

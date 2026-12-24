@@ -69,10 +69,12 @@ impl Table {
     /// The state just before a statement. A point with several
     /// predecessors has rustc's *joined* answer. In particular this
     /// is not the state of an arbitrary one of its incoming edges.
-    pub fn entering<'a>(&self, slot: Slot, edge: Way, on: &'a [Interval]) -> std::borrow::Cow<'a,Interval> {
-        let n=self.graph.edges[edge].to;
+    pub fn interval<'a>(&self, slot: Slot, at: At, on: &'a [Interval]) -> std::borrow::Cow<'a,Interval> {
+        let n=match at {
+            At::Along(e)=>return std::borrow::Cow::Borrowed(&on[e]),
+            At::Before(n)=>n,
+        };
         let before=&self.graph.nodes[n].before;
-        if before.len()==1 { return std::borrow::Cow::Borrowed(&on[edge]); }
         let state=self.state(slot,At::Before(n));
         let mode=state.mode();
         let may=mode.is_some() && !state.limits.iter().any(|l| Some(l.mode)==mode &&

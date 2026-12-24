@@ -271,3 +271,63 @@ fn a_line_before_a_join_is_on_the_arm_until_the_arms_meet() {
         assert_eq!((own,maybe),(1,1));
     });
 }
+
+#[test]
+fn the_insertion_after_a_tail_uses_the_joined_state_before_cleanup() {
+    use rustviz_words::{Stretch,State};
+    in_body("known_bugs/1595_struct_arm_parts_moved","match_or",|t|{
+        let m=var(t,"m");
+        let n=t.source.insertions[&63];
+        let before=&t.graph.nodes[n].before;
+        assert!(before.len()>1);
+        assert!(before.iter().any(|&e|t.state(m,At::Along(e)).readable));
+        let joined=t.state(m,At::Before(n));
+        assert!(!joined.readable && joined.value.partial);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|col|col.slot==m).unwrap();
+        // The incoming arm and the join have the *same* destination.
+        // Distinguish the stretch inside the arm from the next stretch.
+        use crate::drawing::graph_lines::strokes::stretches;
+        let active=col.drawn.pieces.iter().zip(&col.lines)
+            .flat_map(|(p,lines)|stretches(&col.drawn,p).into_iter().zip(lines))
+            .filter(|(_,l)| l.site.at==n && l.stretch!=Stretch::Elsewhere).collect::<Vec<_>>();
+        let [((61,62),arm),((62,63),line)]=active[..] else {panic!("{active:?}")};
+        let e=arm.site.way.unwrap();
+        assert!(t.state(m,At::Along(e)).readable);
+        assert!(matches!(arm.stretch,Stretch::Here(State::Held{..})));
+        assert_eq!(line.site.way,None);
+        assert!(matches!(line.stretch, Stretch::Here(State::Moved {may:true,whole:Some(_),..})));
+    });
+}
+
+#[test]
+fn one_insertion_can_be_inside_one_arm_on_a_row_with_two_arms() {
+    use crate::drawing::graph_lines::{lines::Ink,strokes::stretches};
+    use rustviz_words::{Stretch,State};
+    in_body("mut_ref_passed_as_shared_1329","else_if",|t|{
+        let e=var(t,"e");
+        let n=t.source.insertions[&47];
+        assert_eq!(t.source.sites[n].row,47);
+        assert_eq!(t.graph.nodes[n].row,46);
+        assert!(t.state(e,At::Before(n)).readable);
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|col|col.slot==e).unwrap();
+        let d=&col.drawn;
+        let mut count=(0,0);
+        for (i,p) in d.pieces.iter().enumerate() {
+            for (k,(a,b)) in stretches(d,p).into_iter().enumerate() {
+                if a>=47 || b<47 {continue}
+                let line=&col.lines[i][k];
+                match (&line.stretch,d.ink[i][k]) {
+                    (Stretch::Here(State::Held{..}),Ink::Here(_)) => {
+                        assert_eq!(line.site.at,n);
+                        count.0+=1;
+                    }
+                    (Stretch::Elsewhere,Ink::Wait)=>count.1+=1,
+                    other=>panic!("{other:?}"),
+                }
+            }
+        }
+        assert_eq!(count,(1,1));
+    });
+}

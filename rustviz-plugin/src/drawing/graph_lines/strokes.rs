@@ -1,7 +1,7 @@
 //! What `lines` found, as strokes: for the page and for the trial's own
 //! picture alike, each with its own places for lanes and rows. Standard
 //! library only.
-use super::lines::{seen, waits, Drawn, Piece, NOTHING, UNRUN};
+use super::lines::{seen, waits, Drawn, Ink, Piece, NOTHING, UNRUN};
 
 /// How far below or above a dot a lane has reached its own place.
 const SLANT: f64 = 10.0;
@@ -62,8 +62,13 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
             if from == a && xa != xl { points.push((xl, y(from) + SLANT)); }
             if to == b && xb != xl { points.push((xl, y(to) - SLANT)); }
             points.push((if to == b { xb } else { xl }, y(to)));
-            let brush = brush(d, seen(&p.state));
-            let waits = waits(d, p.from, from, to);
+            let ink = if d.ink.is_empty() {
+                if waits(d,p.from,from,to) { Ink::Wait } else { Ink::Here(p.state) }
+            } else { d.ink[i][k] };
+            let (brush, waits) = match ink {
+                Ink::Wait => (brush(d, seen(&p.state)), true),
+                Ink::Here(s) => (brush(d, seen(&s)), false),
+            };
             out.push(Stroke { points, brush, waits, dim: p.state.starts_with(UNRUN), of: (i, k), rows: (from, to) });
         }
     }

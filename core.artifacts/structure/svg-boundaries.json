@@ -1,0 +1,17 @@
+{
+  "counts": {
+    "elements.arrow": 51793,
+    "elements.call": 21366,
+    "elements.dot": 128726,
+    "elements.fn": 19944,
+    "elements.line": 188112,
+    "wanted.arrow": 52557,
+    "wanted.call": 22105,
+    "wanted.dot": 176612,
+    "wanted.fn": 19944,
+    "wanted.line": 188112
+  },
+  "examples": {},
+  "files": 4706,
+  "programs": {}
+}
