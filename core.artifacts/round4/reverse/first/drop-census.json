@@ -1,0 +1,134 @@
+{
+ "all Drop": [
+  28118,
+  4076
+ ],
+ "unwind Drop": [
+  14352,
+  4016
+ ],
+ "normal Drop": [
+  13766,
+  3996
+ ],
+ "said": [
+  13405,
+  3964
+ ],
+ "rejected empty claim": [
+  13405,
+  3964
+ ],
+ "rejected empty hover": [
+  13405,
+  3964
+ ],
+ "rejected other place": [
+  13405,
+  3964
+ ],
+ "place local": [
+  9935,
+  3455
+ ],
+ "said / local": [
+  9473,
+  3406
+ ],
+ "place argument": [
+  1714,
+  846
+ ],
+ "said / argument": [
+  1699,
+  834
+ ],
+ "place temporary": [
+  1278,
+  554
+ ],
+ "said / temporary": [
+  1182,
+  517
+ ],
+ "place projection": [
+  1038,
+  530
+ ],
+ "said / projection": [
+  1017,
+  527
+ ],
+ "missing mark": [
+  553,
+  367
+ ],
+ "all Box": [
+  523,
+  127
+ ],
+ "missing mark / local": [
+  450,
+  307
+ ],
+ "unwind Box": [
+  288,
+  124
+ ],
+ "normal Box": [
+  235,
+  119
+ ],
+ "missing mark / temporary": [
+  96,
+  63
+ ],
+ "inside dropped owner": [
+  94,
+  61
+ ],
+ "place environment": [
+  34,
+  27
+ ],
+ "said / environment": [
+  34,
+  27
+ ],
+ "no matching occurrence": [
+  23,
+  17
+ ],
+ "no matching occurrence / projection": [
+  21,
+  15
+ ],
+ "mark without explanation": [
+  12,
+  6
+ ],
+ "mark without explanation / local": [
+  12,
+  6
+ ],
+ "hidden owner": [
+  8,
+  8
+ ],
+ "hidden owner / argument": [
+  8,
+  8
+ ],
+ "missing mark / argument": [
+  7,
+  7
+ ],
+ "place generated during lowering": [
+  2,
+  2
+ ],
+ "no matching occurrence / generated during lowering": [
+  2,
+  2
+ ]
+}

@@ -140,6 +140,7 @@ impl Plan {
             } else {None};
             (self.slots[c],at,limit,&answer.loans)
         }).collect::<Vec<_>>();
-        json!({"slots":slots,"states":table})
+        let omitted=self.hidden.entries.iter().map(|(reason,e)|(e.fact,reason)).collect::<Vec<_>>();
+        json!({"slots":slots,"states":table,"omitted":omitted})
     }
 }

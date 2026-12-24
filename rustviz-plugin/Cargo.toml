@@ -31,5 +31,5 @@ rustc_plugin = {version = "0.15.2-nightly-2026-05-01"}
 simplelog = "0.11"
 handlebars = "3.0.1"
 
-
-
+[dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }

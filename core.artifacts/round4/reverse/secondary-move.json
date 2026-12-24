@@ -1,0 +1,30 @@
+{
+  "inputs": {
+    "queries": 104095,
+    "E0382 elsewhere": 44313,
+    "E0382 here": 53985,
+    "E0596 here": 14732,
+    "E0381 here": 2795,
+    "E0505 here": 5561,
+    "E0502 elsewhere": 4546,
+    "E0594 here": 381,
+    "E0506 elsewhere": 256,
+    "E0503 elsewhere": 149,
+    "E0505 elsewhere": 525,
+    "E0499 elsewhere": 2700,
+    "E0282 elsewhere": 4,
+    "E0502 here": 32,
+    "E0499 here": 15,
+    "E0597 elsewhere": 29,
+    "E0507 here": 94,
+    "E0500 elsewhere": 9,
+    "E0501 elsewhere": 37,
+    "E0524 elsewhere": 5,
+    "E0133 here": 8,
+    "E0373 elsewhere": 66,
+    "E0515 elsewhere": 3
+  },
+  "results": {
+    "same": 104095
+  }
+}

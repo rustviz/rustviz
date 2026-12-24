@@ -1395,7 +1395,47 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                 Some(json!({"local":l.index(),"on":targets.target_for_value(1).index(),
                     "off":targets.target_for_value(0).index()}))
             })();
+            // Keep the actual writes and switches, including the tests
+            // before a drop ladder. An independent reader can check if
+            // an earlier tag choice rules out a later destructor. User
+            // booleans are deliberately opaque.
+            let mut writes=Vec::new();
+            let mut alias=Vec::new();
+            for stmt in &data.statements {
+                let (dest,bit)=match &stmt.kind {
+                    StatementKind::Assign(pair)=>{
+                        if let Rvalue::Ref(_,BorrowKind::Mut{..},p)|Rvalue::RawPtr(_,p)=pair.1 {
+                            if let Some(l)=p.as_local() {alias.push(l.index());}
+                        }
+                        let Some(l)=pair.0.as_local() else {continue};
+                        let bit=match &pair.1 {
+                            Rvalue::Use(op) if l.index()>=count=>constant_bool(op),
+                            _=>None,
+                        };
+                        (l,bit)
+                    }
+                    StatementKind::StorageLive(l)|StatementKind::StorageDead(l)=>(*l,None),
+                    StatementKind::SetDiscriminant{place,..}=>{
+                        let Some(l)=place.as_local() else {continue};
+                        (l,None)
+                    }
+                    _=>continue,
+                };
+                writes.push((dest.index(),bit));
+            }
+            if let TerminatorKind::Call{destination,..}=t.kind {
+                if let Some(l)=destination.as_local() {writes.push((l.index(),None));}
+            }
+            let select=(|| {
+                let TerminatorKind::SwitchInt{discr,targets}=&t.kind else{return None};
+                let StatementKind::Assign(pair)=&data.statements.last()?.kind else{return None};
+                if Some(pair.0)!=discr.place(){return None}
+                let Rvalue::Discriminant(p)=pair.1 else{return None};
+                let choices=targets.iter().map(|(v,d)|(v.to_string(),d.index())).collect::<Vec<_>>();
+                Some((p.as_local()?.index(),choices,targets.otherwise().index()))
+            })();
             runtime_graph.push(json!({"bb":bb.index(),"cleanup":data.is_cleanup,
+                "writes":writes,"alias":alias,"select":select,
                 "dispatch":tag_switch(bb),"flag":flag,
                 "at":origins.get(&t.source_info.scope.index()),"op":kind,"box":allocation,"targets":targets}));
             if let TerminatorKind::Drop { place, .. } = &t.kind {
@@ -1438,7 +1478,14 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     if slot.ty!=*ty || original!=tcx.erase_and_anonymize_regions(*ty){return None}
                     Some(json!({"local":l.index(),"field":field.index(),"state":state.index()}))
                 })();
-                lowered.push(json!({"saved":saved,"variant_gate":variant_gate,"guard":guard,"pointer":pointer,"at":origins.get(&t.source_info.scope.index()),"runtime":pos(runtime.terminator_loc(bb)),
+                // A reference to the current coroutine can itself be a
+                // lowered temporary, distinct from the original argument.
+                let environment=(|| {
+                    let [ProjectionElem::Deref,ProjectionElem::Field(i,_),..]=&place.projection[..] else {return None};
+                    let ty=runtime.local_decls[place.local].ty.builtin_deref(true)?;
+                    matches!(ty.kind(),ty::Coroutine(d,_) if *d==id).then_some((id.index.as_u32(),i.index()))
+                })();
+                lowered.push(json!({"environment":environment,"saved":saved,"variant_gate":variant_gate,"guard":guard,"pointer":pointer,"at":origins.get(&t.source_info.scope.index()),"runtime":pos(runtime.terminator_loc(bb)),
                     "type":place.ty(&runtime,tcx).ty.to_string(),"fields":fields(tcx,&runtime,*place),
                     "cleanup":data.is_cleanup,"place":slot(*place),"glue":tcx.erase_and_anonymize_regions(place.ty(&runtime,tcx).ty).needs_drop(tcx,runtime.typing_env(tcx))}));
             }

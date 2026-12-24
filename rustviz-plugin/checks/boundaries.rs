@@ -165,3 +165,6 @@ fn recognizes_compiler_paths_and_hover_candidates() {
         (1, 1)
     );
 }
+
+#[path = "surface.rs"]
+mod surface;

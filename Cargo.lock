@@ -1955,6 +1955,7 @@ dependencies = [
  "serde",
  "serde_json",
  "simplelog",
+ "syn",
  "tempfile",
 ]
 
