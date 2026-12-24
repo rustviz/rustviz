@@ -122,8 +122,7 @@ fn finalize_dots_and_render_arrows(
         // (Written out with the calls' icons, `DotLayer::flush`: a call's
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
-        let junction=matches!(&dot.identity.parts[..],[(_,m)] if m.junction());
-        painted.glyphs.push(PaintedGlyph { junction, hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
+        painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
         // (Every dot painted is one the arrows keep clear of, an exit's
         // drop dot too: what the arrow invariants read, `arrow_cost`.)
         painted.dots.push((dot.hash, dot.x, dot.y, dot.row));

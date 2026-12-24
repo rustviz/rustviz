@@ -28,11 +28,23 @@ def one(f):
                 d['claims'][mid]=[]
                 test('silent-dot')
                 d['claims'][mid]=claims
-            continue
-        if claims:continue
-        [(b,part)]=marks['list'][ids[mid]]['reason']['parts']
-        [why]=part['causes']
-        if k=='dot' and not trials['untyped-junction']:
+            if trials['untyped-junction']:continue
+            original=d['timeline_panel']
+            text=el.get('data-tooltip-text')
+            el.set('data-tooltip-text','')
+            d['timeline_panel']=ET.tostring(tree,encoding='unicode')
+            test('dot-without-tooltip')
+            el.set('data-tooltip-text',text)
+            d['timeline_panel']=original
+            mark=marks['list'][ids[mid]]
+            parts=mark['reason']['parts']
+            why={'fact':{'Junction':{'change':'Fork','slot':0,'node':0}},
+                 'data':{'Junction':{'incoming':1,'outgoing':2}}}
+            mark['reason']['parts']=[[parts[0][0],{'causes':[why]}]]
+            d['claims'][mid]=[]
+            test('junction-dot')
+            test('non-event-dot')
+            test('silent-hover')
             geom=why['data']
             assert 'Junction' in geom
             why['data']={'State':'Elsewhere'}
@@ -46,12 +58,11 @@ def one(f):
             d['claims'][mid]=[{'claim':'OtherPathBeside'}]
             test('junction-state')
             d['claims'][mid]=claims
-            original=d['timeline_panel']
-            el.set('pointer-events','all')
-            d['timeline_panel']=ET.tostring(tree,encoding='unicode')
-            test('silent-hover')
-            el.set('pointer-events','none')
-            d['timeline_panel']=original
+            mark['reason']['parts']=parts
+            continue
+        if claims:continue
+        [(b,part)]=marks['list'][ids[mid]]['reason']['parts']
+        [why]=part['causes']
         if k=='bracket' and not trials['bracket-pointer']:
             inside=why['data']['State']['Inside']
             table=next(w for w in d['checks']['witnesses'] if w['body']==b)

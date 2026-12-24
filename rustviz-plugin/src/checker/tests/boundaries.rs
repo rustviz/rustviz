@@ -1341,6 +1341,17 @@ fn a_forwarded_parameter_still_needs_its_exact_arrow() {
         let seen=plan.checked_structure(t,&pic);
         assert_eq!(seen["parameters.forwarded"],2);
         assert!(seen.keys().all(|k|!k.starts_with("structure.")),"{seen:?}");
+        for change in 0..3 {
+            let mut test=pic.clone();
+            let c=test.columns.iter_mut().find(|c|!c.dots.is_empty()).unwrap();
+            match change {
+                0=>c.drawn.dots[0].marks.clear(),
+                1=>c.dots[0].causes.clear(),
+                _=>{c.dots.pop();}
+            }
+            let bad=plan.checked_structure(t,&test);
+            assert!(bad.contains_key("structure.3.orphan-dot"),"change {change}: {bad:?}");
+        }
         let [i,j]=pic.arrows.iter().enumerate().filter_map(|(i,a)|
             (a.from==End::Caller).then_some(i)).collect::<Vec<_>>()[..] else {panic!()};
         for change in 0..5 {

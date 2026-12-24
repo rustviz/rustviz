@@ -49,14 +49,11 @@ fn brush(d: &Drawn, state: &str) -> Brush {
     if state.ends_with("+mut") { Brush::Lent } else if state.ends_with("+shared") || !d.writable { Brush::Hollow } else { Brush::Solid }
 }
 
-/// The lane a node's dot stands on; a piece leaves and meets others there.
-fn lane_of(d: &Drawn, node: usize, else_: usize) -> usize { d.dots.iter().find(|x| x.node == node).map_or(else_, |x| x.lane) }
-
 pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Stroke> {
     let mut out = Vec::new();
     for (i, p) in d.pieces.iter().enumerate() {
         let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
-        let (xa, xb, xl) = (x(lane_of(d, p.from, p.lane)), x(lane_of(d, p.to, p.lane)), x(p.lane));
+        let (xa, xb, xl) = (x(d.meets[&p.from]), x(d.meets[&p.to]), x(p.lane));
         for (k, (from, to)) in stretches(d, p).into_iter().enumerate() {
             let mut points = vec![(if from == a { xa } else { xl }, y(from))];
             if from == a && xa != xl { points.push((xl, y(from) + SLANT)); }
@@ -95,7 +92,7 @@ pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) ->
         let lane = d.pieces.iter().filter(|p| d.rows[&p.from] < b && d.rows[&p.to] > a).map(|p| p.lane).fold(lane, usize::max);
         // (It leaves the line at its first dot and comes back at its last.)
         let at = |row: usize, last: bool| d.pieces.iter().filter(live).filter(|p| d.rows[if last { &p.to } else { &p.from }] == row)
-            .map(|p| lane_of(d, if last { p.to } else { p.from }, p.lane)).max().unwrap_or(lane);
+            .map(|p| d.meets[&if last { p.to } else { p.from }]).max().unwrap_or(lane);
         let (first, end, side) = (x(at(a, false)), x(at(b, true)), x(lane) + 15.0);
         // It is out before a lane opens beside its line, and stays until the
         // last one has closed. (Those that open at its own first dot fan out

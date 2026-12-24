@@ -28,30 +28,32 @@ impl Audit {
             let s=col.slot;
             let v=&t.vars[s];
             let d=&col.drawn;
-            for (dot,m) in d.dots.iter().zip(&col.dots) {
-                if dot.marks.is_empty() {
-                    *self.totals.entry("junctions".into()).or_default()+=1;
+            // In display coordinates every stroke touching the same
+            // endpoint meets there, even where there is no event.
+            let mut seen=BTreeMap::new();
+            let mut meet=|node,point| {
+                if seen.insert(node,point).is_some_and(|other|other!=point) {
+                    self.flag(t,"3.separated-lines",(&v.label,d.rows[&node]));
                 }
-                let junction=|change,incoming,outgoing| {
-                    let from=d.pieces.iter().filter(|p|p.from==dot.node).collect::<Vec<_>>();
-                    let to=d.pieces.iter().filter(|p|p.to==dot.node).collect::<Vec<_>>();
-                    if incoming!=to.len() || outgoing!=from.len() {return false;}
-                    match change {
-                        Change::Fork=>from.len()>1,
-                        Change::Join=>to.len()>1,
-                        Change::Start=>to.is_empty()&&!from.is_empty(),
-                        Change::End=>from.is_empty()&&!to.is_empty(),
-                        Change::State=>from.len()==1 && to.len()==1 &&
-                            (from[0].state!=to[0].state || from[0].lane!=to[0].lane),
-                    }
-                };
-                if m.causes.is_empty() || m.junction()!=dot.marks.is_empty()
-                    || m.text().is_empty()!=m.junction() || !m.causes.iter().all(|r|match (r.fact,&r.data) {
-                        (Key::Junction{slot,node,change},rustviz_words::Fact::Junction {incoming,outgoing})=>
-                            m.junction() && slot==s && node==dot.node && junction(change,*incoming,*outgoing),
-                        (Key::Junction{..}|Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>false,
-                        (_,rustviz_words::Fact::Junction {..})=>false,
-                        _=>!dot.marks.is_empty(),
+            };
+            let x=|lane:usize|lane as f64*25.;
+            let y=|row:usize|row as f64*30.;
+            for a in super::graph_lines::strokes::strokes(d,&x,&y) {
+                let piece=&d.pieces[a.of.0];
+                if a.rows.0==d.rows[&piece.from] {meet(piece.from,a.points[0]);}
+                if a.rows.1==d.rows[&piece.to] {meet(piece.to,*a.points.last().unwrap());}
+            }
+            for dot in &d.dots {meet(dot.node,(x(dot.lane),y(dot.row)));}
+            if d.dots.len()!=col.dots.len() {self.flag(t,"3.orphan-dot",&v.label);}
+            for (dot,m) in d.dots.iter().zip(&col.dots) {
+                if dot.marks.is_empty() || m.causes.is_empty() || m.text().is_empty()
+                    || m.causes.iter().any(|r|match (r.fact,&r.data) {
+                        (Key::Line(..)|Key::Header(_)|Key::Strand{..},_)=>true,
+                        (_,rustviz_words::Fact::Event {..})=>false,
+                        (Key::Entry(_),rustviz_words::Fact::State(_))=>false,
+                        (Key::Access(_),rustviz_words::Fact::State(rustviz_words::Stretch::Here(
+                            rustviz_words::State::Empty {..})))=>false,
+                        _=>true,
                     }) {
                     self.flag(t,"3.orphan-dot",(&v.label,dot.row));
                 }

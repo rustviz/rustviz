@@ -11,13 +11,8 @@ pub(crate) enum Key {
     Strand {slot:Slot,above:usize,below:usize},
     Entry(Slot), Header(Slot), Line(Slot,At), Access(Input),
     OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point), Cleanup(usize),
-    Saved(usize), Scope(Point,Slot), Junction {slot:Slot,node:usize,change:Change},
+    Saved(usize), Scope(Point,Slot),
 }
-
-/// Changes of a line are also visible events, even with no MIR
-/// operand on the row. Each has a witness in the incident pieces.
-#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
-pub(crate) enum Change { Fork, Join, Start, End, State }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Tip {
@@ -95,7 +90,6 @@ impl Reason {
             Fact::Rule(_) => Rule,
             Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
             Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
-            Fact::Junction {..} => Dot("change"),
             Fact::State(_) => Line,
             Fact::Event {what,..} => match what {
                 Event::Transfer(p) => match p {

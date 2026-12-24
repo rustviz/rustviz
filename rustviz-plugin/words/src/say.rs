@@ -69,7 +69,7 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
         Fact::Event {what,when} => return Some(Sentence {when:when.clone(),claim:event(what.clone())}),
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
-        Fact::Junction{..} | Fact::State(Stretch::Inside{..}) => return None,
+        Fact::State(Stretch::Inside{..}) => return None,
         Fact::Rule(r) => match r.clone() {
             Rule::PassingMutable {what,binding} => Claim::PassingMutable {what,binding},
             Rule::Assigning {what,noun,copies,binding} => Claim::Assigning {what,noun,copies,binding},

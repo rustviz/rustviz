@@ -107,6 +107,17 @@ def audit(page):
                         if any(inside[k]!=reason['fact']['Strand'][k] for k in ('above','below')):miss('bracket-span',mid)
                         if any('pointer-events: none' not in child.get('style','') for n in nodes for child in n):
                             miss('bracket-pointer',mid)
+        if k=='dot':
+            # Look at the actual visible glyphs, including former silent
+            # geometry. Each needs a printed claim and an event witness.
+            if missing:miss('dot-without-tooltip',mid)
+            if not claims:miss('dot-without-claim',mid)
+            def real(r):
+                f,d=r['fact'],r['data']
+                return 'Event' in d or 'State' in d and ('Entry' in f or
+                    'Access' in f and 'Empty' in d['State'].get('Here',{}))
+            if any(not part['causes'] or not all(map(real,part['causes'])) for _,part in parts):
+                miss('non-event-dot',mid)
         junction=None
         if k=='dot' and len(parts)==1 and len(parts[0][1]['causes'])==1:
             cause=parts[0][1]['causes'][0]
@@ -117,6 +128,7 @@ def audit(page):
                     miss('untyped-junction',mid)
                 else:
                     counts['junctions']+=1
+                    miss('junction-dot',mid)
                     a,b=junction['incoming'],junction['outgoing']
                     valid={'Start':a==0 and b>=1, 'End':a>=1 and b==0,
                            'State':a==b==1, 'Join':a>=2 and b>=1, 'Fork':a==1 and b>=2}

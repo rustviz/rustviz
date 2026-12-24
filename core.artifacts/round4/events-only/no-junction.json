@@ -1,0 +1,255 @@
+{
+  "counts": {
+    "after arrow": 48220,
+    "after bracket": 10125,
+    "after branch_line": 12957,
+    "after call": 20976,
+    "after closure_frame": 805,
+    "after dot": 107219,
+    "after fn": 19273,
+    "after header": 37170,
+    "after line": 172361,
+    "before arrow": 48220,
+    "before bracket": 10125,
+    "before branch_line": 12957,
+    "before call": 20976,
+    "before closure_frame": 805,
+    "before dot": 107219,
+    "before fn": 19273,
+    "before geometric": 16672,
+    "before geometric End": 4060,
+    "before geometric Fork": 3456,
+    "before geometric Join": 3335,
+    "before geometric Start": 3701,
+    "before geometric State": 2120,
+    "before header": 37170,
+    "before line": 172361,
+    "changed stroke": 916,
+    "resized": 60,
+    "translated": 856
+  },
+  "examples": {
+    "borrow_stored_through_local_ref": [
+      [
+        "a@L24-25:line:partial_privilege",
+        [
+          "68.25,815 68.25,845",
+          "71.75,815 71.75,845",
+          "70,815 70,845"
+        ],
+        [
+          "68.25,785 68.25,815",
+          "71.75,785 71.75,815",
+          "70,785 70,815"
+        ]
+      ],
+      [
+        "a@L25-26:line:partial_privilege",
+        [
+          "68.25,845 68.25,875",
+          "71.75,845 71.75,875",
+          "70,845 70,875"
+        ],
+        [
+          "68.25,815 68.25,845",
+          "71.75,815 71.75,845",
+          "70,815 70,845"
+        ]
+      ]
+    ],
+    "borrow_wording_review_1909": [
+      [
+        "a@b43_p1@L79-80:line:partial_privilege",
+        [
+          "88.25,2615 88.25,2645",
+          "91.75,2615 91.75,2645",
+          "90,2615 90,2645"
+        ],
+        [
+          "88.25,2585 88.25,2615",
+          "91.75,2585 91.75,2615",
+          "90,2585 90,2615"
+        ]
+      ],
+      [
+        "b@b43_p1@L79-80:line:partial_privilege",
+        [
+          "178.25,2615 178.25,2645",
+          "181.75,2615 181.75,2645",
+          "180,2615 180,2645"
+        ],
+        [
+          "178.25,2585 178.25,2615",
+          "181.75,2585 181.75,2615",
+          "180,2585 180,2615"
+        ]
+      ]
+    ],
+    "field_moves_with_struct_1283": [
+      [
+        "n@L40-41:line:partial_privilege",
+        [
+          "138.25,1415 138.25,1445",
+          "141.75,1415 141.75,1445",
+          "140,1415 140,1445"
+        ],
+        [
+          "138.25,1355 138.25,1385",
+          "141.75,1355 141.75,1385",
+          "140,1355 140,1385"
+        ]
+      ],
+      [
+        "n@L41-42:line:partial_privilege",
+        [
+          "138.25,1445 138.25,1475",
+          "141.75,1445 141.75,1475",
+          "140,1445 140,1475"
+        ],
+        [
+          "138.25,1385 138.25,1415",
+          "141.75,1385 141.75,1415",
+          "140,1385 140,1415"
+        ]
+      ]
+    ],
+    "move_into_deref_one_dot_1192": [
+      [
+        "p.name@L12-13:line:full_privilege",
+        [
+          "210,395 210,455",
+          "210,395 210,455"
+        ],
+        [
+          "210,395 210,425",
+          "210,395 210,425"
+        ]
+      ],
+      [
+        "p.name@L13-14:line:full_privilege",
+        [
+          "210,455 210,485",
+          "210,455 210,485"
+        ],
+        [
+          "210,425 210,455",
+          "210,425 210,455"
+        ]
+      ]
+    ],
+    "p4_reference_segments": [
+      [
+        "call_left@L146-147:line:partial_privilege",
+        [
+          "201.25,4475 201.25,4505",
+          "204.75,4475 204.75,4505",
+          "203,4475 203,4505"
+        ],
+        [
+          "201.25,4445 201.25,4475",
+          "204.75,4445 204.75,4475",
+          "203,4445 203,4475"
+        ]
+      ],
+      [
+        "call_left@L147-148:line:partial_privilege",
+        [
+          "201.25,4505 201.25,4535",
+          "204.75,4505 204.75,4535",
+          "203,4505 203,4535"
+        ],
+        [
+          "201.25,4475 201.25,4505",
+          "204.75,4475 204.75,4505",
+          "203,4475 203,4505"
+        ]
+      ]
+    ],
+    "ref_write_through_local_mut_ref_1361": [
+      [
+        "a1@b16_p0@L63-64:line:partial_privilege",
+        [
+          "68.25,2255 68.25,2285",
+          "71.75,2255 71.75,2285",
+          "70,2255 70,2285"
+        ],
+        [
+          "68.25,2105 68.25,2135",
+          "71.75,2105 71.75,2135",
+          "70,2105 70,2135"
+        ]
+      ],
+      [
+        "a1@b16_p0@L64-65:line:partial_privilege",
+        [
+          "68.25,2285 68.25,2315",
+          "71.75,2285 71.75,2315",
+          "70,2285 70,2315"
+        ],
+        [
+          "68.25,2135 68.25,2165",
+          "71.75,2135 71.75,2165",
+          "70,2135 70,2165"
+        ]
+      ]
+    ],
+    "struct_literal_moves_1173": [
+      [
+        "a2@L19-20:line:partial_privilege",
+        [
+          "788.25,665 788.25,695",
+          "791.75,665 791.75,695",
+          "790,665 790,695"
+        ],
+        [
+          "788.25,635 788.25,665",
+          "791.75,635 791.75,665",
+          "790,635 790,665"
+        ]
+      ],
+      [
+        "a2@L20-21:line:partial_privilege",
+        [
+          "788.25,695 788.25,725",
+          "791.75,695 791.75,725",
+          "790,695 790,725"
+        ],
+        [
+          "788.25,665 788.25,695",
+          "791.75,665 791.75,695",
+          "790,665 790,695"
+        ]
+      ]
+    ]
+  },
+  "files": 4706,
+  "programs": {
+    "after arrow": 4673,
+    "after bracket": 2555,
+    "after branch_line": 2338,
+    "after call": 4176,
+    "after closure_frame": 530,
+    "after dot": 4704,
+    "after fn": 4207,
+    "after header": 4704,
+    "after line": 4680,
+    "before arrow": 4673,
+    "before bracket": 2555,
+    "before branch_line": 2338,
+    "before call": 4176,
+    "before closure_frame": 530,
+    "before dot": 4704,
+    "before fn": 4207,
+    "before geometric": 2831,
+    "before geometric End": 1319,
+    "before geometric Fork": 1391,
+    "before geometric Join": 1439,
+    "before geometric Start": 1203,
+    "before geometric State": 903,
+    "before header": 4704,
+    "before line": 4680,
+    "changed stroke": 7,
+    "resized": 7,
+    "translated": 7
+  }
+}

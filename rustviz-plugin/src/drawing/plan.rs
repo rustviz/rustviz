@@ -35,9 +35,6 @@ impl Mark {
             (&r.data,limit)
         })))
     }
-    pub(crate) fn junction(&self)->bool {
-        matches!(&self.causes[..],[Reason {data:Fact::Junction {..},..}])
-    }
     fn add(&mut self, reason:Reason) {
         if !self.causes.contains(&reason) { self.causes.push(reason); }
     }
@@ -371,30 +368,6 @@ impl Plan {
         lines
     }
 
-    fn junction(&self,t:&Table,c:usize,d:&l::Drawn,dot:&l::Dot) -> Option<Reason> {
-        let (into,out):(Vec<_>,Vec<_>)=d.pieces.iter().filter(|p|p.from==dot.node||p.to==dot.node)
-            .partition(|p|p.to==dot.node);
-        let (change,p,above)=match (&into[..],&out[..]) {
-            ([],[])=>return None,
-            ([],[p,..])=>(Change::Start,*p,false),
-            ([p,..],[])=>(Change::End,*p,true),
-            ([p],[q]) if p.state==q.state && p.lane==q.lane => return None,
-            ([_],[q])=>(Change::State,*q,false),
-            ([p],[_,_,..])=>(Change::Fork,*p,true),
-            ([_,_,..],[p,..])=>(Change::Join,*p,false),
-        };
-        let spans=stretches(d,p);
-        let &(a,b)=if above {spans.last()} else {spans.first()}?;
-        let edge=d.leaves.entering(p,a,b);
-        let (at,way)=match t.graph.edges.get(edge) {
-            Some(e)=>(if above {e.to} else {e.from},Some(edge)),
-            None=>(0,None), // parameter edge
-        };
-        let fact=Key::Junction {slot:self.slots[c],node:dot.node,change};
-        let site=Evidence {row:dot.row,..Evidence::new(t,fact,at,way)};
-        Some(Reason {site,data:Fact::Junction {incoming:into.len(),outgoing:out.len()}})
-    }
-
     fn shown(&self,t:&Table,c:usize,mut d:l::Drawn) -> Shown {
         let s=self.slots[c];
         let mut site=Evidence::new(t,Key::Header(s),0,None);
@@ -403,17 +376,11 @@ impl Plan {
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
             Reason {site:site.clone(),data:Fact::Rule(rule)}).collect(),..Default::default()};
         let mut dots=Vec::new();
-        let mut kept=vec![];
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 self.add(t,&mut mark,self.pins[c][m].clone().placed(t,dot.row,jump));
             }
-            if dot.marks.is_empty() {
-                let Some(change)=self.junction(t,c,&d,dot) else {continue};
-                mark.add(change);
-            }
-            kept.push(dot.clone());
             mark.causes.sort_by_key(|r| match &r.data {
                 Fact::Event {what:Event::Leaves {..},..} => 1,
                 Fact::Event {what:Event::Destruction(_),..} => 2,
@@ -421,7 +388,6 @@ impl Plan {
             });
             dots.push(mark);
         }
-        d.dots=kept;
         let lines=self.lines(t,c,&mut d);
         let strand=super::strands::sections(t,s,&d,&lines);
         Shown {slot:s,header,drawn:d,dots,lines,strand}

@@ -138,7 +138,5 @@ pub enum Rule {
 pub enum Fact<A> {
     Event { what:Event<A>, when:Option<Case> },
     State(Stretch),
-    /// A change in the incident lines. It has no statement gap of its own.
-    Junction { incoming:usize, outgoing:usize },
     Rule(Rule),
 }

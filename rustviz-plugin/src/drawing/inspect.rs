@@ -52,7 +52,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             let text=mark.text();
             let inside=matches!(&mark.causes[..],[r] if matches!(r.data,rustviz_words::Fact::State(
                 rustviz_words::Stretch::Inside{above,below}) if above==first && below==last && kind=="line"));
-            if text.is_empty()!=(inside || kind=="dot" && mark.junction()) { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
+            if text.is_empty()!=inside { unknown.push((t.name.clone(),format!("{label} {kind} L{first}-{last}"))); }
             for w in text.wordings() {
                 *counts.entry(format!("kind.{}",w.number())).or_default()+=1;
                 *counts.entry(format!("word.{}",w.id())).or_default()+=1;

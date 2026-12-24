@@ -291,7 +291,6 @@ fn triangle(drops: Falls, x: f64, y: f64) -> (u8, String) {
 /// A dot the model painter drew: its tooltip and `data-rv-*` attributes,
 /// written out by `DotLayer::flush` with any call icon on it.
 pub(super) struct PaintedGlyph {
-    junction: bool,
     hash: u64,
     x: i64,
     y: i64,
@@ -419,10 +418,7 @@ fn render_call(call: &PendingDot, y: i64, hit: &str, registry: &Handlebars, ctx:
 /// A dot the model painter drew, with no call icon on it.
 fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
     let (hash, x, y, rv) = (glyph.hash, glyph.x, glyph.y, glyph.rv.clone());
-    if glyph.junction {
-        debug_assert!(glyph.drop == Falls::Never);
-        format!("        <circle cx=\"{x}\" cy=\"{y}\" r=\"5\" data-hash=\"{hash}\" pointer-events=\"none\"{rv}/>\n")
-    } else if glyph.drop != Falls::Never {
+    if glyph.drop != Falls::Never {
         let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
         format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
     } else {

@@ -32,6 +32,8 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Delivered loan](reborrow/results.json) | 6093/2047 | 4037/1353 | 3385/1060 | 1644/621 | 5483/1115 |
 | [Exit of the loop](deadlines/results.json) | 6109/2050 | 4053/1356 | 3401/1063 | 1660/624 | 5483/1115 |
 | [Overlapping loans](concurrent/results.json) | 6089/2046 | 4033/1352 | 3381/1059 | 1640/620 | 5483/1115 |
+| [Detached lines, rejected](disconnected-trial/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
+| [Dots only at events](events-only/results.json) | 6088/2046 | 4032/1352 | 3380/1058 | 1639/619 | 5484/1116 |
 
 ## Which way did the pattern go?
 
@@ -246,3 +248,13 @@ I followed each distinct place and permission through the graph, including edges
 - [55 changes](concurrent/limit-changes.json), including 18 new rows inside the corresponding rustc spans. 35 promises at a terminal point and two with divergent last rows went away. None of the 9,309 numeric line captions and 324 numeric echoes now lacks a release. [All paths](concurrent/deadlines.json.gz) and [differences](concurrent/limit-changes.json.gz).
 - [44 differences](concurrent/deadlines.json) with the rows of other end marks remain, down from 65. 23 are outside the raw release span, down from 45. The release at the old value of an assignment such as `h = if …` may refer just to `h`, while the assignment ends several rows later. The count retains these. The twelve same-row echoes and the numbering of hidden lines are still open.
 - [Review](concurrent/disputes.json.gz) fell by 20, including 17 at statement gaps. One endpoint objection now quotes L13 in place of L12. All 12,011 judge controls still worked. Structure checks found no mismatch across 4,486 programs.
+
+### Where do the lines meet?
+
+The maintainer changed the rule in note 47. A dot must mark an event. A turn, fork or join is visible in the line itself. I removed the extra reasons, the corresponding circle type and the exception for blank hovers. On 4,706 programs 16,672 dots disappeared, including 3,456 forks and 3,335 joins. Every one of the 107,219 remaining dots has words, a claim and a reason. The [mutation test](events-only/geometry-trials.json) found every planted silent event, missing hover and false junction. There are 4,704 files with dots.
+
+[The first picture](disconnected-trial/written32-shots-forks.png) showed a failure the text and endpoint checks missed. In the first program the purple line of `i` begins a second lane on L7 with a gap. In the second, the orange lane to the return on L14 has the same fault. The painter used the dot's lane as its meeting point. I changed the retained stroking code to use the lane assigned to the meeting point itself. Every input and output of a meeting must reach the same coordinates even when no dot is drawn. [Corrected picture](events-only/written32b-shots-forks.png).
+
+The [independent comparison](../tools/no_junction.py) reads the actual XML and the full data for every mark, keeping multiplicities. The [rejected change](disconnected-trial/no-junction.json) altered bends on 6,369 strokes in 1,927 files. The [corrected one](events-only/no-junction.json) changed none. Among 185,318 line segments, 856 moved and 60 changed length in seven programs where the arrows take less vertical space. None of the marks other than the 16,672 silent dots changed its evidence, claim or words. The structure checks on 4,486 programs found no separated endpoints. I discarded a measurement which built the SVG driver again after work had begun on changing the wordings. All the page measurements above use the clean rebuild.
+
+The [one fewer objection](events-only/disputes.json.gz) was replaced by an undecided case about the exact same text, "Its Result<&mut String, String> is dropped here." at L19 in `learner/generics_stack_limit`. No credit for correcting it. The table retains the change in all four counts. All 12,011 judge controls still fired.

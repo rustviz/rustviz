@@ -137,6 +137,8 @@ pub(crate) struct Drawn {
     pub ink: Vec<Vec<Ink>>,
     pub dots: Vec<Dot>,
     pub lanes: usize,
+    /// Lane where all pieces at a node meet, with or without an event.
+    pub meets:BTreeMap<usize,usize>,
     /// The rows on which some path runs code.
     pub code: Rc<BTreeSet<usize>>,
     /// Per node a line starts at, the rows all of whose code ran before it.
@@ -760,14 +762,14 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     share(&mut kept, usize::MAX, &at, &events);
     let lane = place(&mut kept, start, &at, &events);
     let mut dots: BTreeMap<usize, Dot> = BTreeMap::new();
-    let nodes: BTreeSet<usize> = kept.iter().flat_map(|p| [p.from, p.to]).chain(marks.keys().copied()).collect();
-    for n in nodes {
-        let what = marks.get(&n).cloned().unwrap_or_default();
+    // A lane can turn, split or join without an event. Only pins
+    // supplied by the ledger have a reason to put a dot on the line.
+    for (n,pins) in of {
+        let what = marks.remove(&n).unwrap();
         let on_line = lane.get(&n).copied().or_else(|| kept.iter().find(|p| p.passes.contains(&n)).map(|p| p.lane)).or_else(|| kept.iter()
             .filter(|p| at(p.from) < at(n) && at(n) < at(p.to) && p.rows.contains(&at(n))).map(|p| p.lane).min())
             .or_else(|| kept.iter().filter(|p| at(p.from) < at(n) && at(n) < at(p.to)).map(|p| p.lane).min());
         let structure = kept.iter().any(|p| p.from == n || p.to == n);
-        if !structure && what.is_empty() { continue; }
         let lane = on_line.unwrap_or(0);
         // (Its own lane goes on past the row on which that path ends.)
         // (And no line of its own waits for it: a value that moved away has its
@@ -796,7 +798,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
         let field = c.places.contains('.');
         if field && !spur && falls == Falls::Never && ["scope", "drop", "drop-if"].iter().any(|w| what.contains(*w)) && what.iter().all(|w| matches!(w.as_str(), "scope" | "end" | "gives" | "drop" | "drop-if")) && structure && !kept.iter().any(|p| p.from == n) { continue; }
         dots.insert(n, Dot { node: n, row: at(n), what, lane, spur, falls, tick_falls, nodes: common.members.get(&n).into_iter().flatten().map(|&m| u.nodes[m].0).collect(),
-            marks: of.remove(&n).unwrap_or_default(), unrun });
+            marks: pins, unrun });
     }
     let mut valued = 0;
     let mut unlined = Vec::new();
@@ -808,7 +810,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let before = kept.iter().map(|p| p.from).collect::<BTreeSet<_>>().into_iter().map(|from| (from, common.before(u, row, from))).collect();
     let lanes = kept.iter().map(|p| p.lane + 1).max().unwrap_or(1);
     let rows = kept.iter().flat_map(|p| [p.from, p.to]).chain(dots.keys().copied()).map(|n| (n, at(n))).collect();
-    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
+    Drawn { name: c.name.clone(), hash: c.hash, reference: c.reference.clone(), writable: c.writable, code: common.code.clone(), before, pieces: kept, ink: vec![], dots: dots.into_values().collect(), lanes, meets:lane, rows, leaves: Leaves { of: common.leaves.clone(), begins }, valued, unlined }
 }
 
 /// What becomes of the value on the ways through a dot: each way that goes on
