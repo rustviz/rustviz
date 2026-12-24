@@ -331,7 +331,6 @@ pub(crate) fn render_crate(
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
       let t=checker::read(tcx,def_id);
-      if checking {witnesses.push(checker::inventory::witnesses(&t));}
       if export.is_some() {
         inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
       }
@@ -340,6 +339,11 @@ pub(crate) fn render_crate(
       let mut plan=drawing::project(&t);
       let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns,&ctx.bindings);
       let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
+      if checking {
+        let mut witness=checker::inventory::witnesses(&t);
+        witness["gap_table"]=plan.inspected_gaps(&t);
+        witnesses.push(witness);
+      }
       for (&reason,&n) in &graph.hidden.by { *hidden.entry(reason).or_insert(0usize)+=n; }
       for (n,step) in t.steps.iter().enumerate() {
         if step.unlisted==Some(checker::Outside::Assembly) {

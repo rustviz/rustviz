@@ -129,9 +129,9 @@ pub(crate) struct Binding {
 
 pub(crate) struct BodySource {
     pub ops:Operations,
-    /// Whether this exit leads to a written statement boundary, including
-    /// the end of a block. This is independent of how it was lowered.
-    later:Vec<bool>,
+    /// First written gaps on each way, including the end of a block.
+    /// An exit without a following gap cannot show a loan ending.
+    next:Vec<BTreeSet<At>>,
     pub cleanup:BTreeMap<Point,Entrances>,
     pub span: Span,
     pub first: usize,
@@ -218,7 +218,8 @@ impl BodySource {
         } else {original};
         self.case(arms,row).or_else(||self.case(arms,previous))
     }
-    pub fn visible(&self,e:Way) -> bool {self.later[e]}
+    pub fn following(&self,e:Way) -> &BTreeSet<At> {&self.next[e]}
+    pub fn visible(&self,e:Way) -> bool {!self.following(e).is_empty()}
     pub fn divides(&self,g:&Graph,at:Point) -> bool {
         g.nodes[at].after.iter().filter(|&&e|self.visible(e)).nth(1).is_some()
     }
@@ -704,15 +705,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
             tail(&sites,n,&mut tails);
         }
     }
-    // Seed with the *incoming ways*, not all entrances to a shared
-    // successor. A back edge need not re-enter the gap before its loop.
-    let mut later=vec![false;g.edges.len()];
-    let incoming=&syntax.ops.stops;
-    for &e in incoming {later[e]=true;}
-    g.visit(incoming.iter().map(|&e|g.edges[e].from),Direction::Backward,true,|n| {
-        for &e in &g.nodes[n].before {later[e]=true;}
-        true
-    });
+    let next=syntax.ops.first_gaps(g);
     for (n,site) in sites.iter_mut().enumerate() {
         // A replacement happens after evaluating this assignment's
         // right side. Its enclosing statement may contain other arms
@@ -730,7 +723,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource { ops:syntax.ops, later, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource { ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }
@@ -840,6 +833,26 @@ impl Surface<'_> {
 
 impl Operations {
     pub fn separates(&self,e:Way)->bool {self.stops.contains(&e)}
+
+    /// Stop at the *incoming ways* of a gap. A back edge into
+    /// the same instruction can skip the gap before the loop.
+    fn first_gaps(&self,g:&Graph)->Vec<BTreeSet<At>> {
+        let mut next=vec![BTreeSet::new();g.edges.len()];
+        for (i,cut) in self.cuts.iter().enumerate() {
+            for &n in &cut.points {
+                let at=self.at(GapId(i),g,n);
+                let starts=g.nodes[n].before.iter().filter(|e|cut.ways.contains(e))
+                    .map(|&e|{next[e].insert(at);g.edges[e].from}).collect::<Vec<_>>();
+                g.through(starts,Direction::Backward,|e|!self.separates(e),|p| {
+                    for &e in &g.nodes[p].before {
+                        if !self.separates(e) {next[e].insert(at);}
+                    }
+                    true
+                });
+            }
+        }
+        next
+    }
 
     /// A written position can be reached by only a subset of the
     /// predecessors of its first instruction. Join just those results,

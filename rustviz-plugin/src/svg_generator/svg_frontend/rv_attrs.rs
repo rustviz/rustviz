@@ -102,6 +102,7 @@ impl Identity {
         for id in parts {
             for (body,reason) in id.parts {
                 if let Some((_,m))=out.parts.iter_mut().find(|p|p.0==body) {
+                    m.following.extend(reason.following);
                     for r in reason.causes { if !m.causes.contains(&r) { m.causes.push(r); } }
                 } else { out.parts.push((body,reason)); }
             }
@@ -110,7 +111,7 @@ impl Identity {
     }
     pub fn body(&self)->Option<u32> { self.parts.first().map(|p|p.0) }
     pub fn text(&self)->rustviz_words::Caption {
-        rustviz_words::caption(self.parts.iter().flat_map(|(_,m)|m.causes.iter().map(|r| &r.data)))
+        drawing::Mark::together(self.parts.iter().map(|(_,m)|m))
     }
     fn attrs(&self) -> String {
         let Some(body)=self.body() else { return String::new() };

@@ -1,0 +1,1181 @@
+[
+  {
+    "program": "ref_reassigned_other_ref_dead_1439",
+    "row": 1,
+    "was": "// A reference given a new value (`r1 = &t1;`) while another reference to",
+    "now": "// A reference given a new value (`r1 = &t1;`) while another reference to",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "known_bugs__1694_nested_overlapping_loans",
+    "row": 1,
+    "was": "// Known bug, from the closed 2.x fix PRs (cx/cx-c04); kept as a RustViz 3 regression case.",
+    "now": "// Known bug, from the closed 2.x fix PRs (cx/cx-c04); kept as a RustViz 3 regression case.",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "arm_binding_value_1327",
+    "row": 1,
+    "was": "// #1327: `let r = match o { Some(x) => x, None => \"d\" };` crashed: r was",
+    "now": "// #1327: `let r = match o { Some(x) => x, None => \"d\" };` crashed: r was",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "branch_mut_lend_move_1132",
+    "row": 1,
+    "was": "// #1132: a value mutably lent in one branch and moved in another is",
+    "now": "// #1132: a value mutably lent in one branch and moved in another is",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "ref_reassigned_other_ref_dead_1439",
+    "row": 67,
+    "was": "        r5 = &t5;",
+    "now": "        r5 = &t5; drop(s5);",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `s5` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 1819,
+            "byte_end": 1821,
+            "line_start": 67,
+            "line_end": 67,
+            "column_start": 24,
+            "column_end": 26,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "        r5 = &t5; drop(s5);",
+                "highlight_start": 24,
+                "highlight_end": 26
+              }
+            ],
+            "label": "move out of `s5` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1780,
+            "byte_end": 1783,
+            "line_start": 65,
+            "line_end": 65,
+            "column_start": 14,
+            "column_end": 17,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let x5 = &s5;",
+                "highlight_start": 14,
+                "highlight_end": 17
+              }
+            ],
+            "label": "borrow of `s5` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1689,
+            "byte_end": 1691,
+            "line_start": 62,
+            "line_end": 62,
+            "column_start": 9,
+            "column_end": 11,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s5 = String::from(\"x\");",
+                "highlight_start": 9,
+                "highlight_end": 11
+              }
+            ],
+            "label": "binding `s5` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1890,
+            "byte_end": 1892,
+            "line_start": 71,
+            "line_end": 71,
+            "column_start": 20,
+            "column_end": 22,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    println!(\"{}\", x5);",
+                "highlight_start": 20,
+                "highlight_end": 22
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                "byte_start": 4432,
+                "byte_end": 4465,
+                "line_start": 146,
+                "line_end": 146,
+                "column_start": 28,
+                "column_end": 61,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                    "highlight_start": 28,
+                    "highlight_end": 61
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": {
+                  "span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                    "byte_start": 4432,
+                    "byte_end": 4465,
+                    "line_start": 146,
+                    "line_end": 146,
+                    "column_start": 28,
+                    "column_end": 61,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                        "highlight_start": 28,
+                        "highlight_end": 61
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": {
+                      "span": {
+                        "file_name": "<anon>",
+                        "byte_start": 1875,
+                        "byte_end": 1893,
+                        "line_start": 71,
+                        "line_end": 71,
+                        "column_start": 5,
+                        "column_end": 23,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "    println!(\"{}\", x5);",
+                            "highlight_start": 5,
+                            "highlight_end": 23
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      },
+                      "macro_decl_name": "println!",
+                      "def_site_span": {
+                        "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                        "byte_start": 4310,
+                        "byte_end": 4330,
+                        "line_start": 141,
+                        "line_end": 141,
+                        "column_start": 1,
+                        "column_end": 21,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "macro_rules! println {",
+                            "highlight_start": 1,
+                            "highlight_end": 21
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      }
+                    }
+                  },
+                  "macro_decl_name": "$crate::format_args_nl!",
+                  "def_site_span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/macros/mod.rs",
+                    "byte_start": 36165,
+                    "byte_end": 36192,
+                    "line_start": 1025,
+                    "line_end": 1025,
+                    "column_start": 5,
+                    "column_end": 32,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "    macro_rules! format_args_nl {",
+                        "highlight_start": 5,
+                        "highlight_end": 32
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": null
+                  }
+                }
+              },
+              "macro_decl_name": "desugaring of format string literal",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 1783,
+                "byte_end": 1783,
+                "line_start": 65,
+                "line_end": 65,
+                "column_start": 17,
+                "column_end": 17,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let x5 = &s5;",
+                    "highlight_start": 17,
+                    "highlight_end": 17
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `s5` because it is borrowed\n  --> <anon>:67:24\n   |\n62 |     let s5 = String::from(\"x\");\n   |         -- binding `s5` declared here\n...\n65 |     let x5 = &s5;\n   |              --- borrow of `s5` occurs here\n66 |     if c {\n67 |         r5 = &t5; drop(s5);\n   |                        ^^ move out of `s5` occurs here\n...\n71 |     println!(\"{}\", x5);\n   |                    -- borrow later used here\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n65 |     let x5 = &s5.clone();\n   |                 ++++++++\n\n"
+      }
+    ]
+  },
+  {
+    "program": "ref_reassigned_other_ref_dead_1439",
+    "row": 69,
+    "was": "        println!(\"{}\", r5);",
+    "now": "        println!(\"{}\", r5); drop(s5);",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `s5` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 1860,
+            "byte_end": 1862,
+            "line_start": 69,
+            "line_end": 69,
+            "column_start": 34,
+            "column_end": 36,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "        println!(\"{}\", r5); drop(s5);",
+                "highlight_start": 34,
+                "highlight_end": 36
+              }
+            ],
+            "label": "move out of `s5` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1780,
+            "byte_end": 1783,
+            "line_start": 65,
+            "line_end": 65,
+            "column_start": 14,
+            "column_end": 17,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let x5 = &s5;",
+                "highlight_start": 14,
+                "highlight_end": 17
+              }
+            ],
+            "label": "borrow of `s5` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1689,
+            "byte_end": 1691,
+            "line_start": 62,
+            "line_end": 62,
+            "column_start": 9,
+            "column_end": 11,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s5 = String::from(\"x\");",
+                "highlight_start": 9,
+                "highlight_end": 11
+              }
+            ],
+            "label": "binding `s5` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1890,
+            "byte_end": 1892,
+            "line_start": 71,
+            "line_end": 71,
+            "column_start": 20,
+            "column_end": 22,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    println!(\"{}\", x5);",
+                "highlight_start": 20,
+                "highlight_end": 22
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                "byte_start": 4432,
+                "byte_end": 4465,
+                "line_start": 146,
+                "line_end": 146,
+                "column_start": 28,
+                "column_end": 61,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                    "highlight_start": 28,
+                    "highlight_end": 61
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": {
+                  "span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                    "byte_start": 4432,
+                    "byte_end": 4465,
+                    "line_start": 146,
+                    "line_end": 146,
+                    "column_start": 28,
+                    "column_end": 61,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                        "highlight_start": 28,
+                        "highlight_end": 61
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": {
+                      "span": {
+                        "file_name": "<anon>",
+                        "byte_start": 1875,
+                        "byte_end": 1893,
+                        "line_start": 71,
+                        "line_end": 71,
+                        "column_start": 5,
+                        "column_end": 23,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "    println!(\"{}\", x5);",
+                            "highlight_start": 5,
+                            "highlight_end": 23
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      },
+                      "macro_decl_name": "println!",
+                      "def_site_span": {
+                        "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                        "byte_start": 4310,
+                        "byte_end": 4330,
+                        "line_start": 141,
+                        "line_end": 141,
+                        "column_start": 1,
+                        "column_end": 21,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "macro_rules! println {",
+                            "highlight_start": 1,
+                            "highlight_end": 21
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      }
+                    }
+                  },
+                  "macro_decl_name": "$crate::format_args_nl!",
+                  "def_site_span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/macros/mod.rs",
+                    "byte_start": 36165,
+                    "byte_end": 36192,
+                    "line_start": 1025,
+                    "line_end": 1025,
+                    "column_start": 5,
+                    "column_end": 32,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "    macro_rules! format_args_nl {",
+                        "highlight_start": 5,
+                        "highlight_end": 32
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": null
+                  }
+                }
+              },
+              "macro_decl_name": "desugaring of format string literal",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 1783,
+                "byte_end": 1783,
+                "line_start": 65,
+                "line_end": 65,
+                "column_start": 17,
+                "column_end": 17,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let x5 = &s5;",
+                    "highlight_start": 17,
+                    "highlight_end": 17
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `s5` because it is borrowed\n  --> <anon>:69:34\n   |\n62 |     let s5 = String::from(\"x\");\n   |         -- binding `s5` declared here\n...\n65 |     let x5 = &s5;\n   |              --- borrow of `s5` occurs here\n...\n69 |         println!(\"{}\", r5); drop(s5);\n   |                                  ^^ move out of `s5` occurs here\n70 |     }\n71 |     println!(\"{}\", x5);\n   |                    -- borrow later used here\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n65 |     let x5 = &s5.clone();\n   |                 ++++++++\n\n"
+      }
+    ]
+  },
+  {
+    "program": "ref_reassigned_other_ref_dead_1439",
+    "row": 71,
+    "was": "    println!(\"{}\", x5);",
+    "now": "    println!(\"{}\", x5); drop(s5);",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "known_bugs__1694_nested_overlapping_loans",
+    "row": 25,
+    "was": "    }",
+    "now": "    } else { drop(v17); }",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `v17` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 664,
+            "byte_end": 667,
+            "line_start": 25,
+            "line_end": 25,
+            "column_start": 19,
+            "column_end": 22,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    } else { drop(v17); }",
+                "highlight_start": 19,
+                "highlight_end": 22
+              }
+            ],
+            "label": "move out of `v17` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 528,
+            "byte_end": 531,
+            "line_start": 19,
+            "line_end": 19,
+            "column_start": 20,
+            "column_end": 23,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let other17 = &v17[0];",
+                "highlight_start": 20,
+                "highlight_end": 23
+              }
+            ],
+            "label": "borrow of `v17` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 467,
+            "byte_end": 470,
+            "line_start": 18,
+            "line_end": 18,
+            "column_start": 11,
+            "column_end": 14,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "fn direct(v17: Vec<String>, c: bool, s17: String) {",
+                "highlight_start": 11,
+                "highlight_end": 14
+              }
+            ],
+            "label": "binding `v17` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 676,
+            "byte_end": 683,
+            "line_start": 26,
+            "line_end": 26,
+            "column_start": 5,
+            "column_end": 12,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    other17.len();",
+                "highlight_start": 5,
+                "highlight_end": 12
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 531,
+                "byte_end": 531,
+                "line_start": 19,
+                "line_end": 19,
+                "column_start": 23,
+                "column_end": 23,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let other17 = &v17[0];",
+                    "highlight_start": 23,
+                    "highlight_end": 23
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `v17` because it is borrowed\n  --> <anon>:25:19\n   |\n18 | fn direct(v17: Vec<String>, c: bool, s17: String) {\n   |           --- binding `v17` declared here\n19 |     let other17 = &v17[0];\n   |                    --- borrow of `v17` occurs here\n...\n25 |     } else { drop(v17); }\n   |                   ^^^ move out of `v17` occurs here\n26 |     other17.len();\n   |     ------- borrow later used here\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n19 |     let other17 = &v17.clone()[0];\n   |                       ++++++++\n\n"
+      }
+    ]
+  },
+  {
+    "program": "known_bugs__1694_nested_overlapping_loans",
+    "row": 26,
+    "was": "    other17.len();",
+    "now": "    other17.len(); drop(v17);",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "arm_binding_value_1327",
+    "row": 17,
+    "was": "    let r2 = if let Some(x2) = o2 { x2 } else { d2 };",
+    "now": "let r2 = if let Some(x2) = o2 { drop(s2); x2 } else { d2 };",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `s2` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 624,
+            "byte_end": 626,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 38,
+            "column_end": 40,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let r2 = if let Some(x2) = o2 { drop(s2); x2 } else { d2 };",
+                "highlight_start": 38,
+                "highlight_end": 40
+              }
+            ],
+            "label": "move out of `s2` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 581,
+            "byte_end": 584,
+            "line_start": 16,
+            "line_end": 16,
+            "column_start": 36,
+            "column_end": 39,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let o2: Option<&String> = Some(&s2);",
+                "highlight_start": 36,
+                "highlight_end": 39
+              }
+            ],
+            "label": "borrow of `s2` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 503,
+            "byte_end": 505,
+            "line_start": 14,
+            "line_end": 14,
+            "column_start": 9,
+            "column_end": 11,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s2 = String::from(\"hi\");",
+                "highlight_start": 9,
+                "highlight_end": 11
+              }
+            ],
+            "label": "binding `s2` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 629,
+            "byte_end": 631,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 43,
+            "column_end": 45,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "let r2 = if let Some(x2) = o2 { drop(s2); x2 } else { d2 };",
+                "highlight_start": 43,
+                "highlight_end": 45
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 584,
+                "byte_end": 584,
+                "line_start": 16,
+                "line_end": 16,
+                "column_start": 39,
+                "column_end": 39,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let o2: Option<&String> = Some(&s2);",
+                    "highlight_start": 39,
+                    "highlight_end": 39
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `s2` because it is borrowed\n  --> <anon>:17:38\n   |\n14 |     let s2 = String::from(\"hi\");\n   |         -- binding `s2` declared here\n15 |     let d2 = &s2;\n16 |     let o2: Option<&String> = Some(&s2);\n   |                                    --- borrow of `s2` occurs here\n17 | let r2 = if let Some(x2) = o2 { drop(s2); x2 } else { d2 };\n   |                                      ^^   -- borrow later used here\n   |                                      |\n   |                                      move out of `s2` occurs here\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n16 |     let o2: Option<&String> = Some(&s2.clone());\n   |                                       ++++++++\n\n"
+      }
+    ]
+  },
+  {
+    "program": "arm_binding_value_1327",
+    "row": 17,
+    "was": "    let r2 = if let Some(x2) = o2 { x2 } else { d2 };",
+    "now": "let r2 = if let Some(x2) = o2 { x2 } else { drop(s2); d2 };",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot move out of `s2` because it is borrowed",
+        "code": {
+          "code": "E0505",
+          "explanation": "A value was moved out while it was still borrowed.\n\nErroneous code example:\n\n```compile_fail,E0505\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let _ref_to_val: &Value = &x;\n    eat(x);\n    borrow(_ref_to_val);\n}\n```\n\nHere, the function `eat` takes ownership of `x`. However,\n`x` cannot be moved because the borrow to `_ref_to_val`\nneeds to last till the function `borrow`.\nTo fix that you can do a few different things:\n\n* Try to avoid moving the variable.\n* Release borrow before move.\n* Implement the `Copy` trait on the type.\n\nExamples:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: &Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    eat(&x); // pass by reference, if it's possible\n    borrow(ref_to_val);\n}\n```\n\nOr:\n\n```\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n\n    let ref_to_val: &Value = &x;\n    borrow(ref_to_val);\n    // ref_to_val is no longer used.\n    eat(x);\n}\n```\n\nOr:\n\n```\n#[derive(Clone, Copy)] // implement Copy trait\nstruct Value {}\n\nfn borrow(val: &Value) {}\n\nfn eat(val: Value) {}\n\nfn main() {\n    let x = Value{};\n    let ref_to_val: &Value = &x;\n    eat(x); // it will be copied here.\n    borrow(ref_to_val);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 636,
+            "byte_end": 638,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 50,
+            "column_end": 52,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "let r2 = if let Some(x2) = o2 { x2 } else { drop(s2); d2 };",
+                "highlight_start": 50,
+                "highlight_end": 52
+              }
+            ],
+            "label": "move out of `s2` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 541,
+            "byte_end": 544,
+            "line_start": 15,
+            "line_end": 15,
+            "column_start": 14,
+            "column_end": 17,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let d2 = &s2;",
+                "highlight_start": 14,
+                "highlight_end": 17
+              }
+            ],
+            "label": "borrow of `s2` occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 503,
+            "byte_end": 505,
+            "line_start": 14,
+            "line_end": 14,
+            "column_start": 9,
+            "column_end": 11,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s2 = String::from(\"hi\");",
+                "highlight_start": 9,
+                "highlight_end": 11
+              }
+            ],
+            "label": "binding `s2` declared here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 641,
+            "byte_end": 643,
+            "line_start": 17,
+            "line_end": 17,
+            "column_start": 55,
+            "column_end": 57,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "let r2 = if let Some(x2) = o2 { x2 } else { drop(s2); d2 };",
+                "highlight_start": 55,
+                "highlight_end": 57
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [
+          {
+            "message": "consider cloning the value if the performance cost is acceptable",
+            "code": null,
+            "level": "help",
+            "spans": [
+              {
+                "file_name": "<anon>",
+                "byte_start": 544,
+                "byte_end": 544,
+                "line_start": 15,
+                "line_end": 15,
+                "column_start": 17,
+                "column_end": 17,
+                "is_primary": true,
+                "text": [
+                  {
+                    "text": "    let d2 = &s2;",
+                    "highlight_start": 17,
+                    "highlight_end": 17
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": ".clone()",
+                "suggestion_applicability": "MachineApplicable",
+                "expansion": null
+              }
+            ],
+            "children": [],
+            "rendered": null
+          }
+        ],
+        "rendered": "error[E0505]: cannot move out of `s2` because it is borrowed\n  --> <anon>:17:50\n   |\n14 |     let s2 = String::from(\"hi\");\n   |         -- binding `s2` declared here\n15 |     let d2 = &s2;\n   |              --- borrow of `s2` occurs here\n16 |     let o2: Option<&String> = Some(&s2);\n17 | let r2 = if let Some(x2) = o2 { x2 } else { drop(s2); d2 };\n   |                                                  ^^   -- borrow later used here\n   |                                                  |\n   |                                                  move out of `s2` occurs here\n   |\nhelp: consider cloning the value if the performance cost is acceptable\n   |\n15 |     let d2 = &s2.clone();\n   |                 ++++++++\n\n"
+      }
+    ]
+  },
+  {
+    "program": "arm_binding_value_1327",
+    "row": 18,
+    "was": "    println!(\"{}\", r2);",
+    "now": "    println!(\"{}\", r2); drop(s2);",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "branch_mut_lend_move_1132",
+    "row": 20,
+    "was": "        0 => r = &mut t,",
+    "now": "        0 => { r = &mut t; other.push('!'); },",
+    "status": 0,
+    "details": []
+  },
+  {
+    "program": "branch_mut_lend_move_1132",
+    "row": 21,
+    "was": "        1 => drop(t),",
+    "now": "        1 => { drop(t); other.push('!'); },",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `other` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 538,
+            "byte_end": 548,
+            "line_start": 18,
+            "line_end": 18,
+            "column_start": 17,
+            "column_end": 27,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let mut r = &mut other;",
+                "highlight_start": 17,
+                "highlight_end": 27
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 613,
+            "byte_end": 618,
+            "line_start": 21,
+            "line_end": 21,
+            "column_start": 25,
+            "column_end": 30,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "        1 => { drop(t); other.push('!'); },",
+                "highlight_start": 25,
+                "highlight_end": 30
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 659,
+            "byte_end": 660,
+            "line_start": 24,
+            "line_end": 24,
+            "column_start": 5,
+            "column_end": 6,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    r.push_str(\"!\");",
+                "highlight_start": 5,
+                "highlight_end": 6
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `other` as mutable more than once at a time\n  --> <anon>:21:25\n   |\n18 |     let mut r = &mut other;\n   |                 ---------- first mutable borrow occurs here\n...\n21 |         1 => { drop(t); other.push('!'); },\n   |                         ^^^^^ second mutable borrow occurs here\n...\n24 |     r.push_str(\"!\");\n   |     - first borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "program": "branch_mut_lend_move_1132",
+    "row": 24,
+    "was": "    r.push_str(\"!\");",
+    "now": "other.push('!');     r.push_str(\"!\");",
+    "status": 1,
+    "details": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `other` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 538,
+            "byte_end": 548,
+            "line_start": 18,
+            "line_end": 18,
+            "column_start": 17,
+            "column_end": 27,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let mut r = &mut other;",
+                "highlight_start": 17,
+                "highlight_end": 27
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 633,
+            "byte_end": 638,
+            "line_start": 24,
+            "line_end": 24,
+            "column_start": 1,
+            "column_end": 6,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "other.push('!');     r.push_str(\"!\");",
+                "highlight_start": 1,
+                "highlight_end": 6
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 654,
+            "byte_end": 655,
+            "line_start": 24,
+            "line_end": 24,
+            "column_start": 22,
+            "column_end": 23,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "other.push('!');     r.push_str(\"!\");",
+                "highlight_start": 22,
+                "highlight_end": 23
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `other` as mutable more than once at a time\n  --> <anon>:24:1\n   |\n18 |     let mut r = &mut other;\n   |                 ---------- first mutable borrow occurs here\n...\n24 | other.push('!');     r.push_str(\"!\");\n   | ^^^^^                - first borrow later used here\n   | |\n   | second mutable borrow occurs here\n\n"
+      }
+    ]
+  },
+  {
+    "program": "branch_mut_lend_move_1132",
+    "row": 24,
+    "was": "    r.push_str(\"!\");",
+    "now": "    r.push_str(\"!\"); other.push('!');",
+    "status": 0,
+    "details": []
+  }
+]

@@ -9,7 +9,7 @@ pub use claim::{Name,How,To,By,Then,Declaration};
 mod fact;
 pub use fact::*;
 mod say;
-pub use say::{caption,Caption};
+pub use say::{caption,with_limits,Caption};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 /// Source identities for independent checks. They have no part in wording.

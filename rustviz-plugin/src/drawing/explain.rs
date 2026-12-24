@@ -172,7 +172,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
             }
             Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable && state.direct_read_known => {
                 let by=NonEmpty::collect(keepers(t,&group)).expect("a loan has an origin");
-                return Status::Lent { loan:lo(), by, may:interval.may, line:interval.until };
+                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may:interval.may, line:interval.until });
             }
             _=>{}
         }

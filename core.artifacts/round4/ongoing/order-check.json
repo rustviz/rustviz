@@ -1,0 +1,2952 @@
+{
+  "assert_macro_args_817": [
+    [
+      "wording",
+      "r1@L10:dot:borrow+return",
+      [
+        "This line borrows r1 immutably. r1 isn’t used on this branch, so the immutable borrow of s ends here. r1 isn’t used after this, so the immutable borrow of s ends here. The immutable borrow of r1 ends here. s is borrowed immutably by r2. You can read s here but not change or move it."
+      ],
+      [
+        "s is borrowed immutably by r2. You can read s here but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": "ThisLine",
+              "how": "Shared",
+              "loan": 5,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s",
+                  "var": "s"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s",
+                  "var": "s"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                5
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "r1",
+                  "var": "r1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "r2",
+                  "var": "r2"
+                }
+              ],
+              "how": "Shared",
+              "line": null,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": []
+                },
+                "text": "s",
+                "var": "s"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": "ThisLine",
+              "how": "Shared",
+              "loan": 5,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s",
+                  "var": "s"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "r1",
+                "var": "r1"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s",
+                  "var": "s"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "r2",
+                  "var": "r2"
+                }
+              ],
+              "how": "Shared",
+              "line": null,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": []
+                },
+                "text": "s",
+                "var": "s"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                5
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "r1",
+                  "var": "r1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "assign_branch_struct_fields_1483": [
+    [
+      "wording",
+      "h@L30:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of b ends here. The old value of h is dropped here. b may be borrowed immutably by h. Until L37, you can read b but not change or move it."
+      ],
+      [
+        "b may be borrowed immutably by h. Until L37, you can read b but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 6,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 6,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 37,
+              "loan": 8,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 6,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 37,
+              "loan": 8,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 6,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ],
+    [
+      "wording",
+      "k@L97:dot:acquire+drop+return",
+      [
+        "k gets an N. The immutable borrow of b ends here. The old value of k is dropped here. b may be borrowed immutably by k. Until L99, you can read b but not change or move it."
+      ],
+      [
+        "b may be borrowed immutably by k. Until L99, you can read b but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "N",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "k",
+                "var": "k"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "k",
+                "var": "k"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "k",
+                  "var": "k"
+                }
+              ],
+              "how": "Shared",
+              "line": 99,
+              "loan": 3,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "N",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "k",
+                "var": "k"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "k",
+                  "var": "k"
+                }
+              ],
+              "how": "Shared",
+              "line": 99,
+              "loan": 3,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "k",
+                "var": "k"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "edition2024__two_ends_one_line_still_borrowed_1440": [
+    [
+      "wording",
+      "s5@L47:dot:return",
+      [
+        "r5 isn’t used on this branch, so the immutable borrow of s5 ends here. x5 isn’t used after this, so the immutable borrow of s5 ends here. s5 is borrowed immutably by x5. Until L47, you can read s5 but not change or move it."
+      ],
+      [
+        "s5 is borrowed immutably by x5. Until L47, you can read s5 but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "r5",
+                "var": "r5"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "x5",
+                "var": "x5"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "x5",
+                  "var": "x5"
+                }
+              ],
+              "how": "Shared",
+              "line": 47,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s5",
+                "var": "s5"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "r5",
+                "var": "r5"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "x5",
+                  "var": "x5"
+                }
+              ],
+              "how": "Shared",
+              "line": 47,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s5",
+                "var": "s5"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "x5",
+                "var": "x5"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ],
+    [
+      "wording",
+      "s5@L49:dot:return",
+      [
+        "x5 isn’t used on this branch, so the immutable borrow of s5 ends here. r5 isn’t used after this, so the immutable borrow of s5 ends here. s5 is borrowed immutably by r5. Until L49, you can read s5 but not change or move it."
+      ],
+      [
+        "s5 is borrowed immutably by r5. Until L49, you can read s5 but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "x5",
+                "var": "x5"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "r5",
+                "var": "r5"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "r5",
+                  "var": "r5"
+                }
+              ],
+              "how": "Shared",
+              "line": 49,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s5",
+                "var": "s5"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "x5",
+                "var": "x5"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "r5",
+                  "var": "r5"
+                }
+              ],
+              "how": "Shared",
+              "line": 49,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s5",
+                "var": "s5"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "r5",
+                "var": "r5"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s5",
+                  "var": "s5"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "inline__brief_conditions_refcell_can_lend_its_vec_while_r_borrows_the_cell": [
+    [
+      "wording",
+      "the_temporary_RefMut<'_,_Vec<i32>>@L4:dot:acquire+borrow+owner_go_out_of_scope+return",
+      [
+        "The temporary RefMut&lt;'_, Vec&lt;i32&gt;&gt; gets a RefMut&lt;'_, Vec&lt;i32&gt;&gt;. deref_mut borrows the temporary RefMut&lt;'_, Vec&lt;i32&gt;&gt; mutably. The mutable borrow of the temporary RefMut&lt;'_, Vec&lt;i32&gt;&gt; ends here. The immutable borrow of c ends here. The temporary RefMut&lt;'_, Vec&lt;i32&gt;&gt; goes out of scope. Its RefMut&lt;'_, Vec&lt;i32&gt;&gt; is dropped here. c is borrowed immutably by r. Until L5, you can read c but not change or move it."
+      ],
+      [
+        "c is borrowed immutably by r. Until L5, you can read c but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "RefMut<'_, Vec<i32>>",
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": {
+                "Call": "deref_mut"
+              },
+              "how": "Mutable",
+              "loan": 2,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Mutable",
+              "last": null,
+              "loans": [
+                2
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 7,
+                    "projection": []
+                  },
+                  "text": "the temporary RefMut<'_, Vec<i32>>"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "c",
+                  "var": "c"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OutOfScope": {
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "ItsDropped": {
+              "noun": "RefMut<'_, Vec<i32>>"
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "r",
+                  "var": "r"
+                }
+              ],
+              "how": "Shared",
+              "line": 5,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": []
+                },
+                "text": "c",
+                "var": "c"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "RefMut<'_, Vec<i32>>",
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": {
+                "Call": "deref_mut"
+              },
+              "how": "Mutable",
+              "loan": 2,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Mutable",
+              "last": null,
+              "loans": [
+                2
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 7,
+                    "projection": []
+                  },
+                  "text": "the temporary RefMut<'_, Vec<i32>>"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "c",
+                  "var": "c"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "r",
+                  "var": "r"
+                }
+              ],
+              "how": "Shared",
+              "line": 5,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": []
+                },
+                "text": "c",
+                "var": "c"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OutOfScope": {
+              "what": {
+                "place": {
+                  "local": 7,
+                  "projection": []
+                },
+                "text": "the temporary RefMut<'_, Vec<i32>>"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "ItsDropped": {
+              "noun": "RefMut<'_, Vec<i32>>"
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "known_bugs__1677_drop_holder_rhs": [
+    [
+      "wording",
+      "h@b15_p1@L47:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of old ends here. The old value of h is dropped here. old is borrowed immutably by other. Until L48, you can read old but not change or move it."
+      ],
+      [
+        "old is borrowed immutably by other. Until L48, you can read old but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "old",
+                  "var": "old"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "other",
+                  "var": "other"
+                }
+              ],
+              "how": "Shared",
+              "line": 48,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "old",
+                "var": "old"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "old",
+                  "var": "old"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "other",
+                  "var": "other"
+                }
+              ],
+              "how": "Shared",
+              "line": 48,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "old",
+                "var": "old"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "p4_note_anchors": [
+    [
+      "wording",
+      "explicit@L9:dot:borrow+return",
+      [
+        "This line borrows explicit immutably. explicit isn’t used after this, so the immutable borrow of pair.0 ends here. The immutable borrow of explicit ends here. pair.0 is borrowed immutably by written. You can read pair.0 here but not change or move it."
+      ],
+      [
+        "pair.0 is borrowed immutably by written. You can read pair.0 here but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": "ThisLine",
+              "how": "Shared",
+              "loan": 4,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "explicit",
+                "var": "explicit"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "explicit",
+                "var": "explicit"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": [
+                      {
+                        "field": 0
+                      }
+                    ]
+                  },
+                  "text": "pair.0",
+                  "var": "pair"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                4
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "explicit",
+                  "var": "explicit"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "written",
+                  "var": "written"
+                }
+              ],
+              "how": "Shared",
+              "line": null,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": [
+                    {
+                      "field": 0
+                    }
+                  ]
+                },
+                "text": "pair.0",
+                "var": "pair"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowMade": {
+              "by": "ThisLine",
+              "how": "Shared",
+              "loan": 4,
+              "then": "Made",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "explicit",
+                "var": "explicit"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "explicit",
+                "var": "explicit"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 1,
+                    "projection": [
+                      {
+                        "field": 0
+                      }
+                    ]
+                  },
+                  "text": "pair.0",
+                  "var": "pair"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "written",
+                  "var": "written"
+                }
+              ],
+              "how": "Shared",
+              "line": null,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 1,
+                  "projection": [
+                    {
+                      "field": 0
+                    }
+                  ]
+                },
+                "text": "pair.0",
+                "var": "pair"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                4
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "explicit",
+                  "var": "explicit"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "ref_reassigned_other_ref_dead_1439": [
+    [
+      "wording",
+      "s9@L121:dot:return",
+      [
+        "The immutable borrow of s9 ends here. x9 isn’t used after this, so the immutable borrow of s9 ends here. s9 is borrowed immutably by x9. Until L121, you can read s9 but not change or move it."
+      ],
+      [
+        "s9 is borrowed immutably by x9. Until L121, you can read s9 but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "x9",
+                "var": "x9"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "x9",
+                  "var": "x9"
+                }
+              ],
+              "how": "Shared",
+              "line": 121,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s9",
+                "var": "s9"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "x9",
+                  "var": "x9"
+                }
+              ],
+              "how": "Shared",
+              "line": 121,
+              "loan": 1,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s9",
+                "var": "s9"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "x9",
+                "var": "x9"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ],
+    [
+      "wording",
+      "s9@L124:dot:return",
+      [
+        "x9 isn’t used on this branch, so the immutable borrow of s9 ends here. r9 isn’t used after this, so the immutable borrow of s9 ends here. s9 is borrowed immutably by r9. Until L124, you can read s9 but not change or move it."
+      ],
+      [
+        "s9 is borrowed immutably by r9. Until L124, you can read s9 but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "x9",
+                "var": "x9"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "r9",
+                "var": "r9"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "r9",
+                  "var": "r9"
+                }
+              ],
+              "how": "Shared",
+              "line": 124,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s9",
+                "var": "s9"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": true,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "x9",
+                "var": "x9"
+              },
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "r9",
+                  "var": "r9"
+                }
+              ],
+              "how": "Shared",
+              "line": 124,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "s9",
+                "var": "s9"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "r9",
+                "var": "r9"
+              },
+              "loans": [
+                0
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "s9",
+                  "var": "s9"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "rv3_1916_drop_holder_merge": [
+    [
+      "wording",
+      "h@L12:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of b and a ends here. The old value of h is dropped here. a is borrowed immutably by h. Until L14, you can read a but not change or move it."
+      ],
+      [
+        "a is borrowed immutably by h. Until L14, you can read a but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 14,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 14,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "rv3_1916_drop_holder_one_line": [
+    [
+      "wording",
+      "h@L9:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of b and a ends here. The old value of h is dropped here. a is borrowed immutably by h. Until L11, you can read a but not change or move it."
+      ],
+      [
+        "a is borrowed immutably by h. Until L11, you can read a but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                6
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 11,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                6
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 11,
+              "loan": 2,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 2,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 4,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "rv3_1916_drop_holder_short_circuit_release": [
+    [
+      "wording",
+      "h@L12:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of b and a ends here. The old value of h is dropped here. a may be borrowed immutably by h. Until L14, you can read a but not change or move it."
+      ],
+      [
+        "a may be borrowed immutably by h. Until L14, you can read a but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 14,
+              "loan": 3,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                0,
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                },
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "a",
+                  "var": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 5,
+                    "projection": []
+                  },
+                  "text": "h",
+                  "var": "h"
+                }
+              ],
+              "how": "Shared",
+              "line": 14,
+              "loan": 3,
+              "may": true,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "a",
+                "var": "a"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": false,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ],
+  "rv3_1921_drop_holder_overwrite": [
+    [
+      "wording",
+      "h@b10_p0@L18:dot:acquire+drop+return",
+      [
+        "h gets an H. The immutable borrow of b ends here. If h still has its old value, that is dropped here. b is borrowed immutably by keep. Until L19, you can read b but not change or move it."
+      ],
+      [
+        "b is borrowed immutably by keep. Until L19, you can read b but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": true,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "keep",
+                  "var": "keep"
+                }
+              ],
+              "how": "Shared",
+              "line": 19,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "H",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "keep",
+                  "var": "keep"
+                }
+              ],
+              "how": "Shared",
+              "line": 19,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": true,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ],
+    [
+      "wording",
+      "h@b17_p1@L39:dot:acquire+drop+return",
+      [
+        "h gets a Single. The immutable borrow of b ends here. If h still has its old value, that is dropped here. b is borrowed immutably by keep. Until L40, you can read b but not change or move it."
+      ],
+      [
+        "b is borrowed immutably by keep. Until L40, you can read b but not change or move it."
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "Single",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": true,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "keep",
+                  "var": "keep"
+                }
+              ],
+              "how": "Shared",
+              "line": 40,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        }
+      ],
+      [
+        {
+          "claim": {
+            "GetsNew": {
+              "noun": "Single",
+              "what": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "BorrowEnds": {
+              "branch": false,
+              "how": "Shared",
+              "last": null,
+              "loans": [
+                1
+              ],
+              "of": [
+                {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "b",
+                  "var": "b"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "claim": {
+            "Borrowed": {
+              "by": [
+                {
+                  "place": {
+                    "local": 4,
+                    "projection": []
+                  },
+                  "text": "keep",
+                  "var": "keep"
+                }
+              ],
+              "how": "Shared",
+              "line": 40,
+              "loan": 0,
+              "may": false,
+              "what": {
+                "place": {
+                  "local": 3,
+                  "projection": []
+                },
+                "text": "b",
+                "var": "b"
+              }
+            }
+          }
+        },
+        {
+          "claim": {
+            "OldDropped": {
+              "conditional": true,
+              "of": {
+                "place": {
+                  "local": 5,
+                  "projection": []
+                },
+                "text": "h",
+                "var": "h"
+              }
+            }
+          }
+        }
+      ]
+    ]
+  ]
+}

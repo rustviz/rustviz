@@ -1,0 +1,749 @@
+[
+ [
+  "passage endpoints",
+  "inline__two_borrows_top",
+  "r2@b8_p1>s@b8_p2@L28:arrow:static_die",
+  [
+   6
+  ]
+ ],
+ [
+  "passage endpoints",
+  "known_bugs__1677_drop_holder_rhs",
+  "h@b15_p1>old@b15_p1@L47:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "passage endpoints",
+  "known_bugs__1686_box_shared_across_read",
+  "r3>b@L8:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "passage endpoints",
+  "learner__lifetimes_ref_moved_in_loop",
+  "found>words@L4:arrow:static_die",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "passage endpoints",
+  "reassign_co_lender_shared_1493",
+  "r>b@L12:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "passage endpoints",
+  "reassign_co_lender_shared_1493",
+  "r2>b2@L26:arrow:static_die",
+  [
+   3
+  ]
+ ],
+ [
+  "passage endpoints",
+  "ref_reassign_co_lenders_1432",
+  "r>a@L12:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "passage endpoints",
+  "ref_reassigned_other_ref_dead_1439",
+  "r5>s5@L67:arrow:static_die",
+  [
+   6
+  ]
+ ],
+ [
+  "passage endpoints",
+  "ref_reassigned_other_ref_dead_1439",
+  "r7>s7@L95:arrow:static_die",
+  [
+   17
+  ]
+ ],
+ [
+  "passage endpoints",
+  "ref_reassigned_other_ref_dead_1439",
+  "r9>s9@L121:arrow:static_die",
+  [
+   27
+  ]
+ ],
+ [
+  "passage endpoints",
+  "repoint_ref_cond_call_loan_1557",
+  "r>b@L12:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "passage endpoints",
+  "repoint_review",
+  "h@b13_p0>c@b13_p1@L39:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "passage endpoints",
+  "rv3_1921_drop_holder_overwrite",
+  "h@b10_p0>b@b10_p0@L14:arrow:static_die",
+  [
+   4,
+   5
+  ]
+ ],
+ [
+  "passage endpoints",
+  "rv3_1921_drop_holder_overwrite",
+  "h@b10_p0>b@b10_p0@L18:arrow:static_die",
+  [
+   6,
+   7
+  ]
+ ],
+ [
+  "passage endpoints",
+  "rv3_1921_drop_holder_overwrite",
+  "h@b17_p1>b@b17_p1@L35:arrow:static_die",
+  [
+   14
+  ]
+ ],
+ [
+  "passage endpoints",
+  "rv3_1921_drop_holder_overwrite",
+  "h@b17_p1>b@b17_p1@L39:arrow:static_die",
+  [
+   15
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__progen_1906_2711_01_late_copy",
+  "v@L26:dot:borrow+return",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__progen_1906_2711_01_late_copy",
+  "v@L26:dot:borrow+return",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "r5>s5@L47:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "x5>s5@L49:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "s5@L47:dot:return",
+  [
+   2
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "s5@L49:dot:return",
+  [
+   3
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "r5@L47:dot:return",
+  [
+   4
+  ]
+ ],
+ [
+  "state readonly",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "x5@L49:dot:return",
+  [
+   5
+  ]
+ ],
+ [
+  "state readonly",
+  "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+  "o@L4:dot:borrow+return",
+  [
+   0
+  ]
+ ],
+ [
+  "state readonly",
+  "known_bugs__1686_box_shared_across_read",
+  "r3>b@L8:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "state readonly",
+  "known_bugs__1686_box_shared_across_read",
+  "b@L8:dot:borrow+return",
+  [
+   1
+  ]
+ ],
+ [
+  "state readonly",
+  "known_bugs__1686_box_shared_across_read",
+  "r3@L8:dot:acquire+return",
+  [
+   2
+  ]
+ ],
+ [
+  "state readonly",
+  "overlapping_borrow_regions",
+  "a>x@L11:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "state readonly",
+  "overlapping_borrow_regions",
+  "x@L11:dot:return",
+  [
+   2
+  ]
+ ],
+ [
+  "state readonly",
+  "overlapping_borrow_regions",
+  "a@L11:dot:borrow+return",
+  [
+   4
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "r9>s9@L121:arrow:static_die",
+  [
+   27
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "x9>s9@L124:arrow:static_die",
+  [
+   28
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "s9@L121:dot:return",
+  [
+   29
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "s9@L124:dot:return",
+  [
+   30
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "r9@L121:dot:return",
+  [
+   31
+  ]
+ ],
+ [
+  "state readonly",
+  "ref_reassigned_other_ref_dead_1439",
+  "x9@L124:dot:return",
+  [
+   32
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "o2>s2@L17:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "d2>s2@L17:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "s2@L17:dot:return",
+  [
+   2,
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "s2@L17:dot:return",
+  [
+   2,
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "d2@L17:dot:duplicate+return",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "arm_binding_value_1327",
+  "o2@L17:dot:duplicate+return+test",
+  [
+   5
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__progen_1906_2711_01_late_copy",
+  "v@L26:dot:borrow+return",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__progen_1906_2711_01_late_copy",
+  "v@L26:dot:borrow+return",
+  [
+   0,
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "r5>s5@L47:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "x5>s5@L49:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "s5@L47:dot:return",
+  [
+   2
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "s5@L49:dot:return",
+  [
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "r5@L47:dot:return",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "edition2024__two_ends_one_line_still_borrowed_1440",
+  "x5@L49:dot:return",
+  [
+   5
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "geometry_1907__rv3_1907_2711_07_arrow_along_leg",
+  "o@L4:dot:borrow+return",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "inline__brief_conditions_refcell_can_lend_its_vec_while_r_borrows_the_cell",
+  "c@L4:dot:borrow+return",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "inline__two_borrows_top",
+  "r2@b7_p0>s@b7_p1@L16:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "inline__two_borrows_top",
+  "s@b7_p1@L16:dot:return",
+  [
+   2
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "inline__two_borrows_top",
+  "r2@b7_p0@L16:dot:return",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1581_nested_shared_ends",
+  "r2>s@L9:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1581_nested_shared_ends",
+  "s@L9:dot:return",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1581_nested_shared_ends",
+  "r2@L9:dot:return",
+  [
+   7
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "x>v@L7:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "x17>v17@L21:arrow:static_die",
+  [
+   7
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "v@L6:dot:borrow+return",
+  [
+   2
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "v@L7:dot:return",
+  [
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "x@L7:dot:return",
+  [
+   5
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "v17@L20:dot:borrow+return",
+  [
+   9
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "v17@L21:dot:return",
+  [
+   10
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "known_bugs__1694_nested_overlapping_loans",
+  "x17@L21:dot:return",
+  [
+   12
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "first>words@L6:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "second>words@L6:arrow:static_die",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "words@L6:dot:return",
+  [
+   2,
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "words@L6:dot:return",
+  [
+   2,
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "first@L6:dot:borrow+duplicate+return",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "learner__lets_block_value_borrow",
+  "second@L6:dot:borrow+duplicate+return",
+  [
+   5
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "p4_note_anchors",
+  "explicit>pair.0@L9:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "p4_note_anchors",
+  "explicit@L9:dot:borrow+return",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "p4_note_anchors",
+  "pair.0@L9:dot:return",
+  [
+   2
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "r9>s9@L121:arrow:static_die",
+  [
+   27
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "x9>s9@L124:arrow:static_die",
+  [
+   28
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "s9@L121:dot:return",
+  [
+   29
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "s9@L124:dot:return",
+  [
+   30
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "r9@L121:dot:return",
+  [
+   31
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "ref_reassigned_other_ref_dead_1439",
+  "x9@L124:dot:return",
+  [
+   32
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "r2>s@L6:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "r2>s@L6:arrow:static_die#2",
+  [
+   1
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "s@L6:dot:return",
+  [
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "s@L6:dot:return#2",
+  [
+   4
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "r2@L6:dot:return",
+  [
+   6
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1598_else_if_let_implicit_else_b",
+  "r2@L6:dot:return#2",
+  [
+   7
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1694_nested_iflet_other_ref_still_borrows",
+  "x>v@L5:arrow:static_die",
+  [
+   0
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1694_nested_iflet_other_ref_still_borrows",
+  "v@L4:dot:borrow+return",
+  [
+   2
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1694_nested_iflet_other_ref_still_borrows",
+  "v@L5:dot:return",
+  [
+   3
+  ]
+ ],
+ [
+  "target and holders of a loan",
+  "rv3_issues__1694_nested_iflet_other_ref_still_borrows",
+  "x@L5:dot:return",
+  [
+   5
+  ]
+ ]
+]

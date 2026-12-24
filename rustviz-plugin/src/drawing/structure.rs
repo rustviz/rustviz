@@ -71,7 +71,7 @@ impl Audit {
                                 self.flag(t,"5.silent-insertion",(&v.label,a,b));
                             }
                         }
-                        Stretch::Here(State::Lent{..}|State::Guard{..}|State::Reserved{..}) if !insertion=>
+                        Stretch::Here(State::Lent(_)|State::Guard{..}|State::Reserved{..}) if !insertion=>
                             self.flag(t,"5.limit-inside-expression",(&v.label,a,b)),
                         Stretch::Here(_) if !insertion=>self.flag(t,"5.state-inside-expression",(&v.label,a,b)),
                         Stretch::Here(_)|Stretch::Elsewhere if length!=1=>

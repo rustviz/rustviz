@@ -3,17 +3,37 @@
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*};
 use crate::checker::*;
-use rustviz_words::{Caption,Event,Fact,How,Stretch};
+use rustviz_words::{Lending,Caption,Event,Fact,How,Stretch};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
+
+/// This is the next gap's own limit. Its identity stays separate
+/// from the event that ended a loan on the way to that gap.
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub(crate) struct Following {
+    pub slot: Slot,
+    pub gaps: BTreeSet<At>,
+    pub limit: Lending,
+}
 
 #[derive(Clone,Debug,Default,Serialize)]
 pub(crate) struct Mark {
     pub causes: Vec<Reason>,
+    #[serde(skip_serializing_if="BTreeMap::is_empty")]
+    pub following: BTreeMap<usize,Following>,
 }
 impl Mark {
     pub(crate) fn text(&self) -> Caption {
-        rustviz_words::caption(self.causes.iter().map(|r| &r.data))
+        Self::together(std::iter::once(self))
+    }
+    pub(crate) fn together<'a>(parts:impl Iterator<Item=&'a Self>)->Caption {
+        rustviz_words::with_limits(parts.flat_map(|m|m.causes.iter().map(move |r| {
+            let limit=match r.fact {
+                Key::End(i)=>m.following.get(&i).map(|f|&f.limit),
+                _=>None,
+            };
+            (&r.data,limit)
+        })))
     }
     pub(crate) fn junction(&self)->bool {
         matches!(&self.causes[..],[Reason {data:Fact::Junction {..},..}])
@@ -36,7 +56,7 @@ impl Line {
         at
     }
     pub fn mark(&self)->Mark {
-        Mark { causes:vec![Reason {site:self.site.clone(),data:Fact::State(self.stretch.clone())}] }
+        Mark { causes:vec![Reason {site:self.site.clone(),data:Fact::State(self.stretch.clone())}],..Default::default() }
     }
 }
 
@@ -70,6 +90,13 @@ pub(crate) struct Picture {
     pub hidden:hide::Counts,
 }
 
+#[derive(Clone)]
+pub(super) struct GapAnswer {
+    pub status:rustviz_words::State,
+    ink:l::State,
+    pub loans:Vec<usize>,
+}
+
 pub(crate) struct Plan {
     pub graph:l::Graph,
     pub slots:Vec<Slot>,
@@ -77,7 +104,9 @@ pub(crate) struct Plan {
     pub hidden:hide::Hidden,
     pins:Vec<Vec<Reason>>,
     pub(super) intervals:Vec<Vec<Interval>>,
-    column:Vec<Option<usize>>,
+    pub(super) column:Vec<Option<usize>>,
+    pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At),GapAnswer>>,
+    next:Vec<std::cell::OnceCell<Option<Following>>>,
 }
 
 fn state(i:&Interval, waiting:bool) -> l::State { paint(i,waiting,i.mode()) }
@@ -216,7 +245,8 @@ pub(crate) fn project(t:&Table) -> Plan {
             pins[c].push(p.why.clone());
         }
     }
-    Plan { graph:g,slots,ledger,hidden,pins,intervals,column }
+    let next=vec![std::cell::OnceCell::new();t.relations.ends.len()];
+    Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default(),next }
 }
 
 #[derive(Debug,Serialize)]
@@ -242,10 +272,49 @@ impl Plan {
         if let Some((above,below))=span {
             return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
         }
-        let interval=t.interval(s,at,&self.intervals[c]);
-        let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
-        let status=explain::edge(t,s,at,&interval);
-        (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(state(&interval,waiting)))
+        let GapAnswer {status,ink,..}=self.gap(t,c,at);
+        (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(ink))
+    }
+
+    /// Lines and ends refer to a single result at each written
+    /// position, including gaps between statements on the same row.
+    fn gap(&self,t:&Table,c:usize,at:At)->GapAnswer {
+        self.gaps.borrow_mut().entry((c,at)).or_insert_with(|| {
+            let s=self.slots[c];
+            let interval=t.interval(s,at,&self.intervals[c]);
+            let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
+            GapAnswer {status:explain::edge(t,s,at,&interval),ink:state(&interval,waiting),
+                loans:interval.group(t).map(|l|l.loan).collect()}
+        }).clone()
+    }
+
+    fn following(&self,t:&Table,i:usize)->Option<Following> {
+        let r=&t.relations.ends[i];
+        let s=t.borrows[r.loan].place;
+        let c=self.column[s]?;
+        let gaps=t.source.following(r.edge?);
+        let ongoing=&t.limits.ends[i].continuing;
+        let mut states=gaps.iter().map(|&at|self.gap(t,c,at));
+        let next=states.next()?;
+        // If the edge forks again before any statement, no one
+        // successor can supply the answer for the other successors.
+        let carries=|a:&GapAnswer|a.loans.iter().all(|id|ongoing.contains(id));
+        let mut same=carries(&next);
+        for other in states {same &= other.status==next.status && carries(&other);}
+        if !same {return None;}
+        let rustviz_words::State::Lent(limit)=next.status else {return None};
+        let here=t.vars[s].name.place.as_ref()?;
+        if limit.loan.what().place.as_ref()!=Some(here) {return None;}
+        Some(Following {slot:self.slots[c],gaps:gaps.clone(),limit})
+    }
+
+    fn add(&self,t:&Table,mark:&mut Mark,reason:Reason) {
+        if let Key::End(i)=reason.fact {
+            if let Some(after)=self.next[i].get_or_init(||self.following(t,i)) {
+                mark.following.insert(i,after.clone());
+            }
+        }
+        mark.add(reason);
     }
 
     /// A source gap belongs to the instruction that would follow an
@@ -332,13 +401,13 @@ impl Plan {
         site.row=t.source.heading(&t.vars[s]);
         site.arms.clear();
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|
-            Reason {site:site.clone(),data:Fact::Rule(rule)}).collect()};
+            Reason {site:site.clone(),data:Fact::Rule(rule)}).collect(),..Default::default()};
         let mut dots=Vec::new();
         let mut kept=vec![];
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
-                mark.add(self.pins[c][m].clone().placed(t,dot.row,jump));
+                self.add(t,&mut mark,self.pins[c][m].clone().placed(t,dot.row,jump));
             }
             if dot.marks.is_empty() {
                 let Some(change)=self.junction(t,c,&d,dot) else {continue};
@@ -398,7 +467,7 @@ impl Plan {
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
-                        previous.mark.add(fact.clone());
+                        self.add(t,&mut previous.mark,fact);
                         continue;
                     }
                 }
@@ -406,7 +475,10 @@ impl Plan {
                     Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),
                     _=>vec![],
                 };
-                arrows.push(Arrow {from,to,what,at:fact.at,via,mark:Mark {causes:vec![fact.clone()]}});
+                let mut mark=Mark::default();
+                let at=fact.at;
+                self.add(t,&mut mark,fact);
+                arrows.push(Arrow {from,to,what,at,via,mark});
         }
         Ok(Picture {columns,arrows,hidden:self.hidden.counts.clone()})
     }

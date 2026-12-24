@@ -43,6 +43,8 @@ pub(crate) struct EndReason {
     pub drop: Option<Slot>,
     pub visible: bool,
     pub branch: bool,
+    /// Other loans of this place that reach the next gap on this exit.
+    pub continuing: BTreeSet<usize>,
 }
 
 pub(crate) struct Limits {
@@ -59,6 +61,33 @@ pub(crate) struct Limits {
 
 fn binder(v: &Variable) -> bool {
     matches!(v.storage, Storage::Argument | Storage::Binding | Storage::Static)
+}
+
+/// A joined gap can receive a loan solely from a different arm. It
+/// cannot explain a continuing restriction on this exit. Follow each
+/// other loan while rustc keeps it in force, up to the first written
+/// gaps. A later issue on a new iteration starts a different interval.
+fn continuing(g:&Graph,source:&BodySource,steps:&[Step],flow:&Flow,loans:&[Borrow],r:&Release)
+    ->BTreeSet<usize>
+{
+    let mut here=BTreeSet::new();
+    let Some(edge)=r.edge.filter(|&e|source.visible(e)) else {return here};
+    for other in &flow.along[edge] {
+        let id=other.id;
+        if loans[id].place!=loans[r.loan].place {continue;}
+        if source.ops.separates(edge) {here.insert(id);continue;}
+        let mut reached=BTreeSet::new();
+        g.through([g.edges[edge].to],Direction::Forward,|e| {
+            if steps[g.edges[e].from].loan==Some(id) || !flow.along[e].iter().any(|l|l.id==id) {return false}
+            if source.ops.separates(e) {
+                reached.extend(source.following(e));
+                return false
+            }
+            true
+        }, |_|true);
+        if reached==*source.following(edge) {here.insert(id);}
+    }
+    here
 }
 
 pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
@@ -112,7 +141,8 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
         let visible=source.release(r);
         let branch=!r.certain && source.divides(g,r.at);
-        ends.push(EndReason {last,unused_after,drop,visible,branch});
+        let continuing=continuing(g,source,steps,flow,borrows,r);
+        ends.push(EndReason {last,unused_after,drop,visible,branch,continuing});
         if !borrows[id].tracked { continue; }
         g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
             future[n].entry(id).or_default().insert(i);

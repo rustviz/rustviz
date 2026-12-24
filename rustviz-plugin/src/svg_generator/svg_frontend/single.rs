@@ -197,7 +197,7 @@ mod tests {
             let reason=drawing::Reason {site,data:Fact::Event {when:None,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
                     to:Located::new(drawing::Tip::Call(0),To::Into("drop".into())),method:Method::Move})}};
-            Identity::of(body.index.as_u32(),&drawing::Mark { causes:vec![reason] })
+            Identity::of(body.index.as_u32(),&drawing::Mark { causes:vec![reason],..Default::default() })
         };
         let (a,b)=(effect(1,"first"),effect(2,"second"));
         let both=Identity::merge([a,b.clone(),b]);

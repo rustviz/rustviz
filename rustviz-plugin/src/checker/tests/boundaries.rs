@@ -419,8 +419,8 @@ fn replacing_the_binding_and_replacing_its_referent_are_different_operations() {
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let column=picture.columns.iter().find(|c|c.slot==slot).unwrap();
         let line=column.lines.iter().flatten().find(|l|l.site.at==point &&
-            matches!(&l.stretch,Stretch::Here(Status::Lent{..}))).unwrap();
-        let Stretch::Here(Status::Lent{loan:reason,..})=&line.stretch else {unreachable!()};
+            matches!(&l.stretch,Stretch::Here(Status::Lent(_)))).unwrap();
+        let Stretch::Here(Status::Lent(rustviz_words::Lending{loan:reason,..}))=&line.stretch else {unreachable!()};
         assert_eq!(reason.what(),&t.vars[subject].name);
         assert_eq!(reason.what().text,"what r points to");
     });
@@ -635,7 +635,7 @@ fn a_statement_can_precede_a_tail_with_several_lowered_entrances() {
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let c=picture.columns.iter().find(|c|c.slot==x).unwrap();
         assert!(c.lines.iter().flatten().any(|l| matches!(&l.stretch,
-            Stretch::Here(State::Lent{loan,..}) if loan.what().text=="a")));
+            Stretch::Here(State::Lent(rustviz_words::Lending{loan,..})) if loan.what().text=="a")));
     });
 }
 
@@ -1002,5 +1002,103 @@ fn an_opaque_iterator_can_be_drop_live_without_a_surviving_destructor() {
         assert!(c.dots.iter().flat_map(|m|&m.causes).any(|r|r.fact==Key::End(i)));
         assert!(c.dots.iter().flat_map(|m|&m.causes).all(|r|!matches!(r.data,
             Fact::Event{what:Event::UntilDrop{..},..})));
+    });
+}
+
+#[test]
+fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
+    use crate::drawing::{project,Key};
+    for (fixture,body,lender,keeper,end,until) in [
+        ("ref_reassigned_other_ref_dead_1439","other_ref_used_after","s5","x5",67,71),
+        ("known_bugs/1694_nested_overlapping_loans","direct","v17","other17",20,26),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,lender);
+            let p=project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let mut checked=0;
+            let mut plain=0;
+            for m in col.dots.iter().chain(p.arrows.iter().map(|a|&a.mark)) {
+                for reason in &m.causes {
+                    let Key::End(i)=reason.fact else {continue};
+                    let r=&t.relations.ends[i];
+                    if t.borrows[r.loan].place!=s {continue}
+                    if reason.row==end {
+                        let f=m.following.get(&i).unwrap_or_else(||panic!("{} {reason:?}",m.text().words()));
+                        assert_eq!(f.limit.loan.what().text,lender);
+                        assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
+                        assert_eq!(f.limit.line,Some(until));
+                        assert!(f.gaps==*t.source.following(r.edge.unwrap()));
+                        let text=m.text().words();
+                        let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can read {lender} but not change or move it.");
+                        assert!(text.ends_with(&words),"{text}");
+                        if lender=="s5" {
+                            assert_eq!(text,format!("The immutable borrow of s5 ends here. {words}"));
+                            let line=col.lines.iter().flatten().find(|l|l.mark().text().words()==words);
+                            assert!(line.is_some());
+                        }
+                        checked+=1;
+                    } else if reason.row==until {
+                        assert!(m.following.get(&i).is_none());
+                        plain+=1;
+                    }
+                }
+            }
+            assert!(checked>0 && plain>0,"{lender} {checked} {plain}");
+            if lender=="s5" {assert_eq!(checked,2);}
+        });
+    }
+}
+
+#[test]
+fn a_shared_end_dot_pairs_each_continuing_limit_with_its_own_outcome() {
+    in_body("arm_binding_value_1327","if_let_ref_default",|t| {
+        let s=var(t,"s2");
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+        let mark=col.dots.iter().find(|m|m.following.len()==2).unwrap();
+        let text=mark.text().words();
+        let f=text.find("When let Some(x2) = o2 is false").unwrap();
+        let t=text.find("When let Some(x2) = o2 is true").unwrap();
+        let d=text.find("s2 is borrowed immutably by d2. Until L18").unwrap();
+        let x=text.find("s2 is borrowed immutably by x2. Until L18").unwrap();
+        assert!(f<d && d<t && t<x,"{text}");
+    });
+}
+
+#[test]
+fn a_join_cannot_supply_the_other_arms_loan_as_a_continuation() {
+    use crate::drawing::{Key,project};
+    in_body("branch_mut_lend_move_1132","in_match",|t| {
+        let s=var(t,"other");
+        let p=project(t).draw(t).unwrap();
+        let (end,i)=p.arrows.iter().find_map(|a|a.mark.causes.iter().find_map(|why| {
+            let Key::End(i)=why.fact else {return None};
+            (why.row==20 && t.borrows[t.relations.ends[i].loan].place==s).then_some((a,i))
+        })).unwrap();
+        let e=&t.relations.ends[i];
+        let edge=e.edge.unwrap();
+        let gap=*t.source.following(edge).first().unwrap();
+        let live=|at|t.flow.loans(at).iter().any(|l|l.id==e.loan);
+        assert!(live(gap) && !live(At::Along(edge)));
+        assert!(t.limits.ends[i].continuing.is_empty());
+        assert!(end.mark.following.is_empty());
+    });
+}
+
+#[test]
+fn the_gap_precedes_a_second_end_on_the_same_row() {
+    in_body("ref_reassigned_other_ref_dead_1439","other_ref_read_before_write",|t| {
+        let s=var(t,"s9");
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+        for (row,holder) in [(121,"x9"),(124,"r9")] {
+            let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
+            let text=mark.text().words();
+            let start=text.find("ends here.").unwrap();
+            let next=text.find(&format!("s9 is borrowed immutably by {holder}. Until L{row}")).unwrap();
+            let end=text.rfind("ends here.").unwrap();
+            assert!(start<next && next<end,"{text}");
+        }
     });
 }

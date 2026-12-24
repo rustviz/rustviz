@@ -34,9 +34,17 @@ pub enum State {
     Carrier { what:Keeper, noun:String, borrows:NonEmpty<Loan> },
     Empty { what:Name, may:bool },
     Moved { what:NonEmpty<Name>, lines:NonEmpty<usize>, may:bool, whole:Option<Name>, until_new:bool },
-    Lent { loan:Loan, by:NonEmpty<Keeper>, may:bool, line:Option<usize> },
+    Lent(Lending),
     Reserved { by:By, loan:Loan },
     Guard { what:Name },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Lending {
+    pub loan:Loan,
+    pub by:NonEmpty<Keeper>,
+    pub may:bool,
+    pub line:Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

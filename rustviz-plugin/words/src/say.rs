@@ -3,6 +3,10 @@
 use crate::claim::{Claim, Sentence};
 use super::*;
 
+fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
+    Claim::Borrowed {loan,by:by.as_slice().to_vec(),may,line}
+}
+
 fn state(s:&State) -> Claim {
     match s.clone() {
         State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
@@ -12,7 +16,7 @@ fn state(s:&State) -> Claim {
         State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
             what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may,whole,until_new,
         },
-        State::Lent {loan,by,may,line} => Claim::Borrowed {loan,by:by.as_slice().to_vec(),may,line},
+        State::Lent(reason) => borrowed(reason),
         State::Reserved {by,loan} => Claim::Reserved {by,loan},
         State::Guard {what} => Claim::Guard {what},
     }
@@ -91,28 +95,64 @@ impl Caption {
 /// One condition stands once before the facts to which it applies.
 /// Simultaneous endings with one last holder form a single list.
 pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
-    let mut groups:Vec<Vec<Sentence>>=vec![];
-    for fact in facts {
-        let Some(sentence)=say(fact) else {continue};
-        let Some(group)=groups.iter_mut().find(|g|g[0].when==sentence.when) else {
-            groups.push(vec![sentence]);
-            continue;
-        };
+    with_limits(facts.into_iter().map(|f|(f,None)))
+}
+
+/// One condition can cover more than one event. A limit belongs
+/// immediately after its end. Another event on the very same line
+/// can already end that second loan.
+#[derive(Default)]
+struct Group {
+    facts: Vec<Sentence>,
+    limits: Vec<(usize,Sentence)>,
+}
+impl Group {
+    fn record(&mut self,sentence:Sentence) -> usize {
         if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
-            let existing=group.iter_mut().find_map(|s|match &mut s.claim {
-                Claim::BorrowEnds {last:k,loans:v,branch:b} if k==last && b==branch && v.how()==loans.how() => Some(v),
-                _=>None,
-            });
-            if let Some(to)=existing {
+            for (i,s) in self.facts.iter_mut().enumerate() {
+                let Claim::BorrowEnds {last:k,loans:to,branch:b}=&mut s.claim else {continue};
+                if k!=last || b!=branch || to.how()!=loans.how() {continue;}
                 for loan in loans.iter() {
-                    if !to.iter().any(|l|l.what()==loan.what()) { to.push(loan.clone()); }
+                    if !to.iter().any(|l|l.what()==loan.what()) {to.push(loan.clone());}
                 }
-                continue;
+                return i;
             }
         }
-        if !group.contains(&sentence) { group.push(sentence); }
+        if let Some(i)=self.facts.iter().position(|s|s==&sentence) {return i;}
+        self.facts.push(sentence);
+        self.facts.len()-1
     }
-    Caption(groups.into_iter().flatten().collect())
+
+    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>) {
+        let i=self.record(sentence);
+        if let Some(limit)=limit {
+            let next=Sentence::from(borrowed(limit.clone()));
+            if let Some((at,_))=self.limits.iter_mut().find(|(_,s)|*s==next) {
+                *at=(*at).max(i);
+            } else {
+                self.limits.push((i,next));
+            }
+        }
+    }
+
+    fn ordered(mut self)->Vec<Sentence> {
+        self.limits.sort_by_key(|(i,_)|*i);
+        for (i,s) in self.limits.into_iter().rev() {self.facts.insert(i+1,s);}
+        self.facts
+    }
+}
+
+pub fn with_limits<'a,A:Clone+'a>(
+    facts:impl Iterator<Item=(&'a Fact<A>,Option<&'a Lending>)>
+) -> Caption {
+    let mut groups:Vec<Group>=vec![];
+    for (fact,limit) in facts {
+        let Some(sentence)=say(fact) else {continue};
+        let n=groups.iter().position(|g|g.facts[0].when==sentence.when)
+            .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
+        groups[n].add(sentence,limit);
+    }
+    Caption(groups.into_iter().flat_map(Group::ordered).collect())
 }
 
 #[cfg(test)]

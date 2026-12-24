@@ -105,3 +105,26 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
     counts.extend(audit.totals);
     json!({"counts":counts,"violations":audit.examples,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
 }
+
+/// Audit the gap table independently of the reasons selected for an
+/// end. Include gaps inside a line where there is no room for a stroke.
+impl Plan {
+    pub fn inspected_gaps(&self,t:&checker::Table) -> Value {
+        use rustviz_words::{Fact,State,Stretch};
+        let slots=t.relations.ends.iter().map(|r| {
+            let s=t.borrows[r.loan].place;
+            (self.column[s].map(|c|self.slots[c]),&t.vars[s].name.place)
+        }).collect::<Vec<_>>();
+        let gaps=self.gaps.borrow();
+        let table=gaps.iter().map(|(&(c,at),answer)| {
+            let state=&answer.status;
+            let limit=if let State::Lent(_)=state {
+                let fact=Fact::<()>::State(Stretch::Here(state.clone()));
+                let say=rustviz_words::caption([&fact]);
+                Some((say.words(),say))
+            } else {None};
+            (self.slots[c],at,limit,&answer.loans)
+        }).collect::<Vec<_>>();
+        json!({"slots":slots,"states":table})
+    }
+}
