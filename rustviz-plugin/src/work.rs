@@ -18,27 +18,14 @@ pub(crate) enum Work {
   Graph,
   /// A column's state at a point (`StateEval::state_at`).
   State,
-  /// An observation of a place (`SiteArena`).
-  Site,
-  /// A location on the way of a definition, and of a value to come.
-  Definitions,
-  Ahead,
-  /// A step back to where a reference comes from.
-  Origin,
-  /// A straight piece on a way the texts follow.
-  Ways,
   /// A word of the table of which blocks come behind which.
   Reach,
   /// A reaching definition at a block (`Flow`).
   Values,
   /// A point in a round of `loan_flow`.
   Loans,
-  /// A column's line at a point (`graph_lines`).
-  Line,
   /// A loan looked up in a lifetime (`PoloniusData`).
   Holds,
-  /// A leg compared with another.
-  Legs,
 }
 
 /// What a step of each kind takes, in 10 ns: fitted to the times of 366
@@ -46,15 +33,10 @@ pub(crate) enum Work {
 /// times of those over half a second within a factor of 1.6.)
 const fn cost(kind: Work) -> u64 {
   match kind {
-    Work::Graph | Work::State | Work::Site | Work::Definitions | Work::Holds => 10,
-    Work::Ahead => 35,
-    Work::Origin => 90,
-    Work::Ways => 3,
+    Work::Graph | Work::State | Work::Holds => 10,
     Work::Reach => 1,
     Work::Values => 11,
     Work::Loans => 280,
-    Work::Line => 80,
-    Work::Legs => 28,
   }
 }
 

@@ -235,7 +235,7 @@ fn draw_route(route: &[(f64, f64)], data: &ArrowData, from: &ResourceTy, output:
     }, arrows);
     let [a, b, c] = drawn.head;
     let rendered = format!(
-        "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n\
+        "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
             \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
             \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
             \x20       </g>\n",
@@ -420,7 +420,7 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
     let (hash, x, y, rv) = (glyph.hash, glyph.x, glyph.y, glyph.rv.clone());
     if glyph.drop != Falls::Never {
         let (r, triangle) = triangle(glyph.drop, x as f64, y as f64);
-        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
+        format!("        <g data-hash=\"{hash}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n            <circle cx=\"{x}\" cy=\"{y}\" r=\"{r}\"/>\n            {triangle}\n        </g>\n")
     } else {
         registry.render("dot_template", &WithRv { data: &EventDotData { hash, dot_x: x, dot_y: y }, rv }).unwrap()
     }
@@ -442,7 +442,6 @@ fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Hand
 pub struct TimelineColumnData {
     pub name: String,
     pub x_val: i64,
-    pub title: String,
     pub is_ref: bool,
     pub is_struct_group: bool,
     pub is_member: bool,
@@ -471,7 +470,6 @@ struct ResourceAccessPointLabelData {
     y_val: i64,
     hash: String,
     name: String,
-    title: String,
     rv: String,
 }
 
@@ -513,7 +511,6 @@ struct FunctionLogoData {
     hash: u64,
     x: i64,
     y: i64,
-    title: String,
     rv: String,
 }
 
@@ -619,13 +616,13 @@ fn prepare_registry(registry: &mut Handlebars) {
              \t<g class=\"struct_members\">\n{{ struct_members }}</g>\n\
              \t</g>\n    ";
     let label_template =
-        "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
+        "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-rv-hover=\"\"{{rv}}>{{name}}</text>\n";
     let dot_template =
-        "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}/>\n";
+        "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{{rv}}/>\n";
     let function_dot_template =    
-        "        <use xlink:href=\"#functionDot\" data-hash=\"{{hash}}\" x=\"{{x}}\" y=\"{{y}}\" class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}/>\n";
+        "        <use xlink:href=\"#functionDot\" data-hash=\"{{hash}}\" x=\"{{x}}\" y=\"{{y}}\" class=\"tooltip-trigger\" data-rv-hover=\"\"{{rv}}/>\n";
     let function_logo_template =
-        "        <text x=\"{{x}}\" y=\"{{y}}\" data-hash=\"{{hash}}\" class=\"functionLogo tooltip-trigger fn-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>f</text>\n";
+        "        <text x=\"{{x}}\" y=\"{{y}}\" data-hash=\"{{hash}}\" class=\"functionLogo tooltip-trigger fn-trigger\" data-rv-hover=\"\"{{rv}}>f</text>\n";
     // Arrow = shaft (polyline) + head (polygon) wrapped in a single
     // <g class="tooltip-trigger"> so the pair is treated as one
     // hover target: hovering either child triggers `:hover` on the
@@ -639,7 +636,7 @@ fn prepare_registry(registry: &mut Handlebars) {
     // markers live in <defs> scope and don't receive hover events
     // from the polylines that reference them.
     let arrow_template =
-        "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{{rv}}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{{coordinates_hbs}}\" style=\"fill: none;\"/>\n            <polygon points=\"{{head_points}}\" class=\"arrow-head\"/>\n        </g>\n";
+        "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{{rv}}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{{coordinates_hbs}}\" style=\"fill: none;\"/>\n            <polygon points=\"{{head_points}}\" class=\"arrow-head\"/>\n        </g>\n";
     let box_template =
         "        <rect id=\"{{name}}\" x=\"{{x}}\" y=\"{{y}}\" rx=\"20\" ry=\"20\" width=\"{{w}}\" height=\"{{h}}\" style=\"fill:var(--rv-struct-fill);stroke:var(--rv-struct-stroke);stroke-width:3;opacity:0.1\" pointer-events=\"none\" />\n";
 
@@ -749,7 +746,6 @@ fn compute_column_layout<'a>(
     // They stay out of the ownership hierarchy: in particular the
     // parent reference does not drop its referent.
     let via=|h:&u64|match &visualization_data.timelines[h].resource_access_point {
-        ResourceAccessPoint::Owner(owner)=>owner.borrowed_via,
         rap if rap.is_member()=>Some(rap.get_owner()),
         _=>None,
     };
@@ -808,10 +804,6 @@ fn compute_column_layout<'a>(
             let left_px = extent_left * BRANCH_WEIGHT;
             let right_px = extent_right * BRANCH_WEIGHT;
             x = x + x_space + left_px;
-            let title = match visualization_data.is_mut(hash) {
-                true => "mutable",
-                false => "immutable",
-            };
             let mut ref_bool = false;
 
             let borrowed_via=via(hash);
@@ -881,7 +873,6 @@ fn compute_column_layout<'a>(
                 {
                     name: name.clone(),
                     x_val: x,
-                    title: names::header(&name, title, visualization_data.shadow_notes.get(hash)),
                     is_ref: ref_bool,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
                     is_member: timeline.resource_access_point.is_member(),
@@ -947,7 +938,6 @@ fn render_labels_string(
             hash: hash.to_string(),
             // (A static in a trait's function: `<T as Tr>::f::X`.)
             name: names::escape_xml_attr(&column_data.name),
-            title: names::attribute(&column_data.title),
             rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)),
         };
 
@@ -1453,7 +1443,6 @@ fn render_generic_arrow(
                 draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
                 let sign = FunctionLogoData {
                     x: x - 5, y: y + 5, hash: from_function.hash.to_owned() as u64,
-                    title: names::attribute(&names::function_sign(from_function)),
                     rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                         .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
                         .identity(&ctx.arrows.arrow_identity(id))),
@@ -1490,12 +1479,10 @@ fn render_generic_arrow(
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
 
-            let logo = names::attribute(&names::function_sign(from_function));
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
                 hash: from_function.hash.to_owned() as u64,
-                title: logo,
                 rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                     .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
                     .identity(&ctx.arrows.arrow_identity(id))),
@@ -1580,7 +1567,6 @@ fn render_generic_arrow(
                 x: logo_x,
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
-                title: names::attribute(&names::function_sign(to_function)),
                 rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                     .var_party(from_variable, &ctx.column_ids).to(Stands::Function, &to_function.name).row(*line_number)
                     .identity(&ctx.arrows.arrow_identity(id))),
@@ -1675,7 +1661,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
             tri: vec![bot_v1, bot_v2, bot_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
         let rendered = format!(
-            "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n\
+            "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{polyline_pts}\" style=\"fill: none;\"/>\n\
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
@@ -1712,7 +1698,7 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
             .identity(&ctx.arrows.arrow_identity(id)));
         let rendered = format!(
-            "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n\
+            "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
@@ -1722,7 +1708,6 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             x: logo_x as i64,
             y: y as i64 + 5,
             hash: f.hash as u64,
-            title: names::attribute(&names::function_sign(f)),
             rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
                 .identity(&ctx.arrows.arrow_identity(id))),
         };
@@ -1787,7 +1772,7 @@ fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: 
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), 
         }, &ctx.arrows);
         let rendered = format!(
-            "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n\
+            "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{polyline_pts}\" style=\"fill: none;\"/>\n\
                 \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
                 \x20       </g>\n",
@@ -2087,7 +2072,7 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
     let tip: f64 = 12.75;
     let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("return").on(Stands::Returned, "return").to(Stands::Caller, "caller").row(mark.row).identity(&mark.identity));
     let rendered = format!(
-        "        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}>\n\
+        "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
             \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
             \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
             \x20       </g>\n",

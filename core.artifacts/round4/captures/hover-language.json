@@ -1,0 +1,34 @@
+{
+  "parsed with caption": [
+    409465,
+    4706
+  ],
+  "sentences": [
+    472213,
+    4706
+  ],
+  "rejected extra prose": [
+    409465,
+    4706
+  ],
+  "hovers": [
+    411713,
+    4706
+  ],
+  "no caption closure_frame": [
+    805,
+    530
+  ],
+  "unparsed closure_frame": [
+    805,
+    530
+  ],
+  "no caption header": [
+    1443,
+    541
+  ],
+  "unparsed header": [
+    1443,
+    541
+  ]
+}

@@ -78,7 +78,6 @@ pub(crate) struct Counts {
     pub examples: BTreeMap<Reason,Key>,
 }
 impl Counts {
-    pub fn total(&self) -> usize { self.by.values().sum() }
 }
 
 #[derive(Default,Serialize)]

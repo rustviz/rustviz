@@ -1,0 +1,28 @@
+{
+ "counts": {
+  "same text": [
+   409465,
+   4706
+  ],
+  "removed header": [
+   1443,
+   541
+  ],
+  "removed closure_frame": [
+   805,
+   530
+  ]
+ },
+ "examples": {
+  "removed closure_frame": [
+   "alias_d_capture",
+   "change@L13:closure_frame",
+   "change@L13:closure_frame"
+  ],
+  "removed header": [
+   "approx_method_chain_687",
+   "hdr:the_temporary_Ref<'_,_Vec<i32>>",
+   "hdr:the_temporary_Ref<'_,_Vec<i32>>"
+  ]
+ }
+}

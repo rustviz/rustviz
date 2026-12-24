@@ -17,7 +17,7 @@ pub(crate) struct SingleBody {
     pub fn_line:usize,
     pub closing_line:usize,
     pub graph:drawing::Picture,
-    pub closure_frame:Option<closure_inline::ClosureFrame>,
+    pub closure_frame:Option<crate::checker::Frame>,
     pub calls:BTreeMap<Point,ResourceTy>,
     pub rows:Vec<usize>,
 }

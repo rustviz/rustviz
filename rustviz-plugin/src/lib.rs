@@ -976,3 +976,7 @@ mod render_ctx_tests {
     run.0.expect("after_analysis ran").expect("same-thread check succeeded");
   }
 }
+
+#[cfg(test)]
+#[path = "../checks/boundaries.rs"]
+mod code_boundaries;

@@ -44,6 +44,7 @@ use rustc_middle::util::Providers;
 #[derive(Default)]
 struct CompilerSession {
   borrowck_facts: BTreeMap<u32, CapturedBody>,
+  #[cfg(test)]
   unreachable_built: BTreeMap<u32, Vec<rustc_span::Span>>,
   /// Bodies rustc itself doesn't borrow-check (`has_body`).
   unchecked: std::collections::BTreeSet<u32>,
@@ -51,9 +52,6 @@ struct CompilerSession {
   too_large: BTreeMap<u32, bool>,
   /// Functions left out of the page, and why (`leave_out`).
   left_out: BTreeMap<u32, WhyLeftOut>,
-  /// The types that a pattern opens an `impl Trait` as, by the name they have
-  /// in a `PlaceId` (`name_opened`).
-  opened: BTreeMap<String, ty::Ty<'static>>,
 }
 
 /// Why a function has no drawing though the others do.
@@ -78,11 +76,11 @@ struct CapturedBody {
 thread_local! {
   static SESSION: RefCell<CompilerSession> = const { RefCell::new(CompilerSession {
     borrowck_facts: BTreeMap::new(),
+    #[cfg(test)]
     unreachable_built: BTreeMap::new(),
     unchecked: std::collections::BTreeSet::new(),
     too_large: BTreeMap::new(),
     left_out: BTreeMap::new(),
-    opened: BTreeMap::new(),
   }) };
 }
 
@@ -101,33 +99,12 @@ pub(crate) fn clear_session() {
   SESSION.with(|s| {
     let mut s = s.borrow_mut();
     s.borrowck_facts.clear();
+    #[cfg(test)]
     s.unreachable_built.clear();
     s.unchecked.clear();
     s.too_large.clear();
     s.left_out.clear();
-    s.opened.clear();
   });
-}
-
-/// `match foo { Some(x) => .. }` with `foo: impl Copy`: MIR has a step that
-/// says which type `foo` is looked at as from there on, and nothing else in
-/// the place says it. A `PlaceId` holds no compiler types; it gets a name for
-/// this one, and `opened` gives the type back.
-pub(crate) fn name_opened<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> String {
-  let ty = tcx.erase_and_anonymize_regions(ty);
-  let name = format!("{:032x}", tcx.type_id_hash(ty));
-  // SAFETY: as for the bodies in `mir_borrowck`: `opened` casts back within
-  // the session, and the map is cleared at its end.
-  let kept: ty::Ty<'static> = unsafe { std::mem::transmute(ty) };
-  SESSION.with(|s| { s.borrow_mut().opened.entry(name.clone()).or_insert(kept); });
-  name
-}
-
-/// The type `name_opened` gave this name.
-pub(crate) fn opened<'tcx>(_: TyCtxt<'tcx>, name: &str) -> Option<ty::Ty<'tcx>> {
-  let kept = SESSION.with(|s| s.borrow().opened.get(name).copied())?;
-  // SAFETY: it came from this session's `tcx` (`name_opened`).
-  Some(unsafe { std::mem::transmute::<ty::Ty<'static>, ty::Ty<'tcx>>(kept) })
 }
 
 #[cfg(test)]
@@ -138,20 +115,11 @@ pub(crate) fn session_counts() -> (usize, usize) {
   })
 }
 
+#[cfg(test)]
 pub(crate) fn record_unreachable_built(def: LocalDefId, spans: Vec<rustc_span::Span>) {
   SESSION.with(|s| {
     s.borrow_mut().unreachable_built.insert(def.local_def_index.as_u32(), spans);
   });
-}
-
-pub(crate) fn unreachable_built_spans(def: LocalDefId) -> Vec<rustc_span::Span> {
-  SESSION.with(|s| {
-    s.borrow()
-      .unreachable_built
-      .get(&def.local_def_index.as_u32())
-      .cloned()
-      .unwrap_or_default()
-  })
 }
 
 fn mir_borrowck(
@@ -342,11 +310,14 @@ pub(crate) fn full_polonius(def: DefId, input: &PoloniusInput) -> Rc<LoanFlow> {
 }
 
 /// The `override_queries` every driver in the plugin installs:
-/// session-scoped borrowck-facts capture, unreachable-built MIR spans,
+/// session-scoped borrowck-facts capture
 /// plus the portable drop glue.
 pub fn override_queries(_session: &rustc_session::Session, providers: &mut Providers) {
   clear_session();
   providers.queries.mir_borrowck = mir_borrowck;
+  // The session isolation test populates both compiler caches.
+  #[cfg(test)]
+  {
   // (The code no edge reaches, from MIR as built: `mir_built`'s
   // `SimplifyCfg` removes it before the borrow checker sees the body.)
   providers.hooks.build_mir_inner_impl = |tcx, def| {
@@ -358,6 +329,7 @@ pub fn override_queries(_session: &rustc_session::Session, providers: &mut Provi
     record_unreachable_built(def,spans);
     built
   };
+  }
   // While the lint `tail_expr_drop_order` is on (`#![deny(..)]` in the
   // crate, before edition 2024), MIR carries a `BackwardIncompatibleDropHint`
   // for it, on which rustc's own Polonius fact generation panics. Without

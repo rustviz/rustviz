@@ -188,67 +188,6 @@ pub(crate) fn macro_token(tcx: TyCtxt<'_>, span: Span) -> Option<(String, Span)>
 }
 
 impl<'tcx> BodyAnnotator<'_, 'tcx> {
-    // Columns reached through a reference are separate from the
-    // ownership name index. Look up the field's exact typed place and
-    // the declared reference it belongs to. A different parameter of
-    // the same type can have a column with the same final field name.
-    fn borrowed_field(&self, expr: &'tcx Expr<'tcx>) -> Option<u64> {
-        use crate::checker::PlaceId;
-        use rustviz_words::Part as EndProjection;
-        use crate::svg_generator::data::ResourceAccessPoint;
-        use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
-
-        let typeck = self.tcx.typeck(expr.hir_id.owner);
-        let mut e = expr;
-        let mut path = Vec::new();
-        while let ExprKind::Field(base, _) = e.kind {
-            path.push(EndProjection::Field(typeck.opt_field_index(e.hir_id)?.index()));
-            for step in typeck.expr_adjustments(base).iter().rev() {
-                if !matches!(step.kind, Adjust::Deref(DerefAdjustKind::Builtin)) {
-                    return None;
-                }
-                path.push(EndProjection::Deref);
-            }
-            e = base;
-            // Parentheses around a written * are part of the syntax,
-            // not a field adjustment. Follow only builtin references,
-            // leaving raw pointers and overloaded Deref untouched.
-            while let ExprKind::Unary(hir::UnOp::Deref, inner) = e.kind {
-                if !typeck.expr_ty(inner).is_ref()
-                    || !typeck.expr_adjustments(inner).is_empty()
-                    || typeck.type_dependent_def_id(e.hir_id).is_some()
-                {
-                    return None;
-                }
-                path.push(EndProjection::Deref);
-                e = inner;
-            }
-        }
-        let ExprKind::Path(QPath::Resolved(None, path_expr)) = e.kind else {
-            return None;
-        };
-        let hir::def::Res::Local(id) = path_expr.res else { return None };
-        if !typeck.expr_ty(e).is_ref() || path.last() != Some(&EndProjection::Deref) {
-            return None;
-        }
-        let (parent, _) = self.cols.binding(id)?;
-        let local = *self.cols.declarations.get(&id)?;
-        path.reverse();
-        let field = PlaceId { local, projection: path };
-        let mut candidates = self.drawing.column_places.iter().filter_map(|(&hash, places)| {
-            if !places.contains(&field) {
-                return None;
-            }
-            let ResourceAccessPoint::Owner(owner) =
-                &self.drawing.timelines.get(&hash)?.resource_access_point else {
-                return None;
-            };
-            (owner.borrowed_via == Some(parent)).then_some(hash)
-        });
-        let only = candidates.next()?;
-        candidates.next().is_none().then_some(only)
-    }
-
     fn annotate_src(&mut self, s: Span, is_func: bool, hash: u64) {
         self.annotate_token(s, is_func, hash, None);
     }
@@ -606,11 +545,8 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
                 }
             }
             ExprKind::Field(exp, ident) => {
-                let typed = self.borrowed_field(expr);
-                let column = typed.or_else(|| {
-                    self.cols.place_name(expr, self.tcx)
-                        .and_then(|n| self.cols.by_name.get(&n).copied())
-                });
+                let column=self.cols.place_name(expr, self.tcx)
+                    .and_then(|n| self.cols.by_name.get(&n).copied());
                 if let Some(hash) =
                     column.or_else(|| self.id_map.get(ident.as_str()).map(|h| *h as u64))
                 {

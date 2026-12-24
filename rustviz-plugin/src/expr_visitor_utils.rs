@@ -1,8 +1,7 @@
 
 use crate::row_space::RowOf;
 use std::collections::HashMap;
-use crate::svg_generator::data::ShadowNote;
-use rustc_middle::ty::{Ty, TyCtxt};
+use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId};
 
@@ -105,30 +104,6 @@ pub struct BindingNames {
   /// A single written argument may enter a generated body via
   /// an outer parameter and a field with the very same identifier.
   pub(crate) forwarded: HashMap<HirId,HirId>,
-  /// MIR consumers enter through the compiler local. HIR ids above are
-  /// used only at the compiler's binding-to-local bridge and by HIR visitors.
-  /// (A closure's locals are numbered anew: by their body too.)
-  by_local: std::cell::RefCell<HashMap<(rustc_hir::def_id::DefId, rustc_middle::mir::Local), (HirId, String)>>,
-  /// For each numbered column name (`s₂`, `s₃`, …): what to say about it
-  /// in the column header's hover text (see `ShadowNote`).
-  pub notes: HashMap<String, ShadowNote>,
-}
-
-impl BindingNames {
-  pub(crate) fn local(&self, tcx: TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, local: rustc_middle::mir::Local) -> Option<(HirId, String)> {
-    let key = (body.source.def_id(), local);
-    if let Some(binding) = self.by_local.borrow().get(&key) { return Some(binding.clone()); }
-    let root = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes)?;
-    let pat = match tcx.hir_node(root) {
-      rustc_hir::Node::Pat(p) => p,
-      rustc_hir::Node::Param(p) => p.pat,
-      _ => return None,
-    };
-    let rustc_hir::PatKind::Binding(_, id, ..) = pat.kind else { return None };
-    let binding = (id, self.by_hir.get(&id)?.clone());
-    self.by_local.borrow_mut().insert(key, binding.clone());
-    Some(binding)
-  }
 }
 
 /// Per-compilation cache of `BindingNames` tables keyed by body `LocalDefId`.
@@ -139,11 +114,6 @@ pub struct BindingNameCache {
 }
 
 impl BindingNameCache {
-  #[cfg(test)]
-  pub fn new() -> Self {
-    Self::default()
-  }
-
   /// The (cached) binding-name table of the fn body that `owner` owns.
   pub fn binding_names(&self, tcx: &TyCtxt, owner: rustc_hir::OwnerId) -> std::rc::Rc<BindingNames> {
     self.body_binding_names(tcx, owner.def_id)
@@ -209,48 +179,6 @@ pub fn split_numbered_name(name: &str) -> Option<(&str, usize)> {
   Some((base, n))
 }
 
-/// The source range in which the binding pattern `pat` is in scope
-/// (from just after the point it's declared to the end of the block,
-/// arm, or `if` body it belongs to), as byte offsets; `None` if the
-/// binding isn't of a shape handled here. `body_span` is the fn body,
-/// the scope of a parameter.
-fn binding_scope(tcx: &TyCtxt, pat: HirId, body_span: Span) -> Option<(u32, u32)> {
-  use rustc_hir::Node;
-  let mut let_expr: Option<Span> = None;
-  for (id, node) in tcx.hir_parent_iter(pat) {
-    match (node, let_expr) {
-      (Node::Pat(_) | Node::PatField(_), None) => {}
-      (Node::Param(_), None) => return Some((body_span.lo().0, body_span.hi().0)),
-      // `let s = …;`: in scope after the statement, to the end of its block.
-      (Node::LetStmt(l), None) => {
-        // (The statement wrapping the `let` sits between it and the block.)
-        return tcx.hir_parent_iter(id)
-          .find_map(|(_, n)| match n {
-            Node::Stmt(_) => None,
-            Node::Block(b) => Some(Some((l.span.hi().0, b.span.hi().0))),
-            _ => Some(None),
-          })
-          .flatten();
-      }
-      // (The arm's own span, not its body's: a bare macro call body
-      // `Some(x) => println!("{x}"),` has a span inside the macro.)
-      (Node::Arm(a), None) => return Some((a.pat.span.lo().0, a.span.hi().0)),
-      (Node::Expr(e), None) if matches!(e.kind, ExprKind::Let(_)) => let_expr = Some(e.span),
-      // `if let` / `while let` / a `let` guard: in scope after the
-      // `let`, through the `if`'s then-branch (or the arm's body).
-      (Node::Expr(e), Some(l)) => {
-        if let ExprKind::If(_, then, _) = e.kind {
-          return Some((l.hi().0, then.span.hi().0));
-        }
-      }
-      (Node::Arm(a), Some(l)) => return Some((l.hi().0, a.span.hi().0)),
-      (_, Some(_)) => {}
-      _ => return None,
-    }
-  }
-  None
-}
-
 /// `owner`: a function, not a closure in it (whose variables are in its table).
 fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> BindingNames {
   use rustc_hir::intravisit::{self, Visitor};
@@ -259,14 +187,11 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     span: Span,
     hir_id: HirId,
     ident: String,
-    // Where the binding is in scope (`binding_scope`).
-    scope: (u32, u32),
     // The body it is written in: the function's or a closure's.
     body: rustc_hir::def_id::LocalDefId,
   }
   struct Collector<'a, 'tcx> {
     tcx: &'a TyCtxt<'tcx>,
-    body_span: Span,
     body: rustc_hir::def_id::LocalDefId,
     out: Vec<Binding>,
   }
@@ -276,20 +201,16 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     fn visit_expr(&mut self, e: &'v rustc_hir::Expr<'v>) {
       let ExprKind::Closure(c) = e.kind else { return intravisit::walk_expr(self, e) };
       let body = self.tcx.hir_body(c.body);
-      let outer = (self.body, self.body_span);
-      (self.body, self.body_span) = (c.def_id, body.value.span);
+      let outer = self.body;
+      self.body = c.def_id;
       self.visit_body(body);
-      (self.body, self.body_span) = outer;
+      self.body = outer;
     }
     fn visit_pat(&mut self, p: &'v Pat<'v>) {
       match p.kind {
         PatKind::Binding(_, hir_id, ident, sub) => {
           if crate::checker::written_identifier(*self.tcx,ident) {
-            // A binding of a shape `binding_scope` doesn't know is
-            // taken to stay in scope to the end of the fn.
-            let scope = binding_scope(self.tcx, hir_id, self.body_span)
-              .unwrap_or((ident.span.lo().0, self.body_span.hi().0));
-            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), scope, body: self.body });
+            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), body: self.body });
           }
           if let Some(sp) = sub {
             self.visit_pat(sp);
@@ -309,7 +230,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
 
   let mut names = BindingNames::default();
   let Some(body) = tcx.hir_maybe_body_owned_by(owner) else { return names };
-  let mut c = Collector { tcx, body_span: body.value.span, body: owner, out: Vec::new() };
+  let mut c = Collector { tcx, body: owner, out: Vec::new() };
   c.visit_body(body);
   c.out.sort_by_key(|b| (b.span.lo(), b.span.hi()));
 
@@ -329,13 +250,6 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
       continue;
     }
     let label=numbered_name(ident,earlier.len()+1);
-    let at=binding.span.lo().0;
-    if let Some(previous)=earlier.iter().rev().find(|p|p.scope.0<=at && at<p.scope.1) {
-      names.notes.insert(label.clone(),ShadowNote {
-        shadows:Some(names.by_hir[&previous.hir_id].clone()),
-        lines:vec![tcx.row_of(binding.span).0],apart_from:vec![],mutability:vec![],
-      });
-    }
     names.by_hir.insert(binding.hir_id,label);
     earlier.push(binding);
   }
@@ -367,49 +281,6 @@ pub fn fn_key(name: &str) -> String {
 pub fn span_to_line(span:&Span, tcx: &TyCtxt) -> usize{
   tcx.row_of(span.source_callsite()).0
 }
-
-// Render an ADT as a single owning column (like a primitive) rather
-// than recursing into its struct fields when the type is defined
-// outside the user's crate. RustViz is a teaching tool against a
-// single-file crate — anything from `std`/`core`/`alloc` or a third-
-// party dep (`String`, `Box`, `Rc`, `Arc`, `RefCell`, `Vec`,
-// `HashMap`, ...) is by definition opaque from the user's
-// perspective, so surfacing `r.ptr.pointer.pointer` or `r.alloc`
-// columns just exposes implementation detail. Local structs the user
-// defined (`Rectangle`, `Excerpt`, etc.) keep their per-field
-// timeline columns, matching what #84 added.
-//
-// Escape hatch for "I want to expose a non-local struct's fields
-// anyway" (e.g. a teaching example that wants to point at `Vec`'s
-// `len` / `cap`) is tracked in #90.
-pub fn ty_is_special_owner<'tcx>(t: &Ty<'tcx>) -> bool {
-  if let Some(adt_def) = t.ty_adt_def() {
-    return !adt_def.did().is_local();
-  }
-  false
-}
-
-/// Whether what a reference of type `ref_ty` points to is `Copy` or a plain
-/// value needing no drop.
-pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  // This flag selects the noun for the referent, including unsized
-  // referents and enums with a possibly empty payload.
-  matches!(ref_ty.kind(), rustc_middle::ty::TyKind::Ref(_, inner, _)
-    if tcx.type_is_copy_modulo_regions(typing_env(tcx,owner),tcx.erase_and_anonymize_regions(*inner)))
-}
-
-/// Whether `ty` is a non-`Copy` owner with nothing to drop (worded as "value",
-/// not "resource").
-pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  let ty = tcx.erase_and_anonymize_regions(ty);
-  !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
-    && !needs_drop(tcx, ty, owner)
-    && !ty.is_union()
-    && !ty.is_closure()
-    && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
-    && !ty.is_ref()
-}
-
 /// `a <op> b` where `<op>` is an overloaded operator whose trait method
 /// takes its operands by value (`String + &str` calls
 /// `<String as Add<&str>>::add(self, rhs)`). Returns the operator's
@@ -444,52 +315,4 @@ pub fn overloaded_comparison<'tcx>(
   }
   let operands = [lhs, rhs].into_iter().enumerate().collect();
   Some((op.node.as_str(), operands))
-}
-
-/// The typing environment for judging types that occur in the body of
-/// `owner` (an `expr.hir_id.owner` or `pat.hir_id.owner`).
-pub fn typing_env<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId) -> rustc_middle::ty::TypingEnv<'tcx> {
-  rustc_middle::ty::TypingEnv::post_analysis(tcx, owner)
-}
-
-/// Whether `ty` has drop glue, in the environment of `owner`: the one
-/// place the plugin asks rustc `needs_drop`. The answer is the same on
-/// every host: `portable::override_queries` gives std's platform lock
-/// layer no drop glue, as on Linux and Windows, so `Mutex<i32>` needs no
-/// drop on macOS either. Wording about what a column holds goes through
-/// `expr_visitor::ty_is_plain`, which also treats closures by their
-/// captures (#813, #822).
-pub fn needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  needs_drop_in(tcx, ty, typing_env(tcx, owner))
-}
-
-/// `needs_drop` with an environment the caller already has (for example
-/// `TypingEnv::fully_monomorphized()` for a type taken from a library
-/// definition, or an `env` threaded through helpers that also ask
-/// `is_copy`).
-pub fn needs_drop_in<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: rustc_middle::ty::TypingEnv<'tcx>) -> bool {
-  ty.needs_drop(tcx, env)
-}
-
-/// `printed`, rustc's rendering of `ty`, with each closure, coroutine or
-/// async block type in it written as the student can find it in their
-/// code, `closure at L36`: rustc prints `{closure@/path/to/src/main.rs:36:26:
-/// 36:33}`, a filesystem path the student never wrote, which also differs
-/// between checkouts. (Every printing mode prints it on its own the same
-/// way it prints it inside `ty`.)
-pub fn without_closure_paths<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, printed: String) -> String {
-  use rustc_middle::ty::TyKind;
-  let mut out = printed;
-  for part in ty.walk().filter_map(|arg| arg.as_type()) {
-    let (TyKind::Closure(did, _) | TyKind::Coroutine(did, _) | TyKind::CoroutineClosure(did, _)) = *part.kind() else { continue };
-    if !did.is_local() { continue; }
-    let line = tcx.row_of(tcx.def_span(did)).0;
-    let forms = [part.to_string(), rustc_middle::ty::print::with_forced_trimmed_paths!(part.to_string()),
-      rustc_middle::ty::print::with_no_trimmed_paths!(part.to_string())];
-    for form in forms {
-      let Some((what, _)) = form.strip_prefix('{').and_then(|f| f.split_once('@')) else { continue };
-      out = out.replace(&form, &format!("{what} at L{line}"));
-    }
-  }
-  out
 }

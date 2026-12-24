@@ -35,7 +35,6 @@ pub const BRANCH_LINE: &str = "branch_line";
 pub const STOP_BAR: &str = "stop_bar";
 pub const BRACKET: &str = "bracket";
 pub const CODE_LINE: &str = "code_line";
-pub const STATIC: &str = "note";
 pub const FRAME: &str = "closure_frame";
 
 /// One end of an element's mark: what stands there, the name the figure
@@ -65,7 +64,6 @@ pub enum Stands {
     Returned,
     /// A value without a column.
     Unnamed,
-    Static,
     Frame,
 }
 
@@ -123,7 +121,7 @@ impl Identity {
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
 pub(crate) enum MarkKind {
-    Header, Arrow, Line { beside:bool }, Bracket, StopBar, Call, Function, Dot, Static, Frame,
+    Header, Arrow, Line { beside:bool }, Bracket, StopBar, Call, Function, Dot, Frame,
     CodeLine, CodeWord { from:usize,to:usize },
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize)]
@@ -131,7 +129,7 @@ pub(crate) struct Column {
     pub hash:u64, pub body:Option<u32>, pub places:Vec<PlaceId>, pub label:String,
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize)]
-pub(crate) enum End { Column(Column), Function(String), Frame(String), Static(String), Caller, Returned, Unnamed }
+pub(crate) enum End { Column(Column), Function(String), Frame(String), Caller, Returned, Unnamed }
 impl End {
     pub fn column(&self)->Option<&Column> { if let Self::Column(c)=self { Some(c) } else { None } }
 }
@@ -147,6 +145,7 @@ pub(crate) struct Mark {
     pub state:Option<Shown>, pub falls:Option<Falls>, pub reason:Identity,
 }
 impl Mark {
+    #[cfg(test)]
     pub fn column(&self)->Option<&Column> { self.on.as_ref()?.column() }
     pub fn bare(kind:MarkKind)->Self {
         Self { kind,body:None,on:None,to:None,rows:None,events:vec![],state:None,falls:None,reason:Identity::default() }
@@ -262,7 +261,6 @@ impl Rv {
                 STOP_BAR => MarkKind::StopBar,
                 BRACKET => MarkKind::Bracket,
                 HEADER => MarkKind::Header,
-                STATIC => MarkKind::Static,
                 FRAME => MarkKind::Frame,
                 other => unreachable!("no kind of mark: {other}"),
             },
@@ -299,7 +297,6 @@ impl Party {
             Stands::Caller => End::Caller,
             Stands::Returned => End::Returned,
             Stands::Unnamed => End::Unnamed,
-            Stands::Static => End::Static(self.name.clone()),
             Stands::Frame => End::Frame(self.name.clone()),
         }
     }

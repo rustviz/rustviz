@@ -26,9 +26,6 @@ pub const OLD_FIRST_ROW_Y: i64 = 90;
 pub trait Visualizable {
     // returns None if the hash does not exist
     fn get_name_from_hash(&self, hash: &u64) -> Option<String>;
-
-    // if resource_access_point with hash is mutable
-    fn is_mut(&self, hash: &u64) -> bool;
 }
 
 // Every object in Rust should belong in one of these catagories
@@ -60,36 +57,13 @@ impl Hash for Owner {
 
 #[derive(Clone, Debug, Default)]
 pub struct Owner {
-    /// Field column tied to the reference through which
-    /// it is accessed. It never inherits owner state or drop events.
-    pub borrowed_via: Option<u64>,
     pub name: String,
     pub hash: u64,
-    pub is_mut: bool,                     // let a = 42; vs let mut a = 42;
-    /// True iff this owner's type implements Copy — drives the
-    /// "drop-at-OOS" rendering. Copy types have no destructor, so
-    /// going out of scope reclaims storage but doesn't run any
-    /// drop glue; we surface that distinction visually.
-    pub is_copy: bool,
     /// True iff this column is a `static` item the function uses (#690):
     /// it exists before the function runs and is never dropped.
     pub is_static: bool,
     pub static_def: Option<rustc_hir::def_id::DefId>,
 }
-
-/// Which reference-counted pointer an `Owner` is (found by the std
-/// diagnostic items, not by name).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum RcKind { Rc, Arc, RcWeak, ArcWeak }
-
-impl RcKind {
-}
-
-/// A call that makes another owner of the same shared value, recognised
-/// from the resolved callee (not its name): `<Rc<T> as Clone>::clone`
-/// (also `Arc`), and `Rc::downgrade` / `Arc::downgrade` (#373).
-#[derive(Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum RcCall { Clone(RcKind), Downgrade(RcKind) }
 
 // when something is a struct member
 impl PartialEq for Struct {
@@ -105,11 +79,7 @@ pub struct Struct {
     pub name: String,
     pub hash: u64,
     pub owner: u64,
-    pub is_mut: bool,
     pub is_member: bool,
-    /// Copy-ness of this struct (or member's type). Same role as
-    /// Owner::is_copy.
-    pub is_copy: bool,
 }
 
 // a reference of type &mut T
@@ -117,12 +87,6 @@ pub struct Struct {
 pub struct MutRef {         // let (mut) r1 = &mut a;
     pub name: String,
     pub hash: u64,
-    pub is_mut: bool,
-    /// True iff the referent type is Copy (`&mut i32`): the reference's
-    /// own tooltips then say "value" rather than "resource", like the
-    /// Copy column it borrows from (#312). Decided by the type, so it
-    /// holds whichever lender the reference is (re)assigned from.
-    pub pointee_copy: bool,
     /// Hash of the parent struct when this ref is a struct field
     /// (e.g. `Excerpt { p: &mut x }` makes p a MutRef whose
     /// member_of is Excerpt's hash). None for free-standing refs.
@@ -135,9 +99,6 @@ pub struct MutRef {         // let (mut) r1 = &mut a;
 pub struct StaticRef {                // let (mut) r1 = & a;
     pub name: String,
     pub hash: u64,
-    pub is_mut: bool,
-    /// Same as MutRef::pointee_copy (`&i32`; #312).
-    pub pointee_copy: bool,
     /// Same as MutRef::member_of — set when this ref is a struct
     /// field. Lets the layout pass include it in the parent's
     /// bounding box.
@@ -146,27 +107,8 @@ pub struct StaticRef {                // let (mut) r1 = & a;
 
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct Function {
-    /// This endpoint comes from an actual call terminator.
-    pub mir_result: bool,
-    pub mir_constructor: bool,
-    pub(crate) operator: bool,
-    /// The call borrows its callable receiver. The flag is its mutability.
-    pub(crate) call_receiver: Option<bool>,
-    pub(crate) inline_closure: bool,
     pub name: String,
     pub hash: u64,
-    /// Set only on the copy a call's result event carries, when the
-    /// resolved callee clones an `Rc` / `Arc` or downgrades one.
-    pub rc_call: Option<RcCall>,
-    /// D17 (flagged mode only): the call's callee as the source writes it
-    /// (`String::from`, `s.clone`), set on the copy a call's result event
-    /// carries. A clause naming the result says "returned by" it, without
-    /// a `()` the source doesn't write after a callee.
-    pub(crate) written: Option<String>,
-    /// D19 (flagged mode only): the operator expression the student wrote
-    /// where this call is an operator's, in words with the expression in
-    /// backticks (`the comparison `a == b``), set on the callee a borrow goes to.
-    pub(crate) operator_phrase: Option<String>,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints
@@ -212,14 +154,6 @@ impl Hash for ResourceTy {
   fn hash<H: Hasher>(&self, state: &mut H) {
     self.real_name().hash(state);
   }
-}
-
-/// Column label of the by-value parameter at place `n` (1-based) of the
-/// signature whose pattern binds no name for its value (`_: String`,
-/// `ref s: String`, #691, D75.5): `(parameter 1)`, `(parameter 2)`, …
-/// This is not a Rust identifier.
-pub fn parameter_label(n: usize) -> String {
-    format!("(parameter {n})")
 }
 
 /// A model-driven arrow passed from `single::model_arrow_events` directly to
@@ -298,36 +232,10 @@ impl ResourceAccessPoint {
         }
     }
 
-    // get the is_mut field, if any
-    pub fn is_mut(&self) -> bool {
-        match self {
-            ResourceAccessPoint::Owner(Owner{is_mut, ..}) => *is_mut,
-            ResourceAccessPoint::Struct(Struct{is_mut, ..}) => *is_mut,
-            ResourceAccessPoint::MutRef(MutRef{is_mut, ..}) => *is_mut,
-            ResourceAccessPoint::StaticRef(StaticRef{is_mut, ..}) => *is_mut,
-            ResourceAccessPoint::Function(_) => false,
-        }
-    }
-
     pub fn is_ref(&self) -> bool {
         match self {
             ResourceAccessPoint::MutRef(_) | ResourceAccessPoint::StaticRef(_) => true,
             _ => false
-        }
-    }
-
-    /// True iff dropping this binding never drops a resource. That holds
-    /// when its type is `Copy` (no drop glue), for any reference (`&T` or
-    /// `&mut T`: a reference never owns what it points to, so nothing is
-    /// dropped when it goes out of scope, although `&mut T` is not itself
-    /// `Copy`), and for functions, which model no resource at all. Not
-    /// the same as "has a `Copy` type": see `is_copy_owner`.
-    pub fn never_drops(&self) -> bool {
-        match self {
-            ResourceAccessPoint::Owner(Owner{is_copy, is_static, ..}) => *is_copy || *is_static,
-            ResourceAccessPoint::Struct(Struct{is_copy, ..}) => *is_copy,
-            ResourceAccessPoint::MutRef(_) | ResourceAccessPoint::StaticRef(_) => true,
-            ResourceAccessPoint::Function(_) => true,
         }
     }
 
@@ -465,9 +373,6 @@ pub struct VisualizationData {
     /// Exact source declaration for each column, independent of header placement.
     pub fn_source_lines: HashMap<u64, crate::body_columns::FunctionStart>,
 
-    /// rap.hash() → what to say in the hover text of a numbered column
-    /// header (`s₂`); only columns whose name is numbered have one.
-    pub shadow_notes: HashMap<u64, ShadowNote>,
 
     /// Each SVG row's model row and code-panel line (`svg_rows`).
     pub rows: Option<crate::row_space::SvgRows>,
@@ -483,10 +388,6 @@ pub struct VisualizationData {
     /// `row_layout.{column_places, synthetic_places, call_raps, callee_raps, macro_raps}`
     /// and walk `binding_columns` for `timeline_panel` / `single`).
     pub column_places: BTreeMap<u64, Vec<crate::checker::PlaceId>>,
-    pub synthetic_places: BTreeMap<u64, crate::checker::PlaceId>,
-    pub call_raps: BTreeMap<((u32, u32), rustc_middle::mir::Location, bool), ResourceAccessPoint>,
-    pub callee_raps: BTreeMap<((u32, u32), bool, Option<RcCall>, bool), ResourceAccessPoint>,
-    pub macro_raps: BTreeMap<(u32, u32), ResourceAccessPoint>,
     pub binding_columns: Vec<(u64, u64)>,
 }
 
@@ -500,35 +401,8 @@ impl VisualizationData {
     }
 }
 
-/// About a numbered column (`s₂`): a variable of the same name as an
-/// earlier one in its fn.
-#[derive(Debug, Clone)]
-pub struct ShadowNote {
-    /// The variable it shadows (its column name, e.g. `s`), if it
-    /// shadows one.
-    pub shadows: Option<String>,
-    /// Source lines of the declarations drawn in this column: several
-    /// when same-named variables of different branches or blocks share
-    /// it.
-    pub lines: Vec<usize>,
-    /// Declaration lines of same-named variables in separate scopes
-    /// that have columns of their own because they are a different
-    /// kind of value (a reference, an owner, …; #598).
-    pub apart_from: Vec<usize>,
-    /// nfix1 (F2): each declaration drawn in this column, by its line,
-    /// and whether it is declared `mut`, where they differ (`let label`
-    /// in one arm, `let mut label` in another). Empty where every
-    /// declaration of the column has the same mutability, which the
-    /// header then states once.
-    pub mutability: Vec<(usize, bool)>,
-}
-
 impl Visualizable for VisualizationData {
     fn get_name_from_hash(&self, hash: &u64) -> Option<String> {
         self.timelines.get(hash).map(|t| t.resource_access_point.name().clone())
-    }
-
-    fn is_mut(&self, hash: &u64) -> bool {
-        self.timelines[hash].resource_access_point.is_mut()
     }
 }

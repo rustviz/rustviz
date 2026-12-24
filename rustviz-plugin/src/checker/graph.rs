@@ -119,10 +119,6 @@ impl Graph {
         (self.nodes.get(n)?.at == at).then_some(n)
     }
     pub fn at(&self, n: Point) -> Location { self.nodes[n].at }
-    pub fn cut(&self, edge: Way) -> SegmentPoint {
-        let Edge { from, to, .. } = self.edges[edge];
-        SegmentPoint::Edge { from: self.at(from), to: self.at(to) }
-    }
 
     /// A transfer runs once per change to an incoming answer. Linear
     /// stretches share the same allocation until something changes.
@@ -194,14 +190,4 @@ pub(crate) fn location<S: serde::Serializer>(at: &Location, s: S) -> Result<S::O
 }
 pub(crate) fn optional_location<S: serde::Serializer>(at: &Option<Location>, s: S) -> Result<S::Ok, S::Error> {
     at.map(|l| [l.block.index(), l.statement_index]).serialize(s)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum SegmentPoint {
-    Before(#[serde(serialize_with = "location")] Location),
-    After(#[serde(serialize_with = "location")] Location),
-    Edge {
-        #[serde(serialize_with = "location")] from: Location,
-        #[serde(serialize_with = "location")] to: Location,
-    },
 }

@@ -256,10 +256,6 @@ pub(crate) fn render_crate(
       hidden_source_lines.insert(fn_start_line - 1);
     }
   }
-  // (txfix27 C059: the panel numbers the lines it shows 1, 2, …; every
-  // "L<n>" a tooltip prints is that number, `row_space::shown_line`.)
-  crate::row_space::set_shown_lines((1..=a_map.keys().next_back().copied().unwrap_or(0))
-    .filter(|l| !hidden_source_lines.contains(l)).enumerate().map(|(i, l)| (l, i + 1)).collect());
   // (A closure of a body left un-traced by its marker is left too.)
   let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
   let checking=std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1");
@@ -337,7 +333,7 @@ pub(crate) fn render_crate(
       crate::maybe_fail("model",&func);
       let start=body_columns::FunctionStart { body:t.def,line:fn_start_line };
       let mut plan=drawing::project(&t);
-      let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns,&ctx.bindings);
+      let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
       let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
@@ -356,8 +352,7 @@ pub(crate) fn render_crate(
         Some((n,ResourceTy::Value(drawing_columns.call_raps[&key].clone())))
       }).collect();
       let rows=t.source.sites.iter().map(|q|q.row).collect();
-      let closure_frame=(closure && !t.source.coroutine && !tcx.def_span(def_id).from_expansion())
-          .then(||single::closure_inline::frame(tcx,def_id,&ctx.bindings));
+      let closure_frame=t.source.frame.clone();
       crate::annotated_source_gen::annotate_body(tcx,hir_body,&a_map,&mut a_line_map,&owner_to_hash,
           &cols,&mut drawing_columns,&HashSet::new(),&ctx.bindings);
       SingleBody { function:start,fn_line:fn_start_line,closing_line:t.source.last,graph,closure_frame,calls,rows }
@@ -444,11 +439,12 @@ pub(crate) fn render_crate(
   if checking {
     rv.checks=Some(serde_json::json!({"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
-  if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(page_texts::claims(&ctx.marks)); }
+  let texts=page_texts::Texts::from_marks(&ctx.marks);
+  if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(texts.claims(&ctx.marks)); }
   // Conditions quote source too. XML character conversion must include
   // those attributes, even when a string literal contains a control.
   rv.timeline_panel=crate::utils::xml_chars(page_texts::put(
-      &rv.timeline_panel,&ctx.marks,&page_texts::Texts::from_marks(&ctx.marks)));
+      &rv.timeline_panel,&ctx.marks,&texts));
   if let (Some(path),Some(data))=(export.filter(|p|p!="1"),&rv.facts) {
     if let Err(e)=std::fs::write(&path,serde_json::to_vec(data).unwrap()) {
         eprintln!("Could not write the compiler table to {path:?}. {e}");

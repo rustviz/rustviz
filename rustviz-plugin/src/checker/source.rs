@@ -125,7 +125,16 @@ pub(crate) struct Binding {
     pub name: String,
 }
 
+/// Source extent of an inline body, before panel rows are numbered.
+#[derive(Clone)]
+pub(crate) struct Frame {
+    pub first:usize,
+    pub last:usize,
+    pub label:String,
+}
+
 pub(crate) struct BodySource {
+    pub frame: Option<Frame>,
     pub ops:Operations,
     /// First written gaps on each way, including the end of a block.
     /// An exit without a following gap cannot show a loan ending.
@@ -134,9 +143,6 @@ pub(crate) struct BodySource {
     pub span: Span,
     pub first: usize,
     pub last: usize,
-    pub closure: bool,
-    pub coroutine: bool,
-    pub owner: Option<LocalDefId>,
     pub bindings: BTreeMap<Slot,Binding>,
     pub parameters: BTreeSet<Point>,
     pub sites: Vec<Site>,
@@ -542,15 +548,28 @@ pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
 }
 
 pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>,
-                          g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
+                          g: &Graph, vars: &[Variable], steps: &[Step], names:&crate::expr_visitor_utils::BindingNameCache) -> BodySource {
     let tcx=syntax.tcx;
     let body=tcx.hir_body_owned_by(d);
     let closure = tcx.is_closure_like(d.to_def_id());
     let coroutine = b.coroutine.is_some();
-    let owner = closure.then(|| tcx.local_parent(d));
     let span = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d)).source_callsite();
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
+    let frame=(closure && !coroutine && !tcx.def_span(d).from_expansion()).then(||{
+        let at=match body.value.kind {
+            hir::ExprKind::Block(block,_)=>block.stmts.first().map(|s|s.span).or(block.expr.map(|e|e.span)),
+            _=>Some(body.value.span),
+        };
+        let begin=if body.params.is_empty() { at.map_or(first,|s|first.max(syntax.start(s))) } else {first};
+        let id=tcx.local_def_id_to_hir_id(d);
+        let label=match tcx.parent_hir_node(id) {
+            hir::Node::LetStmt(l) if l.init.is_some_and(|e|e.hir_id==id)
+                && matches!(l.pat.kind,hir::PatKind::Binding(..))=>names.binding_name(&tcx,l.pat.hir_id),
+            _=>"closure".into(),
+        };
+        Frame {first:begin,last:begin.max(syntax.end(body.value.span)),label}
+    });
     let bindings=std::mem::take(&mut syntax.named);
     let parameters=steps.iter().enumerate().filter_map(|(n,step)| {
         let field=*syntax.forwarded.get(&step.dest()?)?;
@@ -678,7 +697,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource { ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, closure, coroutine, owner, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource { frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

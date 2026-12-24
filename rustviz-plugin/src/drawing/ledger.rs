@@ -86,7 +86,7 @@ impl Reason {
         self
     }
 
-    pub fn appearance(&self) -> Appearance<'_> {
+    pub(super) fn appearance(&self) -> Appearance<'_> {
         use rustviz_words::{Destruction,Frequency,State};
         use Appearance::*;
         match &self.data {

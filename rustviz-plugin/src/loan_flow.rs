@@ -34,10 +34,6 @@ impl<T> ByPoint<T> {
   pub(crate) fn get(&self, at: &Point) -> Option<&T> { self.0.get(at.index())?.as_deref() }
   #[cfg(test)]
   pub(crate) fn values(&self) -> impl Iterator<Item = &T> { self.0.iter().flatten().map(|t| &**t) }
-  /// In the order of the points.
-  pub(crate) fn iter(&self) -> impl Iterator<Item = (Point, &Rc<T>)> {
-    self.0.iter().enumerate().filter_map(|(p, t)| Some((Point::from_usize(p), t.as_ref()?)))
-  }
 }
 
 pub(crate) struct LoanFlow {
@@ -48,10 +44,6 @@ pub(crate) struct LoanFlow {
   pub(crate) var_live_on_entry: ByPoint<Vec<Local>>,
   pub(crate) var_drop_live_on_entry: ByPoint<Vec<Local>>,
 }
-impl LoanFlow {
-  pub(crate) fn loans_in_scope_at(&self, at: Point) -> &[BorrowIndex] { self.loan_live_at.get(&at).map_or(&[], |l| l) }
-}
-
 /// Rows of (key, value) pairs, the values of a key together.
 struct Index<T> { from: Vec<u32>, all: Vec<T> }
 impl<T: Copy + Ord> Index<T> {

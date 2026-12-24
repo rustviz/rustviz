@@ -1,24 +1,31 @@
-//! Puts a text on each element of the finished page, by the mark it draws.
-use super::rv_attrs::escape;
-pub(crate) struct Texts { pub of:Vec<String> }
+//! Resolve the drawing's element ids against their typed captions.
+use super::rv_attrs::Marks;
+#[cfg(test)]
+use super::rv_attrs::MarkKind;
+use rustviz_words::Caption;
+use std::collections::{BTreeMap, HashMap};
+
+pub(crate) struct Texts { of:Vec<Caption> }
 impl Texts {
     pub fn from_marks(marks:&Marks)->Self {
-        Self { of:marks.list.iter().map(|m| m.reason.text().words()).collect() }
+        Self { of:marks.list.iter().map(|m| m.reason.text()).collect() }
+    }
+
+    pub fn claims(&self,marks:&Marks) -> serde_json::Value {
+        let map:BTreeMap<_,_>=marks.elements.iter().map(|(id,i)|(id,&self.of[*i])).collect();
+        serde_json::to_value(map).unwrap()
     }
 }
 
-pub(crate) fn claims(marks:&Marks) -> serde_json::Value {
-    let map:BTreeMap<_,_>=marks.elements.iter().map(|(id,i)|(id,marks.list[*i].reason.text())).collect();
-    serde_json::to_value(map).unwrap()
+// Attributes carry HTML inside XML. Only a complete caption reaches the page.
+fn hover(out:&mut String, caption:&Caption) {
+    out.push_str("data-tooltip-text=\"");
+    out.push_str(&super::names::escape_tooltip_name(&caption.words()));
+    out.push('"');
 }
-use crate::svg_generator::svg_frontend::rv_attrs::{MarkKind, Marks};
-use std::collections::{BTreeMap, HashMap};
 
-const TEXT: &str = "data-tooltip-text=\"";
+const SLOT: &str = "data-rv-hover=\"";
 
-/// `texts.of[n]` belongs to `marks.list[n]`. A mark nothing is said about gets
-/// none and answers no pointer: only a call's sign and a frame keep their name, and a header shows its
-/// own (not the drawing's "x, immutable": `account::names`).
 pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     let mut out = String::with_capacity(svg.len() * 2);
@@ -34,20 +41,16 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
             // (A part of a mark: `ID/line`. A name can have a slash too.)
             of.get(id.as_str()).or_else(|| of.get(id.rsplit_once('/')?.0)).copied()
         });
-        let (Some(n), Some((from, to))) = (mark, value(TEXT)) else { out.push_str(tag); continue };
-        let said = texts.of.get(n).filter(|t| !t.is_empty());
-        if said.is_none() && matches!(marks.list[n].kind, MarkKind::Function | MarkKind::Frame) { out.push_str(tag); continue; }
-        // (A header without a text shows its name.)
-        let name = marks.list[n].column().filter(|_| marks.list[n].kind == MarkKind::Header).map(|c| &c.label);
-        // (Nothing to say: nothing that answers the pointer.)
-        let Some(said) = said.or(name) else {
-            out.push_str(&format!("{}{}", &tag[..from], &tag[to..]).replace("tooltip-trigger", "").replacen(' ', " pointer-events=\"none\" ", 1));
-            continue;
-        };
-        out.push_str(&tag[..from]);
-        // (Escaped twice: the page reads the value as HTML.)
-        out.push_str(&escape(&said.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")));
-        out.push_str(&tag[to..]);
+        let Some((from,to))=value(SLOT) else {out.push_str(tag);continue};
+        let caption=&texts.of[mark.expect("data-rv-id")];
+        let start=&tag[..from-SLOT.len()];
+        if caption.is_empty() {
+            out.push_str(start.replace("tooltip-trigger", "").replacen(' ', " pointer-events=\"none\" ", 1).trim_end());
+        } else {
+            out.push_str(start);
+            hover(&mut out,caption);
+        }
+        out.push_str(&tag[to+1..]);
     }
     out.push_str(rest);
     out
@@ -126,14 +129,24 @@ mod tests {
         let header = Mark { on: Some(crate::svg_generator::svg_frontend::rv_attrs::End::Column(column)), ..mark(MarkKind::Header) };
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Arrow), header],
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
-        let svg = "<g><circle data-tooltip-text=\"\" data-rv-id=\"v@L1:dot\"/><g data-tooltip-text=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
-        let out = put(svg, &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), String::new(), String::new()] });
+        let svg = "<g><circle data-rv-hover=\"\" data-rv-id=\"v@L1:dot\"/><g data-rv-hover=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-rv-hover=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
+        use rustviz_words::{caption, Fact, State, Stretch, Event, Passage, Located, Method, To};
+        let holds=caption([&Fact::<()>::State(Stretch::Here(State::Held {
+            what:"v".into(),owns:true,noun:"Vec<u8>".into()
+        }))]);
+        let moves=caption([&Fact::Event {what:Event::Transfer(Passage::Give {
+            from:Located::new((),"a".into()),to:Located::new((),To::Place("b".into())),method:Method::Move,
+        }),when:None,may:false}]);
+        let none=caption::<()>([]);
+        let out = put(svg, &marks, &Texts { of: vec![holds.clone(), none.clone(), none.clone()] });
         let gaps=svg.replace("<g data-", "\n  <g data-");
-        let silent=put(&gaps,&marks,&Texts {of:vec![String::new();3]});
+        let silent=put(&gaps,&marks,&Texts {of:vec![none.clone();3]});
         assert!(silent.contains("\n  <g pointer-events=\"none\" data-"),"{silent}");
-        // An id as the drawing writes it today, its `>` not escaped.
-        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec!["v is a Vec<u8>.".into(), "a moves to b.".into(), String::new()] });
+        let label=put(&svg.replace("<text ", "<text x=\"10\" class=\"label tooltip-trigger\" "),&marks,&Texts {of:vec![none.clone();3]});
+        assert!(label.contains("<text pointer-events=\"none\" x=\"10\""),"{label}");
+        assert!(!label.contains("tooltip-trigger") && !label.contains("data-rv-hover"));
+        let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec![holds,moves,none] });
         assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
-        assert_eq!(out, "<g><circle data-tooltip-text=\"v is a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-tooltip-text=\"\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-tooltip-text=\"v\" data-rv-id=\"hdr:v\">v</text></g>");
+        assert_eq!(out, "<g><circle data-tooltip-text=\"v owns a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-rv-id=\"a&gt;b@L2:arrow\"/><text pointer-events=\"none\" data-rv-id=\"hdr:v\">v</text></g>");
     }
 }

@@ -54,14 +54,9 @@ impl Rustviz {
       timelines: drawing_columns.timelines,
       fn_start_lines,
       fn_source_lines: drawing_columns.fn_source_lines,
-      shadow_notes: drawing_columns.shadow_notes,
       rows: None,
       raised_headers: HashSet::new(),
       column_places: drawing_columns.column_places,
-      synthetic_places: drawing_columns.synthetic_places,
-      call_raps: drawing_columns.call_raps,
-      callee_raps: drawing_columns.callee_raps,
-      macro_raps: drawing_columns.macro_raps,
       binding_columns: drawing_columns.binding_columns,
     };
     /* ******************************************

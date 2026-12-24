@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rustc_hir::{self as hir,Expr,ExprKind,HirId,QPath, def::{DefKind,Res},def_id::{DefId,LocalDefId}};
 use rustc_middle::{mir::{Local,Location},ty::TyCtxt};
 use crate::{checker::{PlaceId,Table,Storage}, drawing::{Plan,explain::call_name}};
-use crate::expr_visitor_utils::{fn_key,static_of_path,BindingNameCache};
+use crate::expr_visitor_utils::{fn_key,static_of_path};
 use crate::svg_generator::data::*;
 use rustviz_words::How;
 
@@ -27,18 +27,10 @@ pub struct DrawingColumns {
     pub timelines: BTreeMap<u64, Timeline>,
     /// Owning body and unshifted function start line for each column hash.
     pub fn_source_lines: HashMap<u64, FunctionStart>,
-    /// Shadow notes for shadowed variables (by column hash).
-    pub shadow_notes: HashMap<u64, ShadowNote>,
     /// Compiler places represented by each column hash (multiple for shared columns).
     pub column_places: BTreeMap<u64, Vec<PlaceId>>,
-    /// Synthetic compiler place for each temporary column hash.
-    pub synthetic_places: BTreeMap<u64, PlaceId>,
     /// Function/call RAP by `(body_def, call_loc, operator)`.
     pub call_raps: BTreeMap<((u32, u32), Location, bool), ResourceAccessPoint>,
-    /// Callee RAP by `(callee_def, operator, rc_call, is_method)`.
-    pub callee_raps: BTreeMap<((u32, u32), bool, Option<RcCall>, bool), ResourceAccessPoint>,
-    /// Macro RAP by macro `DefId`.
-    pub macro_raps: BTreeMap<(u32, u32), ResourceAccessPoint>,
     /// Function/method/ctor/operator hashes by `fn_key(name)` (or raw operator name).
     pub functions: HashMap<String, u64>,
     /// Let-chain `(source_hash, binding_hash)` pairs drawn side-by-side.
@@ -66,9 +58,6 @@ impl DrawingColumns {
         let body = |hash: &u64| self.fn_source_lines.get(hash).map(|start| start.body.index.as_u32());
         for (&hash, places) in &self.column_places {
             if let Some(body) = body(&hash) { out.insert(hash, (body, places.clone())); }
-        }
-        for (&hash, place) in &self.synthetic_places {
-            if let Some(body) = body(&hash) { out.entry(hash).or_insert_with(|| (body, Vec::new())).1.push(place.clone()); }
         }
         out
     }
@@ -148,7 +137,7 @@ impl BodyColumnIndex {
 /// body. The binding map is only for lighting up the matching code.
 pub(crate) fn register(
     tcx:TyCtxt<'_>, t:&Table, plan:&mut Plan, start:FunctionStart, counter:&mut usize,
-    drawing:&mut DrawingColumns, bindings:&BindingNameCache,
+    drawing:&mut DrawingColumns,
 ) -> BodyColumnIndex {
     use ResourceAccessPoint as Rap;
     let mut idx=BodyColumnIndex::default();
@@ -176,9 +165,6 @@ pub(crate) fn register(
         if let Some(b)=bind {
             idx.declarations.insert(b.id,v.key.local);
             idx.by_hir.insert(b.id,pair.clone());
-            if let Some(note)=bindings.binding_names(&tcx,b.id.owner).notes.get(&name) {
-                drawing.shadow_notes.insert(hash,note.clone());
-            }
         }
         if families.contains(&s) { groups.insert(s,hash); }
         if field || families.contains(&s) { idx.struct_or_member.insert(hash); }
@@ -186,14 +172,13 @@ pub(crate) fn register(
         if v.parent.is_none() { idx.by_local.insert(v.key.local,pair); }
         idx.by_name.insert(name.clone(),hash);
         idx.hash_to_name.insert(hash,name.clone());
-        let (is_mut,pointee_copy)=(v.writable,v.ty.pointee_copy);
         let rap=match v.ty.reference.filter(|_|v.storage!=Storage::Static) {
-            Some(How::Shared)=>Rap::StaticRef(StaticRef { name,hash,is_mut,pointee_copy,member_of }),
-            Some(How::Mutable)=>Rap::MutRef(MutRef { name,hash,is_mut,pointee_copy,member_of }),
+            Some(How::Shared)=>Rap::StaticRef(StaticRef { name,hash,member_of }),
+            Some(How::Mutable)=>Rap::MutRef(MutRef { name,hash,member_of }),
             None if field || families.contains(&s) && v.storage!=Storage::Static =>
-                Rap::Struct(Struct {name,hash,owner:member_of.unwrap_or(hash),is_mut,is_member:field,is_copy:v.ty.copy}),
-            None=>Rap::Owner(Owner { name,hash,is_mut,is_copy:v.ty.copy, is_static:v.storage==Storage::Static,
-                static_def:v.static_def,borrowed_via:None }),
+                Rap::Struct(Struct {name,hash,owner:member_of.unwrap_or(hash),is_member:field}),
+            None=>Rap::Owner(Owner { name,hash, is_static:v.storage==Storage::Static,
+                static_def:v.static_def }),
         };
         drawing.timelines.insert(hash,Timeline { resource_access_point:rap });
         drawing.fn_source_lines.insert(hash,start);
@@ -209,11 +194,8 @@ pub(crate) fn register(
         if let Some(d)=call.callee.and_then(|d|tcx.opt_item_name(d)) {
             drawing.functions.entry(fn_key(d.as_str())).or_insert(hash);
         }
-        let rap=Rap::Function(Function { name,hash,mir_result:false,mir_constructor:false,operator:call.operator,
-            call_receiver:None,inline_closure:false,rc_call:None,written:Some(call.written.clone()),operator_phrase:None });
-        drawing.call_raps.insert((key(t.def),t.graph.at(n),call.operator),rap.clone());
-        if let Some(d)=call.macro_def { drawing.macro_raps.insert(key(d),rap.clone()); }
-        if let Some(d)=call.callee { drawing.callee_raps.insert((key(d),call.operator,None,false),rap); }
+        let rap=Rap::Function(Function { name,hash });
+        drawing.call_raps.insert((key(t.def),t.graph.at(n),call.operator),rap);
     }
     idx
 }

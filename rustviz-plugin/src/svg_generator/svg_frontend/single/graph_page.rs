@@ -87,10 +87,10 @@ fn paint(s: &Stroke, hash: u64, rv: &str, interactive:bool) -> String {
         Brush::Part => line("part", &s.points, dash(waits)),
     };
     if !interactive {
-        return format!("        <g data-tooltip-text=\"\"{rv}>{ink}</g>\n");
+        return format!("        <g data-rv-hover=\"\"{rv}>{ink}</g>\n");
     }
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
-    format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
+    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
 }
 
 /// A dot's events by the names the page uses.
@@ -161,7 +161,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
             let hit=rail_section(b.points,y(a),y(z));
             let (attr,events)=if matches!(section.line.stretch,rustviz_words::Stretch::Inside {..}) {
                 ("pointer-events=\"none\"","none")
-            } else {("class=\"tooltip-trigger\" data-tooltip-text=\"\"","stroke")};
+            } else {("class=\"tooltip-trigger\" data-rv-hover=\"\"","stroke")};
             rails.push_str(&format!("        <g {attr}{rv}><path data-hash=\"{hash}\" d=\"{hit}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: {events};\"/></g>\n"));
         }
     }

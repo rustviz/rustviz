@@ -79,7 +79,7 @@ pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visit
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
-    let source = source::read(surface,def,b,&graph,&p.vars,&steps);
+    let source = source::read(surface,def,b,&graph,&p.vars,&steps,names);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves,&path_slots,&source,&steps,&detached);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);
