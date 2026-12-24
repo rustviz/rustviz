@@ -1,0 +1,37 @@
+{
+  "axes": {
+    "claims": 14,
+    "timeline_panel": 14
+  },
+  "changed": 14,
+  "content": {
+    "added": {
+      "dot BorrowEnds": 18
+    },
+    "added excluding certainty": {
+      "dot BorrowEnds": 18
+    },
+    "removed": {
+      "dot BorrowEnds": 14
+    },
+    "removed excluding certainty": {
+      "dot BorrowEnds": 14
+    }
+  },
+  "effects": {
+    "paths": 28
+  },
+  "errors": {},
+  "marks": {
+    "arrow appears": 10,
+    "arrow disappears": 10,
+    "arrow wording": 1,
+    "dot appears": 9,
+    "dot disappears": 10,
+    "dot wording": 5
+  },
+  "other_rows": 0,
+  "pages": 4762,
+  "pins": 38,
+  "programs": 28
+}

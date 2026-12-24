@@ -242,7 +242,10 @@ impl Table {
     pub fn release_fork(&self,i:usize,after:&Interval)->Option<rustviz_words::Fork> {
         let r=&self.relations.ends[i];
         let why=&self.limits.ends[i];
-        if r.certain || why.drop.is_some() || !why.unused_after ||
+        // Tenure is about this value. A later declaration or write
+        // to the same name can prevent "isn't used after this" but
+        // cannot keep the present value on this outgoing edge.
+        if r.certain || why.drop.is_some() ||
             after.tenure==Tenure::Within || !after.state.blocked.is_empty() {return None;}
         let edge=r.edge?;
         let other=self.graph.nodes[r.at].after.iter().copied().find(|&e|

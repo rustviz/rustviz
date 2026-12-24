@@ -1,0 +1,15 @@
+{
+  "counts": {
+    "arm / inactive / carrier / absent / on stroke": 9,
+    "arm / inactive / past holder / absent / on stroke": 8,
+    "arm / live / carrier / incoming / on stroke": 249,
+    "arm / live / carrier / read / on stroke": 166,
+    "fork / inactive / past holder / absent / off stroke": 5,
+    "fork / inactive / past holder / absent / on stroke": 41,
+    "fork / live / carrier / incoming / no strokes": 10,
+    "fork / live / carrier / incoming / on stroke": 653,
+    "fork / live / carrier / read / on stroke": 19
+  },
+  "marks": 1160,
+  "programs": 530
+}

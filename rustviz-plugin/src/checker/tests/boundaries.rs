@@ -2599,3 +2599,29 @@ fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
         });
     }
 }
+
+#[test]
+fn a_fresh_binding_on_another_pass_cannot_extend_this_reference() {
+    in_body("learner/match_none_assigns_shortest","main",|t| {
+        let plan=crate::drawing::project(t);
+        let pic=plan.draw(t).unwrap();
+        let c=pic.columns.iter().find(|c|t.vars[c.slot].label=="best" &&
+            c.drawn.dots.iter().any(|d|d.what.contains("gives"))).unwrap();
+        let [point]=c.drawn.dots.as_slice() else {panic!("one dot at the decision")};
+        assert_eq!(point.row,6);
+        assert!(point.what.contains("init"));
+        let mut found=0;
+        for cause in &c.dots[0].causes {
+            if let (crate::drawing::Key::End(i),Some(e))=(cause.fact,cause.way) {
+                let release=&t.relations.ends[i];
+                assert!(!t.limits.ends[i].unused_after);
+                assert_eq!(release.edge,Some(e));
+                assert_eq!(t.intervals(c.slot)[e].tenure,Tenure::AfterUse);
+                assert!(point.nodes.contains(&release.at));
+                found+=1;
+            }
+        }
+        assert_eq!(found,1);
+        assert!(c.dots[0].text().words().contains("may end here"));
+    });
+}

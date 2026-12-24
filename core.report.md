@@ -170,3 +170,5 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## The two ends of an arrow
 
 [56p](core.artifacts/round4/arm-forks/README.md) distinguishes the holder's possible end at a choice from the lender's definite end on an arm. 690 such holder positions in 341 programs have both compiler witnesses. Holder returns off a stroke went from 58 to five, with ten more in columns without any stroke. 165 changed pages have the expected cause. One page failed the comparison. A loop uses the name `best` again, but the current reference has ended. Strict reports fell from 5,779 to 5,771 while the number of affected programs rose from 1,508 to 1,537. [Tests of written names and both positions of the arrow](core.artifacts/judge/README.md) leave 2,973 reports in 1,169 programs. Two marks in a parenthesized dereference still name “the call”.
+
+[56r](core.artifacts/round4/arm-held/README.md) repairs the loop binding. Fourteen pages changed from 56p, all at the choice. The comparison with 56o now accounts for all 178 changes. The five detached holders and three detached lenders are retained as open cases.

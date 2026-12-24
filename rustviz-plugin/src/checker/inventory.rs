@@ -194,6 +194,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let locations=t.graph.nodes.iter().map(|p|
         (p.at.block.as_u32(),p.at.statement_index)).collect::<Vec<_>>();
     let mut releases=Vec::new();
+    let mut arriving=Vec::new();
     for (i,r) in t.relations.ends.iter().enumerate() {
         let alive=|at| t.flow.loans(at).iter().any(|x|x.id==r.loan);
         let dest=r.edge.map(|e|t.graph.edges[e].to);
@@ -202,6 +203,20 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         let after=r.edge.is_some_and(|e|alive(At::Along(e)));
         let joined=dest.is_some_and(|n|alive(At::Before(n)));
         let surviving=t.graph.nodes[r.at].after.iter().filter(|&&e|alive(At::Along(e))).count();
+        // Which named holders still reach this choice in MIR?
+        // Keep the actual carriers, including those with no column.
+        if surviving>0 && r.edge.is_some() {
+            let carriers=t.relations.reasons(r.at).filter(|k|k.loan==r.loan)
+                .map(|k|(k.by,t.vars[k.by].label.as_str(),k.for_drop)).collect::<Vec<_>>();
+            for &s in &t.limits.ends[i].last {
+                let present=t.flow.live(s,r.at);
+                let adjacent=t.graph.nodes[r.at].before.iter().map(|&e| {
+                    let n=t.graph.edges[e].from;
+                    (n,t.flow.live(s,n),t.steps[n].uses.iter().any(|u|u.slot==s))
+                }).collect::<Vec<_>>();
+                arriving.push(json!([i,s,present,adjacent,carriers]));
+            }
+        }
         releases.push(json!({
             "loan":r.loan, "from":r.at, "to":dest, "edge":r.edge,
             "before":before, "during":during, "after":after, "joined":joined,
@@ -256,7 +271,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         (n,k.loan,k.by,k.for_drop,&t.relations.chains[k.chain].via))).collect::<Vec<_>>();
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
     let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
-    json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"ties":ties,"active":active,
+    json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
