@@ -12,6 +12,72 @@ mod say;
 pub use say::{caption,with_limits,Caption};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
+use std::num::NonZeroUsize;
+
+/// The same selection numbers the code and every reference to it.
+/// File rows hidden by the author have no number on this panel.
+#[derive(Clone, Debug, Default)]
+pub struct Panel {
+    hidden: std::sync::Arc<[NonZeroUsize]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct Row(NonZeroUsize);
+
+impl Panel {
+    pub fn hiding(lines: impl IntoIterator<Item=NonZeroUsize>) -> Self {
+        let mut hidden: Vec<_> = lines.into_iter().collect();
+        hidden.sort_unstable();
+        hidden.dedup();
+        Self { hidden: hidden.into() }
+    }
+
+    pub fn is_complete(&self) -> bool { self.hidden.is_empty() }
+
+    pub fn row(&self, file: NonZeroUsize) -> Option<Row> {
+        let skipped = self.hidden.binary_search(&file).err()?;
+        NonZeroUsize::new(file.get() - skipped).map(Row)
+    }
+}
+
+impl Row {
+    pub fn number(self) -> NonZeroUsize { self.0 }
+}
+
+/// The constructor is given the common marked end of the restriction.
+/// An end on the entrance itself cannot be a deadline for the next gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct Deadline(Row);
+
+impl Deadline {
+    pub fn after(here: Row, end: Row) -> Option<Self> {
+        (end > here).then_some(Self(end))
+    }
+
+    pub fn row(self) -> Row { self.0 }
+}
+
+#[cfg(test)]
+fn printed(n: usize) -> Row {
+    Panel::default().row(NonZeroUsize::new(n).unwrap()).unwrap()
+}
+
+#[cfg(test)]
+#[test]
+fn deadlines_are_strictly_ahead_on_the_visible_panel() {
+    let panel=Panel::hiding([6, 1, 6, 3].map(|r|NonZeroUsize::new(r).unwrap()));
+    let at=|n|panel.row(NonZeroUsize::new(n).unwrap());
+    assert_eq!(at(1),None);
+    assert_eq!(at(2),Some(printed(1)));
+    assert_eq!(at(6),None);
+    let here=at(5).unwrap();
+    assert_eq!(Deadline::after(here,at(2).unwrap()),None);
+    assert_eq!(Deadline::after(here,here),None);
+    assert_eq!(Deadline::after(here,at(7).unwrap()).unwrap().row(),printed(4));
+}
+
 /// Source identities for independent checks. They have no part in wording.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Place {

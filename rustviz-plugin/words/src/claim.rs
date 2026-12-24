@@ -1,5 +1,5 @@
 //! A claim and its certainty are also the data exported for independent checks.
-use super::{as_borrows, Keeper, Loan, Loans, Case, Place};
+use super::{Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
 use serde::Serialize;
 use crate::Wording as W;
 
@@ -72,8 +72,8 @@ pub enum Claim {
     IsReference { what: Name, how: How, to: Name },
     IsBorrowing { what: Keeper, noun: String, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
     NoValue { what: Name, may: bool },
-    MovedOut { what: Vec<Name>, lines: Vec<usize>, may: bool, whole: Option<Name>, until_new: bool },
-    Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<usize> },
+    MovedOut { what: Vec<Name>, lines: Vec<Row>, may: bool, whole: Option<Name>, until_new: bool },
+    Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<Deadline> },
     OtherPathBeside,
     GetsNew { what: Name, noun: String },
     CallerGetsThis { noun: String },
@@ -91,7 +91,7 @@ pub enum Claim {
     OutOfScope { what: Name },
     ItsDropped { noun: String },
     DroppedIfThere,
-    ItMovedOut { lines: Vec<usize> },
+    ItMovedOut { lines: Vec<Row> },
     OldDropped { of: Name, conditional: bool },
     NotMut { what: Name },
     PassingMutable { what:Name,binding:Option<crate::Binding> },
@@ -101,7 +101,7 @@ pub enum Claim {
     Guard { what: Name },
     RawPointer { what: Name, to: Name },
     Signature { of: String, result: Name, inputs: [Name; 2] },
-    UntilDrop { #[serde(flatten)] loan: Loan, holder: Keeper, line: usize },
+    UntilDrop { #[serde(flatten)] loan: Loan, holder: Keeper, line: Row },
     Lifetime { what: Name, lifetime: String },
 }
 
@@ -120,8 +120,8 @@ fn an(noun: &str) -> bool {
         noun.starts_with("Rc") || noun.starts_with("Rw") || noun.starts_with("Rng")
 }
 fn new(noun: &Option<String>) -> String { format!("the new {}",noun.as_deref().unwrap_or("value")) }
-fn rows(lines: &[usize]) -> String {
-    let mut names = lines.iter().map(|n| format!("L{n}")).collect::<Vec<_>>();
+fn rows(lines: &[Row]) -> String {
+    let mut names = lines.iter().map(|n| format!("L{}",n.number())).collect::<Vec<_>>();
     if let Some(first) = names.first_mut() { first.remove(0); }
     list(&names,"or")
 }
@@ -199,7 +199,7 @@ impl Claim {
                     (How::Mutable,false,true) => W::ExclusiveUntil, (How::Mutable,true,true) => W::MaybeExclusiveUntil,
                 };
                 let mut a = fill!(form,"s"=loan.what(),"r"=list(by,"and"));
-                if let Some(n) = line { a.fields.push(("n",n.to_string())); }
+                if let Some(n) = line { a.fields.push(("n",n.row().number().to_string())); }
                 a
             }
             OtherPathBeside => fill!(W::Other),
@@ -252,7 +252,7 @@ impl Claim {
             Guard { what } => fill!(W::Guard,"x"=what),
             RawPointer { what, to } => fill!(W::Raw,"p"=what,"n"=to),
             Signature { of, result, inputs: [a,b] } => fill!(W::Signature,"f"=of,"r"=result,"a"=a,"b"=b),
-            UntilDrop { loan, holder, line } => fill!(W::UntilDrop,"s"=loan.what(),"g"=holder,"n"=line),
+            UntilDrop { loan, holder, line } => fill!(W::UntilDrop,"s"=loan.what(),"g"=holder,"n"=line.number()),
             Lifetime { what, lifetime } => fill!(W::Lifetime,"x"=what,"'a"=lifetime),
         }
     }
@@ -358,11 +358,11 @@ mod coverage {
             ChangesThrough { what:name(), through:"r".into() },
             BorrowEnds { last:None, loans:loan().into(), branch:false },
             OutOfScope { what:name() }, ItsDropped { noun:noun() }, DroppedIfThere,
-            ItMovedOut { lines:vec![4,6] }, NotMut { what:name() },
+            ItMovedOut { lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
             Reserved { by:By::Call("push".into()), loan:Loan::of_a_test("v",How::Mutable) },
             Guard { what:name() }, RawPointer { what:"p".into(), to:name() },
             Signature { of:"first".into(), result:"r".into(), inputs:["a".into(),"b".into()] },
-            UntilDrop { loan:loan(), holder:who(), line:9 },
+            UntilDrop { loan:loan(), holder:who(), line:crate::printed(9) },
             Lifetime { what:name(), lifetime:"'a".into() },
         ];
         for rule in [Declaration::AlreadyAssigned, Declaration::BehindReference { target:"what r points to".into() },
@@ -375,12 +375,12 @@ mod coverage {
             data.push(NoValue { what:name(), may:b });
             data.push(OldDropped { of:name(), conditional:b });
             data.push(BorrowEnds { last:Some(who()), loans:loan().into(), branch:b });
-            data.push(MovedOut { what:vec!["s.a".into()], lines:vec![5], may:b, whole:Some(name()), until_new:false });
+            data.push(MovedOut { what:vec!["s.a".into()], lines:vec![crate::printed(5)], may:b, whole:Some(name()), until_new:false });
             for c in [false,true] {
-                data.push(MovedOut { what:vec![name()], lines:vec![5], may:b, whole:None, until_new:c });
+                data.push(MovedOut { what:vec![name()], lines:vec![crate::printed(5)], may:b, whole:None, until_new:c });
                 data.push(BorrowMade { by:By::Call("f".into()), loan:loan(), then:if c { Then::OnlyHere } else { Then::Made }, reborrow:b });
                 for how in [How::Shared, How::Mutable] {
-                    data.push(Borrowed { loan:Loan::of_a_test("s",how), by:vec![who()], may:b, line:c.then_some(7) });
+                    data.push(Borrowed { loan:Loan::of_a_test("s",how), by:vec![who()], may:b, line:c.then(||Deadline::after(crate::printed(1),crate::printed(7)).unwrap()) });
                 }
             }
         }

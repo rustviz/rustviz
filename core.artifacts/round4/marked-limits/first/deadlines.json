@@ -1,0 +1,54 @@
+{
+  "numeric line": [
+    9524,
+    1806
+  ],
+  "matching end on every way": [
+    9358,
+    1728
+  ],
+  "not start": [
+    1125,
+    234
+  ],
+  "no line line": [
+    3019,
+    656
+  ],
+  "end without explicit loan": [
+    667,
+    130
+  ],
+  "numeric after": [
+    402,
+    91
+  ],
+  "wrong or missing end": [
+    568,
+    138
+  ],
+  "different mark": [
+    45,
+    23
+  ],
+  "no line after": [
+    52,
+    12
+  ],
+  "no matching mark": [
+    511,
+    113
+  ],
+  "many ways": [
+    19,
+    17
+  ],
+  "backwards after": [
+    12,
+    2
+  ],
+  "outside": [
+    23,
+    5
+  ]
+}

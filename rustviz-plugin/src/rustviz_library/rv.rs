@@ -43,7 +43,7 @@ impl Rustviz {
     a_src_str: &str,
     src_str: &str,
     drawing_columns: crate::body_columns::DrawingColumns,
-    hidden_source_lines: HashSet<usize>,
+    panel: rustviz_words::Panel,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz>{
     /* ******************************************
@@ -63,7 +63,7 @@ impl Rustviz {
             --- Render SVG images ---
     ****************************************** */
     let (code_panel, timeline_panel, height) =
-      svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, ctx);
+      svg_generation::render_svg(a_src_str, src_str, &mut vd, &panel, ctx);
     let code_panel = crate::utils::xml_chars(code_panel);
     Ok(Rustviz { code_panel, timeline_panel, height, facts: None, claims: None, checks: None, warnings: Vec::new(), notes: Vec::new() })
   }

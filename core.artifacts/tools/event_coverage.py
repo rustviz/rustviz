@@ -129,8 +129,9 @@ def proofs(w,gaps,note):
 def joined(w,gaps,i,row,at):
     if at is None:return 'no same-row join',[],None
     slot,place=gaps.slots[i]
-    if (slot,at) not in gaps.states:return 'error absent join evidence',[at],None
-    label=gaps.states[slot,at]
+    pos=(slot,at,row if gaps.positioned else None)
+    if pos not in gaps.states:return 'error absent join evidence',[at],None
+    label=gaps.states[pos]
     if label is not None:
         words,(said,)=label
         if place and said['claim']['Borrowed']['what'].get('place')==place:
@@ -197,7 +198,7 @@ def check(f):
                     wanted.append((tag,key(fields),when,may))
                 i=r['fact'].get('End')
                 if i is not None:
-                    reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i)
+                    reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i,row)
                     after=part.get('following',{}).get(str(i))
                     if not verify(stops,label,after) or label and label[0] not in words:
                         note('error continuation '+reason,[*ref,stops,after,label])

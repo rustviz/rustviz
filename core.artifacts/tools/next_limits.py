@@ -23,8 +23,12 @@ class Gaps:
         self.w = w
         t = w["gap_table"]
         self.issued = {l["loan"]: l["at"] for l in rustc["loans"]}
-        self.states = {(s, key(at)): label for s, at, label, group in t["states"]}
-        self.loans = {(s, key(at)): group for s, at, label, group in t["states"]}
+        self.positioned = any(len(g) == 5 for g in t["states"])
+        self.states = {
+            (s, key(at), row[0] if row else None): label
+            for s, at, label, group, *row in t["states"]
+        }
+        self.loans = {(s, key(at)): group for s, at, label, group, *_ in t["states"]}
         self.slots = t["slots"]
         incoming = defaultdict(set)
         self.next = defaultdict(list)
@@ -78,7 +82,8 @@ class Gaps:
                 todo.extend(p for p in self.pred[left] if p not in self.cuts)
         return False
 
-    def expected(self, i):
+    def expected(self, i, row):
+        row = row if self.positioned else None
         r = self.w["releases"][i]
         s, place = self.slots[i]
         stops = self.first(r["edge"])
@@ -86,9 +91,9 @@ class Gaps:
             return "no gap", [], None
         if s is None:
             return "no column", stops, None
-        if any((s, at) not in self.states for at in stops):
+        if any((s, at, row) not in self.states for at in stops):
             return "error unaccounted gap", stops, None
-        labels = [self.states[s, at] for at in stops]
+        labels = [self.states[s, at, row] for at in stops]
         if len(set(map(key, labels))) != 1:
             return "ways differ", stops, None
         if not labels[0]:
@@ -193,7 +198,7 @@ def one(task):
                     continue
                 i=cause["fact"]["End"]
                 way=cause["data"]["Event"].get("when")
-                kind, stops, label = w[body].expected(i)
+                kind, stops, label = w[body].expected(i,m["rows"][0])
                 after = got.get(str(i))
                 record = [mid, body, i, kind, stops, label]
                 result.append(record)

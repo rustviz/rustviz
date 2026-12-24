@@ -456,7 +456,7 @@ fn a_borrow_can_be_uncertain_but_restrict_the_joined_line() {
             let x = var(t,name);
             let intervals = t.intervals(x);
             assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) &&
-                a.may && a.until==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
+                a.may && a.last_row()==Some(11) && a.state.limits.iter().any(|l| l.by.contains(&r))),"{name}");
             assert!(intervals.iter().any(|a| a.mode()==Some(Mode::Shared) && !a.may));
         }
     });
@@ -478,7 +478,7 @@ fn restriction_continues_through_a_loop_and_a_change_of_holder() {
         let limits=t.intervals(words);
         let get=stores(t,var(t,"longest")).next().unwrap();
         let e=t.graph.nodes[get].after[0];
-        assert_eq!(limits[e].until,Some(9));
+        assert_eq!(limits[e].last_row(),Some(9));
         assert!(t.detached.iter().any(|d| !d.cleanup && d.step.form==Form::Diverge));
     });
 }

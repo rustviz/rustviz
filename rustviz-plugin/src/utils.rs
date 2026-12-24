@@ -248,14 +248,14 @@ impl RV1Helper {
     &mut self,
     code: CodeLines,
     drawing_columns: crate::body_columns::DrawingColumns,
-    hidden_source_lines: HashSet<usize>,
+    panel: rustviz_words::Panel,
     facts: Option<serde_json::Value>,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
   ) -> Result<Rustviz> {
     let annotated_source_str: String = code.markup();
     ctx.code = code;
 
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, hidden_source_lines, ctx)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, panel, ctx)?;
     rv.facts = facts;
     Ok(rv)
   }

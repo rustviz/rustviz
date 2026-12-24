@@ -138,8 +138,8 @@ fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     held(t,s)
 }
 
-pub(super) fn rows(lost:&[Taken]) -> Vec<usize> {
-    lost.iter().map(|m| m.row).collect::<BTreeSet<_>>().into_iter().collect()
+pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<rustviz_words::Row> {
+    lost.iter().map(|m|t.printed(m.row).unwrap()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
@@ -155,11 +155,11 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
         let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
         NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
     } else { NonEmpty::one(name(t,s)) };
-    return Status::Moved { what,lines:NonEmpty::collect(rows(&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
+    return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
         until_new:until_new && !partial };
 }
 
-pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
+pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {
     let at=place.point(&t.graph);
     let state=&interval.state;
     if !state.value.whole() {return unavailable(t,s,state,interval.until_new);}
@@ -178,7 +178,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
             }
             Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable => {
                 let by=NonEmpty::collect(keepers(t,&group)).expect("a loan has an origin");
-                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may:interval.may, line:interval.until });
+                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may:interval.may, line });
             }
             _=>{}
         }

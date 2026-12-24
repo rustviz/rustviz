@@ -5,11 +5,16 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 source, page, target = map(Path, sys.argv[1:4])
+second = sys.argv[4:] == ["v2"]
+prefix = "reader2" if second else "reader"
+baseline = "written37" if second else "written33"
 tools = Path(__file__).resolve().parents[1] / "reader-check"
+if second:
+    tools = tools / "v2"
 detector = (tools / "reader_check.py").read_bytes()
 assert detector == (source / "reader_check.py").read_bytes()
 rules = (tools / "rules.txt").read_text().splitlines()
-assert len(rules) == len(set(rules)) == 37
+assert len(rules) == len(set(rules)) == (49 if second else 37)
 
 
 def tally(p):
@@ -28,17 +33,17 @@ def tally(p):
 
 
 before = tally(source / "findings.jsonl")
-after = tally(page / "reader-findings.jsonl")
-summary = (page / "reader-summary.txt").read_text().splitlines()[0]
+after = tally(page / (prefix + "-findings.jsonl"))
+summary = (page / (prefix + "-summary.txt")).read_text().splitlines()[0]
 print(page.name, summary, after)
 report = [
     "# What the independent reader flagged",
     "",
     summary,
     "",
-    "Each cell gives findings / programs. A reader flag needs checking. The first column is the supplied written33 run.",
+    f"Each cell gives findings / programs. A reader flag needs checking. The first column is the supplied {baseline} run.",
     "",
-    f"| Rule | written33 | {page.name} | Change |",
+    f"| Rule | {baseline} | {page.name} | Change |",
     "|---|---:|---:|---:|",
 ]
 for k in after:
@@ -46,17 +51,17 @@ for k in after:
     b, n = after[k]
     report.append(f"| {k} | {a}/{m} | {b}/{n} | {b-a:+d} |")
 report.append("")
-(page / "reader.md").write_text("\n".join(report))
+(page / (prefix + ".md")).write_text("\n".join(report))
 root = dict(
     run=page.name,
     inputs=summary,
     script=hashlib.sha256(detector).hexdigest(),
-    written33=before,
+    **{baseline: before},
     counts=after,
 )
-(page / "reader.json").write_text(json.dumps(root, indent=1) + "\n")
-for name in ("reader.md", "reader.json"):
+(page / (prefix + ".json")).write_text(json.dumps(root, indent=1) + "\n")
+for name in ((prefix + ".md"), (prefix + ".json")):
     (target / name).write_bytes((page / name).read_bytes())
-(target / "reader-findings.jsonl.gz").write_bytes(
-    gzip.compress((page / "reader-findings.jsonl").read_bytes(), mtime=0)
+(target / (prefix + "-findings.jsonl.gz")).write_bytes(
+    gzip.compress((page / (prefix + "-findings.jsonl")).read_bytes(), mtime=0)
 )

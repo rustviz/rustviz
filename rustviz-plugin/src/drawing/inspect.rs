@@ -131,14 +131,14 @@ impl Plan {
             (self.column[s].map(|c|self.slots[c]),&t.vars[s].name.place)
         }).collect::<Vec<_>>();
         let gaps=self.gaps.borrow();
-        let table=gaps.iter().map(|(&(c,at),answer)| {
+        let table=gaps.iter().map(|(&(c,at,row),answer)| {
             let state=&answer.status;
             let limit=if let State::Lent(_)=state {
                 let fact=Fact::<()>::State(Stretch::Here(state.clone()));
                 let say=rustviz_words::caption([&fact]);
                 Some((say.words(),say))
             } else {None};
-            (self.slots[c],at,limit,&answer.loans)
+            (self.slots[c],at,limit,&answer.loans,row)
         }).collect::<Vec<_>>();
         let omitted=self.hidden.entries.iter().map(|(reason,e)|(e.fact,reason)).collect::<Vec<_>>();
         json!({"slots":slots,"states":table,"omitted":omitted})

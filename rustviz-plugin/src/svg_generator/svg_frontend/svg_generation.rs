@@ -23,6 +23,10 @@ struct SvgData {
 /// Empty space kept below the last code line's text baseline, in px.
 const BOTTOM_MARGIN: i32 = 25;
 
+fn printed(panel:&rustviz_words::Panel,line:usize)->Option<usize> {
+    panel.row(std::num::NonZeroUsize::new(line)?).map(|row|row.number().get())
+}
+
 /// Drop the source lines the plugin marked `// rustviz: hide` (the whole fn
 /// body, plus its leading blank line) and shift every line-keyed structure
 /// down to close the gap.
@@ -30,46 +34,32 @@ fn hide_source_lines(
     annotated_src_str: &str,
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
-    hide_lines: &HashSet<usize>,
+    panel: &rustviz_words::Panel,
 ) -> (String, String) {
-    if hide_lines.is_empty() {
+    if panel.is_complete() {
         return (annotated_src_str.to_string(), source_rs_str.to_string());
     }
-    #[expect(clippy::disallowed_methods, reason = "sorted on the next line")]
-    let mut sorted: Vec<usize> = hide_lines.iter().copied().collect();
-    sorted.sort();
-    let removed_set: HashSet<usize> = hide_lines.clone();
-    // Number of hidden lines strictly less than `l`.
-    let removed_before = move |l: usize| -> usize { sorted.iter().take_while(|&&r| r < l).count() };
-    let shift = |l: usize| -> usize { l - removed_before(l) };
-
     let pruned_a: String = annotated_src_str
         .lines()
         .enumerate()
-        .filter(|(i, _)| !removed_set.contains(&(i + 1)))
+        .filter(|(i, _)| printed(panel,i+1).is_some())
         .map(|(_, l)| l)
         .collect::<Vec<_>>()
         .join("\n");
     let pruned_s: String = source_rs_str
         .lines()
         .enumerate()
-        .filter(|(i, _)| !removed_set.contains(&(i + 1)))
+        .filter(|(i, _)| printed(panel,i+1).is_some())
         .map(|(_, l)| l)
         .collect::<Vec<_>>()
         .join("\n");
 
     // Drop fn_start_lines pointing into a hidden range (the fn is gone), shift the rest.
-    visualization_data
-        .fn_start_lines
-        .retain(|_, l| !removed_set.contains(l));
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::iter_over_hash_type,
-        reason = "updates each value on its own"
-    )]
-    for v in visualization_data.fn_start_lines.values_mut() {
-        *v = shift(*v);
-    }
+    visualization_data.fn_start_lines.retain(|_,line| {
+        let Some(number)=printed(panel,*line) else {return false};
+        *line=number;
+        true
+    });
 
     (pruned_a, pruned_s)
 }
@@ -238,14 +228,14 @@ pub(crate) fn render_svg(
     annotated_src_str: &str,
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
-    hide_lines: &HashSet<usize>,
+    panel: &rustviz_words::Panel,
     ctx: &mut super::RenderCtx,
 ) -> (String, String, i32) {
     let visible_lines: Vec<_> = (1..=source_rs_str.lines().count())
-        .filter(|line| !hide_lines.contains(line))
+        .filter(|line| printed(panel,*line).is_some())
         .collect();
     let (post_hide_a, post_hide_s) =
-        hide_source_lines(annotated_src_str, source_rs_str, visualization_data, hide_lines);
+        hide_source_lines(annotated_src_str, source_rs_str, visualization_data, panel);
     let (new_a_str, new_s_str, synthetic_blank_rows) = insert_blank_rows(
         post_hide_a.as_str(),
         post_hide_s.as_str(),

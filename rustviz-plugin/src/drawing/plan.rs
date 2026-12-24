@@ -2,7 +2,7 @@
 //! contraction. It does not match events by row, name or kind.
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*,ways::Occurrences};
-use crate::checker::*;
+use crate::{checker::*,row_space::ModelRow};
 use rustviz_words::{Lending,Caption,Event,Fact,How,Stretch};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
@@ -105,8 +105,7 @@ pub(crate) struct Plan {
     pub(super) pins:Vec<Vec<Reason>>,
     pub(super) intervals:Vec<Vec<Interval>>,
     pub(super) column:Vec<Option<usize>>,
-    pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At),GapAnswer>>,
-    next:Vec<std::cell::OnceCell<Option<Following>>>,
+    pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At,ModelRow),GapAnswer>>,
 }
 
 fn state(i:&Interval, waiting:bool) -> l::State { paint(i,waiting,i.mode()) }
@@ -245,8 +244,7 @@ pub(crate) fn project(t:&Table) -> Plan {
             pins[c].push(p.why.clone());
         }
     }
-    let next=vec![std::cell::OnceCell::new();t.relations.ends.len()];
-    Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default(),next }
+    Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default() }
 }
 
 #[derive(Debug,Serialize)]
@@ -264,7 +262,7 @@ impl Plan {
         } else {At::Along(e)}
     }
 
-    fn boundary(&self,t:&Table,c:usize,at:At,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
+    fn boundary(&self,t:&Table,ways:&Occurrences,c:usize,at:At,row:usize,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
         let s=self.slots[c];
         let (n,way)=(at.point(&t.graph),at.way());
         let site=Evidence::new(t,Key::Line(s,at),n,way);
@@ -272,29 +270,29 @@ impl Plan {
         if let Some((above,below))=span {
             return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
         }
-        let GapAnswer {status,ink,..}=self.gap(t,c,at);
+        let GapAnswer {status,ink,..}=self.gap(t,ways,c,at,row);
         (Line {site,stretch:Stretch::Here(status)},l::Ink::Here(ink))
     }
 
     /// Lines and ends refer to a single result at each written
     /// position, including gaps between statements on the same row.
-    fn gap(&self,t:&Table,c:usize,at:At)->GapAnswer {
-        self.gaps.borrow_mut().entry((c,at)).or_insert_with(|| {
+    fn gap(&self,t:&Table,ways:&Occurrences,c:usize,at:At,row:usize)->GapAnswer {
+        self.gaps.borrow_mut().entry((c,at,ModelRow(row))).or_insert_with(|| {
             let s=self.slots[c];
             let interval=t.interval(s,at,&self.intervals[c]);
             let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
-            GapAnswer {status:explain::edge(t,s,at,&interval),ink:state(&interval,waiting),
+            GapAnswer {status:explain::edge(t,s,at,ways.deadline(t,ModelRow(row),&interval),&interval),ink:state(&interval,waiting),
                 loans:interval.group(t).map(|l|l.loan).collect()}
         }).clone()
     }
 
-    fn following(&self,t:&Table,i:usize)->Option<Following> {
+    fn following(&self,t:&Table,ways:&Occurrences,i:usize,row:usize)->Option<Following> {
         let r=&t.relations.ends[i];
         let s=t.borrows[r.loan].place;
         let c=self.column[s]?;
         let gaps=t.source.following(r.edge?);
         let ongoing=&t.limits.ends[i].continuing;
-        let mut states=gaps.iter().map(|&at|self.gap(t,c,at));
+        let mut states=gaps.iter().map(|&at|self.gap(t,ways,c,at,row));
         let next=states.next()?;
         // If the edge forks again before any statement, no one
         // successor can supply the answer for the other successors.
@@ -308,26 +306,26 @@ impl Plan {
         Some(Following {slot:self.slots[c],gaps:gaps.clone(),limit})
     }
 
-    fn after_join(&self,t:&Table,i:usize,ways:&Occurrences)->Option<Following> {
+    fn after_join(&self,t:&Table,i:usize,row:usize,ways:&Occurrences)->Option<Following> {
         let &at=ways.joined.get(&i)?;
         let loan=t.relations.ends[i].loan;
         let s=t.borrows[loan].place;
         let c=self.column[s]?;
-        let gap=self.gap(t,c,at);
+        let gap=self.gap(t,ways,c,at,row);
         let rustviz_words::State::Lent(limit)=gap.status else {return None};
         if limit.loan.what().place.as_ref()!=Some(t.vars[s].name.place.as_ref()?) {return None;}
         Some(Following {slot:self.slots[c],gaps:BTreeSet::from([at]),limit})
     }
 
-    fn add(&self,t:&Table,ways:&Occurrences,mark:&mut Mark,reason:Reason) {
+    fn add(&self,t:&Table,ways:&Occurrences,row:usize,mark:&mut Mark,reason:Reason) {
         if matches!(reason.data,Fact::Event {may:true,what:Event::Destruction(
             rustviz_words::Destruction::Old{..}),..}) && !ways.replacement.contains_key(&(reason.fact,reason.jump)) {
             mark.omitted.insert(reason.fact);
         }
         if let Key::End(i)=reason.fact {
             let after=if matches!(reason.data,Fact::Event {may:true,..}) {
-                self.after_join(t,i,ways)
-            } else {self.next[i].get_or_init(||self.following(t,i)).clone()};
+                self.after_join(t,i,row,ways)
+            } else {self.following(t,ways,i,row)};
             if let Some(after)=after {mark.following.insert(i,after);}
         }
         mark.add(reason);
@@ -338,7 +336,7 @@ impl Plan {
     /// Split only where this point changes. Waiting spans survive the
     /// split. Of two lanes at the same height, the one through that
     /// point is active and its sibling waits.
-    fn lines(&self,t:&Table,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
+    fn lines(&self,t:&Table,ways:&Occurrences,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
         let s=self.slots[c];
         let mut through=BTreeSet::new();
         let mut spans=Vec::new();
@@ -375,10 +373,10 @@ impl Plan {
             let (text,ink)=parts.into_iter().map(|(a,b,own,cut)| {
                 p.rows.extend([a,b]);
                 match cut {
-                    Opening::Inside=>self.boundary(t,c,own,false,Some((a,b))),
+                    Opening::Inside=>self.boundary(t,ways,c,own,a,false,Some((a,b))),
                     Opening::Here(at,on) if on || through.range(a+1..=b).next().is_none()=>
-                        self.boundary(t,c,at,false,None),
-                    _=>self.boundary(t,c,own,true,None),
+                        self.boundary(t,ways,c,at,a,false,None),
+                    _=>self.boundary(t,ways,c,own,a,true,None),
                 }
             }).unzip();
             d.ink.push(ink);
@@ -398,7 +396,7 @@ impl Plan {
         for dot in &d.dots {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
-                self.add(t,ways,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
+                self.add(t,ways,dot.row,&mut mark,ways.place(t,self.pins[c][m].clone(),dot.row,jump));
             }
             mark.causes.sort_by_key(|r| {
                 if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after);}
@@ -411,7 +409,7 @@ impl Plan {
             });
             dots.push(mark);
         }
-        let lines=self.lines(t,c,&mut d);
+        let lines=self.lines(t,ways,c,&mut d);
         let strand=super::strands::sections(t,s,&d,&lines);
         Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
@@ -426,6 +424,11 @@ impl Plan {
         let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
         let mut ways=Occurrences::default();
         for (c,d) in drawn.iter().enumerate() {
+            for dot in &d.dots {
+                for &(pin,_) in &dot.marks {
+                    ways.placed(&self.pins[c][pin],ModelRow(dot.row));
+                }
+            }
             for (&row,steps) in &d.visits {
                 ways.row(t,row,steps,&self.pins[c],Some(&self.graph.columns[c]));
             }
@@ -469,7 +472,7 @@ impl Plan {
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
-                        self.add(t,&ways,&mut previous.mark,fact);
+                        self.add(t,&ways,row,&mut previous.mark,fact);
                         continue;
                     }
                 }
@@ -479,7 +482,7 @@ impl Plan {
                 };
                 let mut mark=Mark::default();
                 let at=fact.at;
-                self.add(t,&ways,&mut mark,fact);
+                self.add(t,&ways,row,&mut mark,fact);
                 arrows.push(Arrow {from,to,what,at,via,mark});
             }
         }

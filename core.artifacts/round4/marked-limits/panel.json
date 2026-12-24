@@ -1,0 +1,38 @@
+{
+ "numbered MovedOut": [
+  18047,
+  2155
+ ],
+ "numbered Borrowed": [
+  9234,
+  1724
+ ],
+ "numbered ItMovedOut": [
+  3860,
+  1642
+ ],
+ "deadline change": [
+  663,
+  161
+ ],
+ "numbered UntilDrop": [
+  182,
+  90
+ ],
+ "renumbered": [
+  72,
+  17
+ ],
+ "after hidden lines MovedOut": [
+  45,
+  13
+ ],
+ "after hidden lines Borrowed": [
+  21,
+  6
+ ],
+ "after hidden lines ItMovedOut": [
+  6,
+  5
+ ]
+}

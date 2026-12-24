@@ -29,7 +29,7 @@ def panels(f):
     key = sources.get(Path(f).resolve())
     index = defaultdict(list)
     if key is None:
-        return index
+        return index, {}
     q = json.load(gzip.open(page / "pages" / (key + ".json.gz")))
     d = q["checks"]
     raw = {x["body"]: x for x in d["rustc"]}
@@ -73,7 +73,7 @@ def panels(f):
                         index[
                             raw[owner]["name"], row, slot, site["at"], site.get("way")
                         ].append((mid, record, tip, sorted(rows)))
-    return index
+    return index, {int(a): b for a, b in (d.get("rows") or {}).items()}
 
 
 def compare(wanted, said):
@@ -96,7 +96,7 @@ def check(f):
     labels = Counter()
     lookup = anchors / "states" / (f + ".json")
     lane, others = states.candidates(run / "tables" / (f + ".json"), lookup)
-    rendered = panels(f)
+    rendered, printed = panels(f)
 
     def count(k):
         counts[k] += 1
@@ -119,6 +119,13 @@ def check(f):
             else:
                 answer = hits[0]
                 mid, wire, text, decl = answer
+                if printed and "MovedOut" in claim:
+                    claim = {
+                        "MovedOut": dict(
+                            claim["MovedOut"],
+                            lines=[printed[n] for n in claim["MovedOut"]["lines"]],
+                        )
+                    }
                 match = "bound" if wire == claim else "page and table differ"
         if verdict != "same":
             match = "diagnostic did not reproduce"
@@ -223,6 +230,11 @@ def check(f):
                     if "MovedOut" not in wire:
                         grade = "another claim"
                     else:
+                        if printed:
+                            mapped = {printed.get(n) for n in wanted}
+                            if mapped != wanted:
+                                count("E0382 requires panel numbering")
+                            wanted = mapped
                         typed = set(wire["MovedOut"]["lines"])
                         said = {
                             int(s)

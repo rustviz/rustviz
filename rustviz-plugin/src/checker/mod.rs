@@ -47,6 +47,7 @@ pub(crate) struct Table {
     pub def: DefId,
     pub name: String,
     pub source: BodySource,
+    panel: rustviz_words::Panel,
     pub expansions: expansions::Expansions,
     pub signature: Vec<Tie>,
     pub graph: Graph,
@@ -66,10 +67,17 @@ pub(crate) struct Table {
 }
 
 pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
-    read_named(tcx,def,&Default::default())
+    read_named(tcx,def,&Default::default(),&Default::default())
 }
 
-pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visitor_utils::BindingNameCache)->Table {
+impl Table {
+    pub fn printed(&self, file:usize) -> Option<rustviz_words::Row> {
+        self.panel.row(std::num::NonZeroUsize::new(file)?)
+    }
+}
+
+pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visitor_utils::BindingNameCache,
+                         panel:&rustviz_words::Panel)->Table {
     let raw = crate::portable::get_body_with_borrowck_facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
@@ -88,7 +96,7 @@ pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visit
     let cleanup=destruction::occurrences(&graph,&source,&p.vars,&flow,&destruction);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
-    let mut table=Table { cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    let mut table=Table { panel:panel.clone(),cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
     table.expansions=expansions::analyze(&table);
     table
 }

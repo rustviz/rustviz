@@ -13,6 +13,7 @@ root=Path(sys.argv[1])
 def audit(key):
     d=json.loads(gzip.decompress((root/'pages'/(key+'.json.gz')).read_bytes()))
     c=d['checks']
+    printed={int(k):v for k,v in (c.get("rows") or {}).items()}
     tables={w['body']:w for w in c['witnesses']}
     raw={b['body']:b for b in c['rustc']}
     marks=c['marks']
@@ -50,7 +51,7 @@ def audit(key):
                 if mode=='Never':
                     if not w['moves'] or w['replaced'] or not isinstance(effect,dict) or 'Moved' not in effect:
                         note('error unproved move')
-                    elif sorted({x[1] for x in w['moves']})!=effect['Moved']['lines']:note('error move rows')
+                    elif sorted({printed[x[1]] if printed else x[1] for x in w['moves']})!=effect['Moved']['lines']:note('error move rows')
                 else:
                     if w['replaced']:
                         if effect['Old']['frequency']!=('Always' if mode=='Always' else 'Conditional'):note('error old')

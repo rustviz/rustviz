@@ -30,7 +30,7 @@ pub(crate) struct Interval {
     pub state: State,
     restriction: Option<Restriction>,
     pub may: bool,
-    pub until: Option<usize>,
+    finish: Option<Box<Finish>>,
     pub until_new: bool,
     /// The binding, as distinct from its present value, still has
     /// a use. A reassignment is also a use of the binding.
@@ -48,7 +48,30 @@ impl Restriction {
     }
 }
 
+/// All first exits from a restriction, indexed in Relations.ends.
+/// Two arms can restore the same permission on one written row by
+/// different compiler edges. Preserve both pieces of evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Finish {
+    pub row:usize,
+    pub releases:BTreeSet<usize>,
+}
+
+impl Finish {
+    fn meet(a:&mut Option<Box<Self>>,b:&Option<Box<Self>>) {
+        match (a.as_mut(),b) {
+            (Some(x),Some(y)) if x.row==y.row=>x.releases.extend(&y.releases),
+            _=>*a=None,
+        }
+    }
+}
+
 impl Interval {
+    pub fn finish(&self) -> Option<&Finish> { self.finish.as_deref() }
+
+    #[cfg(test)]
+    pub fn last_row(&self) -> Option<usize> { self.finish().map(|f|f.row) }
+
     pub fn mode(&self) -> Option<Mode> {self.restriction.map(|r|r.mode).or(self.state.shared.as_ref().map(|_|Mode::Shared))}
     pub fn group<'a>(&'a self,t:&'a Table) -> impl Iterator<Item=&'a Limit> {
         self.state.limits.iter().filter(|l| Some(Restriction::of(t,l))==self.restriction)
@@ -61,7 +84,7 @@ impl Interval {
 /// A missing key means unseen. None means no common last row.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Future {
-    last:BTreeMap<Restriction,Option<usize>>,
+    last:BTreeMap<Restriction,Option<Box<Finish>>>,
     assigned:bool,
     store:bool,
 }
@@ -69,9 +92,8 @@ impl Future {
     fn meet(&mut self,other:&Self) {
         self.store|=other.store;
         self.assigned&=other.assigned;
-        for (&limit,&row) in &other.last {
-            let here=self.last.entry(limit).or_insert(row);
-            if *here!=row {*here=None;}
+        for (&limit,end) in &other.last {
+            self.last.entry(limit).and_modify(|a|Finish::meet(a,end)).or_insert_with(||end.clone());
         }
     }
 }
@@ -104,11 +126,11 @@ impl Table {
         let may=restriction.is_some() && !state.limits.iter().any(|l| Some(Restriction::of(self,l))==restriction &&
             before.clone().all(|&e| self.limits.certain[self.graph.edges[e].from].0.as_ref()
                 .is_some_and(|s|s.contains(&l.loan))));
-        let until=before.clone().filter(|&&e|on[e].restriction==restriction).map(|&e|on[e].until)
-            .reduce(|a,b|if a==b {a} else {None}).flatten();
+        let finish=before.clone().filter(|&&e|on[e].restriction==restriction).map(|&e|on[e].finish.clone())
+            .reduce(|mut a,b| {Finish::meet(&mut a,&b);a}).flatten();
         let until_new=!state.value.whole() && before.clone().any(|&e|on[e].until_new);
         let needed=before.clone().any(|&e|on[e].needed);
-        std::borrow::Cow::Owned(Interval { state,restriction,may,until,until_new,needed })
+        std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed })
     }
 
     /// One answer per edge. Compute the next assignment and the common
@@ -121,7 +143,7 @@ impl Table {
             let must = self.limits.certain[edge.from].0.as_ref();
             let may = restriction.is_some() && !state.limits.iter().any(|l|
                 Some(Restriction::of(self,l))==restriction && must.is_some_and(|s| s.contains(&l.loan)));
-            Interval { state, restriction, may, until:None, until_new:false,needed:false }
+            Interval { state, restriction, may, finish:None, until_new:false,needed:false }
         }).collect();
         let v = &self.vars[slot];
         let future = g.solve(Direction::Backward,Future::default(),
@@ -147,12 +169,32 @@ impl Table {
                         // which this permission has been restored.
                         None
                     } else if same==0 {
-                        Some(self.source.limit_end(n))
+                        // The edge itself must lose a live loan of
+                        // this place and mode. A terminal or a change
+                        // of display priority supplies no such witness.
+                        let mut releases=BTreeSet::new();
+                        let mut ways=BTreeSet::new();
+                        for &incoming in &node.before {
+                            for l in &intervals[incoming].state.limits {
+                                if Restriction::of(self,l)!=limit {continue;}
+                                if let Some(ends)=self.limits.future[n].get(&l.loan) {
+                                    for &i in ends {
+                                        let r=&self.relations.ends[i];
+                                        if let Some(e)=r.edge.filter(|_|r.at==n) {
+                                            ways.insert(e);
+                                            releases.insert(i);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        node.after.iter().all(|e|ways.contains(e)).then(||
+                            Box::new(Finish {row:self.source.limit_end(n),releases}))
                     } else if same!=node.after.len() || limit.mode==Mode::Shared &&
                         node.after.iter().any(|&e| !intervals[e].state.readable) {
                         None
-                    } else if let Some(&end)=out.last.get(&limit) {
-                        end
+                    } else if let Some(end)=out.last.get(&limit) {
+                        end.clone()
                     } else {continue};
                     a.last.insert(limit,row);
                 }
@@ -163,8 +205,8 @@ impl Table {
             let a = &mut intervals[i];
             a.needed = future.store || self.flow.live(slot,edge.to);
             a.until_new = !a.state.value.whole() && future.assigned;
-            a.until=a.restriction.and_then(|r|future.last.get(&r).copied().flatten())
-                .filter(|&row|self.source.ops.ahead(i,row));
+            a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref())
+                .filter(|end|self.source.ops.ahead(i,end.row)).cloned();
         }
         intervals
     }

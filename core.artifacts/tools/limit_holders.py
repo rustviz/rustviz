@@ -42,7 +42,7 @@ def proof(p,b,w,requests):
         for v,region in facts(p,action+"_of_var_derefs_origin"):references[v,action].add(region)
         for s,x in facts(p,"var_"+operation+"_at"):uses[s,action].add(x)
     raw={l["loan"]:l for l in b["loans"]}
-    table={(s,json.dumps(a,sort_keys=True)):ls for s,a,_,ls in w["gap_table"]["states"]}
+    table={(s,json.dumps(a,sort_keys=True)):ls for s,a,_,ls,*_ in w["gap_table"]["states"]}
     point=lambda n:loc(w["locations"][n],"Start")
     result=[]
     for mid,i,a in requests:

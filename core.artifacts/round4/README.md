@@ -370,3 +370,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## From compiler explanations to the page
 
 [The two reverse comparisons](reverse/README.md) found 63 unexplained replacements, 658 different sets of move lines, 934 sets with extra lines and 12 disagreements about uninitialized values. These are counts of compiler blocks and diagnostics, with repetitions for different insertions. The tests keep unmatched, omitted and structurally unreachable cases separate. All 104,095 diagnostic repeats agreed with the archive. Inspection changes left every hover intact. The [strict outcomes](outcomes.md) are still 2,618 in review, 1,828 undecided and 403,157 confirmed.
+
+## One number on the code and on the timeline
+
+[Visible rows and common ends](marked-limits/README.md) eliminated 12 backwards dates and renumbered 72 hovers. The reader found 5,932 problems, 340 fewer. Five numeric limits still lack a precise loan ID in the combined end claim. [Strict outcomes](outcomes.md) were 2,590 in review, down 28, 1,851 undecided, up 23 in state, and 403,162 confirmed, up five.

@@ -2,7 +2,7 @@
 //! column? We still have the paths before contraction, including the
 //! edge cuts and separate occurrences of a common exit.
 use super::{graph_lines::lines::Visit, ledger::*};
-use crate::checker::*;
+use crate::{checker::*,row_space::ModelRow};
 use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,To};
 use std::collections::{BTreeMap,BTreeSet};
 
@@ -67,6 +67,8 @@ impl Paths {
 
 #[derive(Clone,Default)]
 pub(super) struct Occurrences {
+    /// Rows of actual dots by compiler release, after contraction.
+    ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     pub possible:BTreeSet<(Key,Option<Point>)>,
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
@@ -78,6 +80,23 @@ pub(super) struct Occurrences {
     pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
 }
 impl Occurrences {
+    pub fn placed(&mut self,reason:&Reason,row:ModelRow) {
+        if let Key::End(i)=reason.fact {
+            self.ends.entry(i).or_default().insert(row);
+        }
+    }
+
+    /// A number must lead to the corresponding end on every arm.
+    /// A hidden end, or copies on different rows, cannot supply it.
+    pub fn deadline(&self,t:&Table,first:ModelRow,interval:&Interval)->Option<rustviz_words::Deadline> {
+        let end=interval.finish()?;
+        for id in &end.releases {
+            let rows=self.ends.get(id)?;
+            if rows.len()!=1 || !rows.contains(&ModelRow(end.row)) {return None;}
+        }
+        rustviz_words::Deadline::after(t.printed(first.0)?,t.printed(end.row)?)
+    }
+
     pub fn row(&mut self,t:&Table,row:usize,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
         let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
         let mut occurrences=vec![];

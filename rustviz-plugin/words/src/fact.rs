@@ -1,7 +1,7 @@
 //! Public input of the words layer. An anchor A is opaque to this crate.
 //! For the drawing it is the exact place and instruction, call or caller
 //! that the arrow touches. Words and arrow thus use the same two ends.
-use super::{By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
+use super::{Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -33,7 +33,7 @@ pub enum State {
     Reference { what:Name, how:How, to:Name },
     Carrier { what:Keeper, noun:String, borrows:NonEmpty<Loan> },
     Empty { what:Name, may:bool },
-    Moved { what:NonEmpty<Name>, lines:NonEmpty<usize>, may:bool, whole:Option<Name>, until_new:bool },
+    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:bool, whole:Option<Name>, until_new:bool },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
     Guard { what:Name },
@@ -44,7 +44,7 @@ pub struct Lending {
     pub loan:Loan,
     pub by:NonEmpty<Keeper>,
     pub may:bool,
-    pub line:Option<usize>,
+    pub line:Option<Deadline>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -97,7 +97,7 @@ pub enum Destruction {
     Old { of:Name, frequency:Frequency },
     Dropped { noun:String },
     IfPresent,
-    Moved { lines:NonEmpty<usize> },
+    Moved { lines:NonEmpty<Row> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,7 +111,7 @@ pub enum Event<A> {
     Leaves { what:Name },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
-    UntilDrop { loan:Loan, holder:Keeper, line:usize },
+    UntilDrop { loan:Loan, holder:Keeper, line:Row },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Binding {

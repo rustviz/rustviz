@@ -256,6 +256,7 @@ pub(crate) fn render_crate(
       hidden_source_lines.insert(fn_start_line - 1);
     }
   }
+  let panel=rustviz_words::Panel::hiding(hidden_source_lines.into_iter().filter_map(std::num::NonZeroUsize::new));
   // (A closure of a body left un-traced by its marker is left too.)
   let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
   let checking=std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1");
@@ -326,7 +327,7 @@ pub(crate) fn render_crate(
     let func=tcx.def_path_str(def_id.to_def_id());
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
-      let t=checker::read_named(tcx,def_id,&ctx.bindings);
+      let t=checker::read_named(tcx,def_id,&ctx.bindings,&panel);
       if export.is_some() {
         inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
       }
@@ -433,11 +434,11 @@ pub(crate) fn render_crate(
   drawing_columns.occurrences.apply(&a_map,&mut a_line_map,&drawing_columns);
   ctx.columns=drawing_columns.places();
   ctx.bodies=std::rc::Rc::new(single_bodies);
-  let mut rv=testing_helper.render_vis(a_line_map,drawing_columns,hidden_source_lines,facts,&mut ctx)
+  let mut rv=testing_helper.render_vis(a_line_map,drawing_columns,panel,facts,&mut ctx)
       .map_err(|e|eprintln!("{e}")).ok()?;
   rv.notes=reader_notes;
   if checking {
-    rv.checks=Some(serde_json::json!({"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
+    rv.checks=Some(serde_json::json!({"rows":ctx.rows.as_ref().map(|r|r.printed()),"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::rustc_events::records(tcx,&in_target),"hidden":hidden}));
   }
   let texts=page_texts::Texts::from_marks(&ctx.marks);
   if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(texts.claims(&ctx.marks)); }

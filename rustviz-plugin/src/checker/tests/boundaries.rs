@@ -542,7 +542,7 @@ fn shared_cleanup_consults_each_incoming_value_before_the_join() {
                 assert_eq!(effect.frequency,if drops {Frequency::Always} else {Frequency::Never});
                 for &at in &effect.inputs {assert_eq!(t.flow.value(&t.graph,second,at).present,drops);}
                 assert!(answers.insert(dot.row,drops).is_none());
-                if let End::Moved{lines}=d {assert_eq!(lines.as_slice(),[9]);}
+                if let End::Moved{lines}=d {assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[9]);}
             }
         }
         assert_eq!(answers,BTreeMap::from([(8,true),(9,false),(12,false)]));
@@ -934,7 +934,7 @@ fn expects_drop(t:&Table,lender:&str,expected:&[(&str,usize)]) {
     let picture=crate::drawing::project(t).draw(t).unwrap();
     let c=picture.columns.iter().find(|c|c.slot==s).unwrap();
     let claims=c.dots.iter().flat_map(|m|&m.causes).filter_map(|r|match &r.data {
-        Fact::Event{what:Event::UntilDrop{holder,line,..},..}=>Some((&holder.0,*line)),
+        Fact::Event{what:Event::UntilDrop{holder,line,..},..}=>Some((&holder.0,line.number().get())),
         _=>None,
     }).collect::<Vec<_>>();
     assert_eq!(claims.len(),expected.len());
@@ -1038,7 +1038,7 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         let f=m.following.get(&i).unwrap_or_else(||panic!("{} {reason:?}",m.text().words()));
                         assert_eq!(f.limit.loan.what().text,lender);
                         assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
-                        assert_eq!(f.limit.line,Some(until));
+                        assert_eq!(f.limit.line.map(|d|d.row().number().get()),Some(until));
                         assert!(f.gaps==*t.source.following(r.edge.unwrap()));
                         let text=m.text().words();
                         let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can read {lender} but not change or move it.");
@@ -1107,7 +1107,15 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
             let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
             let text=mark.text().words();
             let start=text.find("ends here.").unwrap();
-            let next=text.find(&format!("s9 is borrowed immutably by {holder}. Until L{row}")).unwrap();
+            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can read s9 here but not change or move it.")).unwrap();
+            assert!(!text.contains(&format!("Until L{row}")),"{text}");
+            let after=mark.following.values().next().unwrap();
+            let intervals=t.intervals(s);
+            for &at in &after.gaps {
+                let gap=t.interval(s,at,&intervals);
+                assert_eq!(gap.last_row(),Some(row));
+                assert_eq!(after.limit.line,None);
+            }
             let end=text.rfind("ends here.").unwrap();
             assert!(start<next && next<end,"{text}");
         }
@@ -1425,7 +1433,7 @@ fn a_deadline_names_the_exit_and_never_the_previous_pass() {
         let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
         let mut until=c.lines.iter().flatten().filter_map(|l|{
             let Stretch::Here(State::Lent(limit))=&l.stretch else {return None};
-            Some(limit.line)
+            Some(limit.line.map(|d|d.row().number().get()))
         }).collect::<Vec<_>>();
         until.sort();
         // The second loop can break earlier than the last test.
@@ -1446,7 +1454,7 @@ fn another_borrow_can_change_the_displayed_subject_without_ending_the_first_loan
             let before=t.interval(s,at,&all);
             assert_eq!(before.mode(),Some(Mode::Shared));
             assert_ne!(before.group(t).next().map(|l|t.borrows[l.loan].place),Some(s));
-            assert_eq!(before.until,expected);
+            assert_eq!(before.last_row(),expected);
         });
     }
 }
@@ -1539,7 +1547,7 @@ fn a_variant_without_the_payload_can_skip_each_of_two_moves() {
             if !v.field || v.root()!=var(t,"pair") {continue;}
             for line in col.lines.iter().flatten() {
                 if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
-                    assert_eq!(lines.as_slice(),[3]);
+                    assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[3]);
                     let state=t.state(col.slot,line.point());
                     assert!(state.possible_move && *may);
                     fields.insert(col.slot);
@@ -1561,7 +1569,7 @@ fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field(
             if !v.field || v.root()!=var(t,"b1") {continue;}
             for line in col.lines.iter().flatten() {
                 if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
-                    if lines.as_slice()!=[12,13] {continue}
+                    if lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>()!=[12,13] {continue}
                     assert!(!t.state(col.slot,line.point()).possible_move && !*may);
                     count+=1;
                 }

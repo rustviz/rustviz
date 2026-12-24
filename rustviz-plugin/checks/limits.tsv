@@ -65,7 +65,7 @@ src/svg_generator/svg_frontend/single.rs	1	0
 src/svg_generator/svg_frontend/single/graph_page.rs	0	19
 src/svg_generator/svg_frontend/single/listed.rs	1	2
 src/svg_generator/svg_frontend/single/render.rs	0	1
-src/svg_generator/svg_frontend/svg_generation.rs	0	5
+src/svg_generator/svg_frontend/svg_generation.rs	0	3
 src/svg_generator/svg_frontend/syntax.rs	1	4
 src/svg_generator/svg_frontend/templates.rs	0	6
 src/svg_generator/svg_frontend/themes.rs	0	14
