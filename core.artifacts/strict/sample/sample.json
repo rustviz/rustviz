@@ -1,0 +1,651 @@
+[
+  [
+    "review",
+    "destination of an operand",
+    "tuple_scrutinee_exit_drops",
+    "p@L26:dot:move",
+    "move",
+    "moves",
+    "dest",
+    "p goes into , into an operator, nowhere: it is only borrowed, not to the temporary (Option<String>, Option<String>)",
+    [
+      "Moves",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "learner__slices_command_patterns",
+    "old₂@L4:dot:acquire+borrow+return",
+    "until",
+    "ends",
+    "holder",
+    "old never has a borrow of old",
+    [
+      "BorrowEnds",
+      [
+        "Access",
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at geometric junction",
+    "or_pattern_ref_tuple_scrutinee",
+    "the_temporary_(Option<String>,_Option<String>).0@L7:dot",
+    "state",
+    "value",
+    "state",
+    "field 0 of the temporary (Option<String>, Option<String>) has no value yet",
+    [
+      "Holds",
+      [
+        "Junction"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "target and holders of a loan",
+    "edition2024__rv3_1969_00272",
+    "m@L28:dot",
+    "holder",
+    "borrowed",
+    "state",
+    "no borrow of what m points to is in force here",
+    [
+      "Borrowed",
+      [
+        "Junction"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "assign_branch_struct_fields_1483",
+    "b@b9_p0@L27-28:line:partial_privilege",
+    "state",
+    "readonly",
+    "until",
+    "L27-28: this borrow of b ends on L24, not on L37",
+    [
+      "Restricted",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "passage endpoints",
+    "rv3_temporary_review",
+    "x@b11_p0>the_temporary_String@b11_p0@L21:arrow:mutable_die",
+    "arrow",
+    "oneend",
+    "one end",
+    "it doesn't name the_temporary_String: nothing in it goes from x to the_temporary_String",
+    [
+      "",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destination of an operand",
+    "inline__drop_glyphs_two_fields_of_a_tuple_remain",
+    "c>the_temporary_[String;_3]@L6:arrow:move",
+    "move",
+    "moves",
+    "dest",
+    "c goes into array, nowhere: it is only borrowed, not to the temporary [String; 3]",
+    [
+      "Moves",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "assign_branch_struct_fields_1483",
+    "b@b21_p3@L96:dot:return",
+    "until",
+    "ends",
+    "kept",
+    "behind L96 the borrow of b is still in force: k keeps it",
+    [
+      "BorrowEnds",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "ctor_literals_768",
+    "s@L29-30:line:partial_privilege",
+    "state",
+    "readonly",
+    "until",
+    "L29-30: this borrow of s ends on L41, not on L43",
+    [
+      "Restricted",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "move building",
+    "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+    "n@b4_p1@L7:dot:acquire+duplicate+owner_go_out_of_scope",
+    "move",
+    "building",
+    "dest",
+    "n goes into an operator, into even: no value is built from it",
+    [
+      "CopiedIntoNew",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "branch condition",
+    "scrutinee_temp_split_1386",
+    "the_temporary_Result<String,_String>@b15_p0@L54:dot:owner_go_out_of_scope",
+    "when",
+    "stillmaybe",
+    "drop",
+    "the temporary Result<String, String> has its value on every way: it is always dropped",
+    [
+      "DroppedIfThere",
+      [
+        "Access",
+        "Cleanup"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "scope_drop_review",
+    "notify@L69-70:line:partial_privilege",
+    "state",
+    "value",
+    "type",
+    "L69-70: notify is a `fn()`, not a function pointer",
+    [
+      "Holds",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "branch condition",
+    "edition2024__rv3_1969_00108",
+    "o@L18:dot:owner_go_out_of_scope",
+    "when",
+    "stillmaybe",
+    "drop",
+    "o has its value on every way: it is always dropped",
+    [
+      "DroppedIfThere",
+      [
+        "Cleanup",
+        "Scope"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "origin and destination of a borrow",
+    "learner__threads_scope_two_halves",
+    "right@b4_p0@L7:call:pass_by_mutable_reference",
+    "holder",
+    "lend",
+    "stretch",
+    "the borrow of what right points to goes on behind L7",
+    [
+      "BorrowMade",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destination of an operand",
+    "or_pattern_if_let_tuple_scrutinee",
+    "b@L4:dot:move",
+    "move",
+    "moves",
+    "dest",
+    "b goes into , into an operator, nowhere: it is only borrowed, to x, not to the temporary (Option<String>, Option<String>)",
+    [
+      "Moves",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "passage endpoints",
+    "ext_temp_in_some_or_array_1357",
+    "make_user>the_temporary_User@b4_p1@L13:arrow:move",
+    "arrow",
+    "arrow",
+    "arrow",
+    "it doesn't name the_temporary_User: nothing in it goes from make_user to the_temporary_User",
+    [
+      "",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "alias_d_slot_capture",
+    "second@b5_p1>b@b5_p0@L16:arrow:static_die",
+    "until",
+    "ends",
+    "kept",
+    "second is used again on L17",
+    [
+      "BorrowEnds",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "alias_d_redirect",
+    "b@L14:dot:return",
+    "until",
+    "ends",
+    "kept",
+    "behind L14 the borrow of b is still in force: q, second keeps it; rustc: borrow later used by `&q`",
+    [
+      "BorrowEnds",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at geometric junction",
+    "rv3_issues__1804_or_pattern_irrefutable_first",
+    "t.1@L3:dot",
+    "state",
+    "some",
+    "paths",
+    "on the ways a program can take t.1 has its value",
+    [
+      "MayLack",
+      [
+        "Junction"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "origin and destination of a borrow",
+    "learner__threads_scope_move_in_loop",
+    "greeting@b4_p0@L6:call:pass_by_static_reference",
+    "holder",
+    "lend",
+    "stretch",
+    "the borrow of greeting goes on behind L6",
+    [
+      "BorrowMade",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "target and holders of a loan",
+    "edition2024__else_if_ended_borrow_join_1326",
+    "e@b8_p3@L55:dot",
+    "holder",
+    "borrowed",
+    "state",
+    "no borrow of e is in force here; rustc accepts `let _ = &e;` behind L55",
+    [
+      "Borrowed",
+      [
+        "Junction"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "or_pattern_shadowed_name",
+    "t.1@L4-5:line:full_privilege_uninit",
+    "state",
+    "some",
+    "paths",
+    "L4-5: on the ways a program can take t.1 has its value",
+    [
+      "MayLack",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "passage endpoints",
+    "extended_temp_block_branch_1383",
+    "String::from>the_temporary_String@b6_p3@L24:arrow:move",
+    "arrow",
+    "arrow",
+    "arrow",
+    "it doesn't name the_temporary_String: nothing in it goes from String::from to the_temporary_String",
+    [
+      "",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destruction and remaining value",
+    "fx1_intu10_followups",
+    "b@b23_p1@L29:dot:owner_go_out_of_scope",
+    "drop",
+    "dropped",
+    "part",
+    "a part of b moved out before: only the rest is dropped",
+    [
+      "ItsDropped",
+      [
+        "Cleanup",
+        "Scope"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "rv3_v2_iterator_contents",
+    "iter@L10:dot:return",
+    "until",
+    "ends",
+    "kept",
+    "iter is used again on L24",
+    [
+      "BorrowEnds",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "diverging_field_holder_1884",
+    "guard@b15_p0@L32:dot:return",
+    "until",
+    "ends",
+    "until",
+    "no borrow of text ends on L32: it ends on L",
+    [
+      "BorrowEnds",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destination of an operand",
+    "vfix14a2_nc5_break_if_value",
+    "n@L10:dot:acquire",
+    "when",
+    "newvalue",
+    "paths",
+    "n gets it on only some of the ways over L10",
+    [
+      "GetsNew",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destruction and remaining value",
+    "box_partial_move_match_892",
+    "bp@L37:dot:owner_go_out_of_scope",
+    "drop",
+    "dropped",
+    "part",
+    "a part of bp moved out before: only the rest is dropped",
+    [
+      "ItsDropped",
+      [
+        "Access",
+        "Cleanup"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at geometric junction",
+    "edition2024__fork_edge_places_1884",
+    "b@L53:dot",
+    "state",
+    "readonly",
+    "state",
+    "rustc rejects `let _ = &mut b;` behind L53 only because b isn't mut, not for a borrow",
+    [
+      "Restricted",
+      [
+        "Junction"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "target and holders of a loan",
+    "rv3_1957_shared_payload_swap",
+    "pattern@L85-86:branch_line:partial_privilege",
+    "holder",
+    "borrowed",
+    "state",
+    "no immutable borrow of the value inside X is in force on L85",
+    [
+      "Borrowed",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "edition2024__opaque_fork_end_1884",
+    "route@L12-13:line:partial_privilege",
+    "state",
+    "value",
+    "type",
+    "L12-13: route is a `for<> fn((&mut std::string::String, &mut std::string::String)) -> &mut std::string::String`, not a function pointer",
+    [
+      "Holds",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "target and holders of a loan",
+    "inline__geometry_routes_guard_rail_renamed_first_binding_2",
+    "x₂@L3-4:line:partial_privilege",
+    "holder",
+    "points",
+    "place",
+    "L3-4: on a path here x borrows a, x, not x",
+    [
+      "IsReference",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destination of an operand",
+    "inline__geometry_routes_terminal_path_staged_operand",
+    "l@L3:dot:move+no_drop+owner_go_out_of_scope",
+    "move",
+    "moves",
+    "dest",
+    "l goes into , to pair.0, not to the temporary String",
+    [
+      "Moves",
+      [
+        "Access",
+        "Cleanup"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destruction and remaining value",
+    "inline__box_tail_empty_box_on_the_last_arm",
+    "rest₃@L18:dot:owner_go_out_of_scope",
+    "drop",
+    "dropped",
+    "part",
+    "a part of rest moved out before: only the rest is dropped",
+    [
+      "ItsDropped",
+      [
+        "Access",
+        "Cleanup"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "release of a loan",
+    "branch_destructure_lenders_1405",
+    "w1@L31:dot:owner_go_out_of_scope+return",
+    "until",
+    "ends",
+    "until",
+    "no borrow of w1 ends on L31: it ends on L30, L32, L33",
+    [
+      "BorrowEnds",
+      [
+        "Access",
+        "Cleanup",
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "state at insertion on line",
+    "known_bugs__1653_or_pattern_unreachable",
+    "if_pair.1@L31-32:line:full_privilege_uninit",
+    "state",
+    "some",
+    "paths",
+    "L31-32: on the ways a program can take if_pair.1 has its value",
+    [
+      "MayLack",
+      [
+        "Line"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "destination of an operand",
+    "inline__skipped_moves_return_leaves_above_both_moves",
+    "x>v@L3:arrow:move",
+    "when",
+    "moves",
+    "paths",
+    "x moves on only some of the ways over L3",
+    [
+      "Moves",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "passage endpoints",
+    "inline__visible_receivers_written_method_spelling_survives_beside_the_macro",
+    "actual>the_temporary_String@b4_p0@L5:arrow:static_die",
+    "arrow",
+    "oneend",
+    "one end",
+    "it doesn't name the_temporary_String: nothing in it goes from actual to the_temporary_String",
+    [
+      "",
+      [
+        "End"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "duration of a loan",
+    "inline__write_order_a_value_chosen_by_an_if_arrives_where_the_assignment_ends",
+    "a@b9_p0@L8:dot:borrow",
+    "until",
+    "stretches",
+    "kept",
+    "behind L10 the borrow is still in force: h keeps it",
+    [
+      "MayComeFrom",
+      [
+        "Access"
+      ]
+    ]
+  ],
+  [
+    "review",
+    "target and holders of a loan",
+    "c2__iter_word_count",
+    "pairs@L14-16:line:full_privilege",
+    "holder",
+    "borrows",
+    "holder",
+    "L14-15: pairs borrows what word points to on no path here",
+    [
+      "IsBorrowing",
+      [
+        "Line"
+      ]
+    ]
+  ]
+]
