@@ -1,0 +1,731 @@
+[
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "coerced_reborrow_arrow_926",
+    "edits": [],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let c =",
+        "let mut c ="
+      ],
+      [
+        "let gx =",
+        "let mut gx ="
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let c =",
+        "let mut c ="
+      ],
+      [
+        "let gx =",
+        "let mut gx ="
+      ],
+      [
+        "let s: &String = &gx;",
+        "let s: &String = &gx; gx = &c;"
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let c =",
+        "let mut c ="
+      ],
+      [
+        "let gx =",
+        "let mut gx ="
+      ],
+      [
+        "let s: &String = &gx;",
+        "let s: &String = &gx; c.push('!');"
+      ]
+    ],
+    "exit": 1,
+    "errors": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `c` as mutable because it is also borrowed as immutable",
+        "code": {
+          "code": "E0502",
+          "explanation": "A variable already borrowed with a certain mutability (either mutable or\nimmutable) was borrowed again with a different mutability.\n\nErroneous code example:\n\n```compile_fail,E0502\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    let y = &a; // a is borrowed as immutable.\n    bar(a); // error: cannot borrow `*a` as mutable because `a` is also borrowed\n            //        as immutable\n    println!(\"{}\", y);\n}\n```\n\nTo fix this error, ensure that you don't have any other references to the\nvariable before trying to access it with a different mutability:\n\n```\nfn bar(x: &mut i32) {}\nfn foo(a: &mut i32) {\n    bar(a);\n    let y = &a; // ok!\n    println!(\"{}\", y);\n}\n```\n\nFor more information on Rust's ownership system, take a look at the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 1142,
+            "byte_end": 1153,
+            "line_start": 42,
+            "line_end": 42,
+            "column_start": 27,
+            "column_end": 38,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    let s: &String = &gx; c.push('!');",
+                "highlight_start": 27,
+                "highlight_end": 38
+              }
+            ],
+            "label": "mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1112,
+            "byte_end": 1114,
+            "line_start": 41,
+            "line_end": 41,
+            "column_start": 18,
+            "column_end": 20,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let mut gx = &c;",
+                "highlight_start": 18,
+                "highlight_end": 20
+              }
+            ],
+            "label": "immutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 1174,
+            "byte_end": 1175,
+            "line_start": 43,
+            "line_end": 43,
+            "column_start": 20,
+            "column_end": 21,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    println!(\"{}\", s);",
+                "highlight_start": 20,
+                "highlight_end": 21
+              }
+            ],
+            "label": "immutable borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                "byte_start": 4432,
+                "byte_end": 4465,
+                "line_start": 146,
+                "line_end": 146,
+                "column_start": 28,
+                "column_end": 61,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                    "highlight_start": 28,
+                    "highlight_end": 61
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": {
+                  "span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                    "byte_start": 4432,
+                    "byte_end": 4465,
+                    "line_start": 146,
+                    "line_end": 146,
+                    "column_start": 28,
+                    "column_end": 61,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                        "highlight_start": 28,
+                        "highlight_end": 61
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": {
+                      "span": {
+                        "file_name": "<anon>",
+                        "byte_start": 1159,
+                        "byte_end": 1176,
+                        "line_start": 43,
+                        "line_end": 43,
+                        "column_start": 5,
+                        "column_end": 22,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "    println!(\"{}\", s);",
+                            "highlight_start": 5,
+                            "highlight_end": 22
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      },
+                      "macro_decl_name": "println!",
+                      "def_site_span": {
+                        "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                        "byte_start": 4310,
+                        "byte_end": 4330,
+                        "line_start": 141,
+                        "line_end": 141,
+                        "column_start": 1,
+                        "column_end": 21,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "macro_rules! println {",
+                            "highlight_start": 1,
+                            "highlight_end": 21
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      }
+                    }
+                  },
+                  "macro_decl_name": "$crate::format_args_nl!",
+                  "def_site_span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/macros/mod.rs",
+                    "byte_start": 36165,
+                    "byte_end": 36192,
+                    "line_start": 1025,
+                    "line_end": 1025,
+                    "column_start": 5,
+                    "column_end": 32,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "    macro_rules! format_args_nl {",
+                        "highlight_start": 5,
+                        "highlight_end": 32
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": null
+                  }
+                }
+              },
+              "macro_decl_name": "desugaring of format string literal",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0502]: cannot borrow `c` as mutable because it is also borrowed as immutable\n  --> <anon>:42:27\n   |\n41 |     let mut gx = &c;\n   |                  -- immutable borrow occurs here\n42 |     let s: &String = &gx; c.push('!');\n   |                           ^^^^^^^^^^^ mutable borrow occurs here\n43 |     println!(\"{}\", s);\n   |                    - immutable borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let c =",
+        "let mut c ="
+      ],
+      [
+        "let gx =",
+        "let mut gx ="
+      ],
+      [
+        "println!(\"{}\", s);",
+        "println!(\"{}\", s); c.push('!');"
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let x =",
+        "let mut x ="
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let x =",
+        "let mut x ="
+      ],
+      [
+        "let rr = &x;",
+        "let rr = &x; x = &a;"
+      ]
+    ],
+    "exit": 1,
+    "errors": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot assign to `x` because it is borrowed",
+        "code": {
+          "code": "E0506",
+          "explanation": "An attempt was made to assign to a borrowed value.\n\nErroneous code example:\n\n```compile_fail,E0506\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\nlet fancy_ref = &fancy_num;\nfancy_num = FancyNum { num: 6 };\n// error: cannot assign to `fancy_num` because it is borrowed\n\nprintln!(\"Num: {}, Ref: {}\", fancy_num.num, fancy_ref.num);\n```\n\nBecause `fancy_ref` still holds a reference to `fancy_num`, `fancy_num` can't\nbe assigned to a new value as it would invalidate the reference.\n\nAlternatively, we can move out of `fancy_num` into a second `fancy_num`:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\nlet moved_num = fancy_num;\nfancy_num = FancyNum { num: 6 };\n\nprintln!(\"Num: {}, Moved num: {}\", fancy_num.num, moved_num.num);\n```\n\nIf the value has to be borrowed, try limiting the lifetime of the borrow using\na scoped block:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\n\n{\n    let fancy_ref = &fancy_num;\n    println!(\"Ref: {}\", fancy_ref.num);\n}\n\n// Works because `fancy_ref` is no longer in scope\nfancy_num = FancyNum { num: 6 };\nprintln!(\"Num: {}\", fancy_num.num);\n```\n\nOr by moving the reference into a function:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nfn print_fancy_ref(fancy_ref: &FancyNum){\n    println!(\"Ref: {}\", fancy_ref.num);\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\n\nprint_fancy_ref(&fancy_num);\n\n// Works because function borrow has ended\nfancy_num = FancyNum { num: 6 };\nprintln!(\"Num: {}\", fancy_num.num);\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 356,
+            "byte_end": 358,
+            "line_start": 8,
+            "line_end": 8,
+            "column_start": 14,
+            "column_end": 16,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let rr = &x; x = &a;",
+                "highlight_start": 14,
+                "highlight_end": 16
+              }
+            ],
+            "label": "`x` is borrowed here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 360,
+            "byte_end": 366,
+            "line_start": 8,
+            "line_end": 8,
+            "column_start": 18,
+            "column_end": 24,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    let rr = &x; x = &a;",
+                "highlight_start": 18,
+                "highlight_end": 24
+              }
+            ],
+            "label": "`x` is assigned to here but it was already borrowed",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 387,
+            "byte_end": 389,
+            "line_start": 9,
+            "line_end": 9,
+            "column_start": 20,
+            "column_end": 22,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    println!(\"{}\", rr);",
+                "highlight_start": 20,
+                "highlight_end": 22
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": {
+              "span": {
+                "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                "byte_start": 4432,
+                "byte_end": 4465,
+                "line_start": 146,
+                "line_end": 146,
+                "column_start": 28,
+                "column_end": 61,
+                "is_primary": false,
+                "text": [
+                  {
+                    "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                    "highlight_start": 28,
+                    "highlight_end": 61
+                  }
+                ],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": {
+                  "span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                    "byte_start": 4432,
+                    "byte_end": 4465,
+                    "line_start": 146,
+                    "line_end": 146,
+                    "column_start": 28,
+                    "column_end": 61,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "        $crate::io::_print($crate::format_args_nl!($($arg)*));",
+                        "highlight_start": 28,
+                        "highlight_end": 61
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": {
+                      "span": {
+                        "file_name": "<anon>",
+                        "byte_start": 372,
+                        "byte_end": 390,
+                        "line_start": 9,
+                        "line_end": 9,
+                        "column_start": 5,
+                        "column_end": 23,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "    println!(\"{}\", rr);",
+                            "highlight_start": 5,
+                            "highlight_end": 23
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      },
+                      "macro_decl_name": "println!",
+                      "def_site_span": {
+                        "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/std/src/macros.rs",
+                        "byte_start": 4310,
+                        "byte_end": 4330,
+                        "line_start": 141,
+                        "line_end": 141,
+                        "column_start": 1,
+                        "column_end": 21,
+                        "is_primary": false,
+                        "text": [
+                          {
+                            "text": "macro_rules! println {",
+                            "highlight_start": 1,
+                            "highlight_end": 21
+                          }
+                        ],
+                        "label": null,
+                        "suggested_replacement": null,
+                        "suggestion_applicability": null,
+                        "expansion": null
+                      }
+                    }
+                  },
+                  "macro_decl_name": "$crate::format_args_nl!",
+                  "def_site_span": {
+                    "file_name": "/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/core/src/macros/mod.rs",
+                    "byte_start": 36165,
+                    "byte_end": 36192,
+                    "line_start": 1025,
+                    "line_end": 1025,
+                    "column_start": 5,
+                    "column_end": 32,
+                    "is_primary": false,
+                    "text": [
+                      {
+                        "text": "    macro_rules! format_args_nl {",
+                        "highlight_start": 5,
+                        "highlight_end": 32
+                      }
+                    ],
+                    "label": null,
+                    "suggested_replacement": null,
+                    "suggestion_applicability": null,
+                    "expansion": null
+                  }
+                }
+              },
+              "macro_decl_name": "desugaring of format string literal",
+              "def_site_span": {
+                "file_name": "<anon>",
+                "byte_start": 0,
+                "byte_end": 0,
+                "line_start": 1,
+                "line_end": 1,
+                "column_start": 1,
+                "column_end": 1,
+                "is_primary": false,
+                "text": [],
+                "label": null,
+                "suggested_replacement": null,
+                "suggestion_applicability": null,
+                "expansion": null
+              }
+            }
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0506]: cannot assign to `x` because it is borrowed\n --> <anon>:8:18\n  |\n8 |     let rr = &x; x = &a;\n  |              --  ^^^^^^ `x` is assigned to here but it was already borrowed\n  |              |\n  |              `x` is borrowed here\n9 |     println!(\"{}\", rr);\n  |                    -- borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "key": "shared_borrow_of_ref_var_925",
+    "edits": [
+      [
+        "let x =",
+        "let mut x ="
+      ],
+      [
+        "println!(\"{}\", rr);",
+        "println!(\"{}\", rr); x = &a;"
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "coerced_reborrow_arrow_926",
+    "edits": [
+      [
+        "let s: &mut String = &mut gm;",
+        "let s: &mut String = &mut gm; let mut other=String::new(); gm = &mut other;"
+      ]
+    ],
+    "exit": 1,
+    "errors": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot assign to `gm` because it is borrowed",
+        "code": {
+          "code": "E0506",
+          "explanation": "An attempt was made to assign to a borrowed value.\n\nErroneous code example:\n\n```compile_fail,E0506\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\nlet fancy_ref = &fancy_num;\nfancy_num = FancyNum { num: 6 };\n// error: cannot assign to `fancy_num` because it is borrowed\n\nprintln!(\"Num: {}, Ref: {}\", fancy_num.num, fancy_ref.num);\n```\n\nBecause `fancy_ref` still holds a reference to `fancy_num`, `fancy_num` can't\nbe assigned to a new value as it would invalidate the reference.\n\nAlternatively, we can move out of `fancy_num` into a second `fancy_num`:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\nlet moved_num = fancy_num;\nfancy_num = FancyNum { num: 6 };\n\nprintln!(\"Num: {}, Moved num: {}\", fancy_num.num, moved_num.num);\n```\n\nIf the value has to be borrowed, try limiting the lifetime of the borrow using\na scoped block:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\n\n{\n    let fancy_ref = &fancy_num;\n    println!(\"Ref: {}\", fancy_ref.num);\n}\n\n// Works because `fancy_ref` is no longer in scope\nfancy_num = FancyNum { num: 6 };\nprintln!(\"Num: {}\", fancy_num.num);\n```\n\nOr by moving the reference into a function:\n\n```\nstruct FancyNum {\n    num: u8,\n}\n\nfn print_fancy_ref(fancy_ref: &FancyNum){\n    println!(\"Ref: {}\", fancy_ref.num);\n}\n\nlet mut fancy_num = FancyNum { num: 5 };\n\nprint_fancy_ref(&fancy_num);\n\n// Works because function borrow has ended\nfancy_num = FancyNum { num: 6 };\nprintln!(\"Num: {}\", fancy_num.num);\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 350,
+            "byte_end": 357,
+            "line_start": 11,
+            "line_end": 11,
+            "column_start": 26,
+            "column_end": 33,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s: &mut String = &mut gm; let mut other=String::new(); gm = &mut other;",
+                "highlight_start": 26,
+                "highlight_end": 33
+              }
+            ],
+            "label": "`gm` is borrowed here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 388,
+            "byte_end": 403,
+            "line_start": 11,
+            "line_end": 11,
+            "column_start": 64,
+            "column_end": 79,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    let s: &mut String = &mut gm; let mut other=String::new(); gm = &mut other;",
+                "highlight_start": 64,
+                "highlight_end": 79
+              }
+            ],
+            "label": "`gm` is assigned to here but it was already borrowed",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 409,
+            "byte_end": 410,
+            "line_start": 12,
+            "line_end": 12,
+            "column_start": 5,
+            "column_end": 6,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    s.push('#');",
+                "highlight_start": 5,
+                "highlight_end": 6
+              }
+            ],
+            "label": "borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0506]: cannot assign to `gm` because it is borrowed\n  --> <anon>:11:64\n   |\n11 |     let s: &mut String = &mut gm; let mut other=String::new(); gm = &mut other;\n   |                          ------- `gm` is borrowed here         ^^^^^^^^^^^^^^^ `gm` is assigned to here but it was already borrowed\n12 |     s.push('#');\n   |     - borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "key": "coerced_reborrow_arrow_926",
+    "edits": [
+      [
+        "let s: &mut String = &mut gm;",
+        "let s: &mut String = &mut gm; gm.push('!');"
+      ]
+    ],
+    "exit": 1,
+    "errors": [
+      {
+        "$message_type": "diagnostic",
+        "message": "cannot borrow `*gm` as mutable more than once at a time",
+        "code": {
+          "code": "E0499",
+          "explanation": "A variable was borrowed as mutable more than once.\n\nErroneous code example:\n\n```compile_fail,E0499\nlet mut i = 0;\nlet mut x = &mut i;\nlet mut a = &mut i;\nx;\n// error: cannot borrow `i` as mutable more than once at a time\n```\n\nPlease note that in Rust, you can either have many immutable references, or one\nmutable reference. For more details you may want to read the\n[References & Borrowing][references-and-borrowing] section of the Book.\n\n[references-and-borrowing]: https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html\n\nExample:\n\n```\nlet mut i = 0;\nlet mut x = &mut i; // ok!\n\n// or:\nlet mut i = 0;\nlet a = &i; // ok!\nlet b = &i; // still ok!\nlet c = &i; // still ok!\nb;\na;\n```\n"
+        },
+        "level": "error",
+        "spans": [
+          {
+            "file_name": "<anon>",
+            "byte_start": 350,
+            "byte_end": 357,
+            "line_start": 11,
+            "line_end": 11,
+            "column_start": 26,
+            "column_end": 33,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    let s: &mut String = &mut gm; gm.push('!');",
+                "highlight_start": 26,
+                "highlight_end": 33
+              }
+            ],
+            "label": "first mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 359,
+            "byte_end": 361,
+            "line_start": 11,
+            "line_end": 11,
+            "column_start": 35,
+            "column_end": 37,
+            "is_primary": true,
+            "text": [
+              {
+                "text": "    let s: &mut String = &mut gm; gm.push('!');",
+                "highlight_start": 35,
+                "highlight_end": 37
+              }
+            ],
+            "label": "second mutable borrow occurs here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          },
+          {
+            "file_name": "<anon>",
+            "byte_start": 377,
+            "byte_end": 378,
+            "line_start": 12,
+            "line_end": 12,
+            "column_start": 5,
+            "column_end": 6,
+            "is_primary": false,
+            "text": [
+              {
+                "text": "    s.push('#');",
+                "highlight_start": 5,
+                "highlight_end": 6
+              }
+            ],
+            "label": "first borrow later used here",
+            "suggested_replacement": null,
+            "suggestion_applicability": null,
+            "expansion": null
+          }
+        ],
+        "children": [],
+        "rendered": "error[E0499]: cannot borrow `*gm` as mutable more than once at a time\n  --> <anon>:11:35\n   |\n11 |     let s: &mut String = &mut gm; gm.push('!');\n   |                          -------  ^^ second mutable borrow occurs here\n   |                          |\n   |                          first mutable borrow occurs here\n12 |     s.push('#');\n   |     - first borrow later used here\n\n"
+      }
+    ]
+  },
+  {
+    "key": "coerced_reborrow_arrow_926",
+    "edits": [
+      [
+        "s.push('#');",
+        "s.push('#'); gm.push('!');"
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  },
+  {
+    "key": "coerced_reborrow_arrow_926",
+    "edits": [
+      [
+        "add(&mut gn);",
+        "add(&mut gn); gn.push('!');"
+      ]
+    ],
+    "exit": 0,
+    "errors": []
+  }
+]

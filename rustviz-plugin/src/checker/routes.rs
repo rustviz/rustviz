@@ -56,6 +56,9 @@ pub(crate) struct Routes {
     /// Stores of the return place reached by an existing named value or
     /// a call result. Other stores construct a result at the expression.
     pub forwarded: BTreeSet<Point>,
+    /// A scratch borrow can hold the address of a reference variable.
+    /// Which loan of its referent reaches the actual recipient?
+    pub reborrowed:BTreeMap<usize,usize>,
 }
 
 impl Table {
@@ -151,6 +154,29 @@ impl Index<'_> {
         }
     }
 
+    fn received(&self,via:&[Input])->Option<(usize,usize)> {
+        let (&first,rest)=via.split_first()?;
+        let issue=&self.steps[first.at];
+        let source=issue.uses[first.index];
+        let v=&self.vars[source.slot];
+        if source.op!=Operation::Borrow || v.ty.reference.is_none() || v.temporary() {return None}
+        for leg in rest {
+            let step=&self.steps[leg.at];
+            let u=step.uses[leg.index];
+            let place=&self.vars[u.slot];
+            match (u.op,place.key.projection.as_slice()) {
+                // An unprojected copy/move simply forwards this address.
+                (Operation::Move|Operation::Copy,[]) if step.form==Form::Assign=>continue,
+                // The first * cancels &. The other one reads through
+                // the reference itself. An ordinary &r lacks this use.
+                (Operation::Borrow,[Part::Deref,Part::Deref]) if place.temporary()=>
+                    return Some((issue.loan?,step.loan?)),
+                _=>return None,
+            }
+        }
+        None
+    }
+
     fn stored(&self,slot:Slot) -> Sink {
         let v=&self.vars[slot];
         if self.temporaries.hidden(v) {
@@ -229,10 +255,14 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
     let (readers,pending)=readers(g,ops,flow,vars,steps,temporaries,&uses);
     let idx = Index { vars, steps, uses, temporaries, readers };
     let mut paths = BTreeMap::new();
+    let mut reborrowed=BTreeMap::new();
     for u in &idx.uses {
         for &input in &u.inputs {
             let mut via = Vec::new();
             let to = idx.consume(&mut via,input);
+            if let Some((source,received))=idx.received(&via) {
+                reborrowed.insert(source,received);
+            }
             paths.insert(input,Route { via,to });
         }
     }
@@ -259,5 +289,5 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             forwarded.insert(destination[n].unwrap());
         }
     }
-    Routes { uses:idx.uses, paths, pending, result, destination, forwarded }
+    Routes { uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed }
 }

@@ -75,6 +75,10 @@ pub(crate) struct Variable {
 }
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
+    pub(super) fn dereferenced(&self)->String {
+        if self.ty.is_box {format!("the value inside {}",self.name.text)}
+        else {format!("what {} points to",self.name.text)}
+    }
     pub fn root(&self) -> Slot { self.key.local.index() }
     pub fn temporary(&self) -> bool {
         matches!(self.storage, Storage::Temporary | Storage::Generated)
@@ -316,8 +320,7 @@ impl<'tcx> Places<'tcx> {
                     }
                     v.can_move_out &= v.ty.is_box;
                     if v.storage != Storage::Static {
-                        v.name.text = if v.ty.is_box { format!("the value inside {}",v.name.text) }
-                            else { format!("what {} points to",v.name.text) };
+                        v.name.text=v.dereferenced();
                     }
                     Part::Deref
                 }

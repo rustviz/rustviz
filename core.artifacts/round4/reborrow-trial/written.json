@@ -1,0 +1,179 @@
+{
+  "cases": {
+    "additional analysis edge": [
+      2,
+      2
+    ],
+    "error exit classification": [
+      16,
+      6
+    ],
+    "exit to gap": [
+      77760,
+      4185
+    ],
+    "exit to no gap": [
+      7433,
+      1443
+    ],
+    "inside operation": [
+      92714,
+      4635
+    ],
+    "multiple Arrow": [
+      613,
+      335
+    ],
+    "multiple Call": [
+      22,
+      21
+    ],
+    "multiple Dot": [
+      1238,
+      381
+    ],
+    "multiple Function": [
+      210,
+      124
+    ],
+    "needs two or more conditions": [
+      2083,
+      382
+    ],
+    "operations": [
+      49794,
+      4706
+    ],
+    "partial join": [
+      47,
+      43
+    ],
+    "resumed operands": [
+      1891,
+      419
+    ],
+    "statement state": [
+      158637,
+      4677
+    ],
+    "through live operand": [
+      18,
+      13
+    ],
+    "visible end": [
+      23855,
+      2554
+    ]
+  },
+  "examples": {
+    "operations": [
+      "adapter_loops_on_mut_1066",
+      [
+        8,
+        0
+      ]
+    ],
+    "exit to gap": [
+      "adapter_loops_on_mut_1066",
+      [
+        8,
+        0
+      ]
+    ],
+    "inside operation": [
+      "adapter_loops_on_mut_1066",
+      [
+        8,
+        7,
+        8
+      ]
+    ],
+    "statement state": [
+      "adapter_loops_on_mut_1066",
+      [
+        "self@b8_p0@L8-9:line:revoked_privilege",
+        8,
+        9,
+        {
+          "Before": 49
+        }
+      ]
+    ],
+    "visible end": [
+      "adapter_loops_on_mut_1066",
+      [
+        "x@b8_p0>self@b8_p0.a@L10:arrow:mutable_die",
+        8,
+        2
+      ]
+    ],
+    "exit to no gap": [
+      "aggregate_hold_end_1941",
+      [
+        3,
+        0
+      ]
+    ],
+    "resumed operands": [
+      "alias_d_repeat",
+      [
+        9,
+        13,
+        27,
+        5
+      ]
+    ],
+    "needs two or more conditions": [
+      "alias_d_tie",
+      "s2@L17:dot:return"
+    ],
+    "multiple Dot": [
+      "alias_d_tie",
+      "s2@L17:dot:return"
+    ],
+    "multiple Arrow": [
+      "alias_d_tie",
+      "h>s2@L17:arrow:static_die"
+    ],
+    "multiple Call": [
+      "assign_branch_ref_arms_1393",
+      "v@b4_p1@L16:call:pass_by_static_reference"
+    ],
+    "multiple Function": [
+      "assign_branch_ref_arms_1393",
+      "first>r@L16:fn:copy"
+    ],
+    "error exit classification": [
+      "borrow_into_element",
+      [
+        6,
+        0
+      ]
+    ],
+    "partial join": [
+      "checked_only_join_1929",
+      [
+        3,
+        6,
+        11
+      ]
+    ],
+    "through live operand": [
+      "inline__review_guards_equality_method_inside_assert_ne_also_selects_the_messag_3",
+      [
+        3,
+        28,
+        93
+      ]
+    ],
+    "additional analysis edge": [
+      "mixed_init_review_1902",
+      [
+        4,
+        6,
+        10,
+        1
+      ]
+    ]
+  }
+}

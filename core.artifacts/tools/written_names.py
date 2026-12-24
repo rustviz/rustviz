@@ -72,6 +72,37 @@ def positions(raw,src,name,p):
     return None
 
 
+def dereference(raw,src,p,label,display,headers):
+    """Prove a name for **t when rustc introduced t = &r to coerce &r to &T."""
+    if not label or p['projection']!=['deref','deref']:
+        return None
+    l=p['local']
+    v=raw['vars'][l]
+    if not v['ref'] or v['arg'] or v['user'] or v['guard_ref'] or v.get('names'):
+        return None
+    t=dict(local=l,projection=[])
+    stores=[e for e in raw['events'] if e['k']=='Assignment' and e['place']==t]
+    if len(stores)!=1 or stores[0]['op']!='Ref':
+        return None
+    loans=[e for e in raw['loans'] if e['store']==t and e['at']==stores[0]['at']]
+    if len(loans)!=1:
+        return None
+    referent=loans[0]['place']
+    j=referent['local']
+    if referent['projection'] or not raw['vars'][j]['ref']:
+        return None
+    if not positions(raw,src,label,referent):
+        return None
+    ident=headers.get((raw['body'],j))
+    if not ident or display!='what '+ident+' points to':
+        return None
+    reads=[e for e in raw['events'] if e['k'] in ('Borrow','Reservation','Move','Copy')
+           and e['place']['local']==l]
+    if len(reads)!=1 or reads[0]['k'] not in ('Borrow','Reservation') or reads[0]['place']!=p:
+        return None
+    return loans[0],reads[0]
+
+
 def one(pair):
     base,k,file=pair
     src=Path(file).read_bytes()
@@ -107,7 +138,13 @@ def one(pair):
         x=(b,l,plain,repr(p["projection"]) if capture else "")
         if x not in seen:
             seen[x]=positions(bodies[b],src,plain,p)
-        if not seen[x]:
+        if not seen[x] and kind=='claim' and dereference(bodies[b],src,p,plain,display,labels):
+            count["dereference span"]+=1
+            for pt,who,text in ((dict(p,projection=['deref']),plain,display),
+                                (p,plain+'__unknown',display),(p,plain,display+'₂')):
+                assert not dereference(bodies[b],src,pt,who,text,labels),(b,mid,pt,who,text)
+                count["dereference planted"]+=1
+        elif not seen[x]:
             review.append((kind+" span",mid,b,l,label,display,v.get("source")))
         else:
             count[kind+" span"]+=1

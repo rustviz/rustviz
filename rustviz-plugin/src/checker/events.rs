@@ -121,12 +121,35 @@ impl Table {
         receiver.guard_of.is_some() && self.temporaries.hidden(receiver)
     }
 
-    /// The place includes the entire borrowed projection, even when a
-    /// different place has the column affected by this restriction.
-    pub fn loan(&self, id:usize) -> Option<rustviz_words::Loan> {
-        let b=&self.borrows[id];
-        let what=self.vars[b.place].name.clone();
-        Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(id)))
+    /// The evidence retains the full borrowed MIR place. For an
+    /// address passed through an unnamed reference, the name describes
+    /// the equivalent projection of the written variable.
+    fn loan_from(&self,b:&Borrow,source:Option<&Variable>)->Option<rustviz_words::Loan> {
+        let mut what=self.vars[b.place].name.clone();
+        if let Some(v)=source {
+            what.text=v.dereferenced();
+            what.var.clone_from(&v.name.var);
+        }
+        Some(rustviz_words::Loan::record(what,b.how?,b.tracked.then_some(b.id)))
+    }
+
+    pub fn loan(&self,id:usize)->Option<rustviz_words::Loan> {
+        self.loan_from(&self.borrows[id],None)
+    }
+
+    /// An incoming address may last only until the reborrow.
+    /// Passing it on doesn't end a restriction that the reader
+    /// could have observed in a gap between operations.
+    pub fn passing(&self,id:usize)->bool {
+        self.routes.reborrowed.contains_key(&id) && !self.temporaries.across.contains(&id)
+    }
+
+    pub fn delivered(&self,id:usize)->(&Borrow,rustviz_words::Loan) {
+        let initial=&self.borrows[id];
+        let handoff=self.routes.reborrowed.get(&id);
+        let actual=handoff.map_or(initial,|&i|&self.borrows[i]);
+        let name=handoff.map(|_|&self.vars[initial.place]);
+        (actual,self.loan_from(actual,name).expect("MIR Ref operand"))
     }
 }
 

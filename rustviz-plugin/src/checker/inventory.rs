@@ -184,7 +184,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             let a=&t.routes.uses[s];
             (s,(v.storage,v.row,a.inputs.len(),a.drops.len(),t.single(s)))
         }).collect::<BTreeMap<_,_>>();
-    let lifetimes=t.temporaries.0.iter().map(|(&s,l)| {
+    let lifetimes=t.temporaries.life.iter().map(|(&s,l)| {
         let proof=match *l {
             Lifetime::Drop {at}=>json!([t.vars[s].ty.needs_drop,t.destruction[&at]]),
             Lifetime::Keeper {at,loan,chain}=>json!([t.source.boundaries.contains(&at),

@@ -8,7 +8,7 @@ from collections import Counter,defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent))
-from written_names import positions
+from written_names import positions,dereference
 
 def names(x):
     if isinstance(x,list):
@@ -105,10 +105,12 @@ def check(pair):
     def guard(body,p):
         return bool(compiler[body][p['local']].get('guard_ref'))
     headers=defaultdict(list)
+    labels={}
     for m in cs['marks']['list']:
         if m['kind']!='Header':continue
         c=m['on']['Column']
         for p in c['places']:
+            if not p['projection']:labels[c['body'],p['local']]=c['label']
             if p['projection']==['deref'] and guard(c['body'],p):
                 headers[c['body'],p['local']].append(c)
     def binder(b,q,name):
@@ -226,7 +228,12 @@ def check(pair):
             if uses[b,s]:proven.add(('error name without lifetime',key,b,str(s)))
     for (b,s),seen in loops.items():
         body=next(v for v in cs['rustc'] if v['body']==b)
-        if all(map(loop_label,seen)) and loop_receiver(body,s):
+        if all(dereference(body,src,n['place'],n.get('var'),n['text'],labels) for n in seen):
+            assert not any(dereference(body,src,n['place'],n['var'],n['text']+'₂',labels)for n in seen)
+            stats['reborrow from named reference']+=1
+            stats['wrong reborrow name rejected']+=1
+            proven.add(('error name without lifetime',key,b,str(s)))
+        elif all(map(loop_label,seen)) and loop_receiver(body,s):
             if loop_label(dict(seen[0],text='iter')) or loop_receiver(body,0):
                 bad.append(['missed wrong loop identity',b,s])
                 continue

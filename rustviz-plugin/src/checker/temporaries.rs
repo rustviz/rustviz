@@ -9,11 +9,16 @@ pub(crate) enum Lifetime {
 }
 
 #[derive(Default, Debug, Serialize)]
-pub(crate) struct Temporaries(pub BTreeMap<Slot,Lifetime>);
+pub(crate) struct Temporaries {
+    pub life:BTreeMap<Slot,Lifetime>,
+    /// Loans still in force at an entrance, regardless of which value
+    /// holds the reference there. Also used for a change of borrower.
+    pub across:BTreeSet<usize>,
+}
 
 impl Temporaries {
     pub fn hidden(&self,v:&Variable) -> bool {
-        v.temporary() && !self.0.contains_key(&v.root())
+        v.temporary() && !self.life.contains_key(&v.root())
     }
 }
 
@@ -24,19 +29,20 @@ pub(super) fn analyze(g:&Graph,vars:&[Variable], source:&BodySource, drops:&BTre
         let root=vars[drop.place].root();
         let v=&vars[root];
         if v.temporary() && v.ty.needs_drop && drop.frequency!=Frequency::Never {
-            needed.0.entry(root).or_insert(Lifetime::Drop {at});
+            needed.life.entry(root).or_insert(Lifetime::Drop {at});
         }
     }
     for entrance in source.ops.entrances(g) {
         let at=entrance.point(g);
         for force in flow.loans(entrance) {
             let loan=force.id;
+            needed.across.insert(loan);
             let b=&borrows[loan];
             if b.guard.is_some() || vars[b.place].temporary() {continue}
             let mut keepers=relations.kept[at].iter().filter(|k|k.loan==loan);
             let Some(holder)=keepers.next() else {continue};
             if !vars[holder.by].temporary() || keepers.next().is_some() {continue}
-            needed.0.entry(holder.by).or_insert(Lifetime::Keeper {at,loan,chain:holder.chain});
+            needed.life.entry(holder.by).or_insert(Lifetime::Keeper {at,loan,chain:holder.chain});
         }
     }
     needed

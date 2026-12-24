@@ -435,13 +435,13 @@ fn an_unnamed_place_needs_a_real_drop_or_a_restriction_across_statements() {
         assert!(t.temporaries.hidden(&t.vars[loan.into]));
     });
     in_body("inline/temporary_intervals_array_is_borrowed_through_the_unsizing_coercion","run",|t|{
-        let (&s,&Lifetime::Drop{at})=t.temporaries.0.first_key_value().unwrap() else {panic!()};
+        let (&s,&Lifetime::Drop{at})=t.temporaries.life.first_key_value().unwrap() else {panic!()};
         assert!(t.vars[s].ty.needs_drop && !t.destruction[&at].blocks.is_empty());
         assert_eq!(t.destruction[&at].place,s);
         assert!(!t.temporaries.hidden(&t.vars[s]));
     });
     in_body("adapter_loops_on_mut_1066","Two::add",|t|{
-        let (&s,&Lifetime::Keeper{at,loan,chain})=t.temporaries.0.iter().find(|(_,l)|matches!(l,Lifetime::Keeper{..})).unwrap() else {panic!()};
+        let (&s,&Lifetime::Keeper{at,loan,chain})=t.temporaries.life.iter().find(|(_,l)|matches!(l,Lifetime::Keeper{..})).unwrap() else {panic!()};
         assert!(t.source.boundaries.contains(&at));
         assert_eq!(t.relations.holders(at,loan).collect::<Vec<_>>(),vec![s]);
         assert_eq!(t.relations.chains[chain].loan,loan);
@@ -1356,5 +1356,40 @@ fn a_forwarded_parameter_still_needs_its_exact_arrow() {
             let key=if change==4 {"structure.2.duplicate"} else {"structure.1.forwarded-parameter"};
             assert!(bad.contains_key(key),"change {change}: {bad:?}");
         }
+    });
+}
+
+#[test]
+fn a_coercion_delivers_a_different_loan_from_the_one_it_started_with() {
+    for (sample,body,s,receiver,kind,live) in [
+        ("shared_borrow_of_ref_var_925","coerced_reborrow","gx","s","immutably",false),
+        ("coerced_reborrow_arrow_926","let_coerced","gm","s","mutably",true),
+        ("coerced_reborrow_arrow_926","call_coerced","gn","add","mutably",false),
+    ] {
+        in_body(sample,body,|t| {
+            let root=var(t,s);
+            let initial=t.borrows.iter().find(|b|b.place==root).unwrap();
+            let (actual,loan)=t.delivered(initial.id);
+            assert_ne!(initial.id,actual.id);
+            let place=&t.vars[actual.place];
+            assert_eq!(place.root(),initial.into);
+            assert_eq!(place.key.projection,[Part::Deref,Part::Deref]);
+            assert_eq!(loan.what().text,format!("what {s} points to"));
+            assert_eq!(t.temporaries.across.contains(&initial.id),live);
+            assert_eq!(t.passing(initial.id),!live);
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let caption=format!("{receiver} reborrows what {s} points to {kind}");
+            let passages:Vec<_>=pic.arrows.iter().map(|a|a.mark.text().words()).collect();
+            assert_eq!(passages.iter().filter(|a|a.contains(&caption)).count(),1,"{passages:#?}");
+        });
+    }
+    in_body("shared_borrow_of_ref_var_925","borrow_shared_ref",|t| {
+        let rr=var(t,"rr");
+        let initial=t.borrows.iter().find(|b|b.into==rr).unwrap();
+        let (actual,loan)=t.delivered(initial.id);
+        assert_eq!(initial.id,actual.id);
+        assert_eq!(loan.what().text,"x");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert!(pic.arrows.iter().any(|a|a.mark.text().words().contains("rr borrows x immutably")));
     });
 }

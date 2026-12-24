@@ -28,7 +28,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     if let Key::End(i)=e.fact {
         let r=&t.relations.ends[i];
         if t.internal_guard(r.loan) {return Some(Check);}
-        if t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
+        if t.passing(r.loan) || t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
         if !t.limits.ends[i].visible {return Some(Desugared);}
     }
     if let Key::Saved(i) = e.fact {

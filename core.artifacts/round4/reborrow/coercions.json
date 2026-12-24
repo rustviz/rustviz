@@ -1,0 +1,45 @@
+{
+  "counts": {
+    "exact delivered loan": [
+      37,
+      7
+    ],
+    "rejected": [
+      185,
+      7
+    ],
+    "coercion": [
+      19,
+      7
+    ],
+    "initial loan gone": [
+      16,
+      6
+    ],
+    "previously visible end": [
+      24,
+      7
+    ],
+    "retained end": [
+      9,
+      3
+    ],
+    "untracked": [
+      16,
+      5
+    ],
+    "other double projection": [
+      12,
+      6
+    ],
+    "still restricted": [
+      3,
+      3
+    ],
+    "tracked": [
+      3,
+      2
+    ]
+  },
+  "issues": {}
+}

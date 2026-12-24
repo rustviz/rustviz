@@ -81,8 +81,7 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     match operand.op {
         Operation::Borrow => {
             let id=step.loan.expect("MIR Ref without its origin");
-            let b=&t.borrows[id];
-            let loan=t.loan(id).unwrap();
+            let (b,loan)=t.delivered(id);
             let (by,duration)=borrow(t,b,r);
             let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
             e.event(t,Event::Transfer(Passage::Lend {
