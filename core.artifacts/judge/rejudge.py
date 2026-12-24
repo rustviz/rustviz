@@ -12,9 +12,9 @@ from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from evidence import Page
-import temporary, calls
+import temporary, calls, boxes
 
-rules = [temporary, calls]
+rules = [temporary, calls, boxes]
 root = Path(sys.argv[1])
 end = int(sys.argv[2]) if len(sys.argv) > 2 else len(rules)
 assert 1 <= end <= len(rules)

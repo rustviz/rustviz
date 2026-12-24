@@ -1,0 +1,1073 @@
+{
+  "raw": [
+    6720,
+    2203
+  ],
+  "matched": [
+    4676,
+    1589
+  ],
+  "frozen": [
+    3855,
+    1252
+  ],
+  "cases": {
+    "original proofs": [
+      2865,
+      1381
+    ],
+    "review operand classified as read": [
+      99,
+      75
+    ],
+    "review": [
+      2409,
+      862
+    ],
+    "review target and holders of a loan": [
+      123,
+      55
+    ],
+    "review release of a loan": [
+      817,
+      313
+    ],
+    "review origin and destination of a borrow": [
+      137,
+      50
+    ],
+    "review destination of an operand": [
+      406,
+      124
+    ],
+    "review placement of scope exit": [
+      99,
+      78
+    ],
+    "review duration of a loan": [
+      36,
+      13
+    ],
+    "review move building": [
+      46,
+      29
+    ],
+    "review passage endpoints": [
+      127,
+      58
+    ],
+    "review state when a parameter arrives": [
+      64,
+      31
+    ],
+    "confirmed by calls and closures": [
+      342,
+      162
+    ],
+    "resolved state when a parameter arrives": [
+      147,
+      99
+    ],
+    "confirmed by temporary with a real drop": [
+      963,
+      290
+    ],
+    "resolved passage endpoints": [
+      475,
+      244
+    ],
+    "resolved destination of an operand": [
+      528,
+      83
+    ],
+    "review state at insertion on line": [
+      260,
+      87
+    ],
+    "resolved operand classified as read": [
+      29,
+      29
+    ],
+    "resolved origin and destination of a borrow": [
+      126,
+      32
+    ],
+    "review holder going": [
+      8,
+      4
+    ],
+    "confirmed by Box destructor": [
+      141,
+      96
+    ],
+    "resolved destruction and remaining value": [
+      141,
+      96
+    ],
+    "review destruction and remaining value": [
+      143,
+      114
+    ],
+    "review reason changes": [
+      11,
+      10
+    ],
+    "review branch condition": [
+      33,
+      25
+    ]
+  },
+  "planted": {
+    "calls and closures / wrong row": [
+      342,
+      162
+    ],
+    "calls and closures / different binding": [
+      342,
+      162
+    ],
+    "calls and closures / different name": [
+      342,
+      162
+    ],
+    "calls and closures / wrong ownership": [
+      147,
+      99
+    ],
+    "calls and closures / missing capture initializer": [
+      147,
+      99
+    ],
+    "calls and closures / different type": [
+      169,
+      103
+    ],
+    "temporary with a real drop / no drop in runtime MIR": [
+      963,
+      290
+    ],
+    "temporary with a real drop / wrong type": [
+      963,
+      290
+    ],
+    "temporary with a real drop / replace by return place": [
+      963,
+      290
+    ],
+    "temporary with a real drop / wrong line": [
+      963,
+      290
+    ],
+    "temporary with a real drop / reversed arrow": [
+      707,
+      289
+    ],
+    "temporary with a real drop / different source on arrow": [
+      707,
+      289
+    ],
+    "temporary with a real drop / false result noun": [
+      381,
+      215
+    ],
+    "calls and closures / reverse arrow": [
+      40,
+      16
+    ],
+    "calls and closures / wrong endpoint": [
+      40,
+      16
+    ],
+    "temporary with a real drop / other temporary of the same type": [
+      290,
+      67
+    ],
+    "calls and closures / wrong operation": [
+      29,
+      29
+    ],
+    "calls and closures / different call": [
+      126,
+      32
+    ],
+    "calls and closures / wrong mode": [
+      126,
+      32
+    ],
+    "calls and closures / different duration": [
+      126,
+      32
+    ],
+    "calls and closures / only cleanup ends": [
+      126,
+      32
+    ],
+    "temporary with a real drop / reverse mode": [
+      38,
+      18
+    ],
+    "Box destructor / moved payload stated instead": [
+      141,
+      96
+    ],
+    "Box destructor / wrong row": [
+      141,
+      96
+    ],
+    "Box destructor / pointee as receiver": [
+      141,
+      96
+    ],
+    "Box destructor / no destructor": [
+      141,
+      96
+    ],
+    "Box destructor / normal path around drop": [
+      141,
+      96
+    ],
+    "temporary with a real drop / wrong operand": [
+      544,
+      87
+    ]
+  },
+  "examples": {
+    "calls and closures / wrong row": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L0:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / different binding": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 0,
+            "projection": []
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / different name": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "a name nobody wrote",
+          "var": "missing"
+        }
+      }
+    ],
+    "calls and closures / wrong ownership": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": false,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / missing capture initializer": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "calls and closures / different type": [
+      "approx_closure_body_133",
+      51,
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "String",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      },
+      "t@b9_p1@L17:dot:move+parameter",
+      {
+        "noun": "absent type",
+        "owns": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          },
+          "text": "t",
+          "var": "t"
+        }
+      }
+    ],
+    "temporary with a real drop / no drop in runtime MIR": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / wrong type": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary __NotTheType"
+        }
+      }
+    ],
+    "temporary with a real drop / replace by return place": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "text": "the temporary u32",
+          "place": {
+            "local": 0,
+            "projection": []
+          }
+        }
+      }
+    ],
+    "temporary with a real drop / wrong line": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L0:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / reversed arrow": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / different source on arrow": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "wrong_source>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "temporary with a real drop / false result noun": [
+      "arrow_heads_1316",
+      109,
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "first>the_temporary_String@L43:arrow:move",
+      {
+        "noun": "a different type",
+        "what": {
+          "place": {
+            "local": 37,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "calls and closures / reverse arrow": [
+      "assign_block_reborrow_1486",
+      117,
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      },
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      }
+    ],
+    "calls and closures / wrong endpoint": [
+      "assign_block_reborrow_1486",
+      117,
+      "vec!>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      },
+      "wrong>v@L15:arrow:move",
+      {
+        "noun": "Vec",
+        "what": {
+          "place": {
+            "local": 3,
+            "projection": []
+          },
+          "text": "v",
+          "var": "v"
+        }
+      }
+    ],
+    "temporary with a real drop / other temporary of the same type": [
+      "block_break_local_1288",
+      279,
+      "whole>the_temporary_String@b13_p0@L73:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      },
+      "whole>the_temporary_String@b13_p0@L73:arrow:move",
+      {
+        "noun": "String",
+        "what": {
+          "place": {
+            "local": 2,
+            "projection": []
+          },
+          "text": "the temporary String"
+        }
+      }
+    ],
+    "calls and closures / wrong operation": [
+      "book__c13_03_fnmut_counter",
+      288,
+      "count@b4_p1@L3:dot:acquire+parameter+test",
+      {
+        "discriminant": false,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              },
+              "deref"
+            ]
+          },
+          "text": "count",
+          "var": "count"
+        }
+      },
+      "count@b4_p1@L3:dot:acquire+parameter+test",
+      {
+        "discriminant": true,
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": [
+              "deref",
+              {
+                "field": 0
+              },
+              "deref"
+            ]
+          },
+          "text": "count",
+          "var": "count"
+        }
+      }
+    ],
+    "calls and closures / different call": [
+      "book__c13_11_sort_by_key_fnmut",
+      290,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "not_the_callee"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / wrong mode": [
+      "book__c13_11_sort_by_key_fnmut",
+      290,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Shared",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / different duration": [
+      "book__c13_11_sort_by_key_fnmut",
+      290,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "GoesOn",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "calls and closures / only cleanup ends": [
+      "book__c13_11_sort_by_key_fnmut",
+      290,
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      },
+      "list@L4:dot:borrow",
+      {
+        "by": {
+          "Call": "sort_by_key"
+        },
+        "how": "Mutable",
+        "loan": 0,
+        "then": "OnlyHere",
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "list",
+          "var": "list"
+        }
+      }
+    ],
+    "temporary with a real drop / reverse mode": [
+      "borrow_nodrop_referent",
+      376,
+      "y>the_temporary_String@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Shared",
+        "last": {
+          "place": {
+            "local": 11,
+            "projection": []
+          },
+          "text": "y",
+          "var": "y"
+        },
+        "loans": [
+          2
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 12,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        ]
+      },
+      "y>the_temporary_String@L14:arrow:static_die",
+      {
+        "branch": false,
+        "how": "Mutable",
+        "last": {
+          "place": {
+            "local": 11,
+            "projection": []
+          },
+          "text": "y",
+          "var": "y"
+        },
+        "loans": [
+          2
+        ],
+        "of": [
+          {
+            "place": {
+              "local": 12,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        ]
+      }
+    ],
+    "Box destructor / moved payload stated instead": [
+      "box_contents_maybe_moved_join_921",
+      407,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "String"
+      }
+    ],
+    "Box destructor / wrong row": [
+      "box_contents_maybe_moved_join_921",
+      407,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L0:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / pointee as receiver": [
+      "box_contents_maybe_moved_join_921",
+      407,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / no destructor": [
+      "box_contents_maybe_moved_join_921",
+      407,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "Box destructor / normal path around drop": [
+      "box_contents_maybe_moved_join_921",
+      407,
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      },
+      "e@L48:dot:owner_go_out_of_scope",
+      {
+        "noun": "Box"
+      }
+    ],
+    "temporary with a real drop / wrong operand": [
+      "call_arg_before_try_1195",
+      599,
+      "s>the_temporary_String@b10_p1@L14:arrow:move",
+      {
+        "to": {
+          "Place": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        },
+        "what": {
+          "place": {
+            "local": 1,
+            "projection": []
+          },
+          "text": "s",
+          "var": "s"
+        }
+      },
+      "s>the_temporary_String@b10_p1@L14:arrow:move",
+      {
+        "to": {
+          "Place": {
+            "place": {
+              "local": 3,
+              "projection": []
+            },
+            "text": "the temporary String"
+          }
+        },
+        "what": {
+          "text": "the temporary u32",
+          "place": {
+            "local": 0,
+            "projection": []
+          }
+        }
+      }
+    ]
+  }
+}

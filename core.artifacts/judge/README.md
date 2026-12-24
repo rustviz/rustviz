@@ -19,3 +19,9 @@ All 6,519 controls stayed in review, including substituting another temporary of
 [The check](calls.py) proves 126 short loans by following the borrow to an argument and requiring its exact end on the normal return edge of the named multi-line call. A shared reborrow with no index needs a unique initializing loan that ends there. There are 147 closure parameters with the actual field number and name, type and drop requirement of the operand used to construct the matching closure. There are 29 reads of closure fields inside the body, 18 moves or copies into a closure constructed directly in the return place and 22 call results that reach the recipient through a temporary on another line. A captured reference cannot prove that the closure owns its pointee.
 
 The 2,102 new controls include taking away the closure constructor, changing the call, parameter, transfer endpoint or type, and leaving only cleanup ends. All 8,621 controls stayed in review. The additional 12 finds among the hundred are all judge errors alone.
+
+## A Box with a moved part
+
+[2,550 / 937 → 2,409 / 862](review3.json). The [drop test](boxes.py) checks the exact owner and projection, its initialized state and the absent part behind the dereference. A drop expansion must have either an explicit destructor on this receiver (154 sites) or a retained drop of this Box (three sites). Starting at these blocks and working backwards, every normal path from every entry to the expansion has to reach one. A single judgment can cover several sites on the same row. Cleanup calls do not suffice.
+
+All 705 additional controls stayed in review, including adding a real path around each drop. Cumulative controls 9,326. Six of the eight Box cases in the hundred are proved, all judge errors. No. 83 has a second, conditional site at that row and no. 87 has the dot on a jump before the destructor's source line. They stay in review.
