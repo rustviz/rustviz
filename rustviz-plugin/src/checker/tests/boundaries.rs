@@ -1158,3 +1158,49 @@ fn even_a_moved_payload_can_keep_the_enclosing_type_drop_live() {
         assert!(!arrow.mark.text().words().contains("dropped"));
     });
 }
+
+#[test]
+fn rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass() {
+    in_body("inline/ref_last_line","last_line",|t| {
+        let last=var(t,"last");
+        let line=var(t,"line");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==last).unwrap();
+        // The reborrow through line is made on L4, but reaches
+        // the current value of last only after the store on L8.
+        for (row,current) in [(4,false),(5,false),(6,false),(9,true),(10,false)] {
+            let gap=col.lines.iter().flatten().find(|l|l.site.row==row &&
+                matches!(l.stretch,rustviz_words::Stretch::Here(_))).unwrap_or_else(||panic!("gap {row}"));
+            let history=t.reaching.get(&t.graph,gap.point());
+            let entries=history.contents(&t.vars[last].key)
+                .filter(|r|t.vars[t.borrows[r.loan].place].root()==line)
+                .map(|r|r.current).collect::<BTreeSet<_>>();
+            assert_eq!(entries,BTreeSet::from([current]),"L{row}");
+            let text=gap.mark().text().words();
+            assert_eq!(text.contains("what line points to"),current,"L{row} {text}");
+            assert!(text.contains("what text points to"),"L{row} {text}");
+        }
+    });
+}
+
+#[test]
+fn discarding_the_compiler_pointer_does_not_rebind_a_static() {
+    in_body("inline/geometry_routes_invalidated_conditional_or_independent_holder_3","run",|t| {
+        let s=var(t,"choice");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        let piece=col.lines.iter().flatten().find(|l|l.site.row==4).unwrap();
+        assert!(piece.mark().text().words().contains("borrows DATA"));
+    });
+}
+
+#[test]
+fn an_old_pointer_is_still_an_alternative_to_the_other_referent() {
+    in_body("arm_binding_value_1327","method_arm",|t| {
+        let s=var(t,"r5");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        let piece=col.lines.iter().flatten().find(|l|l.site.row==42).unwrap();
+        assert!(matches!(piece.stretch,rustviz_words::Stretch::Here(rustviz_words::State::Held{..})));
+    });
+}

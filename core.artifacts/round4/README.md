@@ -21,6 +21,9 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Keep only loans on this exit, trial](ongoing/results.json) | 6263/2104 | 4259/1428 | 3438/1072 | 1687/630 | 8170/1370 |
 | [Each gap beside its own end](linked/results.json) | 6263/2104 | 4259/1428 | 3438/1072 | 1687/630 | 8170/1370 |
 | [Variant and drop flag](tag-drops/results.json) | 6261/2099 | 4257/1423 | 3436/1069 | 1685/629 | 8163/1369 |
+| [Last binding at an impossible drop, rejected](jobs-trial/results.json) | 6261/2099 | 4257/1423 | 3436/1069 | 1685/629 | 8163/1369 |
+| [Current pointers only, trial](origin/results.json) | 6242/2098 | 4238/1419 | 3417/1063 | 1666/621 | 8156/1369 |
+| [Keep alternative sources](names/results.json) | 6242/2098 | 4238/1419 | 3417/1063 | 1666/621 | 8163/1369 |
 
 ## Which way did the pattern go?
 
@@ -148,3 +151,16 @@ A rustc dataflow analysis now keeps compiler drop flags separately for each poss
 ## What the six morning programs show
 
 [The extra checks](morning/README.md) on 66565262 establish which faults escape both checks. They cover the six separate programs supplied by the coordinator. They do not enter any of the counts in the table.
+
+## Can a borrow still be described through this name?
+
+[Pictures of 80 and 93](names/written22-shots-current.png). [Compiler probes](../strict/hundred/probes.json) and [insertions](../strict/hundred/copies.json) are keyed to the original hundred.
+
+- In 80, a borrow through `line` on L4 supplies `trimmed`, which reaches `last` on L8. Before that store the current `line` cannot be the source of that value in `last`. A store on an earlier pass used the binding on that pass. The line after L8 still names both `text` and `line`. At L10 `line` is out of scope. The source through `text` remains.
+- In 93, `pairs` holds the results of a previous loop. Before L12 rustc rejects a use of `word` with E0425. The earlier binding is gone. Rustc rejects moving `text` with E0505. The page now keeps `text` alone as the source on these lines.
+- The reaching stores retain their loan identity. A write to `p` changes which storage `*p` can describe. A write to `*p` does not rebind `p`. Repeating the same instruction in a loop supplies a new address without renaming the contents of earlier stores.
+- [The trial](origin/claim-changes.json.gz) changed 218 claims in 80 programs. Of 112 lost names the [separate walk](origin/former.json.gz) could not justify seven. These were all static items. The temporary pointer used to access a static can go out of scope without affecting the name. 126 previously ambiguous references also appeared to have a single source. An alternative whose name expires still prevents an assertion of a unique referent. These two corrections added seven undecided answers back, to the original 8,163. The trial also predates the structure test correction for the `Result`.
+- [The final 97 changed claims](names/claim-changes.json.gz) are in 32 programs. They lose 118 names. [Replay](../tools/former.py) from the compiler event stream over all normal successors found [103 where the base always changes, two with no new store and 13 showing both a current and an earlier pass](names/former.json.gz). In the last 13 the file includes two sequences of assignments for each claim. A path with a store can actually carry the earlier value, as in `slices_windows_deepest_fall`. The old `deepest` is copied to local 38, reborrowed into 63 and passed through 35 back to `deepest`. In `longest_name` the path goes through the lifetime of `Deref::deref`.
+- The [19 disappearing objections](names/disputes.json.gz) are all about loan targets. No new ones. Of 10,129 strand sections the number with a specific target goes from 2,923 to 2,921 and those with overlap with a target from 4,800 to 4,798. The two lost target labels are for `name` in `iter_zip_scores_best` and `next` in `list_nested_loop`. The shapes are unchanged. The 27 fewer aggregate or reference origin captions include 27 fewer untracked origins and one fewer tracked mention. Seven structure counts, geometry and origin conflicts stay at zero.
+
+The separate [run with a return from jobs](jobs-trial/claim-changes.json.gz) confirms three extra claims on that alternative. The judge accepted them even though E0505 cites the temporary. This is another reason for the independent checks.

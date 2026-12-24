@@ -23,6 +23,8 @@ pub(crate) struct State {
     pub lost: Vec<Taken>,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
+    /// Stored references whose original path has since been rebound.
+    former: BTreeSet<usize>,
     pub blocked: Vec<(usize, Point)>,
     pub target: Option<Slot>,
     pub writable: bool,
@@ -240,6 +242,29 @@ impl Table {
         })
     }
 
+    /// Live origins of the stored value that can still be named.
+    /// A reference needs one source. Losing the name of an alternative
+    /// never makes the remaining one the unique source. An aggregate
+    /// can keep several loans alive independently.
+    pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
+        let v=&self.vars[s];
+        let mut names=Vec::<rustviz_words::Loan>::new();
+        for &id in &state.carries {
+            let b=&self.borrows[id];
+            if b.source!=Source::Reference || b.place==s || self.vars[b.place].temporary() ||
+                !self.relations.holders(n,id).any(|h|h==v.root()) {continue;}
+            if state.former.contains(&id) {
+                if v.ty.reference.is_some() {return vec![]}
+                continue;
+            }
+            if let Some(loan)=self.loan(id) {
+                if !names.iter().any(|l|l.what()==loan.what()) {names.push(loan);}
+            }
+        }
+        if v.ty.reference.is_some() && names.len()>1 {names.clear();}
+        names
+    }
+
     pub fn state(&self, place: Slot, at: At) -> State {
         crate::work::work(crate::work::Work::State,1);
         let v = &self.vars[place];
@@ -250,10 +275,12 @@ impl Table {
         } else { vec![] };
         let limits = self.limits(place, at).collect::<Vec<_>>();
         let mut carries = BTreeSet::new();
+        let mut former = BTreeSet::new();
         let mut blocked = BTreeSet::new();
         let mut direct_read_known = true;
         for r in history.contents(&v.key) {
             carries.insert(r.loan);
+            if !r.current {former.insert(r.loan);}
             if let Some(point) = r.invalidated { blocked.insert((r.loan,point)); }
             let b = &self.borrows[r.loan];
             if !b.tracked || !self.flow.loans(at).iter().any(|l| l.id == r.loan) { direct_read_known = false; }
@@ -268,7 +295,7 @@ impl Table {
         let assignable = value.stored && previous && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
-        State { value, lost, limits, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        State { value, lost, limits, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: history.target(&v.key), writable, readable, movable, assignable, direct_read_known }
     }
 }

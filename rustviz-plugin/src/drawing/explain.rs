@@ -1,7 +1,7 @@
 //! Select typed reasons for a particular edge of a column. No access to
 //! the page, to other marks, or to the text made from these reasons.
 use crate::checker::*;
-use rustviz_words::{Rule,State as Status,NonEmpty,Declaration,How,Keeper,Loan,Name};
+use rustviz_words::{Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name};
 use std::collections::BTreeSet;
 
 pub(super) fn noun(v: &Variable) -> String {
@@ -116,16 +116,8 @@ pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
 fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     let v = &t.vars[s];
     if let Some(status)=target(t,s,state) {return status;}
-    let mut borrows: Vec<Loan> = vec![];
-    for &id in &state.carries {
-        let b = &t.borrows[id];
-        if !t.relations.holders(n,id).any(|h| h==v.root()) || b.source != Source::Reference || b.place==s || t.vars[b.place].temporary() { continue; }
-        if let Some(loan) = t.loan(id) {
-            if !borrows.iter().any(|l| l.what()==loan.what()) { borrows.push(loan); }
-        }
-    }
-    if !borrows.is_empty() && (v.ty.reference.is_none() || borrows.len()==1) {
-        return Status::Carrier { what:Keeper(name(t,s)), noun:noun(v),borrows:NonEmpty::collect(borrows).unwrap() };
+    if let Some(borrows)=NonEmpty::collect(t.lenders(s,n,state)) {
+        return Status::Carrier {what:Keeper(name(t,s)),noun:noun(v),borrows};
     }
     held(t,s)
 }

@@ -19,6 +19,9 @@ pub(crate) struct Stored {
     /// After this point, accesses to the lender's old MIR path cannot
     /// conflict with the reference anymore (loan_killed_at).
     pub detached: bool,
+    /// The reference is still a value, but its original name can
+    /// describe another address after a write through a loop.
+    pub current: bool,
 }
 
 /// Group reaching definitions by local in copy-on-write pages. Each
@@ -65,11 +68,16 @@ impl<T: Ord + Clone> ByLocal<T> {
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct History {
     references: ByLocal<Stored>,
+    /// References issued through the current value of each local.
+    /// This also covers loans that rustc tracks only in the type of
+    /// an opaque collection or a call result.
+    through: ByLocal<usize>,
 }
 
 impl History {
     fn join(&mut self, other: &Self) {
         self.references.join(&other.references);
+        self.through.join(&other.through);
     }
 
     pub fn contents<'a>(&'a self, key: &'a PlaceId) -> impl Iterator<Item=&'a Stored> {
@@ -142,6 +150,35 @@ impl Transfers<'_> {
         path
     }
 
+    fn lender(&self,id:usize)->&PlaceId {
+        &self.vars[self.loans[id].place].key
+    }
+
+    fn named(&self,h:&History,id:usize)->bool {
+        let key=self.lender(id);
+        !key.projection.contains(&Part::Deref) ||
+            h.through.get(key.local).is_some_and(|ids|ids.contains(&id))
+    }
+
+    /// Assigning the pointer changes what *p denotes. Writing to
+    /// *p itself does not. A new issue of the same borrow on a later
+    /// pass must not revive the name on an older stored reference.
+    fn replace(&self,h:&mut Rc<History>,base:&PlaceId) {
+        // StorageDead of a compiler pointer to a static ends the
+        // pointer slot. The static named by the program stays put.
+        if self.vars[base.local.index()].storage==Storage::Static {return}
+        let through=|key:&PlaceId|base.contains(key) &&
+            key.projection[base.projection.len()..].contains(&Part::Deref);
+        let retired=|id:&usize|through(self.lender(*id));
+        if h.through.get(base.local).is_some_and(|ids|ids.iter().any(retired)) {
+            Rc::make_mut(h).through.remove(base.local,retired);
+            History::change(h,|r|r.current && retired(&r.loan),|r| {
+                r.current=false;
+                if r.points_to.is_some_and(|p|through(&self.vars[p].key)) {r.points_to=None;}
+            });
+        }
+    }
+
     /// The inputs are read before any of them is moved or overwritten.
     fn received(&self, h: &History, n: Point, dst: &PlaceId) -> Vec<Stored> {
         let step = &self.steps[n];
@@ -151,7 +188,7 @@ impl Transfers<'_> {
             if l.how.is_some() {
                 let points_to = (l.source == Source::Reference)
                     .then(|| self.slots.get(&self.address(h, l.place)).copied()).flatten();
-                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None, detached: false });
+                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None, detached: false, current:true });
             }
         } else if matches!(step.form, Form::Assign | Form::Aggregate) {
             for (i, u) in step.inputs().enumerate() {
@@ -167,7 +204,8 @@ impl Transfers<'_> {
         if step.call.is_some() || step.loan.is_some() || result.is_empty() {
             for &id in &self.rel.assigned[n] {
                 if !result.iter().any(|s| s.loan == id) {
-                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None, invalidated: None, detached: false });
+                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None,
+                        invalidated: None, detached: false, current:self.named(h,id) });
                 }
             }
         }
@@ -204,6 +242,17 @@ impl Transfers<'_> {
             h.clear(&dst);
             if !writes.is_empty() { h.references.write(dst.local).extend(writes); }
         }
+        if let Some(id)=a.loan {
+            let key=self.lender(id);
+            if key.projection.contains(&Part::Deref) {
+                Rc::make_mut(h).through.write(key.local).insert(id);
+            }
+        }
+        for u in &a.uses {
+            if matches!(u.op,Operation::Move|Operation::Begin|Operation::Close|Operation::Store) {
+                self.replace(h,&self.vars[u.slot].key);
+            }
+        }
         // Conflicts are at Start, kills at Mid. The latter also apply
         // to a reborrow stored in the same instruction. Preserve the
         // resolved address only if it doesn't depend on the old slot.
@@ -222,7 +271,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
     let mut start = History::default();
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
         start.references.write(vars[l.into].key.local).insert(Stored {
-            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None, detached: false,
+            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None, detached: false, current:true,
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {
