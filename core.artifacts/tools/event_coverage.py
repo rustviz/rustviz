@@ -13,6 +13,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(Path(__file__).parent))
 from next_limits import key, Gaps, verify
+from return_evaluation import expressions,identity as expression_id
 from event_sentences import check_sentence_set, event, replacements
 
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
@@ -278,7 +279,9 @@ def check(f):
                 if 'End' in r['fact']:
                     arrows[body,r['fact']['End'],r.get('jump')]=(m['on'],r['data']['Event']['what'])
     choices={}
+    returned={}
     for w in d['witnesses']:
+        returned[w['body']]=expressions(w,d['marks']['list'],note) if 'expression_ends' in w else {}
         choices[w['body']]=departures(w,raw[w['body']],arrows,note)
         gaps=Gaps(w,raw[w['body']])
         tables[w['body']]=(w,proofs(w,raw[w['body']],gaps,note),gaps)
@@ -348,6 +351,12 @@ def check(f):
                         forks[0]['along'][0]!=ending or forks[0]['along'][1] not in live):
                         note('error different fork input',ref)
                     may,when,row,exits,failure_only=True,None,peg,None,False
+                # Retain the row evidence. A combined receipt needs
+                # independent, exact coverage over the whole expression.
+                target=returned[body].get(expression_id(r['fact']))
+                if target is not None:
+                    note('expression result, row possible '+str(may),ref)
+                    may,when,row,exits,failure_only=False,None,target,None,False
                 if ev['when']!=when:note('error different lane',ref)
                 if ev['may']!=may:note('error wrong certainty',ref)
                 if ev['may'] and (not r.get('forks') or r['forks'][0]['failure_only']!=failure_only):

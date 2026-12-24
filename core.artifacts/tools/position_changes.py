@@ -59,6 +59,7 @@ replay.stages = {
     ],
     "inside": ["previous", "state inside the expression"],
     "selection": ["previous", "select the arm before entering its body"],
+    "receipt": ["previous", "one result per evaluation"],
     "statement": ["previous", "events in one statement"],
     "word": ["previous", "written operation"],
 }[step]

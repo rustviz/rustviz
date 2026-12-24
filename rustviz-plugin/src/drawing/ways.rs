@@ -187,6 +187,8 @@ impl Outgoing {
 
 #[derive(Clone,Default)]
 pub(super) struct Occurrences {
+    /// Alternative instructions implementing the same expression result.
+    receipts:BTreeMap<Key,StatementId>,
     /// Releases whose visit is the destruction of the last holder.
     /// The arm containing that binding determines the domain of
     /// the release on both dots and their arrow.
@@ -209,6 +211,43 @@ pub(super) struct Occurrences {
     pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
 }
 impl Occurrences {
+    /// Several stores into the return place can implement one value.
+    /// Prove this over the written operation before laying out any of
+    /// the instructions. Calls and named operands keep their own arrows.
+    pub fn evaluated(t:&Table,results:&[Reason])->Self {
+        let mut groups=BTreeMap::<StatementId,Vec<&Reason>>::new();
+        for r in results {
+            let Fact::Event{what:Event::Transfer(Passage::Result{from:Tip::Expression,..}),..}=&r.data else {continue};
+            let Some(op)=t.source.sites[r.at].statement else {continue};
+            groups.entry(op).or_default().push(r);
+        }
+        let mut this=Self::default();
+        for (op,rs) in groups {
+            let first=rs[0];
+            if rs.len()<2 || rs.iter().any(|r| {
+                let Fact::Event{what,..}=&r.data else {unreachable!()};
+                !matches!(&first.data,Fact::Event{what:a,..} if a==what) ||
+                    t.source.residual(r.at)!=t.source.residual(first.at) ||
+                    r.arms.iter().any(|&arm|t.source.arms[arm].lane.is_some())
+            }) {continue}
+            let points=rs.iter().map(|r|r.at).collect::<Vec<_>>();
+            if !t.exactly_once(op,&points) {continue}
+            for r in rs {this.receipts.insert(r.fact,op);}
+        }
+        this
+    }
+
+    pub fn same_receipt(&self,a:Key,b:Key)->bool {
+        self.receipts.get(&a).is_some_and(|op|self.receipts.get(&b)==Some(op))
+    }
+
+    pub fn locate_receipts(&mut self,t:&Table) {
+        for (&key,&op) in &self.receipts {
+            let row=t.source.ops.written[op.0].end;
+            self.transfers.entry(key).or_default().insert((row,None));
+        }
+    }
+
     pub fn placed(&mut self,t:&Table,reason:&Reason,row:ModelRow,dot:usize,jump:Option<Point>) {
         if matches!(reason.data,Fact::Event{what:Event::Leaves{..},..}) {
             self.outlets.insert((reason.fact,jump),dot);
@@ -289,6 +328,7 @@ impl Occurrences {
                 // holder for the end of its own scope. Another arm
                 // can join the lender without ever having this holder.
                 let r=&pins[pin];
+                if self.receipts.contains_key(&r.fact) {continue;}
                 if column.is_some_and(|c|c.marks[pin].what=="gives") != self.at_drop.contains(&r.fact) {continue;}
                 let Some(event)=meaning(t,r) else {continue};
                 if matches!(&r.data,Fact::Event {what:Event::Transfer(_),..}) {
@@ -393,6 +433,7 @@ impl Occurrences {
 
     pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
         let mut r=placed(r,t,row,jump);
+        if self.receipts.contains_key(&r.fact) {r.site.row=row;}
         if let Fact::Event {may,what,..}=&mut r.data {
             if let Event::Leaves {then,..}=what {
                 *then=self.exits[&(r.site.fact,jump)].clone();

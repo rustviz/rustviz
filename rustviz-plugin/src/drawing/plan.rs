@@ -498,8 +498,9 @@ impl Plan {
 
     pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
         let results=self.returns();
+        let mut ways=Occurrences::evaluated(t,&results);
         let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
-        let mut ways=Occurrences::default();
+        ways.locate_receipts(t);
         for arrow in &self.ledger.arrows {
             if let Key::End(i)=arrow.site.fact {
                 if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}
@@ -573,6 +574,7 @@ impl Plan {
                 let routes=between.entry((from,to,what)).or_default();
                 let same=|&i:&usize| {
                     matches!(what,What::Back {..}) ||
+                        ways.same_receipt(arrows[i].mark.causes[0].fact,fact.fact) ||
                         (matches!((from,to),(End::Dot(..),End::Dot(..))) &&
                          super::ways::same_transfer(t,&arrows[i].mark.causes[0],&fact))
                 };

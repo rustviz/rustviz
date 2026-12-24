@@ -810,6 +810,7 @@ pub(crate) struct StatementId(pub usize);
 #[derive(Debug)]
 pub(crate) struct Statement {
     pub span:Span,
+    pub end:usize,
     pub before:GapId,
     pub after:Option<GapId>,
     pub points:Vec<Point>,
@@ -887,7 +888,7 @@ impl Surface<'_> {
             let before=GapId(self.ops.cuts.len());
             self.ops.origins.insert(id,right);
             if let Some(StatementId(i))=left {self.ops.written[i].after=Some(before);}
-            self.ops.written.push(Statement {span:region,before,after:None,points:vec![],arms:vec![],exits:vec![]});
+            self.ops.written.push(Statement {span:region,end:self.end(region),before,after:None,points:vec![],arms:vec![],exits:vec![]});
             self.ops.cuts.push(Gap {block,first:above+1,last,left,right:Some(right),points:BTreeSet::new(),ways:BTreeSet::new(),analysis:vec![],tail:false,result:None});
             above=above.max(self.end(region));
             left=Some(right);
@@ -900,6 +901,45 @@ impl Surface<'_> {
         let last=self.end(block);
         if let Some(StatementId(i))=left {self.ops.written[i].after=Some(GapId(self.ops.cuts.len()));}
         self.ops.cuts.push(Gap {block,first:above+1,last,left,right:None,points:BTreeSet::new(),ways:BTreeSet::new(),analysis:vec![],tail:tail.is_some(),result});
+    }
+}
+
+/// A visit is identified by an instruction and what has happened
+/// since entry into this evaluation. Revisiting the same instruction
+/// before and after a write is significant even on a back edge.
+impl Table {
+    pub fn exactly_once(&self,id:StatementId,events:&[Point])->bool {
+        let op=&self.source.ops.written[id.0];
+        let entry=&self.source.ops.cuts[op.before.0].points;
+        let inside=|p|op.points.binary_search(&p).is_ok();
+        if events.is_empty() || entry.is_empty() || !entry.iter().copied().all(inside) {return false}
+        let hits=events.iter().copied().collect::<BTreeSet<_>>();
+        if hits.len()!=events.len() {return false}
+        let mut work=entry.iter().map(|&n|(n,false)).collect::<Vec<_>>();
+        let mut seen=BTreeSet::new();
+        let mut exit=false;
+        while let Some((n,mut written))=work.pop() {
+            if !seen.insert((n,written)) {continue}
+            budget::Work::Graph.charge(1);
+            if hits.contains(&n) {
+                if written {return false}
+                written=true;
+            }
+            let edges=&self.graph.nodes[n].after;
+            if edges.is_empty() {
+                if !written {return false}
+                exit=true;
+            }
+            for &w in edges {
+                let to=self.graph.edges[w].to;
+                if inside(to) {work.push((to,written));}
+                else {
+                    if !written {return false}
+                    exit=true;
+                }
+            }
+        }
+        exit && hits.iter().all(|&n|seen.contains(&(n,false)))
     }
 }
 

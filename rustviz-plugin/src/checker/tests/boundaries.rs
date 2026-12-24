@@ -2782,3 +2782,40 @@ fn empty_arms_can_enter_the_same_cleanup() {
         crate::drawing::project(t).draw(t).unwrap();
     });
 }
+
+#[test]
+fn a_receipt_needs_one_value_on_every_exit_of_the_expression() {
+    use rustviz_page::plan::End;
+    use rustviz_words::{Certainty,Fact};
+    for (name,row,count) in [("vertical",3,2),("horizontal",7,2),("several",15,3)] {
+        in_body("rare/evaluated_returns",name,|t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let arrows=page.arrows.iter().filter(|a|a.to==End::Caller).collect::<Vec<_>>();
+            let [arrow]=arrows[..] else {panic!("{name} has {} receipts",arrows.len())};
+            assert_eq!(arrow.from,End::Expression {row,early:false});
+            assert_eq!(arrow.mark.causes.len(),count);
+            assert_eq!(arrow.via.len(),count);
+            assert!(arrow.mark.causes.iter().all(|r|matches!(
+                r.data,Fact::Event{when:None,may:Certainty::Certain,..})));
+            let points=arrow.mark.causes.iter().map(|r|r.at).collect::<Vec<_>>();
+            let op=t.source.sites[points[0]].statement.unwrap();
+            assert!(t.exactly_once(op,&points));
+            for i in 0..count {
+                let mut less=points.clone();
+                less.remove(i);
+                assert!(!t.exactly_once(op,&less));
+                let mut more=points.clone();
+                more.push(points[i]);
+                assert!(!t.exactly_once(op,&more));
+            }
+        });
+    }
+    for (name,expected) in [("other_source",3),("separate",2)] {
+        in_body("rare/evaluated_returns",name,|t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let arrows=page.arrows.iter().filter(|a|a.to==End::Caller).collect::<Vec<_>>();
+            assert_eq!(arrows.len(),expected,"{name}");
+            assert!(arrows.iter().all(|a|a.mark.causes.len()==1));
+        });
+    }
+}
