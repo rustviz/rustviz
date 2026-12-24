@@ -111,6 +111,9 @@ pub(crate) struct Arm {
     pub first: usize,
     pub last: usize,
     pub condition: Case,
+    /// A candidate identifies an outcome within the test. Only the
+    /// destination arm supplies a new position in the source.
+    pub within_test:bool,
     pub ambiguous: BTreeSet<usize>,
 }
 #[derive(Clone, Debug)]
@@ -222,7 +225,7 @@ impl BodySource {
         let Edge {from,to,..}=g.edges[way];
         let test=&self.sites[from];
         let target=&self.sites[to];
-        let arm=self.edges[way].iter().rev().find(|id|!test.arms.contains(id));
+        let arm=self.edges[way].iter().rev().find(|&&id|!self.arms[id].within_test && !test.arms.contains(&id));
         let Some(&id)=arm else {return test.row};
         let a=&self.arms[id];
         if a.span.is_empty() || !(a.first..=a.last).contains(&target.row) {
@@ -243,6 +246,7 @@ struct Surface<'tcx> {
     /// short-circuit operand sometimes establishes no arm yet.
     tests: Vec<(Span,[Option<usize>;2])>,
     patterns:Vec<(Span,usize)>,
+    tests_with_bindings:Vec<(Span,Span)>,
     uninitialized: bool,
 }
 
@@ -290,7 +294,7 @@ impl Surface<'_> {
                 ambiguous.retain(|&r| r == row);
             }
             self.arms.push(Arm { group, span: span.source_callsite(), decision: decision.source_callsite(), row,
-                condition, first: *ranges[i].start(), last: *ranges[i].end(), ambiguous });
+                condition, within_test:false, first: *ranges[i].start(), last: *ranges[i].end(), ambiguous });
         }
     }
 }
@@ -329,6 +333,9 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
             // The span of a test supplied by an expansion quotes the
             // entire invocation. That is not a condition the user
             // wrote. Still visit expressions passed to the expansion.
+            E::Let(binding) if expansion(e.span).is_none() => {
+                self.tests_with_bindings.push((binding.pat.span.source_callsite(),e.span.source_callsite()));
+            }
             E::If(test, yes, no) if expansion(e.span).is_none() => {
                 let test = test.peel_drop_temps();
                 let code = self.code(test.span);
@@ -465,6 +472,85 @@ impl Surface<'_> {
             ("Some", Case::EachPass) | ("None", Case::LastPass)))
     }
 
+    /// Rustc puts a FalseEdge at each successful candidate immediately
+    /// before its bindings. Its other successor is imaginary. A switch
+    /// that fails to reach any candidate leaves the pattern by the other
+    /// outcome. Intermediate tests can still have *both* outcomes.
+    ///
+    /// Record this at the boundary of the test itself. The body of an
+    /// arm has its own identity and, for a chain, a different condition.
+    fn binding_outcomes(&mut self,b:&Body<'_>,g:&Graph,sites:&mut [Site],edges:&mut [Vec<usize>]) {
+        const NO:u8=1;
+        const YES:u8=2;
+        if self.tests_with_bindings.is_empty() {return;}
+        // Separate patterns in the same condition have disjoint spans.
+        // Distribute the points once, in reverse topological order.
+        let mut members=std::mem::take(&mut self.tests_with_bindings).into_iter()
+            .map(|(pat,test)|(pat.lo(),(pat,test,Vec::new()))).collect::<BTreeMap<_,_>>();
+        for &n in g.order.iter().rev() {
+            let span=g.nodes[n].span.source_callsite();
+            if let Some((_,(pat,_,points)))=members.range_mut(..=span.lo()).next_back() {
+                if contains(*pat,span) {points.push(n);}
+            }
+        }
+        let mut possible=vec![NO;g.nodes.len()];
+        for (pat,test,points) in members.into_values() {
+            let mut accepted=BTreeSet::new();
+            let mut outcomes=Vec::new();
+            for &n in &points {
+                let point=&g.nodes[n];
+                let block=&b[point.at.block];
+                if point.at.statement_index==block.statements.len() &&
+                    matches!(block.terminator().kind,mir::TerminatorKind::FalseEdge{..}) {
+                    accepted.insert(n);
+                    possible[n]=YES;
+                    continue
+                }
+                let outcome=|e:Way| {
+                    let next=g.edges[e];
+                    if next.again {NO|YES} else {possible[next.to]}
+                };
+                let both=point.after.iter().fold(0,|set,&e|set|outcome(e));
+                if both==(NO|YES) {
+                    for &e in &point.after {
+                        match outcome(e) {
+                            YES=>outcomes.push((e,true)),
+                            NO=>outcomes.push((e,false)),
+                            _=>{}
+                        }
+                    }
+                }
+                possible[n]=both;
+            }
+            for &n in &points {possible[n]=NO;}
+            if accepted.is_empty() || outcomes.is_empty() {continue;}
+            let row=self.start(test);
+            let end=self.end(test);
+            let text=self.code(test);
+            let group=self.arms.len();
+            let ids=[false,true].map(|yes| {
+                let condition=Case::When{test:text.clone(),yes};
+                let id=self.arms.len();
+                self.arms.push(Arm {span:pat,decision:test,row,first:row,last:end,group,
+                    condition,within_test:true,ambiguous:(row..=end).collect()});
+                id
+            });
+            // The binding itself (and only that pattern's instructions)
+            // is behind this edge. At an or-pattern join, every incoming
+            // candidate must already have succeeded.
+            for &n in points.iter().rev() {
+                let before=&g.nodes[n].before;
+                if !accepted.contains(&n) {
+                    if before.is_empty() || before.iter().any(|&e|!accepted.contains(&g.edges[e].from)) {continue;}
+                    accepted.insert(n);
+                }
+                sites[n].arms.push(ids[1]);
+                for &e in &g.nodes[n].after {edges[e].push(ids[1]);}
+            }
+            for (e,yes) in outcomes {edges[e].push(ids[usize::from(yes)]);}
+        }
+    }
+
     fn find_binding(&self, v: &Variable, b: &Body<'_>) -> Option<Binding> {
         let decl = &b.local_decls[v.key.local];
         let mut spans = vec![v.span];
@@ -479,7 +565,7 @@ impl Surface<'_> {
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, ops:Operations::default(), arms: vec![], jumps: vec![], loops: vec![], tests:vec![], patterns:vec![], bindings: vec![], uninitialized:false };
+    let mut syntax = Surface { tcx, ops:Operations::default(), arms: vec![], jumps: vec![], loops: vec![], tests:vec![], patterns:vec![], tests_with_bindings:vec![], bindings: vec![], uninitialized:false };
     let body = tcx.hir_body_owned_by(d);
     syntax.visit_body(body);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -553,6 +639,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
             edges[e] = labels;
         }
     }
+    syntax.binding_outcomes(b,g,&mut sites,&mut edges);
     let mut tails = Vec::new();
     for (n,site) in sites.iter().enumerate() {
         if site.jump.is_none() { continue; }

@@ -621,3 +621,35 @@ fn using_a_place_reads_its_index_without_transferring_it() {
 }
 
 mod boundaries;
+
+#[test]
+fn a_pattern_entrance_keeps_the_outcome_at_the_prebinding_edge() {
+    use rustviz_words::Case;
+    for (file, body, row, test, yes) in [
+        ("edition2024/chain_assigns_ref_no_else_603", "skipped", 10, "let Some(_n) = y", true),
+        ("ref_end_on_other_path_1425", "mut_in_if_let_then_moved", 70, "let Some(_v) = o", true),
+        ("learner/lets_chain_borrow_and_copy", "main", 8, "let Some(age) = form.age", false),
+    ] {
+        let path=format!("{}/tests/{file}.rs",env!("CARGO_MANIFEST_DIR"));
+        crate::body_failure_tests::with_tcx_as(&path, "lib", move |tcx| {
+            let owner=inventory::owners(tcx).into_iter().find(|&d|tcx.def_path_str(d)==body).unwrap();
+            let t=read(tcx,owner);
+            if body=="main" {
+                let n=stores(&t,var(&t,"age")).next().unwrap();
+                let case=|n:usize|t.source.case(&t.source.sites[n].arms,row);
+                assert_eq!(case(n),Some(Case::When {test:test.into(),yes:true}));
+                let decision=t.steps.iter().enumerate().find(|(i,q)|q.form==Form::Branch && t.source.row(*i)==row).unwrap().0;
+                assert_eq!(case(decision),None,"the test is evaluated before either outcome");
+            }
+            let outcomes=t.relations.ends.iter().filter(|r| t.source.release(r))
+                .filter_map(|r| {
+                    let (at,arms)=if let Some(w)=r.edge.filter(|_|!r.certain) {
+                        (t.source.entrance(&t.graph,w),&t.source.edges[w])
+                    } else {(t.source.row(r.at),&t.source.sites[r.at].arms)};
+                    (at==row).then(||t.source.case(arms,row)).flatten()
+                }).collect::<Vec<_>>();
+            assert!(outcomes.contains(&Case::When {test:test.into(),yes}),"{file}: {outcomes:?}");
+            assert!(!outcomes.contains(&Case::When {test:test.into(),yes:!yes}),"{file}: {outcomes:?}");
+        });
+    }
+}

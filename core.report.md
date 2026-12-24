@@ -46,3 +46,7 @@ The [release rerun](core.artifacts/outside/written.md) drew 13,927 of 13,934 acc
 ## The judge on the frozen pages
 
 [Six changes to the judge](core.artifacts/judge/README.md), one commit per cause, reduced review from 3,855 claims in 1,252 programs to 2,098 in 812. Raw, matched and frozen counts are unchanged. The first five checks resolved 1,757 objections on compiler evidence. The sixth corrected the reason for 74 more while leaving them in review. Rustc reports a possible move where the caption suggests an uninitialized value. All 12,576 negative controls stayed in review. In the original hundred, 49 judge faults alone were resolved and all 31 page faults remain. This is a cross-check against that sample, not a fresh estimate.
+
+## The page after the judge repairs
+
+[Pattern outcomes](core.artifacts/round4/README.md) now qualify ends and bindings on the test line. An independent walk of compiler paths confirmed the outcomes of 3,307 changed claims. On all pages the repaired review count fell from 2,098 to 1,836. Disputes over destinations rose by two and drops by one. Undecided questions rose by 1,095. The new conditions also reveal repeated receipts and an end previously combined on one mark.
