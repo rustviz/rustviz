@@ -1,0 +1,30 @@
+{
+  "axes": {
+    "claims": 1373,
+    "timeline_panel": 1373
+  },
+  "baseline": "63edbd40",
+  "by_step": {
+    "state inside the expression": 1373
+  },
+  "changed": 1373,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare57d-full": {
+      "added": [
+        "inside_strokes"
+      ],
+      "compared": 57
+    },
+    "written57d": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "state inside the expression"
+  ],
+  "pages": 4763
+}

@@ -1,0 +1,29 @@
+{
+  "added": [
+    "inside_strokes"
+  ],
+  "after": {
+    "hollow": 68,
+    "lent": 15,
+    "part": 5,
+    "solid": 51,
+    "unusable": 24
+  },
+  "before": {
+    "hollow": 89,
+    "solid": 74
+  },
+  "changed_empty_claim_keys": 21,
+  "changes": {
+    "hollow to lent": 5,
+    "hollow to part": 1,
+    "hollow to unusable": 15,
+    "solid to lent": 10,
+    "solid to part": 4,
+    "solid to unusable": 9
+  },
+  "errors": {},
+  "programs": 57,
+  "programs_changed": 21,
+  "removed": []
+}

@@ -1,0 +1,11 @@
+{
+  "counts": {
+    "raw": 0,
+    "proved": 0,
+    "unresolved": 0,
+    "assignments": 0,
+    "jumps": 0
+  },
+  "proofs": [],
+  "questions": []
+}

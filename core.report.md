@@ -2,7 +2,7 @@
 
 ## Current answer
 
-The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [branch entrance run](core.artifacts/round4/arm-starts/README.md) drew all 4,486 test inputs, 220 reader inputs and 57 extra controls. The latest [outside release check](core.artifacts/round4/written-forks/release/summary.md) was on 54h. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
+The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [expression run](core.artifacts/round4/inside/README.md) drew all 4,486 test inputs, 220 reader inputs and 58 extra controls. The latest [outside release check](core.artifacts/round4/written-forks/release/summary.md) was on 54h. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
 
 **The accuracy goal is still open.** In particular, putting a short-circuit expression on two rows can change what the caller is told. Reformatting a match can add a temporary. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
@@ -188,3 +188,7 @@ A count correction on 57b brings state disagreements from 850 to 853 in 258 prog
 [The fourth independent reader on 57b](core.artifacts/round4/arm-starts/reader4/README.md) disputes 48 of 40,187 predictions, all in closures. Including every diagnostic naming the variable increases the count to 2,983 of 40,981. A move can break a later use. Ending the path avoids that problem but can also let a loan die. Checking availability without a continuation and loans with one gives 40,940 agreements, seven disagreements, 49 unresolved errors and four interrupted compiler processes. Moving a vector after moving the owner of the references inside it exposed a conflict missed by the other tests.
 
 [Recompiling all 58 distinct disputed uses](core.artifacts/round4/arm-starts/reader4/direction-replay.json) identified 44 changed closure captures or receivers, four conflicts with a required `Fn` bound and nine moves blocked by the `ManuallyDrop` lint. [34 controls](core.artifacts/round4/arm-starts/reader4/collection.json) isolate the vector problem. Even reading `done.len()` is refused at that point, unless the pushes that stored the references are removed.
+
+## An expression can change a value between two operands
+
+[The stroke run on 57d](core.artifacts/round4/inside/README.md) changed the style of 4,313 strokes on 1,352 written pages and 44 strokes on 21 of the earlier controls. All other marks and their claims stayed the same. In the [list example](core.artifacts/round4/inside/self.png) the line leaving `Box::new(self)` is now dashed. Rustc rejects a second use of `self` in that expression. In the [array example](core.artifacts/round4/inside/shared.png) the restriction on `b` starts at `&b`.

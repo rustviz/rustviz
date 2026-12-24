@@ -1,0 +1,32 @@
+{
+  "state": {
+    "counts": {
+      "old": 853,
+      "new": 853,
+      "old keys": 853,
+      "new keys": 853,
+      "paired": 853,
+      "additional": 0,
+      "fewer": 0,
+      "new keys only": 0,
+      "old keys only": 0
+    },
+    "changes": []
+  },
+  "word": {
+    "counts": {
+      "old": 31,
+      "new": 31,
+      "old keys": 31,
+      "new keys": 31,
+      "paired": 31,
+      "additional": 0,
+      "fewer": 0,
+      "new keys only": 0,
+      "old keys only": 0
+    },
+    "changes": []
+  },
+  "before": "op57b",
+  "after": "op57d"
+}

@@ -1,0 +1,216 @@
+[
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        { let _ = core::hint::black_box(&n); &mut n },\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        p.other.len(),\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        v.len(),\n    );\n}\n\nfn main() {}\n",
+    "test": "read_before_borrow"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0502",
+        "spans": [
+          [
+            5,
+            41,
+            5,
+            43,
+            "immutable borrow occurs here"
+          ],
+          [
+            4,
+            9,
+            4,
+            15,
+            "mutable borrow occurs here"
+          ],
+          [
+            3,
+            16,
+            6,
+            6,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        { let _ = core::hint::black_box(&n); 7 },\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        p.other.len(),\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        v.len(),\n    );\n}\n\nfn main() {}\n",
+    "test": "read_during_borrow"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        { let _ = p.other.as_str(); p.other.len() },\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        v.len(),\n    );\n}\n\nfn main() {}\n",
+    "test": "read_other"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            19,
+            14,
+            19,
+            21,
+            "value moved here"
+          ],
+          [
+            20,
+            19,
+            20,
+            26,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        { let _ = p.first.as_str(); p.other.len() },\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        v.len(),\n    );\n}\n\nfn main() {}\n",
+    "test": "read_part"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            19,
+            14,
+            19,
+            21,
+            "value partially moved here"
+          ],
+          [
+            20,
+            19,
+            20,
+            21,
+            "value borrowed here after partial move"
+          ]
+        ]
+      }
+    ],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        { let _ = &p; p.other.len() },\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        v.len(),\n    );\n}\n\nfn main() {}\n",
+    "test": "read_whole"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        p.other.len(),\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        { let _ = v.capacity(); v.len() },\n    );\n}\n\nfn main() {}\n",
+    "test": "reserved_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            25,
+            5,
+            25,
+            6,
+            "first mutable borrow occurs here"
+          ],
+          [
+            26,
+            11,
+            26,
+            12,
+            "second mutable borrow occurs here"
+          ],
+          [
+            25,
+            7,
+            25,
+            11,
+            "first borrow later used by call"
+          ]
+        ]
+      }
+    ],
+    "source": "// There is no place for an extra statement between these operands.\nfn together(mut n: i32) {\n    let pair = (\n        &mut n,\n        7,\n    );\n    *pair.0 += pair.1;\n}\n\nstruct Pair {\n    first: String,\n    other: String,\n}\n\nfn send(_: String) {}\n\nfn separately(p: Pair) {\n    let _result = (\n        send(p.first),\n        p.other.len(),\n    );\n}\n\nfn argument(mut v: Vec<usize>) {\n    v.push(\n        { v.clear(); v.len() },\n    );\n}\n\nfn main() {}\n",
+    "test": "reserved_write"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "enum List {\n    Cons(i32, Box<List>),\n    Nil,\n}\n\nimpl List {\n    fn push(self, value: i32) -> List {\n        List::Cons(value, { let _ = self.len(); Box::new(self) })\n    }\n    fn len(&self) -> usize {\n        match self {\n            List::Nil => 0,\n            List::Cons(_, rest) => 1 + rest.len(),\n        }\n    }\n}\n\nfn main() {\n    let mut list = List::Nil;\n    for n in 1..4 {\n        list = list.push(n);\n    }\n    println!(\"{}\", list.len());\n}\n",
+    "test": "before_box"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            8,
+            44,
+            8,
+            48,
+            "value moved here"
+          ],
+          [
+            8,
+            57,
+            8,
+            61,
+            "value borrowed here after move"
+          ],
+          [
+            7,
+            13,
+            7,
+            17,
+            "move occurs because `self` has type `List`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "enum List {\n    Cons(i32, Box<List>),\n    Nil,\n}\n\nimpl List {\n    fn push(self, value: i32) -> List {\n        List::Cons(value, { let b=Box::new(self); let _=self.len(); b })\n    }\n    fn len(&self) -> usize {\n        match self {\n            List::Nil => 0,\n            List::Cons(_, rest) => 1 + rest.len(),\n        }\n    }\n}\n\nfn main() {\n    let mut list = List::Nil;\n    for n in 1..4 {\n        list = list.push(n);\n    }\n    println!(\"{}\", list.len());\n}\n",
+    "test": "after_box"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "enum Choice<'a> { M(&'a mut i32), S(&'a i32) }\nenum Pair<'a> { Values(&'a mut i32, i32) }\n\n\nfn arms(flag: bool) {\n    let mut x = 0;\n    let p = &mut x;\n    let h = if flag {\n        Choice::M(p)\n    } else {\n        Choice::S(&*p)\n    };\n    std::hint::black_box(h);\n}\n\nfn mixed_arms(flag: bool) {\n    let a = 1;\n    let mut x = 2;\n    let mut y = 3;\n    let p = &mut x;\n    let q = &mut y;\n    let bag: Option<(&i32, &mut i32)> = if flag {\n        Some((&a, p))\n    } else {\n        Some((&*p, &mut *q))\n    };\n    println!(\"{bag:?}\");\n}\n\nfn raw() {\n    let mut x = 0;\n    let source = &mut x;\n    let mut y = 2;\n    let mut z = 3;\n    let raw_parent = &mut y;\n    let through = &mut z;\n    let raw_pair: Option<(*const i32, *mut i32, &i32)> =\n        Some((&raw const *source, &raw mut *raw_parent, through));\n    *source = 4;\n    *raw_parent = 5;\n    std::hint::black_box(raw_pair);\n}\n\nfn array() {\n    let a = 1;\n    let mut b = 2;\n    let r = &mut b;\n    let refs: [(&i32, &i32); 1] = [(&a, r)];\n    println!(\"{} {:?}\", *r, refs);\n}\n\nfn alternatives(flag: bool) {\n    let mut a = 1;\n    let mut b = 2;\n    let mut c = 3;\n    let parent = &mut c;\n    let either: Option<(&i32, &i32)> = Some((if flag { &a } else { &b }, parent));\n    println!(\"{either:?}\");\n}\n\nfn rows() {\n    let mut data = [0];\n    let mut x = 1;\n    let q = &mut x;\n    let mut y = 2;\n    let r = &mut y;\n    let multiple: Option<(&i32, &i32, &i32, &i32)> = Some({\n        *q = 3;\n        data[0] = 4;\n        (\n            &*q,\n            &data[0],\n            &*q,\n            r,\n        )\n    });\n    println!(\"{multiple:?}\");\n}\n\nfn reservation() {\n    let mut x = 0;\n    let r = &mut x;\n    let pair = Pair::Values(\n        r,\n        *r,\n    );\n    std::hint::black_box(pair);\n}\n\nfn coerced(s: &mut String) -> (&str,) { (s,) }\nfn maybe(r: &mut i32, gate: Option<()>) -> Option<(&mut i32, ())> {\n    Some((r, gate?))\n}\n\nfn tuple() {\n    let entry = 1;\n    let mut x = 2;\n    let ptr = &mut x;\n    let fields: (&i32, &i32) = (&entry, ptr);\n    println!(\"{} {:?}\", *ptr, fields);\n    *ptr = 3;\n}\n\nfn array_rows() {\n    let mut a = 0;\n    let mut b = 1;\n    let p = &mut a;\n    let refs: [(&i32, &i32); 1] = [(\n        { b = 2; b = 3; &b },\n        p,\n    )];\n    println!(\"{refs:?}\");\n}\n\nfn main() {}\n\nfn stored(flag: bool) {\n    let mut a = 1;\n    let b = 2;\n    let c = 3;\n    let carried: &i32 = &mut a;\n    let mut saved = Vec::new();\n    saved.push((if flag { carried } else { &b }, &c));\n    println!(\"{b} {c} {saved:?}\");\n}\n",
+    "test": "before_shared"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            109,
+            18,
+            109,
+            20,
+            "`b` is borrowed here"
+          ],
+          [
+            110,
+            11,
+            110,
+            16,
+            "`b` is assigned to here but it was already borrowed"
+          ],
+          [
+            108,
+            36,
+            111,
+            6,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "enum Choice<'a> { M(&'a mut i32), S(&'a i32) }\nenum Pair<'a> { Values(&'a mut i32, i32) }\n\n\nfn arms(flag: bool) {\n    let mut x = 0;\n    let p = &mut x;\n    let h = if flag {\n        Choice::M(p)\n    } else {\n        Choice::S(&*p)\n    };\n    std::hint::black_box(h);\n}\n\nfn mixed_arms(flag: bool) {\n    let a = 1;\n    let mut x = 2;\n    let mut y = 3;\n    let p = &mut x;\n    let q = &mut y;\n    let bag: Option<(&i32, &mut i32)> = if flag {\n        Some((&a, p))\n    } else {\n        Some((&*p, &mut *q))\n    };\n    println!(\"{bag:?}\");\n}\n\nfn raw() {\n    let mut x = 0;\n    let source = &mut x;\n    let mut y = 2;\n    let mut z = 3;\n    let raw_parent = &mut y;\n    let through = &mut z;\n    let raw_pair: Option<(*const i32, *mut i32, &i32)> =\n        Some((&raw const *source, &raw mut *raw_parent, through));\n    *source = 4;\n    *raw_parent = 5;\n    std::hint::black_box(raw_pair);\n}\n\nfn array() {\n    let a = 1;\n    let mut b = 2;\n    let r = &mut b;\n    let refs: [(&i32, &i32); 1] = [(&a, r)];\n    println!(\"{} {:?}\", *r, refs);\n}\n\nfn alternatives(flag: bool) {\n    let mut a = 1;\n    let mut b = 2;\n    let mut c = 3;\n    let parent = &mut c;\n    let either: Option<(&i32, &i32)> = Some((if flag { &a } else { &b }, parent));\n    println!(\"{either:?}\");\n}\n\nfn rows() {\n    let mut data = [0];\n    let mut x = 1;\n    let q = &mut x;\n    let mut y = 2;\n    let r = &mut y;\n    let multiple: Option<(&i32, &i32, &i32, &i32)> = Some({\n        *q = 3;\n        data[0] = 4;\n        (\n            &*q,\n            &data[0],\n            &*q,\n            r,\n        )\n    });\n    println!(\"{multiple:?}\");\n}\n\nfn reservation() {\n    let mut x = 0;\n    let r = &mut x;\n    let pair = Pair::Values(\n        r,\n        *r,\n    );\n    std::hint::black_box(pair);\n}\n\nfn coerced(s: &mut String) -> (&str,) { (s,) }\nfn maybe(r: &mut i32, gate: Option<()>) -> Option<(&mut i32, ())> {\n    Some((r, gate?))\n}\n\nfn tuple() {\n    let entry = 1;\n    let mut x = 2;\n    let ptr = &mut x;\n    let fields: (&i32, &i32) = (&entry, ptr);\n    println!(\"{} {:?}\", *ptr, fields);\n    *ptr = 3;\n}\n\nfn array_rows() {\n    let mut a = 0;\n    let mut b = 1;\n    let p = &mut a;\n    let refs: [(&i32, &i32); 1] = [(\n        { b = 2; &b },\n        { b = 3; p },\n    )];\n    println!(\"{refs:?}\");\n}\n\nfn main() {}\n\nfn stored(flag: bool) {\n    let mut a = 1;\n    let b = 2;\n    let c = 3;\n    let carried: &i32 = &mut a;\n    let mut saved = Vec::new();\n    saved.push((if flag { carried } else { &b }, &c));\n    println!(\"{b} {c} {saved:?}\");\n}\n",
+    "test": "after_shared"
+  }
+]

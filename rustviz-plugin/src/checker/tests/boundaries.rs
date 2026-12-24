@@ -2684,3 +2684,35 @@ fn a_contracted_stroke_cannot_resume_after_invalidation() {
         });
     }
 }
+
+#[test]
+fn a_move_or_borrow_inside_an_expression_is_visible_without_a_caption() {
+    use crate::drawing::graph_lines::strokes::{strokes,Brush};
+    use rustviz_words::Stretch;
+    for (fixture,body,label,row,style) in [
+        ("learner/box_list_push_front","List::push","self",8,Brush::Unusable),
+        ("aggregate_operand_loans_1657","array_rows","b",109,Brush::Hollow),
+        ("rare/inside_strokes","together","n",4,Brush::Lent),
+        ("rare/inside_strokes","separately","p",19,Brush::Part),
+        ("rare/inside_strokes","argument","v",25,Brush::Hollow),
+    ] {
+        in_body(fixture,body,move|t| {
+            let s=var(t,label);
+            let plan=crate::drawing::project(t);
+            let pic=plan.draw(t).unwrap();
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            assert!(!t.source.insertions.contains_key(&(row+1)));
+            let actual=strokes(&c.drawn,&|x|x as f64*25.,&|y|y as f64*30.);
+            let a=actual.iter().find(|x|x.rows.0<=row && x.rows.1>row).unwrap();
+            let line=&c.lines[a.of.0][a.of.1];
+            assert!(matches!(line.stretch,Stretch::Inside{..}));
+            assert!(line.mark().text().is_empty());
+            assert!(!a.waits);
+            assert_eq!(a.brush,style);
+            let state=t.state(s,line.point());
+            if style==Brush::Unusable {assert!(!state.value.present && state.value.absent);}
+            else if style==Brush::Part {assert!(state.value.partial);}
+            else {assert!(!state.limits.is_empty());}
+        });
+    }
+}

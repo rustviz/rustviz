@@ -1,0 +1,25 @@
+{
+  "added": [],
+  "after": {
+    "hollow": 63,
+    "lent": 6,
+    "part": 6,
+    "solid": 18,
+    "unusable": 20
+  },
+  "before": {
+    "hollow": 85,
+    "solid": 28
+  },
+  "changed_empty_claim_keys": 7,
+  "changes": {
+    "hollow to part": 6,
+    "hollow to unusable": 16,
+    "solid to lent": 6,
+    "solid to unusable": 4
+  },
+  "errors": {},
+  "programs": 24,
+  "programs_changed": 7,
+  "removed": []
+}

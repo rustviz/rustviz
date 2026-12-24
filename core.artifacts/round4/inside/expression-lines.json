@@ -1,0 +1,28 @@
+{
+  "added": [],
+  "after": {
+    "hollow": 9818,
+    "lent": 556,
+    "part": 927,
+    "solid": 2709,
+    "unusable": 2692
+  },
+  "before": {
+    "hollow": 12938,
+    "solid": 3764
+  },
+  "changed_empty_claim_keys": 1352,
+  "changes": {
+    "hollow to lent": 181,
+    "hollow to part": 827,
+    "hollow to unusable": 2250,
+    "solid to hollow": 138,
+    "solid to lent": 375,
+    "solid to part": 100,
+    "solid to unusable": 442
+  },
+  "errors": {},
+  "programs": 4706,
+  "programs_changed": 1352,
+  "removed": []
+}

@@ -59,14 +59,32 @@ impl Audit {
             for a in &strokes {
                 use super::graph_lines::strokes::Brush;
                 use rustviz_words::{State,Stretch};
-                let state=&col.lines[a.of.0][a.of.1].stretch;
+                let line=&col.lines[a.of.0][a.of.1];
+                let state=&line.stretch;
                 if let Stretch::Here(_)=state {
                     let at=col.lines[a.of.0][a.of.1].point();
                     for r in a.rows.0+1..=a.rows.1 {
                         if !occupied.insert((r,at)) {self.flag(t,"5.repeated-entrance",(s,r,at));}
                     }
                 }
-                let missing=matches!(state,Stretch::Here(State::Empty{..}|State::Moved{whole:None,..}));
+                let missing=if let Stretch::Inside{..}=state {
+                    // A silent expression has no caption to compare
+                    // with. Inspect its compiler state directly.
+                    let at=line.point();
+                    let raw=t.interval(s,at,&p.intervals[c]);
+                    let v=raw.state.value;
+                    let missing=!v.stored || !v.present || v.absent && !v.partial;
+                    let expected=if missing {Brush::Unusable}
+                        else if v.partial {Brush::Part}
+                        else if raw.mode()==Some(Mode::Exclusive) {Brush::Lent}
+                        else if raw.mode().is_some() || !d.writable {Brush::Hollow}
+                        else {Brush::Solid};
+                    *self.totals.entry(format!("expression.{expected:?}")).or_default()+=1;
+                    if expected!=a.brush || a.waits {
+                        self.flag(t,"5.expression-style",(s,a.rows,at,expected,a.brush));
+                    }
+                    missing
+                } else {matches!(state,Stretch::Here(State::Empty{..}|State::Moved{whole:None,..}))};
                 let short=a.brush==Brush::Unusable && !a.waits;
                 if short!=missing {self.flag(t,"5.style",(&v.label,a.rows,state,a.brush));}
             }

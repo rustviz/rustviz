@@ -1,0 +1,54 @@
+{
+  "cases": {
+    "ink / hollow": [
+      63,
+      14
+    ],
+    "ink / lent": [
+      6,
+      1
+    ],
+    "ink / part": [
+      6,
+      4
+    ],
+    "ink / solid": [
+      18,
+      4
+    ],
+    "ink / unusable": [
+      20,
+      7
+    ],
+    "inputs": [
+      113,
+      16
+    ],
+    "rejected lost dashes": [
+      20,
+      7
+    ],
+    "rejected wrong stroke": [
+      113,
+      16
+    ],
+    "strokes": [
+      113,
+      16
+    ],
+    "value / absent": [
+      20,
+      7
+    ],
+    "value / part": [
+      6,
+      4
+    ],
+    "value / whole": [
+      87,
+      14
+    ]
+  },
+  "issues": {},
+  "programs": 24
+}

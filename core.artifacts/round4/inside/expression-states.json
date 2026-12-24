@@ -1,0 +1,58 @@
+{
+  "cases": {
+    "ink / hollow": [
+      9818,
+      1940
+    ],
+    "ink / lent": [
+      556,
+      255
+    ],
+    "ink / part": [
+      927,
+      419
+    ],
+    "ink / solid": [
+      2709,
+      807
+    ],
+    "ink / unusable": [
+      2692,
+      914
+    ],
+    "inputs": [
+      16702,
+      2359
+    ],
+    "rejected lost dashes": [
+      2692,
+      914
+    ],
+    "rejected wrong stroke": [
+      16702,
+      2359
+    ],
+    "strokes": [
+      16702,
+      2359
+    ],
+    "value / absent": [
+      2254,
+      833
+    ],
+    "value / part": [
+      927,
+      419
+    ],
+    "value / possibly absent": [
+      438,
+      206
+    ],
+    "value / whole": [
+      13083,
+      2202
+    ]
+  },
+  "issues": {},
+  "programs": 4706
+}

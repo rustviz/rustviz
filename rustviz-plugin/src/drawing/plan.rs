@@ -309,7 +309,11 @@ impl Plan {
         let site=evidence(t,Key::Line(s,at),n,way);
         if wait {return (Line {site,stretch:Stretch::Elsewhere},l::Ink::Wait)}
         if let Some((above,below))=span {
-            return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
+            // Expression interiors have no insertion point. Their
+            // line still leaves a precise instruction of the body.
+            let raw=t.interval(s,at,&self.intervals[c]);
+            let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
+            return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(state(&raw,waiting)));
         }
         let GapAnswer {status,..}=self.gap(t,ways,c,at,row);
         let ink=ink(&status);
