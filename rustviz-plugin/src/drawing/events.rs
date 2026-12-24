@@ -34,7 +34,7 @@ fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
         Sink::Place(s) => To::Place(name(t,s)),
         Sink::Component {of,..} if t.vars[of].temporary() && !t.temporaries.hidden(&t.vars[of]) =>
             To::Place(name(t,of)),
-        Sink::Component {at,of:_} if t.steps[at].closure.is_some() => To::Into("the closure".into()),
+        Sink::Component {at,of:_} if t.steps[at].closure.is_some() => To::Capture(t.steps[at].closure.unwrap()),
         Sink::Component {of,..} => To::New {noun:t.vars[of].ty.noun.clone()},
         Sink::Read => unreachable!("an inspection has no destination"),
     };
@@ -60,7 +60,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper("the caller".into())),
         Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
-            if t.vars[of].temporary() {By::ThisLine} else {By::Closure(name(t,of))},
+            if t.vars[of].temporary() {By::ThisLine} else {By::environment(t.steps[at].closure.unwrap(),name(t,of))},
         Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
@@ -130,7 +130,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         }));
     }
     let init=t.flow.value(&t.graph,s,At::Before(n));
-    if step.call.is_some() && !v.ty.unit {
+    if step.invocation().is_some() && !v.ty.unit {
         let target=match t.routes.result[n] {
             Some(Sink::Read|Sink::Value(_))|None => Tip::Column(s,n),
             Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),

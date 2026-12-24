@@ -5,6 +5,7 @@ A returned loan's identity is checked separately. The words group
 several loans on the same place under a single name.
 """
 from next_limits import key
+from translate import evidence
 
 
 def one(x):
@@ -67,7 +68,7 @@ def event(x, may):
 
 
 def sent(sentences):
-    for s in sentences:
+    for s in evidence(sentences):
         t, v = one(s['claim'])
         if t == 'BorrowEnds':
             for what in v['of']:

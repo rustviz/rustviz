@@ -1,0 +1,29 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/svg/single.rs	159	158	0	1	0	1	159
+src/annotated_source_gen.rs	672	0	201	471	0	0	0
+src/annotated_source_gen/occurrences.rs	148	0	14	134	0	0	0
+src/checker/calls.rs	0	0	0	0	47	113	160
+src/checker/columns.rs	306	209	9	88	0	9	218
+src/checker/events.rs	300	290	0	10	3	20	313
+src/checker/file.rs	231	216	5	10	0	1	217
+src/checker/inventory.rs	219	218	0	1	0	1	219
+src/checker/inventory/borders.rs	171	169	0	2	0	2	171
+src/checker/mod.rs	114	111	0	3	0	7	118
+src/checker/names.rs	0	0	0	0	134	52	186
+src/checker/places.rs	527	525	0	2	0	5	530
+src/checker/routes.rs	273	270	0	3	0	3	273
+src/checker/source.rs	1126	1101	3	22	0	17	1118
+src/checker/tokens.rs	0	0	0	0	127	239	366
+src/drawing/events.rs	280	277	0	3	0	3	280
+src/drawing/explain.rs	175	167	0	8	0	5	172
+src/drawing/inspect.rs	145	144	0	1	0	1	145
+src/drawing/structure.rs	324	320	0	4	3	15	338
+src/expr_visitor_utils.rs	279	0	104	175	0	0	0
+src/lib.rs	877	872	0	5	0	3	875
+src/plugin.rs	387	322	3	62	0	5	327
+words/src/callee.rs	0	0	0	0	17	72	89
+words/src/claim.rs	417	403	0	14	5	39	447
+words/src/fact.rs	128	127	0	1	0	1	128
+words/src/lib.rs	171	170	0	1	0	3	173
+words/src/say.rs	195	191	0	4	3	34	228
+changed files	7624	6260	339	1025	339	651	7250

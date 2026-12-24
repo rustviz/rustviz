@@ -126,7 +126,7 @@ impl Index<'_> {
             let n=input.at;
             let step=&self.steps[n];
             via.push(input);
-            if step.call.is_some() {return Sink::Call(n);}
+            if step.invocation().is_some() {return Sink::Call(n);}
             if step.form==Form::Return {return Sink::Caller;}
             let Some(dst)=step.dest() else {return Sink::Read};
             if step.form==Form::Aggregate {
@@ -140,7 +140,7 @@ impl Index<'_> {
                 }
                 return Sink::Component {at:n,of:dst};
             }
-            if !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
+            if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
             if dst==0 {return Sink::Caller;}
             let Some(next)=self.channel(n,dst,&mut path) else {return self.stored(dst)};
             if via.contains(&next) {return Sink::Place(dst);}
@@ -279,7 +279,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         forwarded.insert(path.via.last().unwrap().at);
     }
     for (n,step) in steps.iter().enumerate() {
-        if step.call.is_some() && result[n] == Some(Sink::Caller) {
+        if step.invocation().is_some() && result[n] == Some(Sink::Caller) {
             forwarded.insert(destination[n].unwrap());
         }
     }

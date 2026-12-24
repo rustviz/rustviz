@@ -400,3 +400,7 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 [Source selection and syntax](source-file/README.md) use one token stream in run 47c. The [call and closure evidence](written-callees/README.md) explains the 255 additional subject flags and 44 newly reported phantom names. Reader tables are saved with each run.
 
 [The whole renderer](page-package/README.md) builds on stable Rust in run 48. All 4,735 page files matched 47c. The 37-rule total is unchanged at 6,151. Clippy on the three libraries finished with 29 warnings in page and 13 in the plugin.
+
+## Written call names
+
+[Run 49b](written-callees/README.md) replaces the annotation visitors with binding identities, written operations and overload adjustments from the same body visit. Compiler references outside the checker fell to 144. The 37-rule and 49-rule readers both found zero unwritten callee names and zero repeated sentences. Their totals are 1,839 and 1,921. The strict judge flags many of these marks because its expected destination is a compiler method. Its raw count rose from 6,839 to 9,657, the review set from 2,588 to 5,417, undecided from 1,872 to 1,885, and confirmed fell from 403,153 to 399,936.

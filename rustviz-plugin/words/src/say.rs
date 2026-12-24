@@ -36,6 +36,7 @@ fn event<A>(e:Event<A>) -> Claim {
             Passage::Give {from,to,method:Method::Copy} => match to.value {
                 To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false},
                 To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true},
+                To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true},
                 To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
             },
             Passage::Lend {from,to,duration} => match duration {
@@ -89,10 +90,20 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(transparent)]
-pub struct Caption(Vec<Sentence>);
+pub struct Caption(Vec<Explanation>);
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+struct Explanation {
+    #[serde(flatten)]
+    sentence:Sentence,
+    /// Further evidence for the same sentence. The receiver, names or
+    /// loan ids can be different without changing what the reader sees.
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    also:Vec<Claim>,
+}
 impl Caption {
-    pub fn words(&self) -> String { crate::claim::print(&self.0) }
-    pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.claim.wording(s.may))}
+    pub fn words(&self) -> String { crate::claim::print(self.0.iter().map(|s|&s.sentence)) }
+    pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.sentence.claim.wording(s.sentence.may))}
     pub fn is_empty(&self) -> bool {self.0.is_empty()}
     pub fn len(&self) -> usize {self.0.len()}
 }
@@ -158,7 +169,13 @@ pub fn with_limits<'a,A:Clone+'a>(
             .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
         groups[n].add(sentence,limit);
     }
-    Caption(groups.into_iter().flat_map(Group::ordered).collect())
+    let mut ordered=Vec::<Explanation>::new();
+    for sentence in groups.into_iter().flat_map(Group::ordered) {
+        if let Some(s)=ordered.iter_mut().find(|s|s.sentence.same_wording(&sentence)) {
+            if s.sentence.claim!=sentence.claim && !s.also.contains(&sentence.claim) {s.also.push(sentence.claim);}
+        } else {ordered.push(Explanation{sentence,also:vec![]});}
+    }
+    Caption(ordered)
 }
 
 #[cfg(test)]
@@ -194,6 +211,23 @@ mod tests {
             assert_eq!(claim["loans"],serde_json::json!([3,7]));
             assert_eq!(claim["of"].as_array().unwrap().len(),1);
         }
+    }
+    #[test]
+    fn two_passes_of_one_variable_preserve_each_loan_on_one_sentence() {
+        let lend = |id| Fact::Event {
+            what: Event::Transfer(Passage::Lend {
+                from:Located::new((), Loan::record("s".into(),How::Shared,Some(id))),
+                to:Located::new((),By::Call(Callee::indirect())),
+                duration:Duration::Borrow{then:Then::OnlyHere,reborrow:false},
+            }),when:None,may:false,
+        };
+        let c=caption([&lend(1),&lend(3),&lend(3)]);
+        assert_eq!(c.words(),"The call borrows s immutably until it returns.");
+        assert_eq!(c.len(),1);
+        let wire=serde_json::to_value(c).unwrap();
+        assert_eq!(wire[0]["claim"]["BorrowMade"]["loan"],1);
+        assert_eq!(wire[0]["also"][0]["BorrowMade"]["loan"],3);
+        assert_eq!(wire[0]["also"].as_array().unwrap().len(),1);
     }
     #[test]
     fn one_line_one_state_without_a_condition() {

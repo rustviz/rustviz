@@ -100,3 +100,15 @@ The graph and the renderer are plain layout. Both are needed. They now live in t
 | src/svg_generator | 5,096 | 73 |
 
 Across all changed files from 3608b2ff, 6,577 moved, 271 removed or rewritten and 360 added or rewritten. Net change +89. The checker and driver are still coupled to the source visitor.
+
+## Update 49b on source links and callees
+
+The existing body visitor now handles written paths, direct calls, operators, overloaded adjustments, bindings and projections. Links share resolution by HIR or definition identity with the checker. The renderer works with byte ranges only. The second item pass for definitions and the annotation expression visitors are gone.
+
+| Retired path | Moved | Removed or rewritten |
+|---|---:|---:|
+| src/annotated_source_gen.rs | 201 | 471 |
+| src/annotated_source_gen/occurrences.rs | 14 | 134 |
+| src/expr_visitor_utils.rs | 104 | 175 |
+
+[Compared to 9fe4b775](written-callees/lineage.tsv), across all changed files 339 lines moved, 1,025 were removed or rewritten and 651 were added or rewritten. Net change −374 nonblank lines. The compiler reference count outside checker fell from 259 to 144, including 7 in bins, 10 in drawing/inspect, 66 in lib, 4 in loan_flow and 57 in plugin. String literals fell from 219 to 215.

@@ -87,7 +87,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
             let n=a.at;
             let label=|tip| match tip {
                 End::Dot(c,_)=>picture.columns[c].drawn.name.clone(),
-                End::Call(q)=>explain::call_name(&t,q),
+                End::Call(q)=>explain::call_name(&t,q).label().to_owned(),
                 End::Caller=>"caller".to_string(),
                 End::Expression{..}=>"return".to_string(),
             };

@@ -285,7 +285,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
-               names_in_body:&crate::expr_visitor_utils::BindingNameCache) -> Self {
+               names_in_body:&super::names::BindingNameCache) -> Self {
         let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
@@ -366,16 +366,18 @@ impl<'tcx> Places<'tcx> {
                     .is_some_and(|&target|syntax.forward(id,target)) {continue}
                 let heading=names_in_body.binding_name(&tcx,root);
                 let mut text=v.name.clone();
-                text.text=crate::expr_visitor_utils::display_text(&heading);
+                text.text=super::names::display_text(&heading);
                 let mut label=tcx.hir_name(root).to_string();
                 let place=&upvar.place;
                 // Rust field access auto-dereferences the base. Only
                 // dereferences following the last field name the referent.
+                let mut fields=vec![];
                 let mut tail=0;
                 for (i,p) in place.projections.iter().enumerate() {
                     use rustc_middle::hir::place::ProjectionKind::*;
                     match p.kind {
                         Field(index, variant) => {
+                            fields.push(index.index());
                             let field=match *place.ty_before_projection(i).kind() {
                                 ty::Adt(def,_) => def.variant(variant).fields[index].name.to_string(),
                                 ty::Tuple(_) => index.index().to_string(),
@@ -405,6 +407,7 @@ impl<'tcx> Places<'tcx> {
                 } else {
                     for _ in 0..depth {text=text.pointed_to();}
                 }
+                syntax.tokens.capture(id,root,fields);
                 (label,text.text)
             } else {(label.clone(),label)};
             v.captured=Some(id);

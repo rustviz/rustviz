@@ -127,7 +127,7 @@ mod tests {
                 at:0,way:None,arms:vec![],row:1,jump:None };
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:false,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
-                    to:Located::new(drawing::Tip::Call(0),To::Into("drop".into())),method:Method::Move})}};
+                    to:Located::new(drawing::Tip::Call(0),To::Into(rustviz_words::Callee::written("drop",0..4).unwrap())),method:Method::Move})}};
             Identity::of(body.0,&drawing::Mark { causes:vec![reason],..Default::default() })
         };
         let (a,b)=(effect(1,"first"),effect(2,"second"));

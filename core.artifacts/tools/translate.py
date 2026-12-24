@@ -13,7 +13,12 @@ from pathlib import Path
 
 
 def parts(tag, v):
-    if tag == 'Borrowed':
+    if tag == 'BorrowMade' and isinstance(v['by'], dict) and 'AsyncBlock' in v['by']:
+        # This reader accepts the binding of any holder. Its Closure
+        # and Holder arms both use name(w), and AsyncBlock is not in
+        # the old enum. Preserve identity, duration, place and loan.
+        yield {tag: dict(v, by={'Holder': v['by']['AsyncBlock']})}
+    elif tag == 'Borrowed':
         # May applies to this holder. The limitation applies on the whole line.
         claim = {'Borrowed': v}
         yield {'May': claim} if v['may'] else claim
@@ -45,11 +50,28 @@ def parts(tag, v):
         yield tag if v is None else {tag: v}
 
 
+def evidence(sentences):
+    """Expand every cause of a single printed sentence with its own claim."""
+    for s in sentences:
+        more = s.get('also', [])
+        if not more:
+            yield s
+            continue
+        rest = dict(s)
+        del rest['also']
+        assert s['claim'] not in more
+        for i, claim in enumerate(more):
+            assert claim not in more[:i]
+        yield rest
+        for claim in more:
+            yield dict(rest, claim=claim)
+
+
 def translate(page, before, after):
     converted = {}
     for mid, sentences in page['claims'].items():
         claims = []
-        for s in sentences:
+        for s in evidence(sentences):
             c = s['claim']
             (tag, v), = c.items() if isinstance(c, dict) else [(c, None)]
             before[tag] += 1

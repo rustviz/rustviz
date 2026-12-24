@@ -1,0 +1,51 @@
+{
+  "start": "9fe4b775",
+  "totals": {
+    "before": 7624,
+    "same path": 6260,
+    "moved out": 339,
+    "removed or rewritten": 1025,
+    "moved in": 339,
+    "added or rewritten": 651,
+    "after": 7250
+  },
+  "destinations": {
+    "src/annotated_source_gen.rs": {
+      "src/checker/names.rs": 34,
+      "src/checker/tokens.rs": 110,
+      "words/src/callee.rs": 17,
+      "src/checker/calls.rs": 29,
+      "words/src/claim.rs": 5,
+      "src/drawing/structure.rs": 3,
+      "words/src/say.rs": 3
+    },
+    "src/annotated_source_gen/occurrences.rs": {
+      "src/checker/calls.rs": 6,
+      "src/checker/names.rs": 2,
+      "src/checker/events.rs": 2,
+      "src/checker/tokens.rs": 4
+    },
+    "src/checker/columns.rs": {
+      "src/checker/tokens.rs": 5,
+      "src/checker/calls.rs": 3,
+      "src/checker/names.rs": 1
+    },
+    "src/checker/file.rs": {
+      "src/checker/names.rs": 1,
+      "src/checker/tokens.rs": 4
+    },
+    "src/checker/source.rs": {
+      "src/checker/calls.rs": 3
+    },
+    "src/expr_visitor_utils.rs": {
+      "src/checker/calls.rs": 5,
+      "src/checker/names.rs": 96,
+      "src/checker/events.rs": 1,
+      "src/checker/tokens.rs": 2
+    },
+    "src/plugin.rs": {
+      "src/checker/calls.rs": 1,
+      "src/checker/tokens.rs": 2
+    }
+  }
+}

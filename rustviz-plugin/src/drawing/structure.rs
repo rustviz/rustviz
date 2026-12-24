@@ -144,7 +144,7 @@ impl Audit {
                 match tip {
                     End::Call(n) => {
                         calls.insert(n);
-                        if t.steps[n].call.is_none() {self.flag(t,"6.orphan-sign",n);}
+                        if t.steps[n].invocation().is_none() {self.flag(t,"6.orphan-sign",n);}
                     }
                     End::Dot(c,i) => if !picture.columns.get(c).is_some_and(|col| i<col.dots.len()) {
                         self.flag(t,"2.missing-end",(c,i));
@@ -226,7 +226,21 @@ impl Audit {
         // A scratch store can be hidden, while the arrival of the call's
         // result in a named place still needs its arrow.
         for (n,step) in t.steps.iter().enumerate() {
-            if let Some(call)=&step.call {
+            if step.adjustment() {
+                // Every MIR input must pass through this adjustment.
+                // It cannot have a separate sign or be an arrow end.
+                for (index,u) in step.uses.iter().enumerate() {
+                    if !matches!(u.op,Operation::Borrow|Operation::Copy|Operation::Move) {continue;}
+                    let i=Input {at:n,index};
+                    let path=&t.routes.paths[&i];
+                    if path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
+                        Some(path.to)!=t.routes.result[n] || calls.contains(&n) {
+                        self.flag(t,"6.adjustment",(n,i,path,t.routes.result[n]));
+                    }
+                }
+                *self.totals.entry("calls.adjustment".into()).or_default()+=1;
+            }
+            if let Some(call)=step.invocation() {
                 // A call is owed a sign if it exchanges a value with
                 // the page. A constant operand has no source column.
                 let effects=step.uses.iter().enumerate().filter_map(|(index,u)|{
@@ -241,7 +255,7 @@ impl Audit {
                 } else if effects.iter().all(|key|hidden.contains(key)) && omitted_calls.contains(&n) {
                     "calls.hidden"
                 } else {
-                    self.flag(t,"6.no-sign",(n,&call.written,t.source.sites[n].generated,effects));
+                    self.flag(t,"6.no-sign",(n,&call.name,t.source.sites[n].generated,effects));
                     "calls.missing"
                 };
                 *self.totals.entry(category.into()).or_default()+=1;
@@ -275,7 +289,7 @@ impl Audit {
                     }
                 }
                 if hidden.contains(&key) { continue; }
-                if u.op==Operation::Store && (step.call.is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
+                if u.op==Operation::Store && (step.invocation().is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
                     && step.form!=Form::Diverge &&
                     !t.vars[u.slot].ty.unit {
                     if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }

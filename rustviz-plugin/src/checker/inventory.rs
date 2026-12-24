@@ -134,7 +134,7 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
         let t=read(tcx,d);
         let ids=names.columns(tcx,&t);
         for (n,step) in t.steps.iter().enumerate() {
-            if !step.call.as_ref().is_some_and(|c| c.name=="__rustviz_boundary") { continue; }
+            if !step.invocation().is_some_and(|c| c.name.label()=="__rustviz_boundary") { continue; }
             let site=&t.source.sites[n];
             let mut vars=vec![];
             for (s,v) in t.vars.iter().enumerate() {

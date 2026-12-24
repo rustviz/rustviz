@@ -34,7 +34,7 @@ pub(crate) struct Step {
     pub uses: Vec<Use>,
     pub loan: Option<usize>,
     pub call: Option<Call>,
-    pub closure: Option<u32>,
+    pub closure: Option<rustviz_words::Environment>,
     /// Source operands of an aggregate keep their actual positions, even
     /// when there are constants between them.
     pub components: Vec<Vec<Part>>,
@@ -42,7 +42,17 @@ pub(crate) struct Step {
     pub constant: Option<usize>,
     pub unlisted: Option<Outside>,
 }
+pub(super) fn environment(kind:Option<rustc_hir::CoroutineKind>)->rustviz_words::Environment {
+    use rustc_hir::{CoroutineKind,CoroutineDesugaring,CoroutineSource};
+    use rustviz_words::Environment;
+    match kind {
+        Some(CoroutineKind::Desugared(CoroutineDesugaring::Async,CoroutineSource::Block))=>Environment::AsyncBlock,
+        _=>Environment::Closure,
+    }
+}
 impl Step {
+    pub fn invocation(&self)->Option<&calls::WrittenCall> {self.call.as_ref()?.written.as_ref()}
+    pub fn adjustment(&self)->bool {self.call.as_ref().is_some_and(|c|c.written.is_none())}
     pub fn check(&self) -> bool { matches!(self.form,Form::Check|Form::Assert) }
     pub fn dest(&self) -> Option<Slot> {
         self.uses.iter().find(|u| u.op == Operation::Store).map(|u| u.slot)
@@ -54,12 +64,12 @@ impl Step {
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Call {
-    pub name: String,
-    pub written: String,
+    /// A MIR adjustment has an implementation and signature but no
+    /// written call. It passes its input along to the next recipient.
+    #[serde(flatten)] pub written:Option<calls::WrittenCall>,
+    #[cfg(test)] #[serde(skip)] pub name:String,
     pub signature: Vec<Tie>,
     #[serde(skip)] pub callee: Option<DefId>,
-    #[serde(skip)] pub macro_def: Option<DefId>,
-    #[serde(skip)] pub span: Span,
     pub generated: bool,
     pub operator: bool,
 }
@@ -188,7 +198,7 @@ impl<'tcx> Visitor<'tcx> for Accesses<'tcx> {
 }
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-                          p: &mut Places<'tcx>) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
+                          p: &mut Places<'tcx>,calls:&calls::Calls) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
     let b = &raw.body;
     let set = raw.borrow_set.location_map();
     let mut loans = Vec::new();
@@ -254,8 +264,11 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                             });
                         }
                         step.form = Form::Aggregate;
-                        if let mir::AggregateKind::Closure(d, _) | mir::AggregateKind::Coroutine(d, _) |
-                               mir::AggregateKind::CoroutineClosure(d, _) = **kind { step.closure = Some(d.index.as_u32()); }
+                        step.closure=match **kind {
+                            mir::AggregateKind::Closure(..)|mir::AggregateKind::CoroutineClosure(..)=>Some(rustviz_words::Environment::Closure),
+                            mir::AggregateKind::Coroutine(d,_)=>Some(environment(tcx.coroutine_kind(d))),
+                            _=>None,
+                        };
                     }
                     Rvalue::Discriminant(_) => step.form = Form::Test,
                     Rvalue::RawPtr(mir::RawPtrKind::FakeForPtrMetadata, _) => step.form = Form::Check,
@@ -275,11 +288,11 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Term::Drop { replace: true, .. } => Form::Replace,
                 Term::Drop { .. } => Form::Destroy,
                 Term::Call { func, fn_span, call_source, target, .. } => {
-                    step.call = Some(source::call(tcx, func, *fn_span, matches!(call_source, mir::CallSource::OverloadedOperator)));
+                    step.call = Some(calls.lower(tcx, func, *fn_span, matches!(call_source, mir::CallSource::OverloadedOperator)));
                     if target.is_some() { Form::Call } else { Form::Diverge }
                 }
                 Term::TailCall { func, fn_span, .. } => {
-                    step.call = Some(source::call(tcx, func, *fn_span, false));
+                    step.call = Some(calls.lower(tcx, func, *fn_span, false));
                     Form::Return
                 }
                 Term::Return => Form::Return,

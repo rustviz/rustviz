@@ -31,24 +31,6 @@ pub(crate) fn expansion(span: Span) -> Option<(String, Option<DefId>)> {
     outer
 }
 
-pub(super) fn call<'tcx>(tcx: TyCtxt<'tcx>, f: &mir::Operand<'tcx>, span: Span, operator: bool) -> Call {
-    let callee = f.const_fn_def().map(|v| v.0);
-    let item = callee.and_then(|d| tcx.opt_item_name(d)).map(|n| n.to_string());
-    let raw = tcx.sess.source_map().span_to_snippet(span).ok().unwrap_or_default();
-    let stem = raw.split(['(', '<', ' ', '\n', '\t']).next().unwrap_or_default().trim_end_matches("::");
-    let (invoked, macro_def) = expansion(span).map_or((None, None), |(n, d)| (Some(n), d));
-    let path = !stem.is_empty() && stem.chars().all(|c| c.is_alphanumeric() || matches!(c, ':' | '_' | '#'));
-    let name = match item {
-        Some(n) if path && stem.rsplit("::").next() == Some(n.as_str()) => stem.to_string(),
-        Some(n) => n,
-        None if path => stem.to_string(),
-        None => "the call".into(),
-    };
-    let signature = callee.map_or_else(Vec::new, |d| signature::read(tcx,d));
-    Call { signature, written: invoked.unwrap_or_else(|| name.clone()), name, callee, macro_def, span,
-           generated: span.from_expansion(), operator }
-}
-
 use rustc_span::BytePos;
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -126,6 +108,7 @@ pub(crate) struct Binding {
 }
 
 pub(crate) struct BodySource {
+    pub(super) tokens:tokens::Tokens,
     pub frame: Option<Frame>,
     pub ops:Operations,
     /// First written gaps on each way, including the end of a block.
@@ -254,6 +237,11 @@ impl BodySource {
 }
 
 pub(super) struct Surface<'tcx> {
+    /// Anonymous constants can belong to a struct or enum in the HIR.
+    /// The body being drawn owns their type results, not the enclosing item.
+    types: &'tcx ty::TypeckResults<'tcx>,
+    pub(super) calls:calls::Calls,
+    pub(super) tokens:tokens::Tokens,
     named: BTreeMap<Slot,Binding>,
     forwarded:BTreeMap<Slot,Slot>,
     tcx: TyCtxt<'tcx>,
@@ -326,6 +314,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
         if let PatKind::Binding(_,id,ident,_) = p.kind {
             if !written_identifier(self.tcx,ident) {return intravisit::walk_pat(self,p);}
+            self.tokens.binding(id,ident);
             let local=self.local.filter(|l| contains(l.pat.span,p.span));
             let init=local.and_then(|l|l.init);
             let visible_from=init.map_or(0,|e| self.end(e.span));
@@ -335,6 +324,8 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         intravisit::walk_pat(self,p);
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        self.calls.record(self.tcx,self.types,e);
+        self.tokens.expression(self.tcx,self.types,e);
         match e.kind {
             E::If(test, yes, no) if expansion(e.span).is_none() => {
                 let test = test.peel_drop_temps();
@@ -376,7 +367,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
             }
             _ => {}
         }
-        intravisit::walk_expr(self,e)
+        intravisit::walk_expr(self,e);
     }
 }
 
@@ -470,8 +461,8 @@ impl Surface<'_> {
     /// Give each binding one spelling before any projections,
     /// events or captions are made. Equal names in disjoint scopes
     /// may have the same HIR spelling but occupy different columns.
-    pub(super) fn headings(&self,vars:&mut [Variable],cache:&crate::expr_visitor_utils::BindingNameCache) {
-        use crate::expr_visitor_utils::{display_text,numbered_name,written_name};
+    pub(super) fn headings(&self,vars:&mut [Variable],cache:&super::names::BindingNameCache) {
+        use super::names::{display_text,numbered_name,written_name};
         let mut order:Vec<_>=vars.iter().enumerate().filter_map(|(s,v)| {
             let written=self.named.contains_key(&s) || v.static_def.is_some() || v.captured==Some(s);
             written.then_some((v.row,v.span.lo(),s))
@@ -507,7 +498,7 @@ impl Surface<'_> {
     /// An entire desugared pattern can include a genuine identifier,
     /// and a synthetic binding can have a user expression as its span.
     pub(super) fn declaration(&mut self,local:Local,decl:&mir::LocalDecl<'_>,name:Option<&String>,
-        cache:&crate::expr_visitor_utils::BindingNameCache)->Declaration {
+        cache:&super::names::BindingNameCache)->Declaration {
         let span=decl.source_info.span;
         let mut spans=vec![span];
         let guard_of=match decl.local_info() {
@@ -533,14 +524,14 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     syntax
 }
 
 pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>,
-                          g: &Graph, vars: &[Variable], steps: &[Step], names:&crate::expr_visitor_utils::BindingNameCache) -> BodySource {
+                          g: &Graph, vars: &[Variable], steps: &[Step], names:&super::names::BindingNameCache) -> BodySource {
     let tcx=syntax.tcx;
     let body=tcx.hir_body_owned_by(d);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -689,7 +680,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource { frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }
@@ -787,7 +778,7 @@ impl Surface<'_> {
         // A tail supplies the value of this block. A following statement
         // is possible only if the result is unit.
         if let Some(expr)=value {
-            if !self.tcx.typeck(expr.hir_id.owner).expr_ty_adjusted(expr).is_unit() {return}
+            if !self.types.expr_ty_adjusted(expr).is_unit() {return}
         }
         let last=self.end(block);
         if let Some(StatementId(i))=left {self.ops.written[i].after=Some(GapId(self.ops.cuts.len()));}

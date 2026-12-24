@@ -39,8 +39,6 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod plugin;
 pub(crate) mod checker;
 pub(crate) mod drawing;
-pub(crate) mod expr_visitor_utils;
-pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 use checker::{budget::{self,TooLarge,WhyLeftOut},session};
 mod loan_flow;
@@ -355,7 +353,7 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
     let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
     let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
-      WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
+      WhyLeftOut::Refused(rustviz_page::code::display_text(reason))
     } else if payload.is::<TooLarge>() {
       WhyLeftOut::TooLarge
     } else {
@@ -441,7 +439,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
       format!("{}:{}", file, l.line())
     });
     // (Without the marks of a same-named variable's column, #598.)
-    let msg = crate::expr_visitor_utils::display_text(&friendly_reason(&msg));
+    let msg = rustviz_page::code::display_text(&friendly_reason(&msg));
     let detail = LAST_PANIC.take().unwrap_or_else(|| match loc {
       Some(loc) => format!("{}: {}", loc, msg),
       None => msg,
@@ -466,7 +464,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     };
     if let Some(Refusal(reason)) = payload.downcast_ref::<Refusal>() {
       forget_last_panic();
-      let reason = one_line(&crate::expr_visitor_utils::display_text(reason));
+      let reason = one_line(&rustviz_page::code::display_text(reason));
       return format!("{}RustViz can't visualize this program yet: {}.", UNSUPPORTED_PREFIX, reason.trim_end_matches('.'));
     }
     let failure = payload.downcast_ref::<BodyFailure>();

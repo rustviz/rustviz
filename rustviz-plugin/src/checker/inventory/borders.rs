@@ -102,7 +102,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         let mut surface=source::surface(tcx,d);
         let names=Default::default();
         let mut p=Places::new(tcx,body,&mut surface,&names);
-        let (steps,_,_)=events::read(tcx,raw,&graph,&mut p);
+        let (steps,_,_)=events::read(tcx,raw,&graph,&mut p,&surface.calls);
         let points=graph.nodes.iter().enumerate().map(|(n,q)| {
             let step=&steps[n];
             let info=body.source_info(q.at);
@@ -167,7 +167,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
             (body.local_decls[local].ty.is_unit() || body.local_decls[local].ty.is_never()).then_some((n,local.index()))
         }).collect::<Vec<_>>();
         let calls=steps.iter().enumerate().filter_map(|(n,q)|{
-            let c=q.call.as_ref()?;
+            let c=q.invocation()?;
             let [i]=q.inputs().collect::<Vec<_>>()[..] else {return None};
             let local=p.vars[i.slot].key.local;
             body.local_decls[local].ty.is_unit().then(||(n,c.name.clone(),local.index()))

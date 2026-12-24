@@ -59,7 +59,7 @@ pub enum Method { Move, Copy }
 pub enum Receipt {
     Into { what:Name, noun:TypeName },
     Caller { noun:TypeName },
-    Temporary { of:String, noun:TypeName },
+    Temporary { of:super::Callee, noun:TypeName },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Duration {

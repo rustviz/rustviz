@@ -10,7 +10,7 @@ use rustviz_page::{
     syntax::{Class, Syntax},
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashSet},
     ops::Range,
     path::PathBuf,
 };
@@ -227,18 +227,4 @@ impl Source {
         }
     }
 
-    pub fn field(
-        &self,
-        code: &mut CodeLines,
-        ident: rustc_span::Ident,
-        fields: &mut HashMap<String, usize>,
-        next: &mut usize,
-    ) {
-        let hash = *fields.entry(ident.as_str().to_owned()).or_insert_with(|| {
-            let h = *next;
-            *next += 1;
-            h
-        });
-        self.mark(code, ident.span, false, || hash as u64);
-    }
 }

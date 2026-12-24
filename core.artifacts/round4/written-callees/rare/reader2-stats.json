@@ -1,0 +1,139 @@
+{
+  "elapsed_sec": 42.12,
+  "static_sec": 0.41,
+  "pages": 33,
+  "type_pairs_checked": 290,
+  "copy_claims_checked": 93,
+  "ref_target_cases_checked": 21,
+  "borrow_holder_cases_checked": 27,
+  "pred_total_eligible": 769,
+  "pred_eligible_by_place_kind": {
+    "straight": 735,
+    "closure": 34
+  },
+  "pred_tested": 769,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "closure": [
+      34,
+      0,
+      0
+    ],
+    "straight": [
+      735,
+      0,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      289,
+      0,
+      0
+    ],
+    "move": [
+      191,
+      0,
+      0
+    ],
+    "read": [
+      289,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      551,
+      0,
+      0
+    ],
+    "lent_mut": [
+      85,
+      0,
+      0
+    ],
+    "moved": [
+      102,
+      0,
+      0
+    ],
+    "lent_imm": [
+      31,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "closure:change": [
+      15,
+      0,
+      0
+    ],
+    "straight:move": [
+      187,
+      0,
+      0
+    ],
+    "closure:read": [
+      15,
+      0,
+      0
+    ],
+    "straight:change": [
+      274,
+      0,
+      0
+    ],
+    "straight:read": [
+      274,
+      0,
+      0
+    ],
+    "closure:move": [
+      4,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "closure:alive": [
+      31,
+      0,
+      0
+    ],
+    "straight:alive": [
+      520,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      85,
+      0,
+      0
+    ],
+    "closure:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:moved": [
+      99,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      31,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "agree_column_subject": 8,
+    "source_phantom_column": 3,
+    "agree_line_style": 4,
+    "hover_dangling_if_it_does": 2,
+    "ref_target_rustc_mismatch": 2,
+    "borrow_holder_rustc_mismatch": 2
+  }
+}

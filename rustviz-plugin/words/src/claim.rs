@@ -1,5 +1,5 @@
 //! A claim and its certainty are also the data exported for independent checks.
-use super::{TypeName,Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
+use super::{Callee,TypeName,Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
 use serde::Serialize;
 use crate::Wording as W;
 
@@ -39,28 +39,50 @@ impl How {
     pub fn adjective(self) -> &'static str { if self == How::Shared { "immutable" } else { "mutable" } }
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub enum Environment {
+    #[serde(rename="the closure")] Closure,
+    #[serde(rename="the async block")] AsyncBlock,
+}
+impl Environment {
+    pub fn name(self)->Name { match self {
+        Self::Closure=>Name::closure(),
+        Self::AsyncBlock=>"the async block".into(),
+    }}
+}
+
 /// Where a value goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum To {
     /// A variable, or the caller.
     Place(Name),
     /// A call, a closure, a `match`: in the words of the page.
-    Into(String),
+    Into(Callee),
+    #[serde(rename="Into")]
+    Capture(Environment),
     /// Into a struct, tuple or variant that is made here, by its name in the source.
     New { noun: Option<TypeName> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub enum By { Call(String), ThisLine, ForLoop, Holder(Keeper), Closure(Name) }
+pub enum By { Call(Callee), ThisLine, ForLoop, Holder(Keeper), Closure(Name), AsyncBlock(Name) }
+
+impl By {
+    pub fn environment(kind:Environment,what:Name)->Self {match kind {
+        Environment::Closure=>Self::Closure(what),
+        Environment::AsyncBlock=>Self::AsyncBlock(what),
+    }}
+}
 
 impl std::fmt::Display for By {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Call(name) => f.write_str(name),
+            Self::Call(name) => f.write_str(name.label()),
             Self::ThisLine => f.write_str("This line"),
             Self::ForLoop => f.write_str("The loop"),
             Self::Holder(h) => h.fmt(f),
             Self::Closure(what) => write!(f,"The closure {what}"),
+            Self::AsyncBlock(what) => write!(f,"The async block {what}"),
         }
     }
 }
@@ -93,7 +115,7 @@ pub enum Claim {
     GetsNew { what: Name, noun: TypeName },
     CallerGetsThis { noun: TypeName },
     Passed { noun: TypeName, to: Name },
-    ResultIsTemporary { of: String, noun: TypeName },
+    ResultIsTemporary { of: Callee, noun: TypeName },
     Moves { what: Name, to: To },
     CopiedTo { what: Name, to: Name, into: bool },
     CopiedIntoNew { what: Name, noun: Option<TypeName> },
@@ -141,6 +163,7 @@ fn rows(lines: &[Row]) -> String {
     list(&names,"or")
 }
 
+#[derive(PartialEq,Eq)]
 struct Filled {
     form: W,
     fields: Vec<(&'static str, String)>,
@@ -225,9 +248,10 @@ impl Claim {
             GetsNew { what, noun } => fill!(if may { W::MayGets } else { W::Gets },"x"=what,"T"=noun.label()),
             CallerGetsThis { noun } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun.label()),
             Passed { noun, to } => fill!(W::Passed,"x"=to,"T"=noun.label()),
-            ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of,"T"=noun.label()),
+            ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of.label(),"T"=noun.label()),
             Moves { what, to: To::Place(to) } => fill!(if may { W::MayMove } else { W::Move },"x"=what,"y"=to),
-            Moves { what, to: To::Into(f) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=f),
+            Moves { what, to: To::Into(f) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=f.label()),
+            Moves { what, to: To::Capture(kind) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=kind.name()),
             Moves { what, to: To::New { noun } } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=new(noun)),
             CopiedTo { what, to, into:false } => fill!(if may { W::MayCopy } else { W::Copy },"x"=what,"y"=to),
             CopiedTo { what, to, into:true } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=to),
@@ -293,6 +317,14 @@ pub struct Sentence {
     pub may: bool,
     pub claim: Claim,
 }
+impl Sentence {
+    /// The same spelling with the same arguments and condition has a
+    /// single place in a caption, even when the loan numbers differ.
+    pub(super) fn same_wording(&self,other:&Self)->bool {
+        self.when==other.when && self.may==other.may &&
+        self.claim.fill(self.may)==other.claim.fill(other.may)
+    }
+}
 impl Serialize for Case { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.serialize_str(self.words().trim_end_matches(", ")) } }
 impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when: None, may:false, claim } } }
 
@@ -301,7 +333,7 @@ impl From<Claim> for Sentence { fn from(claim: Claim) -> Self { Sentence { when:
 pub type Text = Vec<Sentence>;
 
 /// Write the introduction once, even when several facts hold under it.
-pub fn print(text: &[Sentence]) -> String {
+pub fn print<'a>(text: impl IntoIterator<Item=&'a Sentence>) -> String {
     let mut result = String::new();
     let mut last = None;
     for s in text {
@@ -348,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_claim_goes_out_as_data() {
-        let s = Sentence { may:false, when: Some(Case::EachPass), claim: Claim::BorrowMade { reborrow: false, by: By::Call("f".into()), loan: Loan::of_a_test("v", How::Shared), then: Then::For(vec![Keeper::of_a_test("r")]) } };
+        let s = Sentence { may:false, when: Some(Case::EachPass), claim: Claim::BorrowMade { reborrow: false, by: By::Call(Callee::written("f",0..1).unwrap()), loan: Loan::of_a_test("v", How::Shared), then: Then::For(vec![Keeper::of_a_test("r")]) } };
         assert_eq!(serde_json::to_string(&s).unwrap(),
             r#"{"when":"On each pass","claim":{"BorrowMade":{"by":{"Call":"f"},"what":{"text":"v"},"how":"Shared","loan":0,"then":{"For":[{"text":"r"}]}}}}"#);
     }
@@ -371,8 +403,8 @@ mod coverage {
             IsReference { what:"r".into(), how:How::Mutable, to:name() },
             IsBorrowing { what:who(), noun:crate::TypeName::of(crate::TypeForm::Rust("Option".parse().unwrap())), borrows:vec![loan()] },
             PassingMutable {what:name(),binding:None}, OtherPathBeside, GetsNew { what:name(), noun:noun() }, CallerGetsThis { noun:noun() },
-            ResultIsTemporary { of:"f".into(), noun:noun() }, Passed { noun:noun(), to:name() },
-            Moves { what:name(), to:To::Place("y".into()) }, Moves { what:name(), to:To::Into("f".into()) },
+            ResultIsTemporary { of:Callee::written("f",0..1).unwrap(), noun:noun() }, Passed { noun:noun(), to:name() },
+            Moves { what:name(), to:To::Place("y".into()) }, Moves { what:name(), to:To::Into(Callee::written("f",0..1).unwrap()) },
             CopiedTo { what:"i".into(), to:"n".into(), into:false },
             CopiedTo { what:"i".into(), to:"f".into(), into:true },
             Reads { what:name(), discriminant:true }, Changes { what:name() },
@@ -380,7 +412,7 @@ mod coverage {
             BorrowEnds { last:None, loans:loan().into(), branch:false },
             OutOfScope { what:name() }, ItsDropped { noun:noun() }, DroppedIfThere,
             ItMovedOut { lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
-            Reserved { by:By::Call("push".into()), loan:Loan::of_a_test("v",How::Mutable) },
+            Reserved { by:By::Call(Callee::written("push",0..4).unwrap()), loan:Loan::of_a_test("v",How::Mutable) },
             Guard { what:name() }, RawPointer { what:"p".into(), to:name() },
             Signature { of:"first".into(), result:"r".into(), inputs:["a".into(),"b".into()] },
             UntilDrop { loan:loan(), holder:who(), line:crate::printed(9) },
@@ -399,7 +431,7 @@ mod coverage {
             data.push(MovedOut { what:vec!["s.a".into()], lines:vec![crate::printed(5)], may:b, whole:Some(name()), until_new:false });
             for c in [false,true] {
                 data.push(MovedOut { what:vec![name()], lines:vec![crate::printed(5)], may:b, whole:None, until_new:c });
-                data.push(BorrowMade { by:By::Call("f".into()), loan:loan(), then:if c { Then::OnlyHere } else { Then::Made }, reborrow:b });
+                data.push(BorrowMade { by:By::Call(Callee::written("f",0..1).unwrap()), loan:loan(), then:if c { Then::OnlyHere } else { Then::Made }, reborrow:b });
                 for how in [How::Shared, How::Mutable] {
                     data.push(Borrowed { loan:Loan::of_a_test("s",how), by:vec![who()], may:b, line:c.then(||Deadline::after(crate::printed(1),crate::printed(7)).unwrap()) });
                 }
@@ -422,7 +454,7 @@ mod coverage {
         assert_eq!(data[1].long(),"x holds an i32");
         assert_eq!(data[2].long(),"r is a mutable reference to s");
         assert!(data.iter().any(|c| c.long() == "Its value moved on L4 or L6, so nothing is dropped here"));
-        assert_eq!(BorrowMade { by:By::Call("fill".into()), loan:Loan::of_a_test("what v points to",How::Mutable),
+        assert_eq!(BorrowMade { by:By::Call(Callee::written("fill",0..4).unwrap()), loan:Loan::of_a_test("what v points to",How::Mutable),
              then:Then::OnlyHere, reborrow:true }.long(), "fill reborrows what v points to mutably until it returns");
     }
 

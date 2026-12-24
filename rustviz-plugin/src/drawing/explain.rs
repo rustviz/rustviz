@@ -31,7 +31,7 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     }
     if v.borrowed_capture(s) {
         rules.push(Rule::Declaration {
-            what: Name::closure(),
+            what: t.environment.name(),
             rule: Declaration::BehindReference { target: what.clone() },
         });
     }
@@ -47,11 +47,8 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     rules
 }
 
-pub(crate) fn call_name(t:&Table,n:Point) -> String {
-    let call = t.steps[n].call.as_ref().expect("call endpoint");
-    if t.source.loop_call(n) { return "the loop".into(); }
-    if call.macro_def.is_some() { return call.written.clone(); }
-    call.name.clone()
+pub(crate) fn call_name(t:&Table,n:Point) -> rustviz_words::Callee {
+    t.steps[n].invocation().expect("call endpoint").name.clone()
 }
 
 /// What a loan is held by when all the live local names belong to
@@ -99,7 +96,7 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
 
 fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
     let by=match access {
-        SharedAccess::Environment=>NonEmpty::one(Keeper(Name::closure())),
+        SharedAccess::Environment=>NonEmpty::one(Keeper(t.environment.name())),
         SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
     };
     let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
@@ -172,7 +169,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
             Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {
                 if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
-                    if t.steps[n].call.is_some() {
+                    if t.steps[n].invocation().is_some() {
                         return Status::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
                     }
                 }

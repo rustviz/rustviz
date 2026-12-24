@@ -2,31 +2,15 @@
 //! are needed here only. A page receives local body numbers, source
 //! places and the final aliases of columns that share a label.
 use super::{PlaceId, Point, Storage, Table};
-use crate::drawing::{explain::call_name, family, Plan};
-use crate::expr_visitor_utils::{display_text, fn_key, static_of_path};
-use rustc_hir::{
-    self as hir,
-    def::{DefKind, Res},
-    def_id::{DefId, LocalDefId},
-    Expr, ExprKind, HirId, QPath,
-};
-use rustc_middle::ty::TyCtxt;
+use crate::drawing::{family, Plan};
+use rustc_hir::def_id::{DefId, LocalDefId};
+use rustviz_page::code::{display_text, CodeLines};
 use rustviz_page::{data::*, rows::ModelRow};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-pub(crate) fn declared_static(tcx: TyCtxt<'_>, owner: LocalDefId) -> Option<rustc_span::Ident> {
-    if !matches!(tcx.def_kind(owner), DefKind::Static { .. }) {
-        return None;
-    }
-    tcx.hir_node_by_def_id(owner).ident()
-}
-
 #[derive(Default)]
 pub(crate) struct DrawingColumns {
-    pub occurrences: crate::annotated_source_gen::Occurrences,
-    /// One HIR access can be visited in the declaring body and the closure.
-    pub field_tokens: HashMap<HirId, (usize, usize, bool)>,
-    pub functions: HashMap<String, u64>,
+    pub links: super::tokens::Links,
     headers: HashMap<LocalDefId, ModelRow>,
     columns: BTreeMap<u64, Column>,
 }
@@ -42,7 +26,7 @@ impl DrawingColumns {
     /// the actual source row distinct for adjacent or overlapping bodies.
     pub fn start(
         &mut self,
-        tcx: TyCtxt<'_>,
+        tcx: super::TyCtxt<'_>,
         owner: LocalDefId,
         row: usize,
         closure: bool,
@@ -60,16 +44,6 @@ impl DrawingColumns {
             body: BodyId(owner.local_def_index.as_u32()),
             line,
         }
-    }
-
-    pub fn root(&self, hash: u64) -> bool {
-        self.columns
-            .get(&hash)
-            .is_some_and(|c| c.places.iter().any(|p| p.projection.is_empty()))
-    }
-
-    pub fn contains(&self, hash: u64) -> bool {
-        self.columns.contains_key(&hash)
     }
 
     pub fn finish(self) -> Columns {
@@ -156,63 +130,19 @@ fn aliases(columns: &BTreeMap<u64, Column>) -> BTreeMap<u64, String> {
     ids
 }
 
-#[derive(Default)]
-pub(crate) struct BodyColumnIndex {
-    pub by_name: BTreeMap<String, u64>,
-    by_hir: HashMap<HirId, (u64, String)>,
-    pub by_static: HashMap<DefId, u64>,
-}
-
-impl BodyColumnIndex {
-    pub fn binding(&self, id: HirId) -> Option<(u64, &str)> {
-        self.by_hir.get(&id).map(|(h, n)| (*h, n.as_str()))
-    }
-
-    pub fn path_hash(
-        &self,
-        path: &hir::Path<'_>,
-        tcx: TyCtxt<'_>,
-        drawing: &DrawingColumns,
-    ) -> Option<u64> {
-        match path.res {
-            Res::Local(id) => self.binding(id).map(|(h, _)| h),
-            Res::Def(DefKind::Static { .. }, d) => self.by_static.get(&d).copied(),
-            _ => drawing
-                .functions
-                .get(&fn_key(tcx.hir_name(path.segments[0].hir_id).as_str()))
-                .copied(),
-        }
-    }
-
-    pub fn place_name(&self, expr: &Expr<'_>, tcx: TyCtxt<'_>) -> Option<String> {
-        match expr.kind {
-            ExprKind::Path(QPath::Resolved(_, p)) => match p.res {
-                Res::Local(id) => self.binding(id).map(|(_, n)| n.to_owned()),
-                _ => static_of_path(p).map(|d| tcx.def_path_str(d)),
-            },
-            ExprKind::Field(base, ident) => Some(format!(
-                "{}.{}",
-                self.place_name(base, tcx)?,
-                ident.as_str()
-            )),
-            _ => None,
-        }
-    }
-}
-
 /// Register each slot once, indexing guard aliases by written slot.
 /// Calls are already keyed by point and scoped to one body.
 pub(crate) fn register(
-    tcx: TyCtxt<'_>,
+    file: &super::file::Source,
+    code: &mut CodeLines,
     t: &Table,
     plan: &mut Plan,
     start: FunctionStart,
     counter: &mut usize,
     drawing: &mut DrawingColumns,
-) -> (BodyColumnIndex, BTreeMap<Point, Function>) {
+) -> BTreeMap<Point, Function> {
     use ResourceAccessPoint as Rap;
     let header = drawing.headers[&t.def.expect_local()];
-    let mut idx = BodyColumnIndex::default();
     let mut groups = BTreeMap::new();
     let parents = plan.slots.iter().map(|&s| family(t, s)).collect::<Vec<_>>();
     let families: BTreeSet<_> = plan
@@ -254,21 +184,9 @@ pub(crate) fn register(
             );
         }
         let name = col.name.clone();
-        if let Some(bind) = t
-            .source
-            .bindings
-            .get(&s)
-            .filter(|_| !field && !v.temporary())
-        {
-            idx.by_hir.insert(bind.id, (hash, name.clone()));
-        }
         if families.contains(&s) {
             groups.insert(s, hash);
         }
-        if let Some(def) = v.static_def.filter(|_| !field) {
-            idx.by_static.insert(def, hash);
-        }
-        idx.by_name.insert(name.clone(), hash);
         let kind = if v.storage == Storage::Static && !field {
             ColumnKind::Static
         } else if v.storage != Storage::Static && v.ty.reference.is_some() {
@@ -302,18 +220,5 @@ pub(crate) fn register(
             },
         );
     }
-    let mut calls = BTreeMap::new();
-    for (n, step) in t.steps.iter().enumerate() {
-        let Some(call) = &step.call else { continue };
-        let name = call_name(t, n);
-        let hash = *drawing
-            .functions
-            .entry(fn_key(&name))
-            .or_insert_with(&mut allocate);
-        if let Some(d) = call.callee.and_then(|d| tcx.opt_item_name(d)) {
-            drawing.functions.entry(fn_key(d.as_str())).or_insert(hash);
-        }
-        calls.insert(n, Function { name, hash });
-    }
-    (idx, calls)
+    drawing.links.body(t, plan, file, code, counter)
 }

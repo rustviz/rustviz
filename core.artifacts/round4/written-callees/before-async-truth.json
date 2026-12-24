@@ -1,0 +1,990 @@
+{
+  "causes": {
+    "act": [
+      1046,
+      639
+    ],
+    "arrow": [
+      618,
+      329
+    ],
+    "condition": [
+      10,
+      4
+    ],
+    "dest": [
+      3261,
+      623
+    ],
+    "drop": [
+      64,
+      49
+    ],
+    "ended": [
+      12,
+      9
+    ],
+    "holder": [
+      48,
+      27
+    ],
+    "how": [
+      64,
+      19
+    ],
+    "kept": [
+      68,
+      21
+    ],
+    "left out": [
+      23,
+      8
+    ],
+    "mode": [
+      524,
+      406
+    ],
+    "one end": [
+      1428,
+      761
+    ],
+    "part": [
+      272,
+      143
+    ],
+    "paths": [
+      239,
+      87
+    ],
+    "place": [
+      603,
+      246
+    ],
+    "scope": [
+      70,
+      43
+    ],
+    "state": [
+      478,
+      246
+    ],
+    "stretch": [
+      154,
+      46
+    ],
+    "type": [
+      385,
+      53
+    ],
+    "until": [
+      287,
+      93
+    ]
+  },
+  "forms": {
+    "arrow/arrow": {
+      "contradicted": [
+        618,
+        329
+      ]
+    },
+    "arrow/oneend": {
+      "contradicted": [
+        1428,
+        761
+      ]
+    },
+    "drop/dropped": {
+      "confirmed": [
+        9990,
+        3714
+      ],
+      "contradicted": [
+        226,
+        154
+      ],
+      "undecided": [
+        285,
+        137
+      ]
+    },
+    "drop/itsmoved": {
+      "confirmed": [
+        3,
+        3
+      ]
+    },
+    "drop/notdropped": {
+      "confirmed": [
+        3492,
+        1591
+      ],
+      "contradicted": [
+        6,
+        5
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "drop/old": {
+      "confirmed": [
+        418,
+        269
+      ],
+      "contradicted": [
+        2,
+        2
+      ],
+      "undecided": [
+        65,
+        36
+      ]
+    },
+    "drop/oldmaybe": {
+      "confirmed": [
+        234,
+        86
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        10,
+        7
+      ]
+    },
+    "drop/scope": {
+      "confirmed": [
+        25435,
+        4603
+      ],
+      "contradicted": [
+        54,
+        44
+      ],
+      "undecided": [
+        25,
+        12
+      ]
+    },
+    "drop/stillmaybe": {
+      "confirmed": [
+        1334,
+        658
+      ],
+      "contradicted": [
+        17,
+        12
+      ],
+      "undecided": [
+        61,
+        46
+      ]
+    },
+    "holder/borrowed": {
+      "confirmed": [
+        12889,
+        1990
+      ],
+      "contradicted": [
+        341,
+        214
+      ],
+      "undecided": [
+        166,
+        46
+      ]
+    },
+    "holder/borrows": {
+      "confirmed": [
+        5400,
+        1412
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        9,
+        6
+      ]
+    },
+    "holder/going": {
+      "confirmed": [
+        2038,
+        578
+      ],
+      "contradicted": [
+        2,
+        1
+      ],
+      "undecided": [
+        10,
+        5
+      ]
+    },
+    "holder/lend": {
+      "confirmed": [
+        50421,
+        4229
+      ],
+      "contradicted": [
+        202,
+        62
+      ],
+      "undecided": [
+        77,
+        24
+      ]
+    },
+    "holder/points": {
+      "confirmed": [
+        7682,
+        980
+      ],
+      "contradicted": [
+        22,
+        12
+      ],
+      "undecided": [
+        29,
+        6
+      ]
+    },
+    "move/building": {
+      "confirmed": [
+        1950,
+        592
+      ],
+      "contradicted": [
+        24,
+        19
+      ]
+    },
+    "move/callergets": {
+      "confirmed": [
+        5649,
+        1732
+      ],
+      "contradicted": [
+        5,
+        3
+      ],
+      "undecided": [
+        17,
+        15
+      ]
+    },
+    "move/moves": {
+      "confirmed": [
+        20691,
+        3085
+      ],
+      "contradicted": [
+        3245,
+        648
+      ],
+      "undecided": [
+        58,
+        23
+      ]
+    },
+    "move/newvalue": {
+      "confirmed": [
+        47958,
+        4494
+      ],
+      "contradicted": [
+        149,
+        54
+      ],
+      "undecided": [
+        81,
+        34
+      ]
+    },
+    "move/param": {
+      "confirmed": [
+        17580,
+        3087
+      ],
+      "contradicted": [
+        56,
+        24
+      ]
+    },
+    "reason/changes": {
+      "confirmed": [
+        1665,
+        942
+      ],
+      "undecided": [
+        4,
+        3
+      ]
+    },
+    "reason/reads": {
+      "confirmed": [
+        5427,
+        2399
+      ],
+      "contradicted": [
+        1495,
+        984
+      ],
+      "undecided": [
+        12,
+        12
+      ]
+    },
+    "state/gone": {
+      "confirmed": [
+        114,
+        47
+      ]
+    },
+    "state/limit": {
+      "confirmed": [
+        4048,
+        854
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "state/mayhave": {
+      "confirmed": [
+        2737,
+        567
+      ],
+      "contradicted": [
+        1,
+        1
+      ],
+      "undecided": [
+        17,
+        12
+      ]
+    },
+    "state/moved": {
+      "confirmed": [
+        10803,
+        1694
+      ],
+      "contradicted": [
+        3,
+        2
+      ],
+      "undecided": [
+        87,
+        40
+      ]
+    },
+    "state/none": {
+      "confirmed": [
+        818,
+        170
+      ],
+      "undecided": [
+        6,
+        3
+      ]
+    },
+    "state/partly": {
+      "confirmed": [
+        4003,
+        787
+      ],
+      "contradicted": [
+        83,
+        27
+      ],
+      "undecided": [
+        185,
+        72
+      ]
+    },
+    "state/readonly": {
+      "confirmed": [
+        9026,
+        1473
+      ],
+      "contradicted": [
+        140,
+        103
+      ]
+    },
+    "state/reserved": {
+      "confirmed": [
+        15,
+        9
+      ],
+      "contradicted": [
+        3,
+        2
+      ],
+      "undecided": [
+        48,
+        17
+      ]
+    },
+    "state/some": {
+      "confirmed": [
+        313,
+        55
+      ],
+      "contradicted": [
+        15,
+        7
+      ]
+    },
+    "state/value": {
+      "confirmed": [
+        120319,
+        4672
+      ],
+      "contradicted": [
+        409,
+        142
+      ],
+      "undecided": [
+        210,
+        110
+      ]
+    },
+    "unread/": {
+      "undecided": [
+        360,
+        234
+      ]
+    },
+    "until/ends": {
+      "confirmed": [
+        19650,
+        2271
+      ],
+      "contradicted": [
+        823,
+        251
+      ],
+      "undecided": [
+        17,
+        6
+      ]
+    },
+    "until/stretches": {
+      "confirmed": [
+        154,
+        90
+      ],
+      "contradicted": [
+        26,
+        11
+      ],
+      "undecided": [
+        1,
+        1
+      ]
+    },
+    "when/borrowed": {
+      "contradicted": [
+        1,
+        1
+      ]
+    },
+    "when/building": {
+      "confirmed": [
+        59,
+        19
+      ]
+    },
+    "when/callergets": {
+      "confirmed": [
+        1267,
+        358
+      ],
+      "undecided": [
+        2,
+        1
+      ]
+    },
+    "when/changes": {
+      "confirmed": [
+        11,
+        10
+      ]
+    },
+    "when/dropped": {
+      "confirmed": [
+        567,
+        335
+      ],
+      "contradicted": [
+        18,
+        12
+      ],
+      "undecided": [
+        8,
+        6
+      ]
+    },
+    "when/ends": {
+      "confirmed": [
+        1167,
+        317
+      ],
+      "contradicted": [
+        39,
+        11
+      ]
+    },
+    "when/going": {
+      "confirmed": [
+        2,
+        1
+      ]
+    },
+    "when/itsmoved": {
+      "confirmed": [
+        4,
+        3
+      ]
+    },
+    "when/lend": {
+      "confirmed": [
+        64,
+        24
+      ]
+    },
+    "when/moves": {
+      "confirmed": [
+        101,
+        27
+      ],
+      "contradicted": [
+        160,
+        44
+      ]
+    },
+    "when/newvalue": {
+      "confirmed": [
+        1700,
+        978
+      ],
+      "contradicted": [
+        20,
+        5
+      ],
+      "undecided": [
+        6,
+        3
+      ]
+    },
+    "when/notdropped": {
+      "confirmed": [
+        350,
+        174
+      ]
+    },
+    "when/old": {
+      "confirmed": [
+        24,
+        12
+      ]
+    },
+    "when/oldmaybe": {
+      "confirmed": [
+        3,
+        3
+      ]
+    },
+    "when/reads": {
+      "confirmed": [
+        13,
+        12
+      ],
+      "contradicted": [
+        7,
+        7
+      ]
+    },
+    "when/scope": {
+      "confirmed": [
+        2212,
+        774
+      ],
+      "undecided": [
+        24,
+        18
+      ]
+    },
+    "when/stillmaybe": {
+      "confirmed": [
+        55,
+        38
+      ],
+      "contradicted": [
+        12,
+        11
+      ]
+    },
+    "when/stretches": {
+      "confirmed": [
+        1,
+        1
+      ]
+    }
+  },
+  "groups": {
+    "arrow": {
+      "contradicted": [
+        2046,
+        1011
+      ]
+    },
+    "drop": {
+      "confirmed": [
+        40906,
+        4604
+      ],
+      "contradicted": [
+        306,
+        202
+      ],
+      "undecided": [
+        447,
+        205
+      ]
+    },
+    "holder": {
+      "confirmed": [
+        78430,
+        4251
+      ],
+      "contradicted": [
+        568,
+        272
+      ],
+      "undecided": [
+        291,
+        74
+      ]
+    },
+    "move": {
+      "confirmed": [
+        93828,
+        4703
+      ],
+      "contradicted": [
+        3479,
+        709
+      ],
+      "undecided": [
+        156,
+        56
+      ]
+    },
+    "reason": {
+      "confirmed": [
+        7092,
+        2761
+      ],
+      "contradicted": [
+        1495,
+        984
+      ],
+      "undecided": [
+        16,
+        12
+      ]
+    },
+    "state": {
+      "confirmed": [
+        152196,
+        4673
+      ],
+      "contradicted": [
+        654,
+        274
+      ],
+      "undecided": [
+        554,
+        241
+      ]
+    },
+    "unread": {
+      "undecided": [
+        360,
+        234
+      ]
+    },
+    "until": {
+      "confirmed": [
+        19804,
+        2283
+      ],
+      "contradicted": [
+        849,
+        261
+      ],
+      "undecided": [
+        18,
+        7
+      ]
+    },
+    "when": {
+      "confirmed": [
+        7600,
+        1117
+      ],
+      "contradicted": [
+        257,
+        84
+      ],
+      "undecided": [
+        40,
+        23
+      ]
+    }
+  },
+  "questions_programs": {
+    "confirmed": [
+      399856,
+      4704
+    ],
+    "contradicted": [
+      9654,
+      2459
+    ],
+    "undecided": [
+      1882,
+      711
+    ]
+  },
+  "witnesses": {
+    "act": {
+      "cause": "act",
+      "form": "reads",
+      "kind": "reason",
+      "mark": "self@b7_p0.balance@L8:dot:acquire+test",
+      "program": "c1__bank_withdraw",
+      "reason": "self.balance is written on L8",
+      "sentence": "This line reads self.balance.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "arrow": {
+      "cause": "arrow",
+      "form": "arrow",
+      "kind": "arrow",
+      "mark": "join>the_temporary_String@L16:arrow:move",
+      "program": "c1__iter_zip_scores",
+      "reason": "it doesn't name the_temporary_String: nothing in it goes from join to the_temporary_String",
+      "sentence": "The temporary String gets a String.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "condition": {
+      "cause": "condition",
+      "form": "ends",
+      "kind": "when",
+      "mark": "a>x@L15:arrow:static_die",
+      "program": "edition2024/if_let_chain_else_try",
+      "reason": "a is used again on L16; it is true the other way round",
+      "sentence": "When ? succeeds, a isn’t used on this branch, so the immutable borrow of x ends here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "dest": {
+      "cause": "dest",
+      "form": "moves",
+      "kind": "move",
+      "mark": "value>+@L10:arrow:copy",
+      "program": "c1__box_list_sum",
+      "reason": "value goes into add, not to +",
+      "sentence": "value is copied into +.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "drop": {
+      "cause": "drop",
+      "form": "dropped",
+      "kind": "drop",
+      "mark": "s@L7:dot:owner_go_out_of_scope",
+      "program": "approx_async_135",
+      "reason": "s moved out before: nothing is dropped",
+      "sentence": "Its String is dropped here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "ended": {
+      "cause": "ended",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "a@b10_p1@L45:dot:borrow",
+      "program": "assign_branch_struct_fields_1483",
+      "reason": "h2 isn't used any more; r keeps the borrow of a; rustc: borrow later used by `r`",
+      "sentence": "r borrows a immutably. a stays borrowed until h2 is dropped on L52.",
+      "verdict": "contradicted",
+      "way": "both"
+    },
+    "holder": {
+      "cause": "holder",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "songs@L24-25:line:partial_privilege",
+      "program": "e1__playlist_split_by_length",
+      "reason": "L24-25: on a path here songs's borrow is held by short, not by long and longest; rustc: borrow later used by `long`",
+      "sentence": "songs is borrowed immutably by long and longest.",
+      "verdict": "contradicted",
+      "way": "both"
+    },
+    "how": {
+      "cause": "how",
+      "form": "ends",
+      "kind": "until",
+      "mark": "x2>s@b18_p6@L52:arrow:static_die",
+      "program": "downgrade_ends_1414",
+      "reason": "rustc's loan of s is mutable, not immutable",
+      "sentence": "x2 isn’t used on this branch, so the immutable borrow of s ends here.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "kept": {
+      "cause": "kept",
+      "form": "ends",
+      "kind": "until",
+      "mark": "k@b5_p2>b@b5_p2@L16:arrow:mutable_die",
+      "program": "array_moved_mut_params_one_end_1337",
+      "reason": "k is used again on L17",
+      "sentence": "k isn’t used on this branch, so the mutable borrow of what b points to ends here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "left out": {
+      "cause": "left out",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "data@b26_p1@L195-196:line:revoked_privilege",
+      "program": "aggregate_hold_end_1941",
+      "reason": "L195-196: y keeps the borrow of an element of data too, and isn't named",
+      "sentence": "An element of data is borrowed mutably by x.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "mode": {
+      "cause": "mode",
+      "form": "moves",
+      "kind": "move",
+      "mark": "bonus@b4_p1>+@L12:arrow:copy",
+      "program": "c1__iter_zip_scores",
+      "reason": "bonus is only borrowed on L12",
+      "sentence": "bonus is copied into +.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "one end": {
+      "cause": "one end",
+      "form": "oneend",
+      "kind": "arrow",
+      "mark": "cell>row@L7:arrow:mutable_die",
+      "program": "c1__matrix_double_all",
+      "reason": "it doesn't name cell: nothing in it goes from cell to row",
+      "sentence": "After the last pass, the mutable borrow of what row points to ends here.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "part": {
+      "cause": "part",
+      "form": "dropped",
+      "kind": "drop",
+      "mark": "node@b10_p1@L21:dot:owner_go_out_of_scope",
+      "program": "c1__box_stack",
+      "reason": "a part of node moved out before: only the rest is dropped",
+      "sentence": "Its Box is dropped here.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "paths": {
+      "cause": "paths",
+      "form": "moves",
+      "kind": "move",
+      "mark": "x1>r1@L9:arrow:copy",
+      "program": "arm_binding_value_1327",
+      "reason": "x1 is copied on only some of the ways over L9",
+      "sentence": "x1 is copied to r1.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "place": {
+      "cause": "place",
+      "form": "ends",
+      "kind": "until",
+      "mark": "matrix@L28:dot:return",
+      "program": "c1__matrix_struct",
+      "reason": "rustc has no loan of matrix on L28",
+      "sentence": "The immutable borrow of matrix ends here.",
+      "verdict": "contradicted",
+      "way": "loan"
+    },
+    "scope": {
+      "cause": "scope",
+      "form": "scope",
+      "kind": "drop",
+      "mark": "best@L13:dot:duplicate+owner_go_out_of_scope",
+      "program": "c2__search_raise_best",
+      "reason": "best's scope ends on L14, not on L13",
+      "sentence": "best goes out of scope.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "state": {
+      "cause": "state",
+      "form": "borrowed",
+      "kind": "holder",
+      "mark": "first@b9_p1@L26:dot:duplicate+parameter",
+      "program": "c3__game_tictactoe_turns",
+      "reason": "no borrow of first is in force here",
+      "sentence": "first is borrowed immutably by the closure.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "stretch": {
+      "cause": "stretch",
+      "form": "lend",
+      "kind": "holder",
+      "mark": "log@b5_p0@L12:dot:borrow",
+      "program": "d__closure_07_log",
+      "reason": "the borrow of log goes on behind L12",
+      "sentence": "repeat borrows log mutably until it returns.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "type": {
+      "cause": "type",
+      "form": "value",
+      "kind": "state",
+      "mark": "address@L42-43:line:partial_privilege",
+      "program": "aggregate_reborrow_1657",
+      "reason": "L42-43: address is a `*const i32`, not a raw pointer",
+      "sentence": "address holds a raw pointer.",
+      "verdict": "contradicted",
+      "way": "read"
+    },
+    "until": {
+      "cause": "until",
+      "form": "ends",
+      "kind": "until",
+      "mark": "self.lengths@L16:dot:return",
+      "program": "e3__cache_word_length",
+      "reason": "no borrow of self.lengths ends on L16: it ends on L10, L13",
+      "sentence": "The immutable borrow of self.lengths ends here.",
+      "verdict": "contradicted",
+      "way": "read"
+    }
+  }
+}

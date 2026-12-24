@@ -1,0 +1,13 @@
+{
+  "compared": 4706,
+  "before": 125740,
+  "after": 138137,
+  "changes": {
+    "lost Column": 605,
+    "gained Function": 11552,
+    "gained Column": 1297,
+    "gained unlinked": 229,
+    "lost Function": 69,
+    "lost unlinked": 7
+  }
+}

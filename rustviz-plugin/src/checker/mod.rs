@@ -27,6 +27,9 @@ mod graph;
 pub(crate) use graph::*;
 mod places;
 pub(crate) use places::*;
+mod calls;
+pub(crate) mod names;
+mod tokens;
 mod events;
 pub(crate) use events::*;
 mod dataflow;
@@ -54,6 +57,7 @@ pub(crate) use loans::*;
 /// All identities and queries of a single borrow-checked body. The result
 /// owns no rustc context or MIR. Locations and local numbers are just keys.
 pub(crate) struct Table {
+    pub environment:rustviz_words::Environment,
     pub def: DefId,
     pub name: String,
     pub source: BodySource,
@@ -93,14 +97,14 @@ impl Table {
     }
 }
 
-pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visitor_utils::BindingNameCache,
+pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&names::BindingNameCache,
                          panel:&rustviz_words::Panel)->Table {
     let raw = crate::checker::session::facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
     let mut surface=source::surface(tcx,def);
     let mut p=Places::new(tcx,b,&mut surface,names);
-    let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p);
+    let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p, &surface.calls);
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
@@ -113,7 +117,7 @@ pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visit
     let cleanup=destruction::occurrences(&graph,&source,&p.vars,&flow,&destruction);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
-    let mut table=Table { panel:panel.clone(),cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
     table.expansions=expansions::analyze(&table);
     table
 }

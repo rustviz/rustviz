@@ -9,7 +9,6 @@ use crate::checker::session;
 use crate::RVPluginArgs;
 use crate::checker::file::Source;
 use crate::rustviz_library::rv::Rustviz;
-use crate::expr_visitor_utils::fn_key;
 
 /// True for top-level items the user did not write: anything whose
 /// span comes from a macro expansion, e.g. the `impl Debug for T`
@@ -100,9 +99,8 @@ pub(crate) fn render_crate(
   // tidy when fns at the end of the file are removed).
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut a_line_map = rustviz_page::code::CodeLines::new(a_map);
-  let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
   let mut drawing_columns = checker::columns::DrawingColumns::default();
-  let bindings = crate::expr_visitor_utils::BindingNameCache::default();
+  let bindings = crate::checker::names::BindingNameCache::default();
   let mut rap_hash_num: usize = 1;
   use crate::{checker,drawing};
   use rustviz_page::plan::Body;
@@ -168,6 +166,7 @@ pub(crate) fn render_crate(
         }
       }
     }
+    drawing_columns.links.declarations(tcx,item);
     match &item.kind {
       ItemKind::Struct(_ident, _generics, rustc_hir::VariantData::Struct { fields, .. }) => steps.push(Step::Fields(fields)),
       ItemKind::Fn { .. } => steps.push(Step::Body(item.owner_id.def_id)),
@@ -214,7 +213,7 @@ pub(crate) fn render_crate(
         // annotate all the struct fields (not one a macro wrote: its
         // line is the macro's, maybe in another file)
         for field in fields.iter().filter(|f| !f.span.from_expansion()) {
-          file.field(&mut a_line_map,field.ident,&mut owner_to_hash,&mut rap_hash_num);
+          drawing_columns.links.field(&file,&mut a_line_map,field,&mut rap_hash_num);
         }
         continue;
       }
@@ -267,7 +266,7 @@ pub(crate) fn render_crate(
       }
       crate::maybe_fail("model",&func);
       let mut plan=drawing::project(&t);
-      let (cols,calls)=checker::columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
+      let calls=checker::columns::register(&file,&mut a_line_map,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
       let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
@@ -283,8 +282,6 @@ pub(crate) fn render_crate(
       }
       let rows=t.source.sites.iter().map(|q|q.row).collect();
       let closure_frame=t.source.frame.clone();
-      crate::annotated_source_gen::annotate_body(tcx,hir_body,&file,&mut a_line_map,&owner_to_hash,
-          &cols,&mut drawing_columns,&HashSet::new(),&bindings);
       Body { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
     }));
     single_bodies.push(match working {
@@ -298,65 +295,6 @@ pub(crate) fn render_crate(
     rustc_errors::Diag::<()>::new(tcx.dcx(),rustc_errors::Level::Note,note.clone()).emit();
   }
 
-  // annotate items after visiting all function bodies since we can assign hashes to top-level structures in fn bodies
-  for id in tcx.hir_free_items() {
-    let item = tcx.hir_item(id);
-    if is_generated_item(item) || !in_target(item.span) {
-      continue;
-    }
-    // The fn's name on its line (not a fn a macro wrote: its line is the
-    // macro's, maybe in another file).
-    let mut annotate_fn = |fn_ident: rustc_span::Ident, line_span: rustc_span::Span| {
-      if line_span.from_expansion() || fn_ident.span.from_expansion() {
-        return;
-      }
-      file.mark(&mut a_line_map,fn_ident.span,true,||{
-        drawing_columns.functions.get(&fn_key(fn_ident.as_str())).copied().unwrap_or_else(||{
-          let h=rap_hash_num as u64;
-          rap_hash_num+=1;
-          h
-        })
-      });
-    };
-    match &item.kind {
-      ItemKind::Fn { sig: fn_sig, ident: fn_ident, .. } => {
-        if fn_ident.as_str() != "main" {
-          annotate_fn(*fn_ident, fn_sig.span);
-        }
-      }
-      ItemKind::Enum(_ident, _generics, e_def) => {
-        for variant in e_def.variants.iter() {
-          // The variant's own name; struct-like variants have no constructor
-          // fn (no ctor HirId), and no fn entry in the rap map, so nothing is
-          // annotated for them (#907).
-          let ctor_name = variant.ident.name.as_str().to_owned();
-          let parent_name = tcx.hir_name(tcx.parent_hir_id(variant.hir_id)).as_str().to_owned();
-          if let Some(&hash)=drawing_columns.functions.get(&fn_key(&format!("{parent_name}::{ctor_name}"))){
-            file.mark(&mut a_line_map,variant.ident.span,true,||hash);
-          }
-        }
-      }
-      ItemKind::Impl(imp) => {
-        for item_ref in imp.items.iter() {
-          let impl_item = tcx.hir_impl_item(*item_ref);
-          if matches!(impl_item.kind, rustc_hir::ImplItemKind::Fn(_, _)) {
-            annotate_fn(impl_item.ident, impl_item.ident.span);
-          }
-        }
-      }
-      ItemKind::Trait { items: trait_items, .. } => {
-        for item_ref in trait_items.iter() {
-          let trait_item = tcx.hir_trait_item(*item_ref);
-          if matches!(trait_item.kind, rustc_hir::TraitItemKind::Fn(_, rustc_hir::TraitFn::Provided(_))) {
-            annotate_fn(trait_item.ident, trait_item.ident.span);
-          }
-        }
-      }
-
-      _ => {}
-    }
-  }
-
   let facts=export.as_ref().map(|_| {
     let mut data=serde_json::to_value(inventory).expect("inventory");
     data["identity"]=single_bodies.iter().map(|b|serde_json::json!({
@@ -365,7 +303,7 @@ pub(crate) fn render_crate(
     })).collect();
     data
   });
-  drawing_columns.occurrences.apply(&file,&mut a_line_map,&drawing_columns);
+  drawing_columns.links.finish(&file,&mut a_line_map,&mut rap_hash_num);
   let observed=checking.then(||crate::checker::inspect::records(tcx,&in_target));
   let figure=rustviz_page::Figure {
       columns:drawing_columns.finish(),
