@@ -46,7 +46,14 @@ impl Evidence {
         Self {row:t.source.entrance(&t.graph,way),
               ..Self::new(t,fact,t.graph.edges[way].to,Some(way))}
     }
-    pub fn event(self,t:&Table,what:Event<Tip>) -> Reason {
+    pub fn event(mut self,t:&Table,what:Event<Tip>) -> Reason {
+        // The point of the call identifies the result. The occurrence
+        // of its receipt belongs to the binding that receives it.
+        if let Event::Transfer(Passage::Result {to,..})=&what {
+            if let Tip::Column(_,at)=to.at {
+                t.source.receipt(&mut self.arms,at);
+            }
+        }
         let when=t.source.case(&self.arms,self.row);
         Reason { site:self,data:Fact::Event {what,when} }
     }

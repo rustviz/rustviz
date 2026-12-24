@@ -121,6 +121,9 @@ pub(crate) struct Binding {
     pub id: hir::HirId,
     pub span: Span,
     pub uninitialized: bool,
+    /// A local is outside its own initializer. Its storage can be
+    /// filled earlier, e.g. by a block's tail on more than one arm.
+    pub visible_from: usize,
     pub name: String,
 }
 
@@ -185,6 +188,9 @@ impl BodySource {
         self.sites.iter().enumerate().map(|(n,s)|(n,s.row,s.position,s.loop_end,s.jump.is_some()))
     }
     pub fn heading(&self,v:&Variable)->usize {v.row}
+    pub fn visible_from(&self,v:&Variable)->usize {
+        self.bindings.get(&v.root()).map_or(0,|b|b.visible_from)
+    }
     pub fn loop_call(&self,n:Point) -> bool {self.sites[n].generated==Written::For}
     pub fn residual(&self,n:Point) -> bool {self.sites[n].jump==Some(Jump::Residual)}
     pub fn implicit(&self,n:Point,v:&Variable)->bool {
@@ -197,6 +203,13 @@ impl BodySource {
     pub fn event(&self,n:Point,way:Option<Way>)->(usize,Vec<usize>) {
         let site=&self.sites[n];
         (site.row,way.map_or(&site.arms,|w| &self.edges[w]).clone())
+    }
+    /// A result needs the call's branch and the receiving pattern.
+    /// A store shared after the join cannot erase the way that made it.
+    pub fn receipt(&self,arms:&mut Vec<usize>,dest:Point) {
+        for &id in &self.sites[dest].arms {
+            if !arms.iter().any(|&i|self.arms[i].group==self.arms[id].group) {arms.push(id);}
+        }
     }
     pub fn occurrence(&self,arms:&mut Vec<usize>,row:usize,original:usize,jump:Option<Point>)->Option<Case> {
         let previous=if let Some(n)=jump {
@@ -247,7 +260,7 @@ struct Surface<'tcx> {
     tests: Vec<(Span,[Option<usize>;2])>,
     patterns:Vec<(Span,usize)>,
     tests_with_bindings:Vec<(Span,Span)>,
-    uninitialized: bool,
+    local: Option<&'tcx hir::LetStmt<'tcx>>,
 }
 
 fn size(span: Span) -> u32 { span.hi().0.saturating_sub(span.lo().0) }
@@ -291,7 +304,10 @@ impl Surface<'_> {
                 }
             }
             if matches!(condition,Case::LastPass | Case::EachPass) {
+                // The binding dies once per pass. The iterator instead
+                // leaves the loop. They can share its closing brace.
                 ambiguous.retain(|&r| r == row);
+                ambiguous.insert(self.end(decision));
             }
             self.arms.push(Arm { group, span: span.source_callsite(), decision: decision.source_callsite(), row,
                 condition, within_test:false, first: *ranges[i].start(), last: *ranges[i].end(), ambiguous });
@@ -305,7 +321,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         intravisit::walk_block(self,b);
     }
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
-        let prev = self.uninitialized;
+        let prev = self.local.replace(l);
         // The successful arm of a refutable binding is the pattern
         // store. It has no block of its own. Its other arm diverges,
         // so the next statement is reached only through this store.
@@ -317,14 +333,16 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 (l.pat.span, Case::Arm(self.code(l.pat.span))),
             ]);
         }
-        self.uninitialized = l.init.is_none();
         intravisit::walk_local(self,l);
-        self.uninitialized = prev;
+        self.local = prev;
     }
     fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
         if let PatKind::Binding(_,id,ident,_) = p.kind {
+            let local=self.local.filter(|l| contains(l.pat.span,p.span));
+            let init=local.and_then(|l|l.init);
+            let visible_from=init.map_or(0,|e| self.end(e.span));
             self.bindings.push(Binding { id, name: ident.name.to_string(), span: ident.span,
-                uninitialized:self.uninitialized });
+                visible_from, uninitialized:local.is_some() && init.is_none() });
         }
         intravisit::walk_pat(self,p);
     }
@@ -443,11 +461,6 @@ impl Surface<'_> {
                 return Some(id)
             }
         }
-        let select = |f: &dyn Fn(&Case)->bool| {
-            self.arms.iter().enumerate().filter(|(_,a)| f(&a.condition) &&
-                (contains(a.decision,at) || contains(at,a.decision)))
-                .min_by_key(|(_,a)| size(a.decision).abs_diff(size(at))).map(|(i,_)|i)
-        };
         if discr.ty(b,tcx).is_bool() {
             let yes = targets.target_for_value(1) == to;
             if targets.target_for_value(0)==targets.target_for_value(1) { return None; }
@@ -468,8 +481,17 @@ impl Surface<'_> {
         let (i,_) = cases.next()?;
         if cases.next().is_some() { return None; }
         let name = adt.variant(i).name;
-        select(&|case| matches!((name.as_str(),case), ("Break", Case::Early) | ("Continue", Case::Success) |
-            ("Some", Case::EachPass) | ("None", Case::LastPass)))
+        // A desugared test owns its switch. A second test on the same
+        // enum inside it must not choose an outcome for its parent.
+        let source=Written::at(g.nodes[edge.from].span);
+        self.arms.iter().enumerate().filter(|(_,a)| {
+            let expected=match (name.as_str(),&a.condition) {
+                ("Break",Case::Early)|("Continue",Case::Success)=>Written::Try,
+                ("Some",Case::EachPass)|("None",Case::LastPass)=>Written::For,
+                _=>return false,
+            };
+            contains(at,a.decision) || source==expected && contains(a.decision,at)
+        }).min_by_key(|(_,a)| size(a.decision).abs_diff(size(at))).map(|(i,_)|i)
     }
 
     /// Rustc puts a FalseEdge at each successful candidate immediately
@@ -565,7 +587,7 @@ impl Surface<'_> {
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, ops:Operations::default(), arms: vec![], jumps: vec![], loops: vec![], tests:vec![], patterns:vec![], tests_with_bindings:vec![], bindings: vec![], uninitialized:false };
+    let mut syntax = Surface { tcx, ops:Operations::default(), arms: vec![], jumps: vec![], loops: vec![], tests:vec![], patterns:vec![], tests_with_bindings:vec![], bindings: vec![], local:None };
     let body = tcx.hir_body_owned_by(d);
     syntax.visit_body(body);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -640,9 +662,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         }
     }
     syntax.binding_outcomes(b,g,&mut sites,&mut edges);
-    let mut tails = Vec::new();
-    for (n,site) in sites.iter().enumerate() {
-        if site.jump.is_none() { continue; }
+    let tail=|sites:&[Site],n:Point,tails:&mut Vec<(Point,Point)>| {
+        let site=&sites[n];
         g.visit(g.nodes[n].after.iter().filter(|&&e| !g.edges[e].again).map(|&e| g.edges[e].to),
             Direction::Forward,false,|to| {
                 if sites[to].position == Position::Code { return false; }
@@ -657,12 +678,32 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                 tails.push((to,n));
                 true
             });
+    };
+    let mut tails = Vec::new();
+    for (n,site) in sites.iter().enumerate() {
+        if site.jump.is_some() {tail(&sites,n,&mut tails);}
     }
     let map=Lowering::new(tcx,b,g,steps,vars,&bindings,&syntax.ops);
     syntax.ops.entries(&map,&mut sites,&syntax.arms);
     syntax.ops.block_ends(&map,&mut sites);
     syntax.ops.empty_statements(&map,&sites,&syntax.arms,&edges,&syntax.jumps,&tails);
     let (gaps,insertions,boundaries)=syntax.ops.index(&map);
+    // A direct jump may lower to no instruction at all. Its entry gap
+    // points straight at the cleanup. Keep the jump's written position
+    // and its own tail, just as for a jump with an instruction.
+    for stmt in &syntax.ops.written {
+        if !stmt.points.is_empty() {continue;}
+        let Some(&(jump,kind,target))=syntax.jumps.iter().find(|(s,_,_)|contains(stmt.span,*s)) else {continue};
+        for &n in &syntax.ops.cuts[stmt.before.0].points {
+            let site=&mut sites[n];
+            if site.jump.is_some() || site.position==Position::Code {continue;}
+            site.row=syntax.start(jump);
+            site.position=Position::Code;
+            site.jump=Some(kind);
+            site.target=target;
+            tail(&sites,n,&mut tails);
+        }
+    }
     // Seed with the *incoming ways*, not all entrances to a shared
     // successor. A back edge need not re-enter the gap before its loop.
     let mut later=vec![false;g.edges.len()];
@@ -673,14 +714,19 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
         true
     });
     for (n,site) in sites.iter_mut().enumerate() {
-        // The old value is destroyed after evaluation of its replacement.
-        // Rustc points the Drop at the left operand, which precedes that
-        // evaluation in the text, even when it spans several lines.
+        // A replacement happens after evaluating this assignment's
+        // right side. Its enclosing statement may contain other arms
+        // and other assignments, each with its own place.
         if steps[n].form==Form::Replace {
-            if let Some(id)=site.statement {
-                let stmt=&syntax.ops.written[id.0];
-                site.row=syntax.end(stmt.span);
+            let scope=b.source_info(g.at(n)).scope;
+            if let Some(assignment)=map.assignment[scope.index()] {
+                site.row=syntax.end(assignment);
             }
+        }
+        // The span of an enclosing scope can start at the declaration
+        // itself. A close is at the far end, unless a jump took us out.
+        if site.position==Position::ScopeEnd {
+            site.row=syntax.end(map.spans[n]);
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
@@ -847,6 +893,7 @@ struct Lowering<'a,'tcx> {
     index:BTreeMap<BytePos,Vec<Point>>,
     scopes:Vec<Vec<StatementId>>,
     transfer:Vec<Option<(Span,Option<Span>)>>,
+    assignment:Vec<Option<Span>>,
     own:Vec<Option<Vec<StatementId>>>,
 }
 impl<'a,'tcx> Lowering<'a,'tcx> {
@@ -863,12 +910,16 @@ impl<'a,'tcx> Lowering<'a,'tcx> {
         // entire block from the tail expression inside it.
         let mut scopes=vec![Vec::new();b.source_scopes.len()];
         let mut transfer=vec![None;b.source_scopes.len()];
+        let mut assignment=vec![None;b.source_scopes.len()];
         for (scope,_) in b.source_scopes.iter_enumerated() {
             let Some(id)=scope.lint_root(&b.source_scopes) else {continue};
             for h in std::iter::once(id).chain(tcx.hir_parent_id_iter(id)) {
                 if let Some(&stmt)=ops.origins.get(&h) {scopes[scope.index()].push(stmt);}
-                if transfer[scope.index()].is_some(){continue}
                 let hir::Node::Expr(e)=tcx.hir_node(h) else {continue};
+                if matches!(e.kind,E::Assign(..)|E::AssignOp(..)) {
+                    assignment[scope.index()].get_or_insert(e.span.source_callsite());
+                }
+                if transfer[scope.index()].is_some(){continue}
                 let target=match e.kind {
                     E::Ret(..)=>None,
                     E::Break(d,_)|E::Continue(d)=>d.target_id.ok().map(|x|tcx.hir_span(x).source_callsite()),
@@ -887,7 +938,7 @@ impl<'a,'tcx> Lowering<'a,'tcx> {
                 }
             }
         }
-        Self {tcx,b,graph,steps,vars,spans,index,scopes,transfer,own}
+        Self {tcx,b,graph,steps,vars,spans,index,scopes,transfer,assignment,own}
     }
 
     fn stack(&self,n:Point)->&[StatementId] {

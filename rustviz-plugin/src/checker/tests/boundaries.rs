@@ -844,3 +844,47 @@ fn one_move_lowers_to_several_disjoint_paths() {
             Some(Part::Subslice {from:2,to:16,from_end:false}))));
     });
 }
+
+fn dot_rows(t:&Table, name:&str, action:&str)->Vec<usize> {
+    let p=crate::drawing::project(t).draw(t).unwrap();
+    let c=p.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+    let mut rows=c.drawn.dots.iter().filter(|d|d.what.contains(action)).map(|d|d.row).collect::<Vec<_>>();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn a_replacement_in_an_arm_belongs_to_the_assignment() {
+    in_body("inline/leaving_arms_value_skips_a_match_arm_that_returns","pick",|t| {
+        let drop=t.steps.iter().position(|s|s.form==Form::Replace).unwrap();
+        assert_eq!(t.source.row(drop),4);
+        assert_eq!(dot_rows(t,"engine","init"),[4]);
+    });
+}
+
+#[test]
+fn a_tail_store_does_not_open_a_binding_inside_its_initializer() {
+    with("geometry_1907/rv3_1907_1127_05_line_through_fork",|t| {
+        let s=var(t,"s3");
+        let early=t.source.insertions[&9];
+        assert!(t.flow.value(&t.graph,s,At::Before(early)).whole());
+        assert_eq!(dot_rows(t,"s3","init"),[9]);
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let c=p.columns.iter().find(|c|c.slot==s).unwrap();
+        assert!(c.drawn.pieces.iter().all(|p|p.rows.iter().all(|&r|r>=9)));
+    });
+}
+
+#[test]
+fn an_empty_continue_starts_its_tail_at_the_jump() {
+    use rustviz_words::{Case, Fact};
+    in_body("s1_lifecycle_paths","continue_exit",|t| {
+        let entry=t.source.insertions[&58];
+        assert_eq!(t.source.sites[entry].jump,Some(Jump::Continue));
+        assert_eq!(dot_rows(t,"o","scope"),[58,63]);
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let o=p.columns.iter().find(|c|c.slot==var(t,"o")).unwrap();
+        assert!(o.dots.iter().flat_map(|m|&m.causes).all(|q| !matches!(&q.data,
+            Fact::Event {when:Some(Case::LastPass),..})));
+    });
+}

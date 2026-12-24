@@ -47,9 +47,9 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&
     let sides = [tail, head].map(|t| if let Tip::Dot(c, _) = t { column(c) } else { None });
     let [mut f, mut t] = sides;
     let called = |l: Point| body.rows.get(l).map(|&r| place(r));
-    // It is on the row it arrives at; what a call gives, on the call's, if
-    // that is above; to the caller, on the row it leaves.
-    let mut row = to.or(from).map(|d| d.1);
+    // The transfer is made where the operand is used. The receiving
+    // dot can be on another row, outside the source binding's scope.
+    let mut row = from.or(to).map(|d| d.1);
     for (tip, side) in [(tail, &mut f), (head, &mut t)] {
         match tip {
             Tip::Call(l) => {

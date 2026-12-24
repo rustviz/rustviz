@@ -21,13 +21,17 @@ lines=['# Marks on a row with several conditions','',
 for k,m,why in [
     ('inline__skipped_moves_return_leaves_above_both_moves','x>v@L3:arrow:move',
      'If a is false, control leaves before the move even with b true.'),
-    ('vfix14a2_nc5_break_if_value','n@L10:dot:acquire',
+    ('vfix14a2_nc5_break_if_value','n@L11:dot:acquire',
      'The break gives n a value only on a pass with c true. The inner choice is between a and b.'),
     ('edition2024__progen_1906_review_payload_entry','s>drop@L2:arrow:move',
      'The call requires c and a successful pattern match.')]:
     data=json.load(gzip.open(root/'pages'/(k+'.json.gz')))
     hover=next(x.get('data-tooltip-text') for x in ET.fromstring(data['timeline_panel']).iter() if x.get('data-rv-id')==m)
     _,_,_,cs=next(x for x in items if x[0]==k and x[1]==m)
+    if k=='vfix14a2_nc5_break_if_value':
+        # Same two operands of the break on L10. The declaration
+        # ends on L11, where the receiving column now opens.
+        assert {(b,f['Access']['at'],f['Access']['index'])for b,f,_,_ in cs}=={(8,18,0),(8,20,0)}
     path=Path(src[k])
     lines.extend(['## '+path.name,'',f'`{m}`','',f'> {hover}','',' · '.join(cs[0][2]),'',why,'','```rust',path.read_text().rstrip(),'```',''])
 out.write_text('\n'.join(lines))

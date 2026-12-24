@@ -189,6 +189,7 @@ pub(crate) fn project(t:&Table) -> Plan {
         let reference = match v.ty.reference { Some(How::Shared)=>"ref",Some(How::Mutable)=>"mut",_=>"own" };
         let name = if v.temporary() { v.name.text.clone() } else { v.label.clone() };
         g.columns.push(l::Column { name,hash:(c+1) as u64,places:format!("_{}",s),reference:reference.into(),
+            visible_from:t.source.visible_from(v),
             needs_drop:v.ty.needs_drop,writable:v.writable,enters,given,states,
             idle,marks:vec![] });
         intervals.push(on);

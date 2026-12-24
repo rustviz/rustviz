@@ -9,6 +9,8 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Outcome of a binding](patterns/results.json) | 6449/2134 | 4407/1474 | 3586/1127 | 1836/687 | 8452/1534 |
 | [Move paths only, trial](moves-trial/results.json) | 6435/2131 | 4393/1471 | 3572/1123 | 1822/681 | 8459/1536 |
 | [Move operands and paths](possible-moves/results.json) | 6435/2131 | 4393/1471 | 3572/1123 | 1822/681 | 8459/1536 |
+| [Receipts and exits, trial](places-trial/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1644/626 | 8182/1373 |
+| [Receipts and exits](places/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1645/627 | 8182/1373 |
 
 ## Which way did the pattern go?
 
@@ -34,3 +36,18 @@ The first trial listed each path as an operand. In `[front, _, rest @ ..]` on an
 - [Check all 194 changed move states](../tools/probe_move_changes.py) on [fresh copies](possible-moves/move-probes.json.gz). For 188 states, the 276 named parts gave a moved-value diagnostic with the relevant site, including a move of an enclosing object. For six array states the 12 parts are expressed by descriptions. Rustc rejected borrowing the whole and the compiler dump confirmed each exact element or subslice operand. These checks prove a move can reach each place. They do not by themselves distinguish "may" from "always".
 - [95 old objections left and 81 arrived](possible-moves/disputes.json.gz), all about state between statements. All 81 new ones in 25 files have a matched move on a compiler-only path as well as a rejected read. For instance the page now says `u.0 or u.1 may have moved` and the judge objects that `u.1` did not move on the real path. This remains in the count. Undecided grew by seven, confirmed by four.
 - The two changed no-drop captions name both ways of moving `a`, in the pattern on L5 and on L9 in the checked but dead alternative. The two lost headers, four dots and two pieces belong to the generated `closure` in `approx_async_135` and `shapes/cr_p06_async`. The moved operand on entry there is field zero of the coroutine. Rustc's `TerminatorKind::edges` for `Drop` omits the coroutine cancellation successor. Its cleanup receives no move reason in this analysis. There was no drop of the environment there in elaborated MIR. The named argument still has its column.
+
+## Where does a name start or finish?
+
+[Pictures of 64, 72 and 68](places/written9-shots-positions.png).
+
+- The assignment to `engine` in a match arm is on L4. A replacement can evaluate the right side over several lines. Use the assignment's own end from HIR. Its surrounding match or block can finish much later.
+- `s3` exists on L9 at the end of its initializer. A compiler store before then can be on the other side of a fork inside the initializer. Give the result column its own earliest row and contract the graph up to that row for the binding and its fields. The source column can still show an operand leaving its scope. The tooltip of the arrow follows its departure.
+- The pass ends on L25 for `product`. In 95 a test on a second `Option` was choosing "After the last pass" on the enclosing loop. Check which desugaring the discriminant belongs to. A `continue` can also emit no instruction. In that case the marker before the jump locates the cleanup on that way. `o` now leaves on L58 or L63.
+- Keep the condition of the original call together with the result through a binding. A call and its result have distinct positions. [Two calls of the same function](places/written9-shots-calls.png) can both come to the same dot. The trial lost three function signs in two programs because the SVG layout identified them by function name. Placing each sign restores the count of 19,318 and the final XML audit is clean. The extra disagreement in the final trial is about destruction.
+
+[Check the 20 regressions](../tools/check_placement.py) by MIR location and operand ordinal. [All 11 assignments and nine transfers](places/placement.json) agree. The example for multiple conditions in `conditions.py` now follows the receipt on L11. It checks the same two MIR instructions by identity. Both source runs matched all 63,740 reachable markers and detected all three planted errors.
+
+There are 446 fewer dots, 1,098 fewer line pieces, 184 fewer brackets, 275 fewer branch lines and four more arrows than before this change. The main losses are pieces for destinations inside their own initializers. The count of probes matched to solid lines grew by 270 to 146,143. Two more state disagreements on those lines both conflict with the inserted move on the next trip around a loop. The seven word disagreements persist. The separate lifetime check still objects to 194 columns and 194 names.
+
+In the [new review](places/disputes.json.gz) there are 72 fewer destination disputes, 34 fewer about borrow endpoints and 11 fewer about changed reasons. Scope placement is worse by 14. In particular `arm_value_after_early_exit_1501` shows a scope ending for a binding that was never reached. The compiler opened the storage before evaluating the initializer. Check this difference next.

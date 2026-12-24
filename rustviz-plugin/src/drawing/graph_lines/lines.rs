@@ -56,6 +56,8 @@ pub(crate) struct Column {
     pub enters: State,
     /// It is there from the start: a parameter, a `static`.
     pub given: bool,
+    /// Earliest row at which the binding exists in the source.
+    pub visible_from: usize,
     /// Per edge of the graph.
     pub states: Vec<State>,
     /// The edges without a state on which its value is still there, only not
@@ -620,6 +622,7 @@ fn beginnings(u: &Unrolled, group: &[usize], row: &[usize], states: &[State], c:
     let mut out: BTreeMap<usize, usize> = BTreeMap::new();
     for (n, &(node, jump)) in u.nodes.iter().enumerate().filter(|(_, x)| stores.contains(&x.0)) {
         let (own, kind) = u.kinds[n];
+        let own=own.max(c.visible_from);
         if kind == Kind::Code && jump.is_none() && own < row[n] && stores.contains(&node) && !arrives.contains(&group[n]) {
             out.entry(group[n]).and_modify(|r| *r = own.min(*r)).or_insert(own);
         }
@@ -882,7 +885,19 @@ pub(crate) fn draw(g: &Graph) -> Vec<Drawn> {
     g.columns.iter().map(|c| {
         let mut c = c.clone();
         c.states.push(c.enters);
-        column(g, &u, &common, &group, &row, &c)
+        // An initializer can have internal branches and statement
+        // boundaries. Its result starts at the written receipt. The
+        // source columns still show where the operands left them.
+        if c.visible_from!=0 && (c.marks.iter().any(|m|m.what=="init" &&
+            common.copies_of[m.node].iter().any(|&n|row[n]<c.visible_from))
+            || u.edges.iter().any(|&(n,_,e)|row[n]<c.visible_from && value(&c.states[e]))) {
+            let bound=row.iter().map(|&r|r.max(c.visible_from)).collect::<Vec<_>>();
+            let groups=contract(&u,&bound);
+            let view=Common::new(g,&u,&groups,&bound);
+            column(g,&u,&view,&groups,&bound,&c)
+        } else {
+            column(g, &u, &common, &group, &row, &c)
+        }
     }).collect()
 }
 
@@ -922,7 +937,7 @@ impl Graph {
         for n in &self.fails { let _ = writeln!(out, "F\t{n}"); }
         for (n, j) in &self.tails { let _ = writeln!(out, "T\t{n}\t{j}"); }
         for c in &self.columns {
-            let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.iter().map(|s| &**s).collect::<Vec<_>>().join(" "), c.hash, c.reference, c.places, u8::from(c.given));
+            let _ = writeln!(out, "C\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.name, u8::from(c.needs_drop), u8::from(c.writable), c.enters, c.states.iter().map(|s| &**s).collect::<Vec<_>>().join(" "), c.hash, c.reference, c.places, u8::from(c.given), c.visible_from);
             for m in &c.marks { let _ = writeln!(out, "M\t{}\t{}\t{}", m.node, m.what, m.exit.encode()); }
         }
         out
@@ -944,7 +959,7 @@ impl Graph {
                 "T" => g.tails.push((n(1)?, n(2)?)),
                 "J" => g.jumps.push(n(1)?),
                 "F" => g.fails.push(n(1)?),
-                "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", needs_drop: f[2] == "1", writable: f[3] == "1", enters: State::of(f[4]),
+                "C" => g.columns.push(Column { name: f[1].to_owned(), hash: n(6)? as u64, reference: f[7].to_owned(), places: f[8].to_owned(), given: f[9] == "1", visible_from: n(10).unwrap_or_default(), needs_drop: f[2] == "1", writable: f[3] == "1", enters: State::of(f[4]),
                     states: f[5].split(' ').map(State::of).collect(), idle: BTreeSet::new(), marks: Vec::new() }),
                 "M" => g.columns.last_mut()?.marks.push(Mark { node: n(1)?, what: f[2].to_owned(), exit: match f.get(3).copied() { Some("normal")=>Occurs::Only(None),Some(k) if !k.is_empty()=>Occurs::Only(Some(n(3)?)),_=>Occurs::Every } }),
                 _ => return None,
