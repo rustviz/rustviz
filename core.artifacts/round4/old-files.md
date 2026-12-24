@@ -65,3 +65,15 @@ Refs outside checker fell from 411 to 314. Literals with a space outside words f
 | used_mut.rs | 43 | 55 | rustc lint adapter in checker/mutability, restoration on unwind and a single debug-name index per body. |
 
 All changed files together gained 81 nonblank lines. 169 moved, 441 removed or rewritten, 522 added or rewritten. This is a boundary improvement. New controls continue to count both.
+
+## Update 46c on rows and columns
+
+The layout has its own crate now. It builds on stable Rust. The old renderer no longer sees the compiler's binding cache, source maps, definition identifiers or MIR place types. The number of compiler references outside checker fell from 314 to 291. Strings with spaces outside words fell from 225 to 222.
+
+| Retired | Moved | Removed or rewritten | What remains necessary |
+|---|---:|---:|---|
+| body_columns.rs | 67 | 123 | checker/columns resolves body and place aliases once, registers calls by point, and joins source annotations to the plan. The empty skip set, second local lookup, unpopulated binding order, absolute call map and duplicate header computations are gone. |
+| row_space.rs | 117 | 20 | checker/rows resolves compiler spans. page/rows keeps the distinct coordinates and row conversion test. |
+| svg_generator/data.rs | 170 | 195 | page/data keeps the geometry and endpoints. The checker hands out the three display kinds, group, source and header start. Rustc definitions and place IDs stay in the checker. |
+
+Across all changed files 366 lines moved, 534 were removed or rewritten and 515 were added or rewritten, a net reduction of 19. The three retired paths account for 354 of the moves and 338 of the deletions or rewrites.

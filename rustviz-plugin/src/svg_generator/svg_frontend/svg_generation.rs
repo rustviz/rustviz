@@ -1,6 +1,6 @@
 extern crate handlebars;
 
-use crate::row_space::{ModelRow, PanelLine, SvgRows};
+use rustviz_page::rows::{ModelRow, PanelLine, SvgRows};
 use crate::svg_generator::data::{VisualizationData, FIRST_ROW_Y, LINE_SPACE, OLD_FIRST_ROW_Y};
 use crate::svg_generator::svg_frontend::templates::*;
 use crate::svg_generator::svg_frontend::themes::theme_css;

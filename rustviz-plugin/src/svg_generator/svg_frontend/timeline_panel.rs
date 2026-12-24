@@ -1,7 +1,7 @@
 extern crate handlebars;
-use crate::row_space::{SvgRow, SvgRows};
+use rustviz_page::rows::{SvgRow, SvgRows};
 use crate::drawing::graph_lines::lines::Falls;
-use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, Visualizable, VisualizationData, LINE_SPACE};
+use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, VisualizationData, LINE_SPACE};
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
 use super::{names, RenderCtx};
 use super::layout::{
@@ -558,7 +558,6 @@ fn ensure_owner_entry<'a>(
 }
 
 pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData, ctx: &mut RenderCtx) -> (String, i32, i32) {
-    ctx.column_ids = single::column_identities(visualization_data, &ctx.bodies);
     /* Template creation */
     let mut registry = Handlebars::new();
     prepare_registry(&mut registry);
@@ -729,18 +728,6 @@ fn compute_column_layout<'a>(
         let fn_line = visualization_data.fn_start_lines.get(hash).copied().unwrap_or(0);
         by_fn.entry(fn_line).or_default().push(*hash);
     }
-    // A pattern binding drawn side by side with the variable it binds
-    // from (`if let Some(a) = &x && let Some(b) = y {`) gets its column
-    // right after that variable's, so that their arrows don't overlap
-    // (#510): x, a, y, b.
-    for hashes in by_fn.values_mut() {
-        for (from, to) in &visualization_data.binding_columns {
-            let (Some(_), Some(j)) = (hashes.iter().position(|h| h == from), hashes.iter().position(|h| h == to)) else { continue };
-            let to = hashes.remove(j);
-            let i = hashes.iter().position(|h| h == from).unwrap_or(j);
-            hashes.insert(i + 1, to);
-        }
-    }
 
     // Reference projections share the normal header cartouche.
     // They stay out of the ownership hierarchy: in particular the
@@ -773,12 +760,12 @@ fn compute_column_layout<'a>(
     // Reserve disjoint column intervals on that boundary. In every
     // other case the new function can start at the left as usual.
     let mut boundary = BTreeMap::<usize, i64>::new();
-    let starts = &visualization_data.fn_source_lines;
+    let starts = &visualization_data.timelines;
     for hashes in by_fn.values() {
         // Panel rows can be shifted by arrow lanes. Compare source
         // lines on both sides, before the panel's inserted rows.
         let mut x = hashes.iter()
-            .filter_map(|h| boundary.get(&starts.get(h)?.line))
+            .filter_map(|h| boundary.get(&starts.get(h)?.start.line.0))
             .copied().max().unwrap_or(0).max(gutter);
         let mut owner: i64 = -1;
         let mut owner_x: i64 = 0;
@@ -793,12 +780,9 @@ fn compute_column_layout<'a>(
 
         for hash in hashes {
             let timeline = &visualization_data.timelines[hash];
-            let name = match visualization_data.get_name_from_hash(hash) {
-                Some(_name) => _name,
-                None => panic!("internal state: no variable has hash {}", hash),
-            };
+            let name = timeline.resource_access_point.name();
             // Sized by what's shown (`SCOPE_MARK`s aren't).
-            let shown = crate::expr_visitor_utils::display_text(&name);
+            let shown = crate::expr_visitor_utils::display_text(name);
             let mut x_space = cmp::max(70, (&(shown.len() as i64) - 1) * 13);
             let (extent_left, extent_right) = *extent_map.get(hash).unwrap();
             let left_px = extent_left * BRANCH_WEIGHT;
@@ -871,7 +855,7 @@ fn compute_column_layout<'a>(
 
             resource_owners_layout.insert(*hash, TimelineColumnData
                 {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     x_val: x,
                     is_ref: ref_bool,
                     is_struct_group: timeline.resource_access_point.is_struct_group(),
@@ -889,8 +873,8 @@ fn compute_column_layout<'a>(
             structs_info.structs.push((owner, owner_x, last_x, owner_half, last_half));
         }
         max_x = cmp::max(max_x, x);
-        for body in bodies.iter().filter(|b| b.closing_line > b.fn_line &&
-            hashes.iter().any(|h| starts.get(h).is_some_and(|start| start.body == b.function.body))) {
+        for body in bodies.iter().filter(|b| b.closing_line > b.function.line.0 &&
+            hashes.iter().any(|h| starts.get(h).is_some_and(|t| t.start.body == b.function.body))) {
             let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
             let prior = boundary.entry(body.closing_line).or_default();
             *prior = (*prior).max(edge + LABEL_GAP);
@@ -1126,7 +1110,6 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     if vd.rows.is_none() {
         return out;
     }
-    ctx.column_ids = single::column_identities(vd, &ctx.bodies);
     let mut structs_info = StructsInfo { structs: Vec::new() };
     let (layout, _width) = compute_column_layout(vd, &mut structs_info, &ctx.bodies);
     let Some(planned) = single::plan_arrows(vd, &layout, ctx) else {

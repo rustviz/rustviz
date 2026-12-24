@@ -1,22 +1,6 @@
-//! Row spaces (CR59, CR60). A figure numbers its rows in three ways, and
-//! mixing them up puts a mark or a line number on the wrong row, so each
-//! has its own type:
-//!
-//! - [`ModelRow`]: a line of the user's file as rustc's source map numbers
-//!   it (1-based). Spans, MIR locations and the fact model (the row model,
-//!   the state table, the draw model) all use it. [`RowOf`] is the one way
-//!   to get one from a span or a byte position.
-//! - [`SvgRow`]: a row of the drawn figure. The renderer adds rows the
-//!   source doesn't have (blank rows before a function or around a
-//!   conditional, rows arrows are stacked on), so SVG rows run ahead of
-//!   model rows. Row 0 is unused.
-//! - [`PanelLine`]: the line number the code panel prints on a row, which
-//!   the figure's `data-rv-*` ids record. It differs from the model row when `// rustviz: hide` hides lines.
-//!
-//! [`SvgRows`] converts between them once the code panel is laid out.
-
-use rustc_span::source_map::SourceMap;
-use rustc_span::{BytePos, Span};
+//! Model rows number the input, SVG rows include the space added for
+//! headers and arrow lanes, and panel lines count only the visible source.
+//! `SvgRows` relates all three after layout.
 
 /// A line of the user's file, as rustc's source map numbers it (1-based).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
@@ -29,45 +13,6 @@ pub struct SvgRow(pub usize);
 /// The line number the code panel prints on a row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PanelLine(pub usize);
-
-/// Rows of spans: the only place a span's line is looked up.
-pub trait RowOf {
-    fn source_map(&self) -> &SourceMap;
-
-    /// The row the byte position is on, and its 0-based column (in chars).
-    fn row_col_at(&self, pos: BytePos) -> (ModelRow, usize) {
-        let loc = self.source_map().lookup_char_pos(pos);
-        (ModelRow(loc.line), loc.col.0)
-    }
-
-    /// The row the byte position is on.
-    fn row_at(&self, pos: BytePos) -> ModelRow {
-        self.row_col_at(pos).0
-    }
-
-    /// The row a span starts on. (A macro's span is the macro's own: pass
-    /// `span.source_callsite()` for the row of the code that invokes it.)
-    fn row_of(&self, span: Span) -> ModelRow {
-        self.row_at(span.lo())
-    }
-
-    /// The row a span ends on.
-    fn end_row_of(&self, span: Span) -> ModelRow {
-        self.row_at(span.hi())
-    }
-}
-
-impl RowOf for SourceMap {
-    fn source_map(&self) -> &SourceMap {
-        self
-    }
-}
-
-impl RowOf for rustc_middle::ty::TyCtxt<'_> {
-    fn source_map(&self) -> &SourceMap {
-        self.sess.source_map()
-    }
-}
 
 /// The model row and the panel line of each SVG row, once the code panel
 /// is laid out (`code_panel::render_code_panel`). It always numbers at
@@ -91,7 +36,10 @@ impl SvgRows {
     /// above it (below it, above the first numbered row).
     fn nearest(&self, r: SvgRow) -> (ModelRow, PanelLine) {
         let r = r.0.min(self.rows.len() - 1);
-        self.rows[..=r].iter().rev().find_map(|l| *l)
+        self.rows[..=r]
+            .iter()
+            .rev()
+            .find_map(|l| *l)
             .or_else(|| self.rows[r..].iter().find_map(|l| *l))
             .expect("`SvgRows::new` keeps only tables with a numbered row")
     }
@@ -121,12 +69,20 @@ impl SvgRows {
 
     /// The line the code panel prints for each model row it shows.
     pub fn printed(&self) -> std::collections::BTreeMap<usize, usize> {
-        self.rows.iter().flatten().map(|(m, p)| (m.0, p.0)).collect()
+        self.rows
+            .iter()
+            .flatten()
+            .map(|(m, p)| (m.0, p.0))
+            .collect()
     }
 
     /// The line the code panel prints on the model row, if it is shown.
     pub fn panel_line_of(&self, model: ModelRow) -> Option<PanelLine> {
-        self.rows.iter().flatten().find(|(m, _)| *m == model).map(|(_, p)| *p)
+        self.rows
+            .iter()
+            .flatten()
+            .find(|(m, _)| *m == model)
+            .map(|(_, p)| *p)
     }
 
     /// The first SVG row strictly after `r` that displays a later source line.

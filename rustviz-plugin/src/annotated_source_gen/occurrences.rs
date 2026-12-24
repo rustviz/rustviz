@@ -51,8 +51,8 @@ impl Collect<'_, '_> {
                 }
             })
             .or_insert(Some(id));
-        if let Some((hash, name)) = self.cols.binding(id) {
-            let resolved = (!self.cols.skip_raps.contains(name)).then_some(hash);
+        if let Some((hash, _)) = self.cols.binding(id) {
+            let resolved = Some(hash);
             self.out
                 .bindings
                 .entry(id)
@@ -77,7 +77,7 @@ impl<'tcx> Visitor<'tcx> for Collect<'_, 'tcx> {
                     self.record(id, p.segments[0].ident);
                 }
                 Res::Def(DefKind::Static { .. }, def) if !self.dead.contains(&e.hir_id) => {
-                    if let Some(&(hash, _)) = self.cols.by_static.get(&def) {
+                    if let Some(&hash) = self.cols.by_static.get(&def) {
                         self.out.statics.insert(hash, def);
                     }
                 }
@@ -154,8 +154,8 @@ impl Occurrences {
         dead: &HashSet<HirId>,
     ) {
         let owner = body.value.hir_id.owner.def_id;
-        if crate::body_columns::declared_static(tcx, owner).is_some() {
-            if let Some(&(hash, _)) = cols.by_static.get(&owner.to_def_id()) {
+        if crate::checker::columns::declared_static(tcx, owner).is_some() {
+            if let Some(&hash) = cols.by_static.get(&owner.to_def_id()) {
                 self.definitions.insert(owner.to_def_id(), hash);
             }
         }
@@ -185,12 +185,7 @@ impl Occurrences {
             let Some(&Some(hash)) = self.bindings.get(id) else {
                 continue;
             };
-            if valid.contains(&(row, a, z))
-                && drawing.timelines.contains_key(&hash)
-                && drawing
-                    .column_places
-                    .get(&hash)
-                    .is_some_and(|ps| ps.iter().any(|p| p.projection.is_empty()))
+            if valid.contains(&(row, a, z)) && drawing.root(hash)
             {
                 proposals.entry(row).or_default().push((a, z, hash));
             }
@@ -200,7 +195,7 @@ impl Occurrences {
                 // Keep the complete original path (including any
                 // module prefix) at exactly the original offsets.
                 let declared = self.statics.get(&w.hash).and_then(|id| self.definitions.get(id));
-                if let Some(&hash) = declared.filter(|h| drawing.timelines.contains_key(h)) { w.hash = hash; }
+                if let Some(&hash) = declared.filter(|&&h| drawing.contains(h)) { w.hash = hash; }
             }
             for &(from, to, hash) in proposals.get(&row).into_iter().flatten() {
                 if !line.words.iter().any(|w| w.from < to && from < w.to) {

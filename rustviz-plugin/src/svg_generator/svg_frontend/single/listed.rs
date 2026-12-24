@@ -3,10 +3,9 @@
 //! caller. Which arrows there are is said there alone.
 use super::*;
 use crate::drawing::{Arrow, End as Tip, What};
-use rustc_hir::def_id::DefIndex;
 
 /// Where a dot is on the page: its row, and its middle.
-pub(super) type Tips = BTreeMap<(DefIndex, usize, usize), (usize, i64, i64)>;
+pub(super) type Tips = BTreeMap<(BodyId, usize, usize), (usize, i64, i64)>;
 
 /// What the page says of an arrow by itself.
 fn event(what: What, from: ResourceTy, to: ResourceTy, id: usize) -> GivenArrow {
@@ -29,14 +28,14 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
     for body in bodies {
         for a in &body.graph.arrows {
             if matches!(a.from, Tip::Expression{..}) {continue;}
-            arrow(&mut out,body,body.function.body.index,a,vd,tips,place)
+            arrow(&mut out,body,body.function.body,a,vd,tips,place)
                 .expect("checked arrow lost a registered endpoint");
         }
     }
     out
 }
 
-fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&VisualizationData, tips: &Tips, place: &dyn Fn(usize) -> usize) -> Option<()> {
+fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: BodyId, a: &Arrow, vd:&VisualizationData, tips: &Tips, place: &dyn Fn(usize) -> usize) -> Option<()> {
     let column = |c: usize| Some(ResourceTy::Value(vd.timelines.get(&body.graph.columns[c].drawn.hash)?.resource_access_point.clone()));
     let (tail, head) = (a.from, a.to);
     let dot = |t: Tip| if let Tip::Dot(c, d) = t { tips.get(&(ix, c, d)).map(|&(row, x, y)| (body.graph.columns[c].drawn.hash, row, x, y)) } else { None };
@@ -53,7 +52,7 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&
     for (tip, side) in [(tail, &mut f), (head, &mut t)] {
         match tip {
             Tip::Call(l) => {
-                *side = Some(body.calls.get(&l)?.clone());
+                *side = Some(ResourceTy::Value(ResourceAccessPoint::Function(body.calls.get(&l)?.clone())));
                 if tip == tail { let at = called(l)?; row = Some(row.map_or(at, |r| r.min(at))); }
             }
             Tip::Caller => *side = Some(ResourceTy::Caller),
@@ -67,7 +66,7 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&
         out.ends.insert((id, hash), x);
         if y != get_y_axis_pos(row) { out.end_ys.insert((id, hash), y); }
     }
-    out.identities.insert(id,Identity::of(ix.as_u32(),&a.mark));
+    out.identities.insert(id,Identity::of(ix.0,&a.mark));
     out.events.push((row, if tail == Tip::Caller { let ResourceTy::Value(param) = t? else { return None }; GivenArrow::InitParam { param, id } } else { event(a.what, f?, t?, id) }));
     Some(())
 }

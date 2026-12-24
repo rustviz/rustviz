@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::expr_visitor_utils::BindingNameCache;
 use super::timeline_panel::{
     single::SingleBody,
     ArrowPass,
@@ -15,17 +14,15 @@ pub(crate) struct RenderCtx {
     /// The code panel's lines and the words in them.
     pub(crate) code: crate::annotated_source_gen::words::CodeLines,
     /// The figure's rows, once the code panel is laid out.
-    pub(crate) rows: Option<crate::row_space::SvgRows>,
-    /// Per-compilation binding-name cache (replaces `expr_visitor_utils::BINDING_NAMES`).
-    pub(crate) bindings: BindingNameCache,
+    pub(crate) rows: Option<rustviz_page::rows::SvgRows>,
     /// Single-source body models for the crate (replaces `single::BODIES`).
     pub(crate) bodies: Rc<Vec<SingleBody>>,
     /// Figure-local column serialization aliases (replaces `rv_attrs::COLUMN_IDS`).
     pub(crate) column_ids: BTreeMap<u64, String>,
     /// The elements described so far (`rv_attrs::Drawing::slot`).
     pub(crate) drawing: super::rv_attrs::Drawing,
-    /// The page's columns: each one's body (`DefIndex`) and places.
-    pub(crate) columns: BTreeMap<u64, (u32, Vec<crate::checker::PlaceId>)>,
+    /// The page's columns: each one's body and places.
+    pub(crate) columns: BTreeMap<u64, (rustviz_page::data::BodyId, Vec<rustviz_words::Place>)>,
     /// The finished page's marks (`rv_attrs::finalize`).
     pub(crate) marks: super::rv_attrs::Marks,
     /// The way each arrow took when the rows were planned (`arrow_layout`).

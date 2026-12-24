@@ -1,5 +1,5 @@
 use crate::annotated_source_gen::words::{CodeLines, Word};
-use crate::row_space::RowOf;
+use crate::checker::RowOf;
 use anyhow::{Result, anyhow};
 use log::info;
 use rustc_middle::ty::TyCtxt;
@@ -247,7 +247,7 @@ impl RV1Helper {
   pub(crate) fn render_vis(
     &mut self,
     code: CodeLines,
-    drawing_columns: crate::body_columns::DrawingColumns,
+    timelines: BTreeMap<u64,rustviz_page::data::Timeline>,
     panel: rustviz_words::Panel,
     facts: Option<serde_json::Value>,
     ctx: &mut crate::svg_generator::svg_frontend::RenderCtx,
@@ -255,7 +255,7 @@ impl RV1Helper {
     let annotated_source_str: String = code.markup();
     ctx.code = code;
 
-    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, drawing_columns, panel, ctx)?;
+    let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, timelines, panel, ctx)?;
     rv.facts = facts;
     Ok(rv)
   }

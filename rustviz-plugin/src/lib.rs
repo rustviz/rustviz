@@ -36,7 +36,6 @@ use std::{borrow::Cow, env};
 use clap::Parser;
 use rustc_plugin::{CrateFilter, RustcPlugin, RustcPluginArgs, Utf8Path};
 use serde::{Deserialize, Serialize};
-pub(crate) mod body_columns;
 pub(crate) mod plugin;
 pub(crate) mod checker;
 pub(crate) mod drawing;
@@ -47,7 +46,6 @@ pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
 use checker::{budget::{self,TooLarge,WhyLeftOut},session};
 mod loan_flow;
-pub(crate) mod row_space;
 
 
 pub struct RVPlugin;
@@ -250,7 +248,7 @@ pub const UNSUPPORTED_PREFIX: &str = "rustviz: unsupported: ";
 const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 
 /// A construct RustViz declines to draw on purpose
-/// (`body_columns::check_unsupported`, an `async` body nothing explains):
+/// (an `async` body nothing explains):
 /// `reason` says which ("or-patterns that … aren't supported yet"). The
 /// function it is in is left out and the page gives the reason; with
 /// `RV3_STRICT`, or where it is in none, the render fails with

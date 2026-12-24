@@ -1,4 +1,4 @@
-use crate::row_space::RowOf;
+use crate::checker::RowOf;
 use std::collections::{HashMap, BTreeMap, HashSet};
 use simplelog::*;
 use std::fs::OpenOptions;
@@ -154,11 +154,11 @@ pub(crate) fn render_crate(
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut a_line_map = crate::annotated_source_gen::words::CodeLines::new(&a_map);
   let mut owner_to_hash: HashMap<String, usize> = HashMap::new();
-  let mut drawing_columns = crate::body_columns::DrawingColumns::default();
+  let mut drawing_columns = checker::columns::DrawingColumns::default();
+  let bindings = crate::expr_visitor_utils::BindingNameCache::default();
   let mut rap_hash_num: usize = 1;
-  use crate::{checker,drawing,body_columns};
+  use crate::{checker,drawing};
   use crate::svg_generator::svg_frontend::{page_texts,timeline_panel::single::{self,SingleBody}};
-  use crate::svg_generator::data::ResourceTy;
   crate::checker::inspect::dump(tcx, &in_target);
   let export=std::env::var_os("RV3_FACTS").filter(|v|!v.is_empty() && v!="0");
   let mut inventory=checker::inventory::Inventory::default();
@@ -261,9 +261,6 @@ pub(crate) fn render_crate(
   let mut untraced: HashSet<rustc_hir::def_id::LocalDefId> = HashSet::new();
   let checking=std::env::var_os("RV3_CHECKS").is_some_and(|v|v=="1");
   let mut witnesses=Vec::new();
-  // (Each drawn body's start line, for its inline closures' headers.)
-  let mut body_lines: HashMap<rustc_hir::def_id::LocalDefId, usize> = HashMap::new();
-
   for step in steps {
     let def_id = match step {
       Step::Fields(fields) => {
@@ -303,15 +300,7 @@ pub(crate) fn render_crate(
       continue;
     }
 
-    body_lines.insert(def_id, fn_start_line);
-    if closure {
-      if let Some(&parent_line) = tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).and_then(|p| body_lines.get(&p)) {
-        // (A closure in a closure: the columns of both follow those of the
-        // function around them, whose lines run on past their code.)
-        let around = tcx.opt_parent(def_id.to_def_id()).and_then(|p| drawing_columns.inline_parents.get(&p).copied());
-        drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
-      }
-    }
+    let start=drawing_columns.start(tcx,def_id,fn_start_line,closure);
     if let Some(reason)=omitted {
       if !closure {
         let func=tcx.def_path_str(def_id.to_def_id());
@@ -327,14 +316,13 @@ pub(crate) fn render_crate(
     let func=tcx.def_path_str(def_id.to_def_id());
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
-      let t=checker::read_named(tcx,def_id,&ctx.bindings,&panel);
+      let t=checker::read_named(tcx,def_id,&bindings,&panel);
       if export.is_some() {
         inventory.add(&t,&session::facts(tcx,def_id).body,true);
       }
       crate::maybe_fail("model",&func);
-      let start=body_columns::FunctionStart { body:t.def,line:fn_start_line };
       let mut plan=drawing::project(&t);
-      let cols=body_columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
+      let (cols,calls)=checker::columns::register(tcx,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
       let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
@@ -348,15 +336,11 @@ pub(crate) fn render_crate(
           reader_notes.push(format!("Line {} contains inline assembly and isn’t drawn.",t.source.sites[n].row));
         }
       }
-      let calls=t.steps.iter().enumerate().filter_map(|(n,s)|{
-        let key=((t.def.krate.as_u32(),t.def.index.as_u32()),t.graph.at(n),s.call.as_ref()?.operator);
-        Some((n,ResourceTy::Value(drawing_columns.call_raps[&key].clone())))
-      }).collect();
       let rows=t.source.sites.iter().map(|q|q.row).collect();
       let closure_frame=t.source.frame.clone();
       crate::annotated_source_gen::annotate_body(tcx,hir_body,&a_map,&mut a_line_map,&owner_to_hash,
-          &cols,&mut drawing_columns,&HashSet::new(),&ctx.bindings);
-      SingleBody { function:start,fn_line:fn_start_line,closing_line:t.source.last,graph,closure_frame,calls,rows }
+          &cols,&mut drawing_columns,&HashSet::new(),&bindings);
+      SingleBody { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
     }));
     single_bodies.push(match working {
       Ok(body)=>body,
@@ -426,15 +410,17 @@ pub(crate) fn render_crate(
   let facts=export.as_ref().map(|_| {
     let mut data=serde_json::to_value(inventory).expect("inventory");
     data["identity"]=single_bodies.iter().map(|b|serde_json::json!({
-        "fn_line":b.fn_line,"body":b.function.body.index.as_u32(),
+        "fn_line":b.function.line.0,"body":b.function.body.0,
         "columns":b.graph.columns.iter().map(|c|(c.drawn.hash,c.slot)).collect::<Vec<_>>()
     })).collect();
     data
   });
   drawing_columns.occurrences.apply(&a_map,&mut a_line_map,&drawing_columns);
-  ctx.columns=drawing_columns.places();
+  let columns=drawing_columns.finish();
+  ctx.columns=columns.places;
+  ctx.column_ids=columns.aliases;
   ctx.bodies=std::rc::Rc::new(single_bodies);
-  let mut rv=testing_helper.render_vis(a_line_map,drawing_columns,panel,facts,&mut ctx)
+  let mut rv=testing_helper.render_vis(a_line_map,columns.timelines,panel,facts,&mut ctx)
       .map_err(|e|eprintln!("{e}")).ok()?;
   rv.notes=reader_notes;
   if checking {

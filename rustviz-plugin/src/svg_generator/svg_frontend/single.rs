@@ -1,8 +1,8 @@
 //! Position the explicit marks of each body on the shared page.
-use crate::checker::{PlaceId,Point};
+use crate::checker::Point;
 use crate::drawing::{self,graph_lines::lines::Falls};
-use crate::body_columns::FunctionStart;
-use crate::row_space::{ModelRow,SvgRow};
+use rustviz_page::data::{BodyId,Function,FunctionStart};
+use rustviz_page::rows::{ModelRow,SvgRow};
 use std::collections::{BTreeMap,BTreeSet};
 use super::*;
 use super::super::rv_attrs::Identity;
@@ -14,11 +14,10 @@ pub(crate) mod closure_inline;
 
 pub(crate) struct SingleBody {
     pub function:FunctionStart,
-    pub fn_line:usize,
     pub closing_line:usize,
     pub graph:drawing::Picture,
     pub closure_frame:Option<crate::checker::Frame>,
-    pub calls:BTreeMap<Point,ResourceTy>,
+    pub calls:BTreeMap<Point,Function>,
     pub rows:Vec<usize>,
 }
 
@@ -33,12 +32,6 @@ struct ModelArrows {
     identities: BTreeMap<usize, Identity>,
 }
 
-/// Compiler places already assigned by column registration. Holder consumers
-/// receive these places; display labels never become loan identities.
-pub(super) fn registered_places(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Vec<PlaceId> {
-    vd.column_places.get(rap.hash()).cloned().unwrap_or_default()
-}
-
 /// The dot events after which a column holds nothing more to state (the
 /// invariant checker's `END`, `PASS_END` and temporary drops).
 struct SingleDot {
@@ -49,56 +42,6 @@ struct SingleDot {
 
 pub(super) fn column_extents(bodies: &[SingleBody]) -> BTreeMap<u64, (i64, i64)> {
     bodies.iter().flat_map(|b| &b.graph.columns).map(|c| (c.drawn.hash, (0, c.drawn.lanes.max(1) as i64 - 1))).collect()
-}
-
-/// Preserve display labels in ordinary figures. Where two registered
-/// columns anywhere in a figure have the same label, serialize their compiler places
-/// separately; a scope marker is presentation metadata, not an identity.
-pub(super) fn column_identities(vd: &VisualizationData, bodies: &[SingleBody]) -> BTreeMap<u64, String> {
-        let mut labels: BTreeMap<String, Vec<(u64, rustc_hir::def_id::DefId, String)>> = BTreeMap::new();
-        for (&hash, timeline) in &vd.timelines {
-            let Some(start) = vd.fn_source_lines.get(&hash) else { continue };
-            let Some(_body) = bodies.iter().find(|body| body.function.body == start.body) else { continue };
-            let rap = &timeline.resource_access_point;
-            if rap.is_fn() { continue; }
-            let static_def = match rap { ResourceAccessPoint::Owner(owner) => owner.static_def, _ => None };
-            let key = if let Some(def) = static_def {
-                format!("static{}:{}", def.krate.as_u32(), def.index.as_u32())
-            } else {
-                let ids=registered_places(vd,rap);
-                if ids.is_empty() { continue; }
-                serde_json::to_string(&ids).unwrap()
-            };
-            labels.entry(crate::expr_visitor_utils::display_text(rap.name())).or_default().push((hash, start.body, key));
-        }
-        let mut ids: BTreeMap<u64, String> = labels.into_iter().filter(|(_, columns)| columns.len() > 1).flat_map(|(name, mut columns)| {
-            columns.sort_by_key(|(hash, body, places)| (body.krate.as_u32(), body.index.as_u32(), places.clone(), *hash));
-            // Compact presentation IDs keep the compiler identity in the
-            // registration, without embedding JSON delimiters in SVG IDs.
-            columns.into_iter().enumerate().map(move |(index, (hash, body, _))|
-                (hash, format!("{name}@b{}_p{index}", body.index.as_u32())))
-        }).collect();
-        // Preserve the readable field hierarchy in serialization. The
-        // parent is selected by compiler-place containment, never by the
-        // field's spelling; the suffix below is presentation only.
-        let mut registered: Vec<_> = vd.timelines.iter().filter_map(|(&hash, timeline)| {
-            let body = vd.fn_source_lines.get(&hash)?.body;
-            let places = registered_places(vd, &timeline.resource_access_point);
-            let depth = places.iter().map(|p| p.projection.len()).min()?;
-            Some((depth, hash, body, places, crate::expr_visitor_utils::display_text(timeline.resource_access_point.name())))
-        }).collect();
-        registered.sort_by_key(|(depth, hash, ..)| (*depth, *hash));
-        for (depth, hash, body, places, name) in &registered {
-            let parent = registered.iter().filter(|(d, _, b, parents, _)| d < depth && b == body
-                && places.iter().all(|p| parents.iter().any(|parent| parent.contains(p))))
-                .max_by_key(|(d, ..)| d);
-            let Some((_, parent_hash, _, _, parent_name)) = parent else { continue };
-            let Some(parent_id) = ids.get(parent_hash) else { continue };
-            if let Some(suffix) = name.strip_prefix(parent_name).filter(|suffix| suffix.starts_with('.')) {
-                ids.insert(*hash, format!("{parent_id}{suffix}"));
-            }
-        }
-        ids
 }
 
 /// lfF: the columns the single renderer draws nothing for because the
@@ -174,10 +117,7 @@ fn render_with(
 mod tests {
     use super::*;
 
-    fn test_body(index:u32,_name:&str)->rustc_hir::def_id::DefId {
-        use rustc_hir::def_id::{DefId, DefIndex, LOCAL_CRATE};
-        DefId { index:DefIndex::from_u32(index),krate:LOCAL_CRATE }
-    }
+    fn test_body(index:u32,_name:&str)->BodyId { BodyId(index) }
     #[test]
     fn body_identity_does_not_depend_on_its_diagnostic_label() {
         assert_eq!(test_body(1, "first"), test_body(1, "renamed"));
@@ -197,7 +137,7 @@ mod tests {
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:false,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
                     to:Located::new(drawing::Tip::Call(0),To::Into("drop".into())),method:Method::Move})}};
-            Identity::of(body.index.as_u32(),&drawing::Mark { causes:vec![reason],..Default::default() })
+            Identity::of(body.0,&drawing::Mark { causes:vec![reason],..Default::default() })
         };
         let (a,b)=(effect(1,"first"),effect(2,"second"));
         let both=Identity::merge([a,b.clone(),b]);
@@ -215,7 +155,7 @@ pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
         let end=|tip| match tip {
             End::Caller=>json!("Caller"),
             End::Expression{..}=>json!("Returned"),
-            End::Call(n)=>json!({"Function":b.calls[&n].name()}),
+            End::Call(n)=>json!({"Function":b.calls[&n].name}),
             End::Dot(c,_)=>json!({"Column":b.graph.columns[c].drawn.hash}),
         };
         let columns=b.graph.columns.iter().map(|c| {
@@ -226,7 +166,7 @@ pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
         let transfers=b.graph.arrows.iter().map(|a|
             (end(a.from),end(a.to),a.what,keys(&a.mark))
         ).collect::<Vec<_>>();
-        (b.function.body.index.as_u32(),columns,transfers)
+        (b.function.body.0,columns,transfers)
     }).collect::<Vec<_>>();
     json!(list)
 }
@@ -236,7 +176,7 @@ pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
 pub(crate) fn strands(bodies:&[SingleBody]) -> serde_json::Value {
     let sections=bodies.iter().flat_map(|b|b.graph.columns.iter().flat_map(move |c|
         c.strand.iter().map(move |part|(
-            b.function.body.index.as_u32(),c.drawn.hash,part.line.site.fact,&part.points
+            b.function.body.0,c.drawn.hash,part.line.site.fact,&part.points
         )))).collect::<Vec<_>>();
     serde_json::to_value(sections).unwrap()
 }

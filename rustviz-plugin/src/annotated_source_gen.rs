@@ -14,12 +14,12 @@ use rustc_hir::{
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{BytePos, DesugaringKind, Span};
 
-use crate::body_columns::{BodyColumnIndex, DrawingColumns};
+use crate::checker::columns::{BodyColumnIndex, DrawingColumns};
 use crate::expr_visitor_utils::{
     fn_key, hirid_to_var_name, overloaded_by_value_binop, overloaded_comparison,
     span_to_line, static_of_path, BindingNameCache,
 };
-use crate::row_space::RowOf;
+use crate::checker::RowOf;
 mod occurrences;
 pub(crate) use occurrences::Occurrences;
 pub(crate) mod words;
@@ -161,8 +161,8 @@ pub fn annotate_body<'tcx>(
         bindings,
     };
     let owner = hir_body.value.hir_id.owner.def_id;
-    if let Some(ident) = crate::body_columns::declared_static(tcx, owner) {
-        if let Some((hash, _)) = cols.by_static.get(&owner.to_def_id()) {
+    if let Some(ident) = crate::checker::columns::declared_static(tcx, owner) {
+        if let Some(hash) = cols.by_static.get(&owner.to_def_id()) {
             annotator.annotate_src(ident.span, false, *hash);
         }
     }
@@ -195,17 +195,6 @@ impl<'tcx> BodyAnnotator<'_, 'tcx> {
     fn annotate_token(
         &mut self, s: Span, is_func: bool, hash: u64, field: Option<(HirId, bool)>,
     ) {
-        // A `// rustviz: skip` variable has no column, so a colour for it
-        // would match nothing on the timeline (#1313): leave it plain.
-        let skipped = !is_func
-            && self
-                .cols
-                .hash_to_name
-                .get(&hash)
-                .is_some_and(|n| self.cols.skip_raps.contains(n));
-        if skipped {
-            return;
-        }
         let line: usize = span_to_line(&s, &self.tcx);
         let Some(text) = self.source_map.get(&line) else { return };
         if self.tcx.row_of(s).0 != line {

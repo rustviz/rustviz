@@ -122,7 +122,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     let d = &c.drawn;
     let Some(data) = rs.layout.get(&d.hash) else { return };
     if d.pieces.is_empty() && d.dots.is_empty() { return; }
-    let (hash, index) = (d.hash, body.function.body.index);
+    let (hash, index) = (d.hash, body.function.body);
     // (A row the author hid has no place: its marks stand on the next one.)
     let place = |row: usize| rs.display.range(ModelRow(row)..).next().or_else(|| rs.display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
     let y = |row: usize| get_y_axis_pos(place(row)) as f64;
@@ -179,7 +179,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
         let (cx, cy) = (x(dot.lane) as i64, y(dot.row) as i64);
         rs.tips.insert((index, n, k), (place(dot.row), cx, cy));
         rs.bottom = rs.bottom.max(cy + 5);
-        let identity=Identity::of(index.as_u32(),mark);
+        let identity=Identity::of(index.0,mark);
         rs.pending_dots.push(SingleDot {
             hash, x: cx, y: cy, owner_key, is_member, var: name.clone(), row: place(dot.row),
             events: events(&dot.what, owns),
@@ -194,12 +194,12 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
 /// another return (for example a closure on the same line).
 pub(super) fn ways_out(bodies: &[SingleBody], marks: &mut Vec<OwnMark>, place: &dyn Fn(usize) -> usize) {
     for body in bodies {
-        let ix=body.function.body.index;
+        let ix=body.function.body;
         for arrow in &body.graph.arrows {
             let drawing::End::Expression {row,early} = arrow.from else { continue };
             marks.push(OwnMark {
                 id: OWN_MARK_BASE+marks.len(), row: place(row), early,
-                identity: Identity::of(ix.as_u32(),&arrow.mark),
+                identity: Identity::of(ix.0,&arrow.mark),
             });
         }
     }

@@ -1926,6 +1926,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustviz-page"
+version = "0.1.0"
+dependencies = [
+ "rustviz-words",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rustviz-playground"
 version = "0.1.0"
 dependencies = [
@@ -1951,6 +1960,7 @@ dependencies = [
  "roxmltree",
  "rustc_plugin",
  "rustc_utils",
+ "rustviz-page",
  "rustviz-words",
  "serde",
  "serde_json",

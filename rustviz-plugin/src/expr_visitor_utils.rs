@@ -1,5 +1,5 @@
 
-use crate::row_space::RowOf;
+use crate::checker::RowOf;
 use std::collections::HashMap;
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
@@ -107,7 +107,7 @@ pub struct BindingNames {
 }
 
 /// Per-compilation cache of `BindingNames` tables keyed by body `LocalDefId`.
-/// Owned by `RenderCtx` so compiler ids never outlive a compilation.
+/// Owned by the checker so compiler ids never outlive a compilation.
 #[derive(Default)]
 pub struct BindingNameCache {
   tables: std::cell::RefCell<HashMap<rustc_hir::def_id::LocalDefId, std::rc::Rc<BindingNames>>>,

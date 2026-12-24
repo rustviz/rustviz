@@ -19,6 +19,7 @@ exclude = [
 
 [dependencies]
 rustviz-words = { path = "words", version = "0.1.0" }
+rustviz-page = { path = "page", version = "0.1.0" }
 tempfile = "3"
 clap = {version = "4.4", features = ["derive"]}
 serde = {version = "1", features = ["derive"]}

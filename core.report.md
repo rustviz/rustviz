@@ -132,3 +132,5 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 ## Compiler and page boundary
 
 [The checker session](core.artifacts/round4/compiler-session/README.md) replaced three files. Of their 515 nonblank lines, 164 moved and 351 were removed or rewritten. The total grew by 81 lines. Compiler references outside the checker fell from 411 to 314. All 4,734 compared pages matched byte for byte and [13,930 of 13,934 valid outside programs](core.artifacts/outside/session/45b.md) still drew. The only diagnostic difference in the extra compiler tests is the tracked file and line of a reissued lint.
+
+[Rows and column identities](core.artifacts/round4/body-identities/README.md) now cross a compiled interface. The two standalone packages build and pass 15 tests together on stable Rust. The plugin passed 183 active tests. The three retired paths contributed 354 moved and 338 removed or rewritten lines. All changed files together lost 19 lines. Compiler references outside the checker fell to 291. The public signature count grew when the page types entered the measurement. The SVG renderer and source annotation still need to cross this boundary.

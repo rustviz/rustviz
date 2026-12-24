@@ -1,0 +1,29 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/data.rs	0	0	0	0	165	173	338
+page/src/lib.rs	0	0	0	0	1	5	6
+page/src/rows.rs	0	0	0	0	82	19	101
+src/annotated_source_gen.rs	687	672	2	13	0	4	676
+src/annotated_source_gen/occurrences.rs	203	191	0	12	0	7	198
+src/body_columns.rs	190	0	67	123	0	0	0
+src/checker/columns.rs	0	0	0	0	84	222	306
+src/checker/mod.rs	110	109	0	1	0	3	112
+src/checker/rows.rs	0	0	0	0	33	2	35
+src/drawing/plan.rs	474	473	0	1	0	2	475
+src/drawing/ways.rs	198	197	0	1	0	2	199
+src/expr_visitor_utils.rs	295	293	0	2	0	2	295
+src/lib.rs	881	878	0	3	0	1	879
+src/plugin.rs	442	415	2	25	0	14	429
+src/row_space.rs	137	0	117	20	0	0	0
+src/rustviz_library/rv.rs	68	45	3	20	1	14	60
+src/svg_generator/data.rs	365	0	170	195	0	0	0
+src/svg_generator/mod.rs	2	1	1	0	0	1	2
+src/svg_generator/svg_frontend/closure_inline.rs	43	42	0	1	0	1	43
+src/svg_generator/svg_frontend/render_ctx.rs	37	31	0	6	0	3	34
+src/svg_generator/svg_frontend/rv_attrs.rs	584	576	0	8	0	9	585
+src/svg_generator/svg_frontend/single.rs	225	158	3	64	0	9	167
+src/svg_generator/svg_frontend/single/graph_page.rs	191	187	0	4	0	4	191
+src/svg_generator/svg_frontend/single/listed.rs	69	63	0	6	0	5	68
+src/svg_generator/svg_frontend/svg_generation.rs	301	300	0	1	0	1	301
+src/svg_generator/svg_frontend/timeline_panel.rs	1992	1966	1	25	0	9	1975
+src/utils.rs	342	339	0	3	0	3	342
+changed files	7836	6936	366	534	366	515	7817

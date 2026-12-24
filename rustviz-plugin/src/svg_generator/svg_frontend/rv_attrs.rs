@@ -17,10 +17,11 @@
 
 use crate::expr_visitor_utils::display_text;
 use crate::drawing::{self,graph_lines::lines::Falls};
-use crate::checker::PlaceId;
+use rustviz_page::data::BodyId;
+use rustviz_words::Place as PlaceId;
 use serde::Serialize;
 use crate::svg_generator::data::{LineState, ResourceAccessPoint, ResourceTy, State};
-use crate::row_space::{ModelRow, SvgRow, SvgRows};
+use rustviz_page::rows::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
@@ -290,7 +291,7 @@ impl Party {
         match self.what {
             Stands::Column(hash) => {
                 let known = page.columns.get(&hash);
-                End::Column(Column { hash, body: known.map(|c| c.0), places: known.map(|c| c.1.clone()).unwrap_or_default(),
+                End::Column(Column { hash, body: known.map(|c| c.0.0), places: known.map(|c| c.1.clone()).unwrap_or_default(),
                     label: self.name.clone() })
             }
             Stands::Function => End::Function(self.name.clone()),
@@ -317,7 +318,7 @@ fn shown(s: &State) -> Shown {
 /// The page's columns (each one's body and places) and its bodies' models,
 /// to say in the compiler's terms what a mark stands for.
 pub(crate) struct Page<'a> {
-    pub columns: &'a BTreeMap<u64, (u32, Vec<PlaceId>)>,
+    pub columns: &'a BTreeMap<u64, (BodyId, Vec<PlaceId>)>,
     pub header: &'a dyn Fn(u64) -> Option<&'a drawing::Mark>,
 }
 
@@ -428,7 +429,7 @@ pub(crate) fn code_marks(code: &crate::annotated_source_gen::words::CodeLines, r
         for w in &line.words {
             let text = line.text[w.from..w.to].to_owned();
             let on = if w.function { Some(End::Function(text)) } else {
-                page.columns.get(&w.hash).map(|(body, places)| End::Column(Column { hash: w.hash, body: Some(*body), places: places.clone(), label: text }))
+                page.columns.get(&w.hash).map(|(body, places)| End::Column(Column { hash: w.hash, body: Some(body.0), places: places.clone(), label: text }))
             };
             marks.list.push(mark(MarkKind::CodeWord { from: w.from, to: w.to }, on));
         }
@@ -550,14 +551,14 @@ pub(crate) fn id_token(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::row_space::{ModelRow, PanelLine};
+    use rustviz_page::rows::{ModelRow, PanelLine};
 
     fn test_rows(lines: &[Option<usize>]) -> Option<SvgRows> {
         SvgRows::new(lines.iter().map(|l| l.map(|l| (ModelRow(l), PanelLine(l)))).collect())
     }
 
     fn page() -> Page<'static> {
-        static NONE: BTreeMap<u64, (u32, Vec<PlaceId>)> = BTreeMap::new();
+        static NONE: BTreeMap<u64, (BodyId, Vec<PlaceId>)> = BTreeMap::new();
         Page { columns: &NONE, header: &|_| None }
     }
 
@@ -595,7 +596,7 @@ mod tests {
     fn the_list_is_what_the_page_shows() {
         let rows = test_rows(&[None, Some(1), Some(2)]);
         let d = Drawing::default();
-        let columns = BTreeMap::from([(7, (3, vec![PlaceId { local: rustc_middle::mir::Local::from_usize(2), projection: Vec::new() }]))]);
+        let columns = BTreeMap::from([(7, (BodyId(3), vec![PlaceId { local: 2, projection: Vec::new() }]))]);
         let page = Page { columns: &columns, header: &|_| None };
         let names = BTreeMap::from([(7, "s@b3_p0".to_owned())]);
         let line = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2);

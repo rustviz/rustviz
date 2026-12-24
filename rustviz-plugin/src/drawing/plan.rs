@@ -2,7 +2,8 @@
 //! contraction. It does not match events by row, name or kind.
 use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*,ways::Occurrences};
-use crate::{checker::*,row_space::ModelRow};
+use crate::checker::*;
+use rustviz_page::rows::ModelRow;
 use rustviz_words::{Lending,Caption,Event,Fact,How,Stretch};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};

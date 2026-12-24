@@ -1,0 +1,52 @@
+{
+  "start": "27169f64",
+  "totals": {
+    "before": 7836,
+    "same path": 6936,
+    "moved out": 366,
+    "removed or rewritten": 534,
+    "moved in": 366,
+    "added or rewritten": 515,
+    "after": 7817
+  },
+  "destinations": {
+    "src/annotated_source_gen.rs": {
+      "page/src/data.rs": 1,
+      "src/checker/columns.rs": 1
+    },
+    "src/body_columns.rs": {
+      "src/checker/columns.rs": 39,
+      "page/src/data.rs": 25,
+      "page/src/rows.rs": 2,
+      "src/rustviz_library/rv.rs": 1
+    },
+    "src/plugin.rs": {
+      "src/checker/columns.rs": 2
+    },
+    "src/row_space.rs": {
+      "src/checker/rows.rs": 24,
+      "page/src/rows.rs": 66,
+      "src/checker/columns.rs": 23,
+      "page/src/data.rs": 4
+    },
+    "src/rustviz_library/rv.rs": {
+      "src/checker/columns.rs": 2,
+      "page/src/data.rs": 1
+    },
+    "src/svg_generator/data.rs": {
+      "page/src/data.rs": 134,
+      "page/src/rows.rs": 14,
+      "src/checker/columns.rs": 13,
+      "src/checker/rows.rs": 9
+    },
+    "src/svg_generator/mod.rs": {
+      "page/src/lib.rs": 1
+    },
+    "src/svg_generator/svg_frontend/single.rs": {
+      "src/checker/columns.rs": 3
+    },
+    "src/svg_generator/svg_frontend/timeline_panel.rs": {
+      "src/checker/columns.rs": 1
+    }
+  }
+}

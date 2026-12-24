@@ -2,7 +2,8 @@
 //! column? We still have the paths before contraction, including the
 //! edge cuts and separate occurrences of a common exit.
 use super::{graph_lines::lines::Visit, ledger::*};
-use crate::{checker::*,row_space::ModelRow};
+use crate::checker::*;
+use rustviz_page::rows::ModelRow;
 use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,To};
 use std::collections::{BTreeMap,BTreeSet};
 

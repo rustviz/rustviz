@@ -394,3 +394,5 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## Compiler boundary
 
 [The checker session](compiler-session/README.md) takes over compiler queries, work limits and unused mutability. [The inventory of old files](old-files.md) separates material moved between files from deletions and rewrites. Run 45b held all 4,734 page files byte-identical to 44b. The release rerun held all 26,009 statuses.
+
+[Rows and columns](body-identities/README.md) start the separate page package in run 46c. A standalone build tests the coordinates, group endpoints and header inheritance on stable Rust. The full outputs and the retranslated strict inputs match 44b byte for byte.

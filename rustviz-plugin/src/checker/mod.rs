@@ -1,7 +1,9 @@
 //! Rustc's answers, indexed by MIR point and incoming or outgoing edge.
 //! Nothing here depends on the layout, generated SVG or words of a tooltip.
 
-use crate::row_space::RowOf;
+mod rows;
+pub(crate) use rows::RowOf;
+pub(crate) mod columns;
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_middle::mir::{self, Body, Local, Location, Place};
