@@ -101,6 +101,7 @@ pub(crate) enum Position { Code, ScopeEnd, Meet, Silent }
 
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Site {
+    #[serde(skip)] pub span:Span,
     pub statement:Option<StatementId>,
     #[serde(skip)] invocation:Option<Span>,
     pub row: usize,
@@ -119,7 +120,7 @@ pub(crate) struct Site {
 pub(crate) struct Arm {
     #[serde(skip)] pattern:Option<Pattern>,
     #[serde(skip)] pub span: Span,
-    #[serde(skip)] decision: Span,
+    #[serde(skip)] pub decision: Span,
     #[serde(skip)] declaration: Option<Span>,
     pub row: usize,
     pub group: usize,
@@ -135,6 +136,12 @@ pub(crate) struct Arm {
 struct Pattern {
     span:Span,
     guard:Option<Span>,
+}
+
+impl Arm {
+    pub(super) fn selection(&self)->Option<(Span,Option<Span>)> {
+        self.pattern.map(|p|(p.span,p.guard))
+    }
 }
 
 enum Choice { Arm(usize), Body(usize) }
@@ -207,7 +214,87 @@ fn entrances(g:&Graph,source:&BodySource) -> BTreeMap<Point,Entrances> {
     at
 }
 
+/// A source evaluation can cover many instructions and rows. A
+/// selected arm, guard and earlier binding test are distinct regions
+/// even when none of them has braces. A jump and all the cleanups
+/// taken on its way out share a single occurrence.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum Region {
+    Entry,
+    Expansion([u32;2]),
+    Operation(StatementId,Option<(usize,Phase)>,[u32;2]),
+    Enter(usize),
+    Jump(Point),
+    Closing(u32),
+    Outside([u32;2]),
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum Phase { Binding, Guard, Body }
+
 impl BodySource {
+    pub fn region(&self,n:Point,jump:Option<Point>)->Region {
+        if let Some(j)=jump {return Region::Jump(j)}
+        let s=&self.sites[n];
+        if s.jump.is_some() {return Region::Jump(n)}
+        // A compiler temporary often ends between operands of
+        // the same expression. Such a close is part of that work.
+        if s.position==Position::ScopeEnd && s.statement.is_none() {return Region::Closing(s.span.hi().0)}
+        let Some(id)=s.statement else {return Region::Outside([s.span.lo().0,s.span.hi().0])};
+        // An invisible choice made by a library macro belongs to
+        // its invocation. There is no arm a reader can point to.
+        if let Some(pos)=self.forks.expansion(s.span) {return Region::Expansion(pos)}
+        let arm=s.arms.iter().rev().find_map(|&i| {
+            let a=&self.arms[i];
+            if a.lane.is_some() {return None}
+            let phase=match a.pattern {
+                Some(p) if contains(p.span,s.span)=>Phase::Binding,
+                Some(p) if p.guard.is_some_and(|g|contains(g,s.span))=>Phase::Guard,
+                _=>Phase::Body,
+            };
+            Some((i,phase))
+        });
+        // Each operand is evaluated on its own piece of written
+        // source. A result following a nested poll or a guard starts
+        // only after control has reached that expression.
+        Region::Operation(id,arm,[s.span.lo().0,s.span.hi().0])
+    }
+
+    /// Introduce an implicit path only within the operation that made
+    /// the choice. The following statement has its own conditions.
+    /// Inside a written arm its own source identifies the path.
+    /// Only an implicit alternative needs a separate introduction.
+    pub fn lane(&self,arms:&[usize],at:Point)->Option<Case> {
+        let site=self.sites.get(at)?;
+        for &i in arms.iter().rev() {
+            let a=&self.arms[i];
+            let Some(lane)=a.lane else {
+                if !a.span.is_empty() {return None;}
+                continue
+            };
+            let direct=contains(site.span,a.decision) || site.statement.is_none() && contains(a.decision,site.span);
+            let same=site.statement.is_some_and(|id|contains(self.ops.written[id.0].span,a.decision));
+            if direct || same {return Some(lane)}
+        }
+        None
+    }
+
+    /// Mark the edge at the entrance to the written alternative.
+    /// An implicit alternative still belongs to the test. The
+    /// holder at the fork does not cross this boundary.
+    pub fn selected(&self,g:&Graph,e:Way)->Option<Region> {
+        let from=g.edges[e].from;
+        // A release on a choice of values, with no intervening
+        // statement, belongs to the test. The actual reads of the
+        // values still belong to their respective operands.
+        if self.ops.values.contains_key(&from) {return None}
+        let before=&self.sites[from].arms;
+        self.edges[e].iter().rev().find_map(|&id| {
+            let a=&self.arms[id];
+            (a.lane.is_none() && !a.span.is_empty() && !before.contains(&id)).then_some(Region::Enter(id))
+        })
+    }
+
     pub fn row(&self,n:Point) -> usize {self.sites[n].row}
     pub fn order(&self,root:&Variable)->(usize,BytePos) {(root.row,root.span.lo())}
     pub fn graph_rows(&self)->impl Iterator<Item=(Point,usize,Position,usize,bool)>+'_ {
@@ -237,12 +324,9 @@ impl BodySource {
             if !arms.iter().any(|&i|self.arms[i].group==self.arms[id].group) {arms.push(id);}
         }
     }
-    pub fn occurrence(&self,arms:&mut Vec<usize>,row:usize,original:usize,jump:Option<Point>)->Option<Case> {
-        let previous=if let Some(n)=jump {
-            *arms=self.sites[n].arms.clone();
-            self.row(n)
-        } else {original};
-        self.case(arms,row).or_else(||self.case(arms,previous))
+    pub fn occurrence(&self,arms:&mut Vec<usize>,at:Point,jump:Option<Point>)->Option<Case> {
+        if let Some(n)=jump {*arms=self.sites[n].arms.clone();}
+        self.lane(arms,jump.unwrap_or(at))
     }
     pub fn following(&self,e:Way) -> &BTreeSet<At> {&self.next[e]}
     pub fn visible(&self,e:Way) -> bool {!self.following(e).is_empty()}
@@ -250,13 +334,6 @@ impl BodySource {
         g.nodes[at].after.iter().filter(|&&e|self.visible(e)).nth(1).is_some()
     }
     pub fn release(&self,r:&Release)->bool {r.edge.is_some_and(|e|self.visible(e))}
-
-    /// The desugared exits of ? and for can share a row even where
-    /// a written arm would be identifiable by its position alone.
-    pub fn case(&self, arms:&[usize], row:usize)->Option<Case> {
-        arms.iter().rev().map(|&i|&self.arms[i])
-            .find_map(|a|a.lane.filter(|_|a.row==row || a.end==row))
-    }
 
     /// A transition can have a place of its own even when the first
     /// instruction at its destination has no mark. An unwritten arm
@@ -450,7 +527,7 @@ impl Surface<'_> {
         let target=exit.and_then(|a|a.2);
         let generated=Written::at(q.span);
         let invocation=if generated==Written::Macro {Some(at)} else {None};
-        Site { statement:None, invocation, row: q.row, position: if jump.is_some() { Position::Code } else { position },
+        Site { span:exit.map_or(at,|j|j.0), statement:None, invocation, row: q.row, position: if jump.is_some() { Position::Code } else { position },
                generated, loop_end, jump, target, arms }
     }
 
@@ -761,6 +838,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         let site=&mut sites[n];
         if site.jump.is_some() || site.position==Position::Code {continue;}
         site.row=syntax.start(jump);
+        site.span=jump;
         site.position=Position::Code;
         site.jump=Some(kind);
         site.target=target;
@@ -774,6 +852,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         if let Some(call)=steps[n].call.as_ref().filter(|c|!c.generated && !c.operator) {
             if let Some(syntax_call)=&call.written {
                 if site.position==Position::Code && site.jump.is_none() {
+                    site.span=syntax_call.span.source_callsite();
                     site.row=syntax.end(syntax_call.span);
                 }
             }
@@ -784,6 +863,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         if steps[n].form==Form::Replace {
             let scope=b.source_info(g.at(n)).scope;
             if let Some(assignment)=map.assignment[scope.index()] {
+                site.span=assignment;
                 site.row=syntax.end(assignment);
             }
         }
@@ -837,6 +917,12 @@ pub(crate) struct Gap {
 #[derive(Default)]
 pub(crate) struct Operations {
     pub written:Vec<Statement>,
+    /// Instructions from which every path diverges before the
+    /// given statement can finish, including nested operands.
+    pub failed:BTreeSet<(StatementId,Point)>,
+    /// From this choice every path evaluates a value and reaches
+    /// the same gap, without executing another statement first.
+    values:BTreeMap<Point,(StatementId,At)>,
     pub cuts:Vec<Gap>,
     /// Only the gaps with room for a vertical piece have a row. Others
     /// still participate in lifetimes, routes, and visibility of exits.
@@ -978,12 +1064,17 @@ impl Operations {
         At::Entering(id,n)
     }
 
-    /// Where the line after this row crosses a written gap. The
-    /// compiler may have more silent points on this row after it.
-    pub fn crossing(&self,g:&Graph,row:usize,way:Way)->Option<At> {
-        let &id=self.lines.get(&row)?;
-        let gap=&self.cuts[id.0];
-        gap.ways.contains(&way).then(||self.at(id,g,g.edges[way].to))
+    pub fn rejoin(&self,op:StatementId,at:Point)->Option<At> {
+        let &(id,close)=self.values.get(&at)?;
+        (op==id).then_some(close)
+    }
+
+    /// This edge must enter the actual gap after this operation.
+    /// Intermediate instructions can still belong to the same visit.
+    pub fn leaving(&self,g:&Graph,op:StatementId,way:Way)->Option<At> {
+        let edge=g.edges[way];
+        let id=self.written[op.0].after?;
+        self.cuts[id.0].ways.contains(&way).then(||self.at(id,g,edge.to))
     }
 
     /// A row only indexes the gap. The edges of the particular piece
@@ -1197,6 +1288,15 @@ impl Operations {
         for n in 0..graph.nodes.len() {
             sites[n].statement=map.stack(n).first().copied();
             for &StatementId(i) in map.stack(n) {self.written[i].points.push(n);}
+        }
+        for &n in graph.order.iter().rev() {
+            let after=&graph.nodes[n].after;
+            for &op in map.stack(n) {
+                if map.steps[n].form==Form::Diverge || !after.is_empty() && after.iter().all(|&e| {
+                    let edge=graph.edges[e];
+                    !edge.again && self.failed.contains(&(op,edge.to))
+                }) {self.failed.insert((op,n));}
+            }
         }
         let dom=b.basic_blocks.dominators();
         let dominates=|a,c| {
@@ -1429,6 +1529,27 @@ impl Operations {
             if g.points.len()==1 {
                 let point=*g.points.first().unwrap();
                 for r in g.first..=g.last {places.insert(r,point);}
+            }
+        }
+        // Propagate an exit only through its expression. A loop,
+        // transfer, distinct statement, or different incoming gap
+        // prevents using an eventual join as the next state.
+        let mut exits=BTreeMap::new();
+        for &n in graph.order.iter().rev() {
+            let here=map.stack(n);
+            if let Some((id,close))=here.iter().find_map(|&id|Some((id,self.written[id.0].after?))) {
+                let at=|e:Way| {
+                    let w=graph.edges[e];
+                    if w.again {return None}
+                    if self.cuts[close.0].ways.contains(&e) {return Some(self.at(close,graph,w.to))}
+                    exits.get(&(id,w.to)).copied()
+                };
+                let after=&graph.nodes[n].after;
+                let Some(gap)=after.first().and_then(|&e|at(e)) else {continue};
+                if after[1..].iter().all(|&e|at(e)==Some(gap)) {
+                    exits.insert((id,n),gap);
+                    if after.len()>1 && here.first()==Some(&id) {self.values.insert(n,(id,gap));}
+                }
             }
         }
         (rows,places,boundaries)

@@ -116,6 +116,8 @@ pub(crate) struct Forks {
     loops:BTreeMap<usize,WrittenFork>,
     #[serde(skip)]
     from:Vec<Option<usize>>,
+    #[serde(skip)]
+    invocations:BTreeMap<u32,u32>,
 }
 
 impl Forks {
@@ -145,7 +147,26 @@ impl Forks {
                 }
             }
         }
-        Self {incoming,from,choices,loops}
+        let mut invocations=BTreeMap::<u32,u32>::new();
+        for test in choices.values().filter(|t|t.kind==ForkKind::Macro) {
+            let [lo,hi]=test.source;
+            let end=invocations.entry(lo).or_default();
+            *end=hi.max(*end);
+        }
+        // Nested expansions lie inside the outermost conditional
+        // invocation. Keep the disjoint outer ranges.
+        let mut high=0;
+        invocations.retain(|_,end| {
+            if *end<=high {return false}
+            high=*end;
+            true
+        });
+        Self {incoming,from,choices,loops,invocations}
+    }
+
+    pub(super) fn expansion(&self,at:Span)->Option<[u32;2]> {
+        let (&lo,&hi)=self.invocations.range(..=at.lo().0).next_back()?;
+        (!at.is_empty() && at.hi().0<=hi).then_some([lo,hi])
     }
 
     /// A definite input may itself be a join. Choose the nearest

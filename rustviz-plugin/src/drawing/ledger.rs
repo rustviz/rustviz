@@ -24,7 +24,7 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
             t.source.receipt(&mut site.arms,at);
         }
     }
-    let when=t.source.case(&site.arms,site.row);
+    let when=t.source.lane(&site.arms,site.at);
     Reason { site,data:Fact::Event {what,when,may:rustviz_words::Certainty::Certain} }
 }
 
@@ -37,12 +37,11 @@ pub(super) enum Appearance<'a> {
     Rule,
     Line,
 }
-/// Only the occurrence knows which jump led down a shared exit
-/// and which row the contraction left for this event.
-pub(super) fn placed(mut r:Reason,t:&Table,row:usize,jump:Option<Point>) -> Reason {
+/// A shared exit can be entered on different jumps.
+pub(super) fn placed(mut r:Reason,t:&Table,jump:Option<Point>) -> Reason {
     r.site.jump=jump;
     if let Fact::Event {when,..}=&mut r.data {
-        *when=t.source.occurrence(&mut r.site.arms,row,r.site.row,jump);
+        *when=t.source.occurrence(&mut r.site.arms,r.site.at,jump);
     }
     r
 }

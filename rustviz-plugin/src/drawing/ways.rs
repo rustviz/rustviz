@@ -1,6 +1,6 @@
-//! Which events survive on every way through a row of a particular
-//! column? We still have the paths before contraction, including the
-//! edge cuts and separate occurrences of a common exit.
+//! Determine an event's certainty within the operation being
+//! evaluated. One visit per compiler instruction and way out,
+//! before loop copies or row contraction.
 use super::{graph_lines::lines::Visit, ledger::*};
 use crate::checker::*;
 use rustviz_page::rows::ModelRow;
@@ -47,7 +47,7 @@ pub(super) fn same_transfer(t:&Table,a:&Reason,b:&Reason)->bool {
 }
 
 #[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
-enum Encounter { Event(usize), Gap(At) }
+enum Encounter { Event(usize), Gap(At), Rejoin(At) }
 
 /// At each join keep a representative path and the first pair of
 /// differing paths for each event lost from the intersection. An
@@ -93,9 +93,16 @@ impl Paths {
         if let Some(seen)=&mut self.seen {seen.path=paths.cross(seen.path,e);}
     }
 
-    fn cross(&mut self,t:&Table,row:usize,way:Way) {
+    fn cross(&mut self,t:&Table,op:Option<StatementId>,way:Way) {
         if let Some(events)=&mut self.seen {
-            if let Some(at)=t.source.ops.crossing(&t.graph,row+1,way) {
+            let Some(id)=op else {return};
+            // A common future gap is still ahead of releases made
+            // in the operand. An actual crossing is behind them.
+            if let Some(at)=t.source.ops.rejoin(id,t.graph.edges[way].from) {
+                events.common.insert(Encounter::Rejoin(at));
+            }
+            if let Some(at)=t.source.ops.leaving(&t.graph,id,way) {
+                events.common.remove(&Encounter::Rejoin(at));
                 events.common.insert(Encounter::Gap(at));
             }
         }
@@ -198,13 +205,10 @@ pub(super) struct Occurrences {
     drops:BTreeMap<Point,BTreeSet<ModelRow>>,
     pub possible:BTreeMap<(Key,Option<Point>),rustviz_words::Fork>,
     exits:BTreeMap<(Key,Option<Point>),ScopeDrop>,
-    /// The line may end on all ways through a row, but two different
-    /// dots on that row need not have the same disposition of the value.
-    outlets:BTreeMap<(Key,Option<Point>),usize>,
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
-    /// A gap crossed by every way after the alternatives meet on this row.
+    /// A common gap after the alternatives of this operation meet.
     pub joined:BTreeMap<usize,At>,
     /// A possible write and its definite consequence are one group.
     /// The second key places the consequence directly after that write.
@@ -248,10 +252,7 @@ impl Occurrences {
         }
     }
 
-    pub fn placed(&mut self,t:&Table,reason:&Reason,row:ModelRow,dot:usize,jump:Option<Point>) {
-        if matches!(reason.data,Fact::Event{what:Event::Leaves{..},..}) {
-            self.outlets.insert((reason.fact,jump),dot);
-        }
+    pub fn placed(&mut self,t:&Table,reason:&Reason,row:ModelRow) {
         match reason.fact {
             Key::End(i)=>{ self.ends.entry(i).or_default().insert(row); }
             Key::Cleanup(i) if t.cleanup[i].frequency!=Frequency::Never=>{
@@ -294,13 +295,30 @@ impl Occurrences {
         rustviz_words::Deadline::after(t.printed(first.0)?,t.printed(terminal?.0)?)
     }
 
-    pub fn row(&mut self,t:&Table,row:usize,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
+    /// Layout can locate an arrow at an endpoint. It cannot change
+    /// the set of operations covered by that arrow.
+    pub fn position_arrows(&mut self,physical:&BTreeMap<usize,Vec<Visit>>,pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
+        for (&row,visits) in physical {
+            for step in visits {
+                for &pin in &step.pins {
+                    let r=&pins[pin];
+                    if !matches!(&r.data,Fact::Event{what:Event::Transfer(_),..}) ||
+                        self.receipts.contains_key(&r.fact) {continue}
+                    if column.is_some_and(|c|c.marks[pin].what=="gives")!=self.at_drop.contains(&r.fact) {continue}
+                    self.transfers.entry(r.fact).or_default().insert((row,step.jump));
+                }
+            }
+        }
+    }
+
+    pub fn operation(&mut self,t:&Table,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
+        let op=steps.iter().find_map(|s|t.source.sites.get(s.jump.unwrap_or(s.point))?.statement);
         let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
         let mut occurrences=vec![];
         let mut at:Vec<Visits>=Vec::with_capacity(steps.len());
         let mut exits_by_kind=Outgoing::default();
         let mut routes=Trails::new(t);
-        let mut exits=BTreeMap::<(usize,usize),ExitEffect>::new();
+        let mut exits=BTreeMap::<usize,ExitEffect>::new();
         let mut writes=BTreeMap::new();
         let mut replaced=BTreeSet::new();
         let mut prior=Vec::new();
@@ -311,12 +329,12 @@ impl Occurrences {
                 let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:Some(Trail::default()),seen:None}, ..Visits::default()});
                 ways.along(&mut routes,e);
                 if live {ways.present();}
-                if prev.is_some() {ways.any.cross(t,row,e);}
+                if prev.is_some() {ways.any.cross(t,op,e);}
                 here.include(&ways);
             }
             if step.inputs.is_empty() {here.any.absent=Some(Trail::default());}
             if let Some(site)=t.source.sites.get(step.jump.unwrap_or(step.point)) {
-                here.lane(t.source.case(&site.arms,row));
+                here.lane(t.source.lane(&site.arms,step.jump.unwrap_or(step.point)));
             }
             if !step.pins.is_empty() {here.present();}
             // Several projected drops at this instruction can supply
@@ -331,10 +349,7 @@ impl Occurrences {
                 if self.receipts.contains_key(&r.fact) {continue;}
                 if column.is_some_and(|c|c.marks[pin].what=="gives") != self.at_drop.contains(&r.fact) {continue;}
                 let Some(event)=meaning(t,r) else {continue};
-                if matches!(&r.data,Fact::Event {what:Event::Transfer(_),..}) {
-                    self.transfers.entry(r.fact).or_default().insert((row,step.jump));
-                }
-                let lane=t.source.occurrence(&mut r.arms.clone(),row,r.row,step.jump);
+                let lane=t.source.occurrence(&mut r.arms.clone(),r.at,step.jump);
                 let pair=(event,lane);
                 let id=classes.iter().position(|p|*p==pair).unwrap_or_else(||{
                     classes.push(pair);
@@ -366,9 +381,8 @@ impl Occurrences {
                     seen.retain(|x|!matches!(x,Encounter::Gap(_)));
                 }
                 if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
-                    let dot=self.outlets[&(r.fact,step.jump)];
                     let path=paths.different.get(&id).map_or(paths.path,|p|p.1);
-                    let effect=leaving.entry((id,dot)).or_insert((then,seen.contains(&Encounter::Event(id)),path));
+                    let effect=leaving.entry(id).or_insert((then,seen.contains(&Encounter::Event(id)),path));
                     if !matches!(then,ScopeDrop::None) {effect.0=then;}
                 }
                 // Testing a payload can bypass destruction of that
@@ -381,9 +395,13 @@ impl Occurrences {
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
-                if let Some(e)=exit {end.along(&mut routes,e);end.any.cross(t,row,e);}
-                if exit.is_none() && step.jump.is_none() &&
-                    t.steps.get(step.point).is_some_and(|s|s.form==Form::Diverge) {
+                if let Some(e)=exit {end.along(&mut routes,e);end.any.cross(t,op,e);}
+                let fails=match exit {
+                    None=>t.steps.get(step.point).is_some_and(|s|s.form==Form::Diverge),
+                    Some(e)=>op.zip(t.graph.edges.get(e)).is_some_and(|(id,w)|
+                        !w.again && t.source.ops.failed.contains(&(id,w.to))),
+                };
+                if step.jump.is_none() && fails {
                     exits_by_kind.failed.include(&end);
                 } else {
                     exits_by_kind.normal.include(&end);
@@ -392,7 +410,7 @@ impl Occurrences {
             at.push(here);
         }
         let joined=exits_by_kind.continuing(None).into_iter().flat_map(|x|&x.common).find_map(|x|match x {
-            Encounter::Gap(at)=>Some(*at), _=>None,
+            Encounter::Gap(at)|Encounter::Rejoin(at)=>Some(*at), _=>None,
         });
         // Several writes can have one receipt. "If it does" is true
         // only if every write behind it drops that place for certain.
@@ -409,8 +427,8 @@ impl Occurrences {
         }
         let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result(&routes))).collect();
         for (r,jump,id) in occurrences {
-            if let Some(&dot)=self.outlets.get(&(r.fact,jump)) {
-                self.exits.insert((r.fact,jump),exits[&(id,dot)].clone());
+            if let Some(then)=exits.get(&id) {
+                self.exits.insert((r.fact,jump),then.clone());
             }
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
             let Some(split)=choices[id] else {continue;};
@@ -425,14 +443,14 @@ impl Occurrences {
     pub fn position(&self,r:&Reason,row:usize,jump:Option<Point>)->usize {
         if r.way.is_some() && matches!(&r.data,Fact::Event{
             what:Event::Transfer(Passage::Back{..}),..}) {
-            // row() recorded this return on the same exit.
+            // The projected arrow uses that same exit.
             return self.transfers[&r.fact].iter().find(|(_,exit)|*exit==jump).unwrap().0;
         }
         row
     }
 
     pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
-        let mut r=placed(r,t,row,jump);
+        let mut r=placed(r,t,jump);
         if self.receipts.contains_key(&r.fact) {r.site.row=row;}
         if let Fact::Event {may,what,..}=&mut r.data {
             if let Event::Leaves {then,..}=what {

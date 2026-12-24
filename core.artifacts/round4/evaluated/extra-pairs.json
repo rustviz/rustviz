@@ -1,0 +1,211 @@
+{
+  "p5_1_block_wrap_drops_borrow": {
+    "comparison": {
+      "block": null
+    },
+    "original": {
+      "s@L10-11:line:full_privilege_uninit": "s may have moved on L9, so you can’t use s.",
+      "s@L11-12:line:full_privilege_uninit": "s may have moved on L9, so you can’t use s.",
+      "s@L11:dot:return": "r isn’t used after this, so the mutable borrow of s ends here.",
+      "s@L12:dot:owner_go_out_of_scope": "s goes out of scope. If it still has its value, that is dropped here.",
+      "s@L3-4:line:full_privilege": "s owns a String.",
+      "s@L3:dot:acquire": "s gets a String.",
+      "s@L4-5:line:full_privilege": "s owns a String.",
+      "s@L5-6:line:full_privilege": "s owns a String.",
+      "s@L6-7:line:full_privilege": "s owns a String.",
+      "s@L6-8:branch_line:full_privilege_gray": "The code beside this belongs to another path.",
+      "s@L7-8:line:revoked_privilege": "s is borrowed mutably by r. Until L11, you can’t use s.",
+      "s@L7:dot:borrow": "r borrows s mutably.",
+      "s@L8-10:line:full_privilege_gray": "The code beside this belongs to another path.",
+      "s@L8-9:branch_line:full_privilege": "s owns a String.",
+      "s@L9-10:branch_line:full_privilege_uninit": "s moved on L9, so you can’t use s.",
+      "s@L9:dot:move": "s moves into drop."
+    },
+    "transformed": {
+      "s@L10-11:line:full_privilege_uninit": "s may have moved on L9, so you can’t use s.",
+      "s@L11-12:line:full_privilege_uninit": "s may have moved on L9, so you can’t use s.",
+      "s@L11:dot:return": "r isn’t used after this, so the mutable borrow of s ends here.",
+      "s@L12:dot:owner_go_out_of_scope": "s goes out of scope. If it still has its value, that is dropped here.",
+      "s@L3-4:line:full_privilege": "s owns a String.",
+      "s@L3:dot:acquire": "s gets a String.",
+      "s@L4-5:line:full_privilege": "s owns a String.",
+      "s@L5-6:line:full_privilege": "s owns a String.",
+      "s@L6-7:line:full_privilege": "s owns a String.",
+      "s@L6-8:branch_line:full_privilege_gray": "The code beside this belongs to another path.",
+      "s@L7-8:line:revoked_privilege": "s is borrowed mutably by r. Until L11, you can’t use s.",
+      "s@L7:dot:borrow": "r borrows s mutably.",
+      "s@L8-10:line:full_privilege_gray": "The code beside this belongs to another path.",
+      "s@L8-9:branch_line:full_privilege": "s owns a String.",
+      "s@L9-10:branch_line:full_privilege_uninit": "s moved on L9, so you can’t use s.",
+      "s@L9:dot:move": "s moves into drop."
+    }
+  },
+  "p6_unused_param_loses_timeline": {
+    "comparison": {
+      "exact": {
+        "cause": "marks_diff:line(2/4)",
+        "n_only_orig": 2,
+        "n_only_trans": 4,
+        "only_orig": [
+          [
+            "line",
+            [
+              "x",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            1,
+            3,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "x holds an immutable reference."
+          ],
+          [
+            "line",
+            [
+              "_y",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            1,
+            3,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "_y holds an immutable reference."
+          ]
+        ],
+        "only_trans": [
+          [
+            "line",
+            [
+              "x",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            1,
+            2,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "x holds an immutable reference."
+          ],
+          [
+            "line",
+            [
+              "x",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            2,
+            3,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "x holds an immutable reference."
+          ],
+          [
+            "line",
+            [
+              "_y",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            1,
+            2,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "_y holds an immutable reference."
+          ],
+          [
+            "line",
+            [
+              "_y",
+              0
+            ],
+            [
+              "",
+              0
+            ],
+            2,
+            3,
+            "partial_privilege",
+            "",
+            "",
+            "none",
+            "hollow",
+            "",
+            false,
+            "",
+            "_y holds an immutable reference."
+          ]
+        ]
+      },
+      "merged": null
+    },
+    "original": {
+      "_y@L1-2:bracket:partial_privilege": "_y holds an immutable reference.",
+      "_y@L1-2:line:partial_privilege": "_y holds an immutable reference.",
+      "_y@L1:dot:parameter": "The caller passes an immutable reference as _y.",
+      "_y@L2-3:bracket:partial_privilege": "",
+      "_y@L2-3:line:partial_privilege": ""
+    },
+    "transformed": {
+      "_y@L1-2:line:partial_privilege": "_y holds an immutable reference.",
+      "_y@L1-3:bracket:partial_privilege": "_y holds an immutable reference.",
+      "_y@L1:dot:parameter": "The caller passes an immutable reference as _y.",
+      "_y@L2-3:line:partial_privilege": "_y holds an immutable reference.",
+      "_y@L3-4:bracket:partial_privilege": "",
+      "_y@L3-4:line:partial_privilege": ""
+    }
+  },
+  "p9_loan_end_after_holder_gone": {
+    "value@L11:dot:owner_go_out_of_scope": "value goes out of scope.",
+    "value@L4-5:line:partial_privilege": "value holds an Option that borrows s.",
+    "value@L4:dot:acquire": "value gets an Option.",
+    "value@L5:dot:duplicate+return+test": "This line reads value. The value inside Some is copied to r. The immutable borrow of s may end here.",
+    "value@L6:dot:owner_go_out_of_scope": "value goes out of scope."
+  }
+}

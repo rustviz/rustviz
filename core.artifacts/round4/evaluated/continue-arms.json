@@ -1,0 +1,846 @@
+{
+  "source": {
+    "wide": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => continue,\n            Some(s) => s,\n            None => continue,\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+    "narrow": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+    "wide_blocks": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+    "narrow_expressions": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            continue,\n            Some(s) => s,\n            None => continue,\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n"
+  },
+  "shape": {
+    "wide": {
+      "nodes": 108,
+      "edges": 110,
+      "statements": 5,
+      "gaps": [
+        [
+          2,
+          2
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          11,
+          11
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          10,
+          10
+        ]
+      ]
+    },
+    "narrow": {
+      "nodes": 108,
+      "edges": 110,
+      "statements": 7,
+      "gaps": [
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          23,
+          23
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          21,
+          21
+        ],
+        [
+          22,
+          22
+        ],
+        [
+          14,
+          14
+        ],
+        [
+          15,
+          15
+        ],
+        [
+          18,
+          18
+        ],
+        [
+          19,
+          19
+        ]
+      ]
+    },
+    "wide_blocks": {
+      "nodes": 108,
+      "edges": 110,
+      "statements": 7,
+      "gaps": [
+        [
+          2,
+          2
+        ],
+        [
+          3,
+          3
+        ],
+        [
+          15,
+          15
+        ],
+        [
+          4,
+          4
+        ],
+        [
+          13,
+          13
+        ],
+        [
+          14,
+          14
+        ],
+        [
+          6,
+          6
+        ],
+        [
+          7,
+          7
+        ],
+        [
+          10,
+          10
+        ],
+        [
+          11,
+          11
+        ]
+      ]
+    },
+    "narrow_expressions": {
+      "nodes": 108,
+      "edges": 110,
+      "statements": 5,
+      "gaps": [
+        [
+          6,
+          6
+        ],
+        [
+          8,
+          8
+        ],
+        [
+          19,
+          19
+        ],
+        [
+          9,
+          9
+        ],
+        [
+          17,
+          17
+        ],
+        [
+          18,
+          18
+        ]
+      ]
+    }
+  },
+  "pairs": {
+    "narrow and wide": {
+      "states_only_narrow": [
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "items",
+            0
+          ],
+          [
+            [
+              "partial_privilege",
+              "hollow",
+              "items owns a Vec."
+            ],
+            [
+              "full_privilege_uninit",
+              "dashed_uninit",
+              "items moved on L*, so you can't use items."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege_uninit",
+              "dashed_uninit",
+              "items moved on L*, so you can't use items."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege_uninit",
+              "dashed_uninit",
+              "items moved on L*, so you can't use items."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "out",
+            0
+          ],
+          [
+            [
+              "full_privilege",
+              "solid",
+              "out owns a Vec."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege",
+              "solid",
+              "out owns a Vec."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege",
+              "solid",
+              "out owns a Vec."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "branch_line",
+          [
+            "item",
+            0
+          ],
+          [
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege_uninit",
+              "",
+              "The value inside Some moved on L*, so you can't use item as a whole."
+            ],
+            [
+              "partial_privilege",
+              "hollow",
+              "item owns an Option."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "item",
+            0
+          ],
+          [
+            [
+              "partial_privilege",
+              "hollow",
+              "item owns an Option."
+            ],
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ],
+            [
+              "full_privilege_uninit",
+              "",
+              "The value inside Some moved on L*, so you can't use item as a whole."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "s₂",
+            0
+          ],
+          [
+            [
+              "partial_privilege",
+              "hollow",
+              "s₂ owns a String."
+            ]
+          ]
+        ]
+      ],
+      "states_only_wide": [
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "items",
+            0
+          ],
+          [
+            [
+              "partial_privilege",
+              "hollow",
+              "items owns a Vec."
+            ],
+            [
+              "full_privilege_uninit",
+              "dashed_uninit",
+              "items moved on L*, so you can't use items."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "out",
+            0
+          ],
+          [
+            [
+              "full_privilege",
+              "solid",
+              "out owns a Vec."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "branch_line",
+          [
+            "item",
+            0
+          ],
+          [
+            [
+              "full_privilege_gray",
+              "dashed_other",
+              "The code beside this belongs to another path."
+            ]
+          ]
+        ],
+        [
+          [
+            [
+              "items",
+              0,
+              "items"
+            ],
+            [
+              "out",
+              0,
+              "out"
+            ],
+            [
+              "item",
+              0,
+              "item"
+            ],
+            [
+              "s",
+              0,
+              "s"
+            ],
+            [
+              "s₂",
+              0,
+              "s₂"
+            ],
+            [
+              "s₃",
+              0,
+              "s₃"
+            ]
+          ],
+          "line",
+          [
+            "item",
+            0
+          ],
+          [
+            [
+              "partial_privilege",
+              "hollow",
+              "item owns an Option."
+            ],
+            [
+              "full_privilege_uninit",
+              "",
+              "The value inside Some moved on L*, so you can't use item as a whole."
+            ]
+          ]
+        ]
+      ],
+      "cause": "line_state_changed"
+    },
+    "narrow_expressions and wide": null,
+    "narrow and wide_blocks": null
+  },
+  "answers": [
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "base",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "guarded holder",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                /* probe */ let _: &String = &s;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _: &String = &s;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "payload has moved",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                /* probe */ let _ = &item;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &item;",
+      "expected": "E0382",
+      "observed": [
+        [
+          "E0382",
+          "borrow of partially moved value: `item`",
+          290,
+          295,
+          "&item"
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "still empty",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                /* probe */ let _ = &item;continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &item;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "after guard",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                /* probe */ let _ = &out;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &out;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "after empty case",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                /* probe */ let _ = &out;continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &out;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "narrow",
+      "tall": false,
+      "point": "iterator input",
+      "source": "fn long(\n    items: Vec<\n        Option<String>,\n    >,\n) -> Vec<String> {\n    let mut out =\n        Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s)\n                if s.len()\n                    < 3 =>\n            {\n                /* probe */ let _ = &items;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &items;",
+      "expected": "E0382",
+      "observed": [
+        [
+          "E0382",
+          "borrow of moved value: `items`",
+          290,
+          296,
+          "&items"
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "base",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "guarded holder",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                /* probe */ let _: &String = &s;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _: &String = &s;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "payload has moved",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                /* probe */ let _ = &item;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &item;",
+      "expected": "E0382",
+      "observed": [
+        [
+          "E0382",
+          "borrow of partially moved value: `item`",
+          212,
+          217,
+          "&item"
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "still empty",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                /* probe */ let _ = &item;continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &item;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "after guard",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                /* probe */ let _ = &out;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &out;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "after empty case",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                continue;\n            }\n            Some(s) => s,\n            None => {\n                /* probe */ let _ = &out;continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &out;",
+      "expected": null,
+      "observed": [],
+      "ok": true
+    },
+    {
+      "case": "wide_blocks",
+      "tall": false,
+      "point": "iterator input",
+      "source": "fn long(items: Vec<Option<String>>) -> Vec<String> {\n    let mut out = Vec::new();\n    for item in items {\n        let s = match item {\n            Some(s) if s.len() < 3 => {\n                /* probe */ let _ = &items;continue;\n            }\n            Some(s) => s,\n            None => {\n                continue;\n            }\n        };\n        out.push(s);\n    }\n    out\n}\nfn main() {\n    println!(\"{:?}\", long(vec![Some(String::from(\"abcd\")), None]));\n}\n",
+      "inserted": "/* probe */ let _ = &items;",
+      "expected": "E0382",
+      "observed": [
+        [
+          "E0382",
+          "borrow of moved value: `items`",
+          212,
+          218,
+          "&items"
+        ]
+      ],
+      "ok": true
+    }
+  ],
+  "errors": []
+}

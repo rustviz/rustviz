@@ -208,3 +208,7 @@ The [neutral change run](core.artifacts/round4/neutral/README.md) on 57d flags 2
 [On 61 pages](core.artifacts/round4/receipts/README.md), 153 compiler instructions supply 62 results. The new drawings have 91 fewer redundant arrows. Each return still identifies every instruction supplying it. All 61 differences reproduced on a [rebuild of both versions](core.artifacts/round4/receipts/receipt-changes.json). Six of eight layout pairs agree directly.
 
 [The supplied judge](core.artifacts/round4/receipts/return-verdicts.json) confirms 142 fewer sentences and leaves 51 more undecided. It looks for a write on the row at the end of the expression. The compiler wrote the value on the alternatives leading there. A separate check follows every path back from the exit. Both independent reader totals and both review totals stayed the same.
+
+## Before laying out the marks
+
+[The first comparison by expression](core.artifacts/round4/evaluated/README.md) drew all 4,706 inputs and changed 1,755 pages. The drawing decides whether an event can be bypassed before it assigns rows. A separate walk through 127,128 groups checked the proof at the mark. Of the changed event occurrences 10,890 became certain and 493 became conditional. Both layouts of the earlier guard example now agree on all events. The narrower program adds two blocks, which add four places to show states. With the blocks held fixed the [two comparisons](core.artifacts/round4/evaluated/continue-arms.json) pass. The original pair remains one of two differences out of eight.

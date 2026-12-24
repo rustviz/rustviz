@@ -34,7 +34,7 @@ pub struct Mark { pub node: usize, pub what: String,
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Occurs { Every, Only(Option<usize>) }
 impl Occurs {
-    fn on(self,jump:Option<usize>) -> bool {self==Self::Every || self==Self::Only(jump)}
+    pub fn on(self,jump:Option<usize>) -> bool {self==Self::Every || self==Self::Only(jump)}
     fn encode(self) -> String {
         match self {
             Self::Every=>String::new(), Self::Only(None)=>"normal".into(),
@@ -917,7 +917,11 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
 }
 
 pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
-    let mut u = unroll(g);
+    project(g,results,super::rows::pass(g))
+}
+
+pub fn project(g:&Graph,results:&[usize],pass:super::rows::Pass) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
+    let mut u = super::rows::from_pass(g,pass);
     // The state a function starts with comes in from above its first row.
     let first = g.source.first().map_or(1, |s| s.0);
     let e = g.edges.len();

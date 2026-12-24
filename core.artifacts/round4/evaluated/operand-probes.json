@@ -1,0 +1,910 @@
+[
+  {
+    "case": "right of &&",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(b: bool, x: String) { let _ = x.len(); let z=b && {  drop(x);  true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(b: bool, x: String) {  let z=b && { let _ = x.len(); drop(x);  true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(b: bool, x: String) {  let z=b && {  drop(x); let _ = x.len(); true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        59,
+        60,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": false,
+    "point": "d",
+    "source": "fn f(b: bool, x: String) {  let z=b && {  drop(x);  true }; let _ = x.len(); }",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        68,
+        69,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(b: bool, x: String) {  let z=b && {  drop(x);  true };  }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(b: bool, x: String) {\nlet _ = x.len(); let z=b\n && {\n drop(x);\n true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n && {\nlet _ = x.len(); drop(x);\n true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n && {\n drop(x);\nlet _ = x.len(); true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        60,
+        61,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": true,
+    "point": "d",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n && {\n drop(x);\n true\n};\nlet _ = x.len();\n}",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        69,
+        70,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of &&",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n && {\n drop(x);\n true\n};\n\n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(b: bool, x: String) { let _ = x.len(); let z=b || {  drop(x);  true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(b: bool, x: String) {  let z=b || { let _ = x.len(); drop(x);  true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(b: bool, x: String) {  let z=b || {  drop(x); let _ = x.len(); true };  }",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        59,
+        60,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": false,
+    "point": "d",
+    "source": "fn f(b: bool, x: String) {  let z=b || {  drop(x);  true }; let _ = x.len(); }",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        68,
+        69,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(b: bool, x: String) {  let z=b || {  drop(x);  true };  }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(b: bool, x: String) {\nlet _ = x.len(); let z=b\n || {\n drop(x);\n true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n || {\nlet _ = x.len(); drop(x);\n true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n || {\n drop(x);\nlet _ = x.len(); true\n};\n\n}",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        60,
+        61,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": true,
+    "point": "d",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n || {\n drop(x);\n true\n};\nlet _ = x.len();\n}",
+    "inserted": "let _ = x.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        69,
+        70,
+        "x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right of ||",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(b: bool, x: String) {\n let z=b\n || {\n drop(x);\n true\n};\n\n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": false,
+    "point": "a",
+    "source": "fn g(x: Option<String>) -> usize { match x { Some(mut s) if { drop(s); s.is_empty() } => {  s.len() }, Some(s) => {  s.len() }, None => {  0 } } }",
+    "inserted": "drop(s);",
+    "expected": "E0507",
+    "observed": [
+      [
+        "E0507",
+        "cannot move out of `s` in pattern guard",
+        67,
+        68,
+        "s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": false,
+    "point": "b",
+    "source": "fn g(x: Option<String>) -> usize { match x { Some(mut s) if {  s.is_empty() } => { s.push_str(\"!\"); s.len() }, Some(s) => {  s.len() }, None => {  0 } } }",
+    "inserted": "s.push_str(\"!\");",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": false,
+    "point": "c",
+    "source": "fn g(x: Option<String>) -> usize { match x { Some(mut s) if {  s.is_empty() } => {  s.len() }, Some(s) => { let _ = s.len(); s.len() }, None => {  0 } } }",
+    "inserted": "let _ = s.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": false,
+    "point": "d",
+    "source": "fn g(x: Option<String>) -> usize { match x { Some(mut s) if {  s.is_empty() } => {  s.len() }, Some(s) => {  s.len() }, None => { drop(x); 0 } } }",
+    "inserted": "drop(x);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn g(x: Option<String>) -> usize { match x { Some(mut s) if {  s.is_empty() } => {  s.len() }, Some(s) => {  s.len() }, None => {  0 } } }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": true,
+    "point": "a",
+    "source": "fn g(x: Option<String>) -> usize {\nmatch x {\nSome(mut s)\n if {\ndrop(s); s.is_empty()\n}\n => {\n s.len()\n}, Some(s)\n => {\n s.len()\n}, None\n => {\n 0\n}\n}\n}",
+    "inserted": "drop(s);",
+    "expected": "E0507",
+    "observed": [
+      [
+        "E0507",
+        "cannot move out of `s` in pattern guard",
+        68,
+        69,
+        "s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": true,
+    "point": "b",
+    "source": "fn g(x: Option<String>) -> usize {\nmatch x {\nSome(mut s)\n if {\n s.is_empty()\n}\n => {\ns.push_str(\"!\"); s.len()\n}, Some(s)\n => {\n s.len()\n}, None\n => {\n 0\n}\n}\n}",
+    "inserted": "s.push_str(\"!\");",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": true,
+    "point": "c",
+    "source": "fn g(x: Option<String>) -> usize {\nmatch x {\nSome(mut s)\n if {\n s.is_empty()\n}\n => {\n s.len()\n}, Some(s)\n => {\nlet _ = s.len(); s.len()\n}, None\n => {\n 0\n}\n}\n}",
+    "inserted": "let _ = s.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": true,
+    "point": "d",
+    "source": "fn g(x: Option<String>) -> usize {\nmatch x {\nSome(mut s)\n if {\n s.is_empty()\n}\n => {\n s.len()\n}, Some(s)\n => {\n s.len()\n}, None\n => {\ndrop(x); 0\n}\n}\n}",
+    "inserted": "drop(x);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "binding with guard",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn g(x: Option<String>) -> usize {\nmatch x {\nSome(mut s)\n if {\n s.is_empty()\n}\n => {\n s.len()\n}, Some(s)\n => {\n s.len()\n}, None\n => {\n 0\n}\n}\n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if { let _ = &x; s.is_empty() } => {  drop(s); }, Some(t) => {  drop(t); }, None => {  } }  }",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if {  s.is_empty() } => { let _ = &x; drop(s); }, Some(t) => {  drop(t); }, None => {  } }  }",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        78,
+        80,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if {  s.is_empty() } => {  drop(s); }, Some(t) => { let _ = &x; drop(t); }, None => {  } }  }",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        104,
+        106,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "d",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if {  s.is_empty() } => {  drop(s); }, Some(t) => {  drop(t); }, None => { let _ = &x; } }  }",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "e",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if {  s.is_empty() } => {  drop(s); }, Some(t) => {  drop(t); }, None => {  } } let _ = &x; }",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        132,
+        134,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(x: Option<String>) { match x { Some(s) if {  s.is_empty() } => {  drop(s); }, Some(t) => {  drop(t); }, None => {  } }  }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\nlet _ = &x; s.is_empty()\n}\n => {\n drop(s);\n}, Some(t)\n => {\n drop(t);\n}, None\n => {\n\n}\n} \n}",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\n s.is_empty()\n}\n => {\nlet _ = &x; drop(s);\n}, Some(t)\n => {\n drop(t);\n}, None\n => {\n\n}\n} \n}",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        80,
+        82,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\n s.is_empty()\n}\n => {\n drop(s);\n}, Some(t)\n => {\nlet _ = &x; drop(t);\n}, None\n => {\n\n}\n} \n}",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        107,
+        109,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "d",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\n s.is_empty()\n}\n => {\n drop(s);\n}, Some(t)\n => {\n drop(t);\n}, None\n => {\nlet _ = &x;\n}\n} \n}",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "e",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\n s.is_empty()\n}\n => {\n drop(s);\n}, Some(t)\n => {\n drop(t);\n}, None\n => {\n\n}\n} let _ = &x;\n}",
+    "inserted": "let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        136,
+        138,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "owner after selection",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(x: Option<String>) {\nmatch x {\nSome(s)\n if {\n s.is_empty()\n}\n => {\n drop(s);\n}, Some(t)\n => {\n drop(t);\n}, None\n => {\n\n}\n} \n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(ok: bool, s: String) { if !ok { let _ = &s; drop(s);  panic!(\"rejected\"); }  drop(s);  }",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(ok: bool, s: String) { if !ok {  drop(s); let _ = &s; panic!(\"rejected\"); }  drop(s);  }",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        55,
+        57,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(ok: bool, s: String) { if !ok {  drop(s);  panic!(\"rejected\"); } let _ = &s; drop(s);  }",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": false,
+    "point": "d",
+    "source": "fn f(ok: bool, s: String) { if !ok {  drop(s);  panic!(\"rejected\"); }  drop(s); let _ = &s; }",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        88,
+        90,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(ok: bool, s: String) { if !ok {  drop(s);  panic!(\"rejected\"); }  drop(s);  }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(ok: bool, s: String) {\nif !ok {\nlet _ = &s; drop(s);\n panic!(\"rejected\");\n}  drop(s);\n\n}",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(ok: bool, s: String) {\nif !ok {\n drop(s);\nlet _ = &s; panic!(\"rejected\");\n}  drop(s);\n\n}",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        55,
+        57,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(ok: bool, s: String) {\nif !ok {\n drop(s);\n panic!(\"rejected\");\n} let _ = &s; drop(s);\n\n}",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": true,
+    "point": "d",
+    "source": "fn f(ok: bool, s: String) {\nif !ok {\n drop(s);\n panic!(\"rejected\");\n}  drop(s);\nlet _ = &s;\n}",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        88,
+        90,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "move followed by divergence",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(ok: bool, s: String) {\nif !ok {\n drop(s);\n panic!(\"rejected\");\n}  drop(s);\n\n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(b:bool, mut s:String){ drop(s); if b { let _ = &s; s=String::new();  }  }",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        52,
+        54,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(b:bool, mut s:String){ drop(s); if b {  s=String::new(); let _ = &s; }  }",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(b:bool, mut s:String){ drop(s); if b {  s=String::new();  } let _ = &s; }",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        73,
+        75,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(b:bool, mut s:String){ drop(s); if b {  s=String::new();  }  }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(b:bool, mut s:String){\ndrop(s);\nif b {\nlet _ = &s; s=String::new();\n\n} \n}",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        52,
+        54,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(b:bool, mut s:String){\ndrop(s);\nif b {\n s=String::new();\nlet _ = &s;\n} \n}",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(b:bool, mut s:String){\ndrop(s);\nif b {\n s=String::new();\n\n} let _ = &s;\n}",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        73,
+        75,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "reinitialization",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(b:bool, mut s:String){\ndrop(s);\nif b {\n s=String::new();\n\n} \n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": false,
+    "point": "a",
+    "source": "fn f(x: Option<String>, b: bool) { match x { Some(s) if b && { let _ = &s; s.is_empty() } => {  drop(s);  }, _ => {  drop(x); } } }",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": false,
+    "point": "b",
+    "source": "fn f(x: Option<String>, b: bool) { match x { Some(s) if b && {  s.is_empty() } => { let _ = &s; drop(s);  }, _ => {  drop(x); } } }",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": false,
+    "point": "c",
+    "source": "fn f(x: Option<String>, b: bool) { match x { Some(s) if b && {  s.is_empty() } => {  drop(s); let _ = &s; }, _ => {  drop(x); } } }",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        102,
+        104,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": false,
+    "point": "d",
+    "source": "fn f(x: Option<String>, b: bool) { match x { Some(s) if b && {  s.is_empty() } => {  drop(s);  }, _ => { let _ = &x; drop(x); } } }",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": false,
+    "point": "unchanged",
+    "source": "fn f(x: Option<String>, b: bool) { match x { Some(s) if b && {  s.is_empty() } => {  drop(s);  }, _ => {  drop(x); } } }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": true,
+    "point": "a",
+    "source": "fn f(x: Option<String>, b: bool) {\nmatch x {\nSome(s) if b\n && {\nlet _ = &s; s.is_empty()\n}\n => {\n drop(s);\n\n}, _\n => {\n drop(x);\n}\n}\n}",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": true,
+    "point": "b",
+    "source": "fn f(x: Option<String>, b: bool) {\nmatch x {\nSome(s) if b\n && {\n s.is_empty()\n}\n => {\nlet _ = &s; drop(s);\n\n}, _\n => {\n drop(x);\n}\n}\n}",
+    "inserted": "let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": true,
+    "point": "c",
+    "source": "fn f(x: Option<String>, b: bool) {\nmatch x {\nSome(s) if b\n && {\n s.is_empty()\n}\n => {\n drop(s);\nlet _ = &s;\n}, _\n => {\n drop(x);\n}\n}\n}",
+    "inserted": "let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        104,
+        106,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": true,
+    "point": "d",
+    "source": "fn f(x: Option<String>, b: bool) {\nmatch x {\nSome(s) if b\n && {\n s.is_empty()\n}\n => {\n drop(s);\n\n}, _\n => {\nlet _ = &x; drop(x);\n}\n}\n}",
+    "inserted": "let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "right in guard",
+    "tall": true,
+    "point": "unchanged",
+    "source": "fn f(x: Option<String>, b: bool) {\nmatch x {\nSome(s) if b\n && {\n s.is_empty()\n}\n => {\n drop(s);\n\n}, _\n => {\n drop(x);\n}\n}\n}",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  }
+]

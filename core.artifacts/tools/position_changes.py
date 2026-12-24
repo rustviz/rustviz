@@ -35,7 +35,13 @@ def install(files, i):
     for path in files:
         new = (replay.root / path).read_text()
         if i == 0:
-            candidate = replay.git("show", base + ":" + path).decode()
+            # A newly introduced module is unreferenced on the previous
+            # revision. Never copy its implementation into the baseline.
+            candidate = (
+                replay.git("show", base + ":" + path).decode()
+                if replay.git("ls-tree", "--name-only", base, "--", path)
+                else ""
+            )
         elif i == 1 and step == "entrance" and path.endswith("checker/source.rs"):
             # Remove only the recognition of a second edge of the
             # same run. Keep all the earlier rules and all checks.
@@ -61,6 +67,7 @@ replay.stages = {
     "selection": ["previous", "select the arm before entering its body"],
     "receipt": ["previous", "one result per evaluation"],
     "statement": ["previous", "events in one statement"],
+    "evaluated": ["previous", "visits in the selected operation"],
     "word": ["previous", "written operation"],
 }[step]
 

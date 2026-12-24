@@ -73,6 +73,7 @@ src/drawing/mod.rs	0	0
 src/drawing/plan.rs	0	1
 src/drawing/strands.rs	0	0
 src/drawing/structure.rs	0	4
+src/drawing/visits.rs	0	0
 src/drawing/ways.rs	0	0
 src/lib.rs	66	17
 src/plugin.rs	57	11

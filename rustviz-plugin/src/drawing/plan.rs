@@ -497,30 +497,43 @@ impl Plan {
     }
 
     pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
+        self.observed(t,|_|{})
+    }
+
+    pub fn observed(&self,t:&Table,mut record:impl FnMut(&BTreeMap<usize,Vec<l::Visit>>))
+        -> Result<Picture,MissingEndpoint> {
         let results=self.returns();
         let mut ways=Occurrences::evaluated(t,&results);
-        let (drawn,caller)=l::draw(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>());
-        ways.locate_receipts(t);
+        let pass=super::graph_lines::rows::pass(&self.graph);
+        let work=super::visits::Work::new(t,&self.graph,&pass);
         for arrow in &self.ledger.arrows {
             if let Key::End(i)=arrow.site.fact {
                 if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}
             }
         }
+        for (c,column) in self.graph.columns.iter().enumerate() {
+            let groups=work.visits(column.marks.iter().map(|m|(m.node,m.exit)),|e|
+                self.intervals[c].get(e).map_or(column.given,|i|i.state.value.stored));
+            for steps in groups.values() {ways.operation(t,steps,&self.pins[c],Some(column));}
+            record(&groups);
+        }
+        let groups=work.visits(results.iter().map(|r|(r.at,l::Occurs::Every)),|_|true);
+        for steps in groups.values() {ways.operation(t,steps,&results,None);}
+        record(&groups);
+
+        let (drawn,caller)=l::project(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>(),pass);
+        ways.locate_receipts(t);
         for (c,d) in drawn.iter().enumerate() {
-            for (id,dot) in d.dots.iter().enumerate() {
-                for &(pin,jump) in &dot.marks {
+            for dot in &d.dots {
+                for &(pin,_) in &dot.marks {
                     if self.graph.columns[c].marks[pin].what!="gives" {
-                        // One end event. A holder may have stopped at
-                        // the fork but the loan ends on the arm.
-                        ways.placed(t,&self.pins[c][pin],ModelRow(dot.row),id,jump);
+                        ways.placed(t,&self.pins[c][pin],ModelRow(dot.row));
                     }
                 }
             }
-            for (&row,steps) in &d.visits {
-                ways.row(t,row,steps,&self.pins[c],Some(&self.graph.columns[c]));
-            }
+            ways.position_arrows(&d.visits,&self.pins[c],Some(&self.graph.columns[c]));
         }
-        for (&row,steps) in &caller {ways.row(t,row,steps,&results,None);}
+        ways.position_arrows(&caller,&results,None);
         let columns:Vec<_>=drawn.into_iter().enumerate().map(|(c,d)|self.shown(t,&ways,c,d)).collect();
         // An assignment can receive a transfer at the same node
         // under its own key. Both ends of a return, however, carry

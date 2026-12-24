@@ -409,11 +409,13 @@ fn a_shared_return_is_conditioned_by_the_jump_of_each_occurrence() {
         for (dot,m) in column.drawn.dots.iter().zip(&column.dots) {
             for r in &m.causes {
                 if let Fact::Event {when,may,what:Event::Leaves{..}}=&r.data {
-                    exits.insert(dot.row,(*when,may.possible()));
+                    exits.insert(dot.row,(*when,may.possible(),r.jump.and_then(|n|t.source.sites[n].jump)));
                 }
             }
         }
-        assert_eq!(exits,BTreeMap::from([(9,(None,true)),(15,(None,false))]));
+        // The occurrence at the explicit return is certain when
+        // reached. The same MIR cleanup also has an ordinary exit.
+        assert_eq!(exits,BTreeMap::from([(9,(None,false,Some(Jump::Return))),(15,(None,false,None))]));
     });
 }
 
@@ -1310,7 +1312,12 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         }
         let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
             if pic.columns[c].slot==xs[1].slot)).unwrap();
-        assert!(sent.mark.text().words().contains("may move to x₂."));
+        assert_eq!(sent.mark.text().words(),"The value inside Some moves to x₂.");
+        for (i,name) in [(2,"x₃"),(3,"x₄")] {
+            let a=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
+                if pic.columns[c].slot==xs[i].slot)).unwrap();
+            assert_eq!(a.mark.text().words(),format!("The value inside Some is copied to {name}."));
+        }
         let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
             if pic.columns[c].slot==xs[3].slot)).unwrap();
         assert!(dropped.mark.text().words().contains("x₄"));
@@ -1550,27 +1557,43 @@ fn two_breaks_visit_one_drop_and_each_return_can_be_checked() {
 }
 
 #[test]
-fn a_possible_replacement_can_also_find_no_old_value() {
+fn a_selected_replacement_can_still_find_no_old_value() {
     use rustviz_words::{Destruction,Event,Fact,Frequency};
     in_body("edition2024/join_write_review","chain",|t|{
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let col=picture.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
         let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|matches!(r.data,
-            Fact::Event {may:rustviz_words::Certainty::Possible(_),what:Event::Destruction(Destruction::Old {
+            Fact::Event {may:rustviz_words::Certainty::Certain,what:Event::Destruction(Destruction::Old {
                 frequency:Frequency::Conditional(_),..}),..}))).unwrap();
-        assert_eq!(mark.text().words(),"s may get a String.");
+        let proof=mark.causes.iter().flat_map(|r|r.data.forks()).next().unwrap();
+        assert_ne!(proof.along[0],proof.along[1]);
+        assert_eq!(mark.text().words(),"s gets a String. If s still has its old value, that is dropped here.");
     });
 }
 
 #[test]
-fn one_receipt_for_two_writes_cannot_promise_a_drop_from_only_one() {
+fn two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment() {
     with("rv3_1916_same_row_assignment",|t|{
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let col=picture.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
         let (dot,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==8).unwrap();
         assert_eq!(dot.row,8);
-        assert_eq!(mark.omitted.len(),2);
-        assert_eq!(mark.text().words(),"s may get a String.");
+        use rustviz_words::{Certainty,Destruction,Event,Fact,Frequency};
+        assert!(mark.omitted.is_empty());
+        // Rustc rejects a read before the first assignment with
+        // E0382. Inside the second arm the first write dominates.
+        let mut writes=mark.causes.iter().filter_map(|r| {
+            let Fact::Event{what:Event::Destruction(Destruction::Old{frequency,..}),may,..}=&r.data else {return None};
+            assert_eq!(*may,Certainty::Certain);
+            let site=&t.source.sites[r.at];
+            Some((site.span.lo(),site.statement.unwrap(),*frequency))
+        }).collect::<Vec<_>>();
+        writes.sort_by_key(|w|w.0);
+        let [(a,first,Frequency::Conditional(proof)),(b,second,Frequency::Always)]=writes[..]
+            else {panic!("{writes:?}")};
+        assert!(a<b && first!=second);
+        assert_ne!(proof.along[0],proof.along[1]);
+        assert_eq!(mark.text().words(),"s gets a String. If s still has its old value, that is dropped here. The old value of s is dropped here.");
     });
 }
 
@@ -2244,7 +2267,6 @@ fn ordinary_continuations_and_written_failure_operands_are_separate() {
     }
     let source="rare/argument_of_failing_operation";
     for (body,expected,kind,failed) in [
-        ("explicit","s may move into drop.",ForkKind::If,true),
         ("message","assert! may borrow s immutably until it returns.",ForkKind::Macro,true),
         ("debug","s may move into drop.",ForkKind::Macro,false),
     ] {
@@ -2260,11 +2282,24 @@ fn ordinary_continuations_and_written_failure_operands_are_separate() {
             }
         });
     }
-    in_body(source,"separate",|t| {
-        let page=crate::drawing::project(t).draw(t).unwrap();
-        let col=page.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
-        assert_eq!(col.dots.iter().filter(|d|d.text().words()=="s moves into drop.").count(),2);
-    });
+    for body in ["explicit","separate"] {
+        in_body(source,body,|t| {
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let col=page.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+            let moves=col.dots.iter().filter(|d|d.text().words()=="s moves into drop.").collect::<Vec<_>>();
+            assert_eq!(moves.len(),2);
+            let mut arms=BTreeSet::new();
+            for d in moves {
+                let [r]=&d.causes[..] else {panic!("{d:?}")};
+                let [id]=r.arms[..] else {panic!("{:?}",r.arms)};
+                let arm=&t.source.arms[id];
+                arms.insert((arm.group,arm.span.is_empty()));
+                assert!(r.data.forks().next().is_none());
+            }
+            let group=arms.first().unwrap().0;
+            assert_eq!(arms,BTreeSet::from([(group,false),(group,true)]));
+        });
+    }
 }
 
 #[test]
@@ -2463,15 +2498,15 @@ fn a_container_leaves_scope_even_after_its_last_readable_gap() {
         let s=var(t,"value");
         let pic=crate::drawing::project(t).draw(t).unwrap();
         let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
-        let mut ends=BTreeSet::new();
+        let mut ends=BTreeMap::new();
         for (d,m) in c.drawn.dots.iter().zip(&c.dots) {
             for r in &m.causes {
                 let Fact::Event{what:Event::Leaves{..},may,..}=&r.data else {continue};
-                ends.insert((d.row,may.possible()));
+                ends.insert(d.row,(may.possible(),r.jump.and_then(|n|t.source.sites[n].jump)));
                 if d.row==12 {assert!(t.state(s,At::Before(r.at)).spent());}
             }
         }
-        assert_eq!(ends,BTreeSet::from([(7,true),(12,false)]));
+        assert_eq!(ends,BTreeMap::from([(7,(false,Some(Jump::Return))),(12,(false,None))]));
     });
 }
 
@@ -2818,4 +2853,75 @@ fn a_receipt_needs_one_value_on_every_exit_of_the_expression() {
             assert!(arrows.iter().all(|a|a.mark.causes.len()==1));
         });
     }
+}
+
+#[test]
+fn a_use_in_a_selected_operand_is_certain_there() {
+    use rustviz_words::{Certainty,Event,Fact};
+    for name in ["short","tall"] {
+        in_body("rare/selected_operands",name,|t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            for name in ["a","b"] {
+                let col=page.columns.iter().find(|c|t.vars[c.slot].label==name).unwrap();
+                let reads=col.dots.iter().flat_map(|m|&m.causes).filter(|r|
+                    matches!(&r.data,Fact::Event{what:Event::Inspect{..},..})).collect::<Vec<_>>();
+                let [r]=reads[..] else {panic!("{name}: {reads:?}")};
+                assert!(matches!(r.data,Fact::Event{when:None,may:Certainty::Certain,..}),"{r:?}");
+                assert_eq!(name=="b", !r.arms.is_empty());
+            }
+        });
+    }
+    for name in ["guarded","wrapped"] {
+        in_body("rare/selected_operands",name,|t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            for target in ["is_empty","len","capacity"] {
+                let words=page.arrows.iter().map(|a|a.mark.text().words()).filter(|s|
+                    s.contains(target)).collect::<Vec<_>>();
+                assert!(!words.is_empty(),"{target}");
+                assert!(words.iter().all(|s|!s.contains(" may ")),"{target}: {words:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn guard_after_a_multiline_binding_has_a_choice_for_every_conditional_event() {
+    in_body("rare/guard_after_binding","main",|t|{
+        let mut n=0;
+        let page=crate::drawing::project(t).observed(t,|groups| {
+            for group in groups.values() {
+                assert!(group.iter().any(|s|!s.pins.is_empty()));
+                n+=1;
+            }
+        }).unwrap();
+        assert!(n>1 && !page.arrows.is_empty());
+        for dot in page.columns.iter().flat_map(|c|&c.dots) {
+            for r in &dot.causes {
+                if let rustviz_words::Fact::Event{may,..}=&r.data {
+                    if may.possible() {
+                        assert!(r.data.forks().next().is_some());
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_guard_inside_a_macro_still_has_a_written_fork() {
+    use rustviz_words::{Fact,ForkKind};
+    in_body("rv3_call_holder_review","returned_variants",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let mut forks=0;
+        for mark in picture.columns.iter().flat_map(|c|&c.dots) {
+            for r in &mark.causes {
+                if !matches!(r.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),..}) {continue}
+                let proof=r.data.forks().next().unwrap();
+                assert_ne!(proof.along[0],proof.along[1]);
+                assert!(matches!(proof.kind,ForkKind::Macro|ForkKind::Guard|ForkKind::If|ForkKind::Match));
+                forks+=1;
+            }
+        }
+        assert!(forks>0);
+    });
 }

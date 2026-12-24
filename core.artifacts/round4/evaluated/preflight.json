@@ -1,0 +1,243 @@
+{
+  "axes": {
+    "claims": 1755,
+    "timeline_panel": 1755
+  },
+  "changed": 1755,
+  "events": {
+    "effect Destruction Dot": [
+      12,
+      7
+    ],
+    "effect Leaves Dot": [
+      295,
+      63
+    ],
+    "introduction After the last pass -> None": [
+      11,
+      2
+    ],
+    "introduction None -> After the last pass": [
+      25,
+      13
+    ],
+    "introduction None -> On each pass": [
+      15,
+      8
+    ],
+    "introduction None -> When ? returns early": [
+      10,
+      2
+    ],
+    "introduction None -> When ? succeeds": [
+      114,
+      44
+    ],
+    "introduction On each pass -> After the last pass": [
+      90,
+      44
+    ],
+    "introduction On each pass -> None": [
+      254,
+      75
+    ],
+    "introduction On each pass -> When ? returns early": [
+      2,
+      1
+    ],
+    "introduction On each pass -> When ? succeeds": [
+      32,
+      19
+    ],
+    "introduction When ? returns early -> None": [
+      7,
+      1
+    ],
+    "introduction When ? succeeds -> None": [
+      237,
+      50
+    ],
+    "new evidence Back Arrow": [
+      623,
+      329
+    ],
+    "new evidence Back Dot": [
+      936,
+      330
+    ],
+    "new evidence Change Dot": [
+      56,
+      13
+    ],
+    "new evidence Destruction Dot": [
+      78,
+      45
+    ],
+    "new evidence End Dot": [
+      362,
+      204
+    ],
+    "new evidence Give Arrow": [
+      2034,
+      982
+    ],
+    "new evidence Give Dot": [
+      2040,
+      983
+    ],
+    "new evidence Give Function": [
+      304,
+      195
+    ],
+    "new evidence Inspect Dot": [
+      431,
+      286
+    ],
+    "new evidence Leaves Dot": [
+      1448,
+      323
+    ],
+    "new evidence Lend Arrow": [
+      558,
+      258
+    ],
+    "new evidence Lend Call": [
+      822,
+      321
+    ],
+    "new evidence Lend Dot": [
+      1391,
+      535
+    ],
+    "new evidence Result Arrow": [
+      201,
+      151
+    ],
+    "new evidence Result Dot": [
+      70,
+      40
+    ],
+    "new evidence Result Function": [
+      108,
+      74
+    ],
+    "new evidence Store Dot": [
+      305,
+      222
+    ],
+    "new evidence UntilDrop Dot": [
+      4,
+      4
+    ],
+    "now certain Back Arrow": [
+      449,
+      254
+    ],
+    "now certain Back Dot": [
+      679,
+      254
+    ],
+    "now certain Change Dot": [
+      56,
+      13
+    ],
+    "now certain Destruction Dot": [
+      78,
+      45
+    ],
+    "now certain End Dot": [
+      188,
+      106
+    ],
+    "now certain Give Arrow": [
+      2033,
+      981
+    ],
+    "now certain Give Dot": [
+      2039,
+      982
+    ],
+    "now certain Give Function": [
+      304,
+      195
+    ],
+    "now certain Inspect Dot": [
+      431,
+      286
+    ],
+    "now certain Leaves Dot": [
+      1181,
+      288
+    ],
+    "now certain Lend Arrow": [
+      557,
+      257
+    ],
+    "now certain Lend Call": [
+      821,
+      320
+    ],
+    "now certain Lend Dot": [
+      1389,
+      533
+    ],
+    "now certain Result Arrow": [
+      201,
+      151
+    ],
+    "now certain Result Dot": [
+      70,
+      40
+    ],
+    "now certain Result Function": [
+      108,
+      74
+    ],
+    "now certain Store Dot": [
+      302,
+      219
+    ],
+    "now certain UntilDrop Dot": [
+      4,
+      4
+    ],
+    "now possible Back Arrow": [
+      145,
+      76
+    ],
+    "now possible Back Dot": [
+      222,
+      77
+    ],
+    "now possible End Dot": [
+      117,
+      95
+    ],
+    "now possible Give Arrow": [
+      1,
+      1
+    ],
+    "now possible Give Dot": [
+      1,
+      1
+    ],
+    "now possible Lend Arrow": [
+      1,
+      1
+    ],
+    "now possible Lend Call": [
+      1,
+      1
+    ],
+    "now possible Lend Dot": [
+      2,
+      2
+    ],
+    "now possible Store Dot": [
+      3,
+      3
+    ]
+  },
+  "pages": 4706,
+  "unresolved": {}
+}

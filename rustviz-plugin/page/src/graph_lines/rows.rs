@@ -35,10 +35,19 @@ impl Unrolled {
     }
 }
 
-/// R2, R3: a jump's scope ends stand once per jump, on the jump's row; an
-/// edge back to a loop's start goes to a copy of that start at the loop's
-/// end, with the ways out the start itself has.
-pub(super) fn unroll(g: &Graph) -> Unrolled {
+/// The paths of one evaluation before assigning any rows. A scope
+/// shared by several jumps occurs separately on each way out. A
+/// back edge is an exit of the current pass. The layout can later
+/// repeat a test without creating a second source event.
+pub struct Pass {
+    pub nodes:Vec<(usize,Option<usize>)>,
+    pub edges:Vec<(usize,usize,usize)>,
+    pub back:Vec<(usize,usize,usize)>,
+    index:BTreeMap<(usize,Option<usize>),usize>,
+    next:Vec<Vec<usize>>,
+}
+
+pub fn pass(g:&Graph)->Pass {
     let mut next: Vec<Vec<usize>> = vec![Vec::new(); g.nodes.len()];
     for (i, e) in g.edges.iter().enumerate() { next[e.0].push(i); }
     let tails: BTreeSet<(usize, usize)> = g.tails.iter().copied().collect();
@@ -68,6 +77,13 @@ pub(super) fn unroll(g: &Graph) -> Unrolled {
             edges.push((n, t, e));
         }
     }
+    Pass { nodes,edges,back,index,next }
+}
+
+pub(super) fn unroll(g:&Graph)->Unrolled { from_pass(g,pass(g)) }
+
+pub(super) fn from_pass(g:&Graph,p:Pass)->Unrolled {
+    let Pass {mut nodes,mut edges,back,index,next}=p;
     let mut kinds: Vec<(usize, Kind)> = nodes.iter().map(|&(n, _)| (g.nodes[n].row, g.nodes[n].kind)).collect();
     // What can come round to a loop's start.
     let heads: BTreeSet<usize> = back.iter().map(|b| b.1).collect();
@@ -179,7 +195,7 @@ fn next_code(g: &Graph, next: &[Vec<usize>], from: usize) -> BTreeSet<usize> {
 }
 
 /// The nodes, each after all that lead to it.
-pub(super) fn order(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
+pub fn order(count: usize, edges: &[(usize, usize)]) -> Vec<usize> {
     let mut into = vec![0; count];
     let mut next = vec![Vec::new(); count];
     for &(a, b) in edges { into[b] += 1; next[a].push(b); }

@@ -271,11 +271,16 @@ pub(crate) fn render_crate(
       crate::maybe_fail("model",&func);
       let mut plan=drawing::project(&t);
       let calls=checker::columns::register(&file,&mut a_line_map,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
-      let graph=plan.draw(&t).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
+      let mut visits=Vec::new();
+      let graph=plan.observed(&t,|steps| {
+        if checking {visits.push(plan.evaluated(steps));}
+      }).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
         witness["gap_table"]=plan.inspected_gaps(&t);
         witness["paths"]=plan.inspected_paths(&graph);
+        witness["evaluations"]=serde_json::Value::Array(visits);
+        witness["occurrences"]=plan.occurrences();
         witness["joins"]=plan.inspected_joins(&t,&graph);
         witnesses.push(witness);
       }

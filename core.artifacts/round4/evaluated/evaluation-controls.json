@@ -1,0 +1,130 @@
+{
+  "missed": [],
+  "rejected": {
+    "missing exit": 100,
+    "missing incoming edge": 100,
+    "missing pin": 100,
+    "missing predecessor at join": 15,
+    "missing step": 100,
+    "predecessor after use": 100,
+    "unearned exit": 100,
+    "unintended duplicate": 100,
+    "unreachable repeat": 100,
+    "wrong jump": 100,
+    "wrong storage": 100
+  },
+  "witnesses": {
+    "missing exit": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      0,
+      0,
+      "operation exit",
+      [
+        "operation exit"
+      ]
+    ],
+    "missing incoming edge": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "missing pin": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      0,
+      0,
+      "pins changed before layout",
+      [
+        "pins changed before layout",
+        "repeated or empty operation"
+      ]
+    ],
+    "missing predecessor at join": [
+      "assert_macro_args_817.json.gz",
+      3,
+      0,
+      23,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "missing step": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "predecessor after use": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "unearned exit": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "operation exit",
+      [
+        "operation exit"
+      ]
+    ],
+    "unintended duplicate": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      0,
+      0,
+      "pins changed before layout",
+      [
+        "pins changed before layout"
+      ]
+    ],
+    "unreachable repeat": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "repeated or empty operation",
+      [
+        "pins changed before layout",
+        "repeated or empty operation"
+      ]
+    ],
+    "wrong jump": [
+      "aggregate_operand_loans_1657.json.gz",
+      26,
+      1,
+      14,
+      "unknown visit",
+      [
+        "unknown visit"
+      ]
+    ],
+    "wrong storage": [
+      "adapter_loops_on_mut_1066.json.gz",
+      8,
+      1,
+      6,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ]
+  }
+}

@@ -267,13 +267,19 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         json!([n,e,slot,value,t.flow.live(slot,t.graph.edges[e].to)])
     })).collect::<Vec<_>>();
     let expression_ends=t.source.ops.written.iter().map(|s|s.end).collect::<Vec<_>>();
+    let offsets=|s:Span|[s.lo().0,s.hi().0];
+    let places=t.source.sites.iter().enumerate().map(|(n,q)|
+        (offsets(q.span),q.statement,q.position,q.jump,offsets(t.graph.nodes[n].span.source_callsite()))).collect::<Vec<_>>();
+    let tests=t.source.arms.iter().map(|a|(offsets(a.decision),offsets(a.span),a.selection().map(|(span,guard)|(offsets(span),guard.map(offsets))))).collect::<Vec<_>>();
+    let ranges=t.source.ops.written.iter().map(|op|offsets(op.span)).collect::<Vec<_>>();
+    let regions=(0..t.steps.len()).map(|n|t.source.region(n,None)).collect::<Vec<_>>();
     let operations=t.source.ops.written.iter().map(|s|json!([s.before,s.after,s.arms,s.points,s.exits])).collect::<Vec<_>>();
     let ties=t.relations.tied.iter().enumerate().flat_map(|(n,row)|row.iter().map(move |k|
         (n,k.loan,k.by,k.for_drop,&t.relations.chains[k.chain].via))).collect::<Vec<_>>();
     let active=t.flow.along.iter().map(|loans|loans.iter().map(|l|l.id).collect::<Vec<_>>()).collect::<Vec<_>>();
     let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
     json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
-        "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"routes":routes,"pending":pending,
+        "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"regions":regions,"edge_arms":t.source.edges,"tests":tests,"places":places,"ranges":ranges,"routes":routes,"pending":pending,
         "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
 }

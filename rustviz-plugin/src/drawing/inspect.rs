@@ -119,6 +119,29 @@ impl Plan {
         if !p.caller.is_empty() {out.push(proof(None,vec![],&self.returns(),&p.caller));}
         Value::Array(out)
     }
+    /// Visits before any position is projected to a row. Indices
+    /// refer to the same pins as inspected_paths, including the caller.
+    pub fn evaluated(&self,groups:&BTreeMap<usize,Vec<lines::Visit>>)->Value {
+        let parts=groups.iter().map(|(id,visits)| {
+            let steps=visits.iter().map(|s|(s.point,s.jump,&s.inputs,&s.exits,&s.pins)).collect::<Vec<_>>();
+            (id,steps)
+        }).collect::<Vec<_>>();
+        json!(parts)
+    }
+    pub fn occurrences(&self)->Value {
+        let graph=&self.graph;
+        let meetings=graph.nodes.iter().enumerate().filter_map(|(i,n)|
+            (n.kind==super::graph_lines::rows::Kind::Meet).then_some(i)).collect::<Vec<_>>();
+        let loops=graph.edges.iter().enumerate().filter_map(|(i,e)|e.2.then_some(i)).collect::<Vec<_>>();
+        let storage=self.intervals.iter().zip(&graph.columns).map(|(column,rule)|{
+            let mut on=false;
+            column.iter().map(|q|q.state.value.stored).chain([rule.given])
+                .enumerate().filter_map(|(e,v)|{
+                    if on==v {None} else {on=v;Some(e)}
+                }).collect::<Vec<_>>()
+        }).collect::<Vec<_>>();
+        json!({"tails":graph.tails,"meet":meetings,"backs":loops,"cuts":graph.cuts,"storage":storage})
+    }
     /// Layout and raw values on the incoming edges, for the independent
     /// check of which ways each stretch stands for. No selected groups or
     /// verdicts. Kept out of the page unless inspection is requested.

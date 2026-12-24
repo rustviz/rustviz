@@ -361,33 +361,38 @@ fn the_source_distinguishes_ambiguous_rows_and_forgets_branches_at_joins() {
         let c = t.steps.iter().position(|a| a.form == Form::Branch).unwrap();
         let outs=t.graph.nodes[c].after.iter().map(|&e|&t.source.edges[e]).collect::<BTreeSet<_>>();
         assert_eq!(outs.len(),2);
-        assert!(outs.iter().all(|arms|t.source.case(arms,2).is_none()));
+        assert!(outs.iter().all(|arms|t.source.lane(arms,c).is_none()));
         let drop = t.steps.iter().position(|a| a.call.as_ref().is_some_and(|c| c.name=="drop")).unwrap();
         let arm = &t.source.sites[drop].arms;
         assert!(!arm.is_empty());
-        assert_eq!(t.source.case(arm,3),None);
+        assert_eq!(t.source.lane(arm,drop),None);
         let replace = t.steps.iter().position(|a| a.form == Form::Replace).unwrap();
         assert!(t.source.sites[replace].arms.is_empty(),"{:?}",t.source.sites[replace]);
     });
     debate("method",|t| {
         let early = t.steps.iter().position(|a| a.call.as_ref().is_some_and(|c| c.name=="from_residual")).unwrap();
         let x = stores(t,var(t,"x")).next().unwrap();
-        assert_eq!(t.source.case(&t.source.sites[early].arms,4),Some(Case::Early));
-        assert_eq!(t.source.case(&t.source.sites[x].arms,4),Some(Case::Success));
+        assert_eq!(t.source.lane(&t.source.sites[early].arms,early),Some(Case::Early));
+        assert_eq!(t.source.lane(&t.source.sites[x].arms,x),Some(Case::Success));
     });
     debate("elements", |t| {
         assert!(t.source.sites.iter().all(|s| s.jump!=Some(Jump::Break)));
-        assert!(t.source.sites.iter().filter(|s| s.row==3).all(|s| t.source.case(&s.arms,3).is_none()));
+        assert!(t.source.sites.iter().enumerate().filter(|(_,s)| s.row==3).all(|(n,s)| t.source.lane(&s.arms,n).is_none()));
     });
     debate("arrows", |t| {
         if t.name!="f" { return; }
         let call = t.steps.iter().position(|a| a.call.is_some()).unwrap();
         assert_eq!(t.source.sites[call].arms.len(),2);
-        assert_eq!(t.source.case(&t.source.sites[call].arms,3),None);
+        assert_eq!(t.source.lane(&t.source.sites[call].arms,call),None);
         let p=crate::drawing::project(t).draw(t).unwrap();
         for x in ["x","y"] {
-            let words=format!("{x} may be copied into sink.");
-            assert!(p.arrows.iter().any(|a|a.mark.text().words()==words),"{x} {:?}",p.arrows);
+            // On either written argument the outer choices have
+            // already selected this call. Both operands are Copy.
+            let words=format!("{x} is copied into sink.");
+            let a=p.arrows.iter().find(|a|a.mark.text().words()==words).expect(x);
+            let [r]=&a.mark.causes[..] else {panic!("{:?}",a.mark)};
+            assert_eq!(r.arms,t.source.sites[call].arms);
+            assert_eq!(r.data.forks().count(),0);
         }
     });
 }
@@ -518,7 +523,7 @@ fn no_test_or_pattern_of_a_boolean_leaf_is_quoted() {
         for (p,step) in t.steps.iter().enumerate() {
             if step.call.is_some() {
                 n+=1;
-                assert_eq!(t.source.case(&t.source.sites[p].arms,t.source.row(p)),None);
+                assert_eq!(t.source.lane(&t.source.sites[p].arms,p),None);
             }
         }
         assert_eq!(n,16);

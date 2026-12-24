@@ -1,6 +1,6 @@
 """Check event certainty without using the drawing's set intersections.
 
-A row has several entries and several exits. Seek an actual witness and
+An evaluation has several entries and several exits. Seek an actual witness and
 an avoiding path separately, working *backwards* from each exit. Either
 path has to encounter this column. The evidence is the table of visits
 just before contraction, including the original edge IDs. The observed
@@ -12,6 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(Path(__file__).parent))
+import evaluations
 from next_limits import key, Gaps, verify
 from return_evaluation import expressions,identity as expression_id
 from event_sentences import check_sentence_set, event, replacements
@@ -68,7 +69,7 @@ def paths(nodes,exits,sites,without=frozenset(),domain=None):
             elif e not in without:todo.append((src,on or live,hit,within))
     return results
 
-def proofs(w,raw,gaps,note):
+def proofs(w,raw,gaps,note,unplaced=False):
     stopped={tuple(b['end']) for b in raw['blocks'] if b['diverges']}
     def returns(n):
         p,j,_,es,_=n
@@ -94,7 +95,10 @@ def proofs(w,raw,gaps,note):
                 and drop in rel['cause']['last']):
                 note('error absent drop behind a release',[slot,i,rel])
             subjects.add(i)
-    for slot,pins,rows,roles in w['paths']:
+    audit=evaluations.Audit(w,note,raw) if unplaced else None
+    for c,(slot,pins,rows,roles) in enumerate(w['paths']):
+        if unplaced:
+            rows=audit.check(c,w['paths'][c],w['evaluations'][c])
         for row,nodes in rows:
             exits={i:es for i,(_,_,_,es,_) in enumerate(nodes) if es}
             lanes=defaultdict(set)
@@ -110,7 +114,10 @@ def proofs(w,raw,gaps,note):
                             q=nodes[prev][0]
                             if q<len(w['locations']) and q!=a:note('error input source',[q,e,a])
                 at = p if j is None else j
-                if at<len(w['decisions']):
+                if unplaced and at<len(w['decisions']):
+                    lane=evaluations.lane(w,at)
+                    if lane:lanes[lane].add(i)
+                elif at<len(w['decisions']):
                     for a in reversed(w['decisions'][at][1]):
                         arm=w['arms'][a]
                         if arm['lane'] and row in (arm['row'],arm['end']):
@@ -123,7 +130,7 @@ def proofs(w,raw,gaps,note):
                     if duty:note('release at a holder drop')
                     if 'Event' not in r['data']:continue
                     if 'UntilDrop' in r['data']['Event']['what']:continue
-                    when=introduction(w,r,row,j)
+                    when=evaluations.introduced(w,r,j) if unplaced else introduction(w,r,row,j)
                     if when:lanes[when].add(i)
                     tag=identity(r,w),when
                     groups[tag].add(i)
@@ -157,8 +164,9 @@ def proofs(w,raw,gaps,note):
             gate=defaultdict(set)
             # One edge can also lead to a gap on another row. Construct
             # this cut's own boundary, never use all cuts sharing that edge.
+            close=evaluations.closing(w,nodes) if unplaced else None
             for ident,(lo,hi,points,ways,analysis) in enumerate(w['cuts']):
-                if not lo<=row+1<=hi:continue
+                if (ident!=close if unplaced else not lo<=row+1<=hi):continue
                 for point in points:
                     before=gaps.pred[point]
                     incoming=before.intersection(ways)
@@ -166,7 +174,10 @@ def proofs(w,raw,gaps,note):
                     elif len(incoming)==1 and not analysis:at={'Along':next(iter(incoming))}
                     else:at={'Entering':[ident,point]}
                     if incoming:gate[key(at)].update(incoming)
-            continuing={i for i in exits if returns(nodes[i])}
+            op=evaluations.statement(w,nodes) if unplaced else None
+            if unplaced:audit.extend(op,gate)
+            continuing={i for i in exits if returns(nodes[i]) and
+                (not unplaced or nodes[i][1]!=None or any(audit.escapes(op,e) for e in exits[i]))}
             chosen=continuing if paths(nodes,continuing,set()) else exits
             shared=[at for at,edges in gate.items() if not paths(nodes,chosen,set(),edges)]
             if len(shared)>1:note('error multiple joined gaps',[row,shared])
@@ -284,7 +295,21 @@ def check(f):
         returned[w['body']]=expressions(w,d['marks']['list'],note) if 'expression_ends' in w else {}
         choices[w['body']]=departures(w,raw[w['body']],arrows,note)
         gaps=Gaps(w,raw[w['body']])
-        tables[w['body']]=(w,proofs(w,raw[w['body']],gaps,note),gaps)
+        projection=proofs(w,raw[w['body']],gaps,note)
+        if 'evaluations' in w:
+            def observed(k,v=None):
+                note(k if k.startswith("error") else "evaluation "+k,v)
+            operations=proofs(w,raw[w['body']],gaps,observed,True)
+            if projection.keys()!=operations.keys():note('error lost witnesses at projection',w['body'])
+            for link,(may,lane,group,meeting,failure) in operations.items():
+                if link not in projection:continue
+                was,prefix,row,old_join,failed=projection[link]
+                if was!=may:note('from row '+str(was)+' to operation '+str(may),[link,row,group])
+                if prefix!=lane:note('change of lane '+str(prefix)+' to '+str(lane),[link,row,group])
+                if old_join!=meeting:note('change of join '+str(bool(old_join))+' to '+str(bool(meeting)),[link,row,group])
+                if not os.environ.get('RV_LEGACY'):
+                    projection[link]=(may,lane,row,meeting,failure)
+        tables[w['body']]=(w,projection,gaps)
     ids=dict(d['marks']['elements'])
     for node in ET.fromstring(q['timeline_panel']).iter():
         mid=node.get('data-rv-id')
