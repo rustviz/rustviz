@@ -114,7 +114,7 @@ impl Table {
     /// predecessors has rustc's *joined* answer. In particular this
     /// is not the state of an arbitrary one of its incoming edges.
     pub fn interval<'a>(&self, slot: Slot, at: At, on: &'a [Interval]) -> std::borrow::Cow<'a,Interval> {
-        let n=at.point(&self.graph);
+        let n=self.graph.point(at);
         let included=match at {
             At::Along(e)=>return std::borrow::Cow::Borrowed(&on[e]),
             At::Before(_)=>None,

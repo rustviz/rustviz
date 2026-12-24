@@ -1,0 +1,243 @@
+//! The evidence for a body and its projection to rows. An identifier
+//! stays local to one body, even when two bodies use the same name.
+use crate::graph_lines::lines as l;
+use rustviz_words::{Caption, Fact, Lending, Stretch};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Point = usize;
+pub type Way = usize;
+
+pub type Slot = usize;
+
+/// Source extent of an inline body, before panel rows are numbered.
+#[derive(Clone, Debug, Serialize)]
+pub struct Frame {
+    pub first: usize,
+    pub last: usize,
+    pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct GapId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Input {
+    pub at: Point,
+    pub index: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum At {
+    Before(Point),
+    Along(Way),
+    /// A proper subset of the analysis predecessors of a join.
+    Entering(GapId, Point),
+}
+impl At {
+    pub fn way(self) -> Option<Way> {
+        match self {
+            Self::Along(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Key {
+    Strand {
+        slot: Slot,
+        above: usize,
+        below: usize,
+    },
+    Entry(Slot),
+    Header(Slot),
+    Line(Slot, At),
+    Access(Input),
+    OffGraph(usize, usize),
+    Issue(usize),
+    End(usize),
+    Drop(Point),
+    Cleanup(usize),
+    Saved(usize),
+    Scope(Point, Slot),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Tip {
+    Column(Slot, Point),
+    Call(Point),
+    Expression,
+    Caller,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum What {
+    Move,
+    Copy,
+    Lend { mutable: bool },
+    Back { mutable: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Evidence {
+    pub fact: Key,
+    pub at: Point,
+    pub way: Option<Way>,
+    pub arms: Vec<usize>,
+    pub row: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump: Option<Point>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reason {
+    #[serde(flatten)]
+    pub site: Evidence,
+    pub data: Fact<Tip>,
+}
+impl std::ops::Deref for Reason {
+    type Target = Evidence;
+    fn deref(&self) -> &Evidence {
+        &self.site
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Omission {
+    Desugared,
+    Check,
+    Temporary,
+    Unwind,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Counts {
+    pub by: BTreeMap<Omission, usize>,
+    pub examples: BTreeMap<Omission, Key>,
+}
+
+/// The mark keeps the operation for the drawing and its witnesses.
+/// These two consequences have no unqualified wording on other ways.
+fn explanation(r: &Reason) -> bool {
+    use rustviz_words::{Destruction, Event, Fact, Frequency};
+    !matches!(
+        &r.data,
+        Fact::Event {
+            may: true,
+            what: Event::UntilDrop { .. }
+                | Event::Destruction(Destruction::Old {
+                    frequency: Frequency::Conditional,
+                    ..
+                }),
+            ..
+        }
+    )
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Section {
+    pub above: usize,
+    pub below: usize,
+    pub line: Line,
+    pub points: BTreeSet<At>,
+}
+
+/// This is the next gap's own limit. Its identity stays separate
+/// from the event that ended a loan on the way to that gap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Following {
+    pub slot: Slot,
+    pub gaps: BTreeSet<At>,
+    pub limit: Lending,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Mark {
+    pub causes: Vec<Reason>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub following: BTreeMap<usize, Following>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub omitted: BTreeSet<Key>,
+}
+impl Mark {
+    pub fn text(&self) -> Caption {
+        Self::together(std::iter::once(self))
+    }
+    pub fn together<'a>(parts: impl Iterator<Item = &'a Self>) -> Caption {
+        rustviz_words::with_limits(parts.flat_map(|m| {
+            m.causes
+                .iter()
+                .filter(|r| !m.omitted.contains(&r.fact) && explanation(r))
+                .map(move |r| {
+                    let limit = match r.fact {
+                        Key::End(i) => m.following.get(&i).map(|f| &f.limit),
+                        _ => None,
+                    };
+                    (&r.data, limit)
+                })
+        }))
+    }
+}
+
+/// A stretch has exactly one of the checker's states. In particular a
+/// waiting lane has no claim about the value and no arm condition.
+#[derive(Clone, Debug, Serialize)]
+pub struct Line {
+    pub site: Evidence,
+    pub stretch: Stretch,
+}
+impl Line {
+    pub fn point(&self) -> At {
+        let Key::Line(_, at) = self.site.fact else {
+            unreachable!("line key required")
+        };
+        at
+    }
+    pub fn mark(&self) -> Mark {
+        Mark {
+            causes: vec![Reason {
+                site: self.site.clone(),
+                data: Fact::State(self.stretch.clone()),
+            }],
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Shown {
+    pub slot: Slot,
+    pub header: Mark,
+    pub drawn: l::Drawn,
+    pub lines: Vec<Vec<Line>>,
+    pub strand: Vec<Section>,
+    pub dots: Vec<Mark>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum End {
+    Dot(usize, usize),
+    Call(Point),
+    Caller,
+    Expression { row: usize, early: bool },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Arrow {
+    pub from: End,
+    pub to: End,
+    pub what: What,
+    pub at: Point,
+    pub mark: Mark,
+    /// One complete route per cause, in the same order. A loan
+    /// ending has no chain of move or copy operands.
+    pub via: Vec<Vec<Input>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Picture {
+    pub columns: Vec<Shown>,
+    pub arrows: Vec<Arrow>,
+    pub hidden: Counts,
+    pub caller: BTreeMap<usize, Vec<l::Visit>>,
+}

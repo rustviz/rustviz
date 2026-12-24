@@ -6,8 +6,11 @@ use super::*;
 use rustc_middle::mir::{BasicBlock, TerminatorKind as Term};
 use std::collections::VecDeque;
 
-pub(crate) type Point = usize;
-pub(crate) type Way = usize;
+impl Graph {
+    pub fn point(&self,at:At)->Point {
+        match at {At::Before(n)|At::Entering(_,n)=>n,At::Along(e)=>self.edges[e].to}
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Node {

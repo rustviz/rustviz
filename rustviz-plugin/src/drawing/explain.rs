@@ -161,7 +161,7 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
 }
 
 pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {
-    let at=place.point(&t.graph);
+    let at=t.graph.point(place);
     let state=&interval.state;
     if !state.value.whole() {return unavailable(t,s,state,interval.until_new);}
     let group:Vec<_>=interval.group(t).collect();

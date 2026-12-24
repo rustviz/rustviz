@@ -198,7 +198,7 @@ impl Occurrences {
         }
     }
     pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
-        let mut r=r.placed(t,row,jump);
+        let mut r=placed(r,t,row,jump);
         if let Fact::Event {may,..}=&mut r.data {
             *may=self.possible.contains(&(r.site.fact,jump));
         }

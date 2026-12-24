@@ -3818,3 +3818,5 @@ predict_rustc_disagree: 1 -> 1 (still nonzero)
 predict_rustc_ref_not_mut: 0 -> 0
 2026-12-24T13:59:06Z rare47c-full truth-all {'confirmed': [916, 29], 'contradicted': [42, 15], 'undecided': [13, 6]} unread {'unread/': [4, 1]} 9 groups (cases/programs) act 2/2, arrow 5/5, dest 16/5, one end 7/6, place 2/1, state 5/2, stretch 2/1, type 2/1, until 1/1
 2026-12-24T14:05:44Z Read the selected source once and compose linked syntax from byte ranges
+2026-12-24T14:05:44Z 3608b2ffe83936b78cac9389b03850414e5ce6a1 Read the selected source once and compose linked syntax from byte ranges
+2026-12-24T14:09:30Z Share plain mark evidence and graph geometry with the stable page package

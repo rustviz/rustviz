@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// What a location is to a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// Code: on its row, and what runs after it is not drawn above it.
     Code,
     /// A scope's end: on its row, unless code that runs later stands above.

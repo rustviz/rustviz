@@ -4,8 +4,6 @@ use mir::{LocalInfo, ProjectionElem as Projection, VarDebugInfoContents};
 use rustc_middle::ty::{TypeVisitableExt, TypeFoldable, TypeSuperFoldable};
 use rustviz_words::{Binding, TypeName, TypeForm as Form};
 
-pub(crate) type Slot = usize;
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub(crate) struct PlaceId {
     #[serde(serialize_with = "local_number")] pub local: Local,

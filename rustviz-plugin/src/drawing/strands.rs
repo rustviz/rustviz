@@ -1,18 +1,10 @@
 //! The outside strand belongs to the *reference*. Its geometry can run
 //! past a reassignment, or alongside several lanes. A claim about its
 //! target has to hold on every active stretch that the pointer covers.
-use super::{explain,graph_lines::{lines::Drawn,strokes},ledger::*,plan::Line};
-use crate::checker::{At,Slot,Table};
+use super::{explain,graph_lines::{lines::Drawn,strokes},ledger::*,plan::{Line,Section}};
+use crate::checker::{Slot,Table};
 use rustviz_words::{Stretch,State};
 use std::collections::{BTreeMap,BTreeSet};
-
-#[derive(Clone,Debug)]
-pub(crate) struct Section {
-    pub above:usize,
-    pub below:usize,
-    pub line:Line,
-    pub points:BTreeSet<At>,
-}
 
 /// Sweep the pieces of the *same column*. Split the outside strand
 /// where the common answer changes, keeping all its supporting points.
@@ -60,8 +52,8 @@ pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Secti
             prev.line.site.fact=key(prev.above);
         } else {
             let first=points.first().unwrap();
-            let (n,e)=(first.point(&t.graph),first.way());
-            let site=Evidence::new(t,key(above),n,e);
+            let (n,e)=(t.graph.point(*first),first.way());
+            let site=evidence(t,key(above),n,e);
             out.push(Section {above,below,line:Line {site,stretch},points});
         }
     }

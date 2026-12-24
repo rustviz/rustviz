@@ -1,12 +1,8 @@
 //! The only list of omissions. A rule can remove an entire entry.
 //! It cannot create a new one, change an arrow or change a claim.
 use crate::checker::*;
-use super::ledger::{Entry,Key,Tip,Appearance,Directed};
+use super::ledger::{Entry,Key,Tip,Appearance,Directed,appearance};
 use serde::Serialize;
-use std::collections::BTreeMap;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum Reason { Desugared, Check, Temporary, Unwind }
 
 pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     use Reason::*;
@@ -38,7 +34,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
     // the end of the route belongs to that end, not the scratch slot.
     let mut place=e.slot;
     for r in &e.facts {
-        if let Appearance::Transfer(_,_,p @ rustviz_words::Passage::Result {..})=r.appearance() {
+        if let Appearance::Transfer(_,_,p @ rustviz_words::Passage::Result {..})=appearance(r) {
             match *p.ends().1 {
                 Tip::Column(s,_) => place=s,
                 Tip::Caller => return None,
@@ -72,13 +68,7 @@ pub(super) fn arrow(t:&Table,p:&rustviz_words::Passage<Tip>) -> Option<Reason> {
     })
 }
 
-#[derive(Clone,Debug,Default,Serialize)]
-pub(crate) struct Counts {
-    pub by: BTreeMap<Reason,usize>,
-    pub examples: BTreeMap<Reason,Key>,
-}
-impl Counts {
-}
+pub(crate) use rustviz_page::plan::{Counts,Omission as Reason};
 
 #[derive(Default,Serialize)]
 pub(crate) struct Hidden {
@@ -92,13 +82,4 @@ impl Hidden {
         self.counts.examples.entry(reason).or_insert(e.fact);
         self.entries.push((reason,e));
     }
-}
-
-/// The mark keeps the operation for the drawing and its witnesses.
-/// These two consequences have no unqualified wording on other ways.
-pub(super) fn explanation(r:&super::ledger::Reason)->bool {
-    use rustviz_words::{Destruction,Event,Fact,Frequency};
-    !matches!(&r.data,Fact::Event {may:true,what:
-        Event::UntilDrop{..} |
-        Event::Destruction(Destruction::Old {frequency:Frequency::Conditional,..}),..})
 }

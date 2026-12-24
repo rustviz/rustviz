@@ -701,7 +701,7 @@ fn a_written_join_includes_analysis_only_moves_and_excludes_sibling_arms() {
     in_body("mixed_init_review_1902","imaginary_move",|t| {
         let s=var(t,"s");
         let n=t.source.insertions[&20];
-        let mut through=t.source.ops.entrances(&t.graph).filter(|at|at.point(&t.graph)==n);
+        let mut through=t.source.ops.entrances(&t.graph).filter(|at|t.graph.point(*at)==n);
         let At::Entering(id,_) = through.next().unwrap() else {panic!("missing compiler join")};
         let gap=&t.source.ops.cuts[id.0];
         assert_eq!(gap.ways.len(),1);

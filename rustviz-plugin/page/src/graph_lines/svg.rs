@@ -27,7 +27,7 @@ fn line(points: &[(f64, f64)], color: &str, brush: Brush, waits: bool, dim: bool
     out + "</g>"
 }
 
-pub(crate) fn render(g: &Graph, drawn: &[Drawn]) -> String {
+pub fn render(g: &Graph, drawn: &[Drawn]) -> String {
     let first = g.source.first().map_or(1, |s| s.0);
     let y = |row: usize| 65.0 + (row - first) as f64 * ROW;
     let widest = g.source.iter().map(|s| s.2.trim_end().chars().count()).max().unwrap_or(0) as f64;

@@ -132,22 +132,6 @@ pub(crate) struct InForce {
     pub active: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum At {
-    Before(Point),
-    Along(Way),
-    /// A proper subset of the analysis predecessors of a join.
-    Entering(GapId,Point),
-}
-impl At {
-    pub fn point(self,g:&Graph)->Point {
-        match self {Self::Before(n)|Self::Entering(_,n)=>n,Self::Along(e)=>g.edges[e].to}
-    }
-    pub fn way(self)->Option<Way> {
-        match self {Self::Along(e)=>Some(e),_=>None}
-    }
-}
-
 /// Results for a body. Bit sets keep large sparse programs affordable.
 pub(crate) struct Flow {
     paths: Vec<Option<Path>>,

@@ -33,7 +33,7 @@ pub(super) fn analyze(g:&Graph,vars:&[Variable], source:&BodySource, drops:&BTre
         }
     }
     for entrance in source.ops.entrances(g) {
-        let at=entrance.point(g);
+        let at=g.point(entrance);
         for force in flow.loans(entrance) {
             let loan=force.id;
             needed.across.insert(loan);

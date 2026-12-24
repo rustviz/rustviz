@@ -228,16 +228,16 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     };
     let branch=reason.branch;
     let edge=r.edge.filter(|_|!r.certain);
-    let site=edge.map_or_else(||e.site(t),|w|Evidence::crossing(t,e.fact,w));
+    let site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
-    let event=match reason.last.as_slice() {
+    let ending=match reason.last.as_slice() {
         [from] if *from!=s => Event::Transfer(Passage::Back {
             from:Located::new(Tip::Column(*from,at),last),to:Located::new(Tip::Column(s,at),loan),branch,
         }),
         _=>Event::End {last,loan,branch},
     };
-    e.facts.push(site.event(t,event));
+    e.facts.push(event(t,site,ending));
     e
 }
 
@@ -251,7 +251,7 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
             site.row=t.source.first;
             if v.storage==Storage::Argument {
                 arguments.insert(s);
-                e.facts.push(site.event(t,Event::Transfer(Passage::Parameter {
+                e.facts.push(event(t,site,Event::Transfer(Passage::Parameter {
                     from:Tip::Caller,to:Located::new(Tip::Column(s,0),name(t,s)),noun:noun(v),
                 })));
             } else {e.state(site,captured(t,s));}

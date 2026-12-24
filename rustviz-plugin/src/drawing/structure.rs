@@ -70,7 +70,7 @@ impl Audit {
                 }
                 for r in &m.causes {
                     events.insert((s,r.fact));
-                    if let Appearance::Transfer(_,What::Back{..},pass)=r.appearance() {
+                    if let Appearance::Transfer(_,What::Back{..},pass)=appearance(r) {
                         // An omitted temporary has no dot at which to
                         // start an arrow. Its lender still has the end.
                         if super::hide::arrow(t,pass).is_none() {
@@ -264,7 +264,7 @@ impl Audit {
                                 !arrow.is_some_and(|a| a.from==End::Caller && a.at==n &&
                                     matches!(a.to,End::Dot(c,_) if picture.columns[c].slot==u.slot) &&
                                     a.mark.causes.iter().any(|r| r.fact==key &&
-                                        matches!(r.appearance(),Appearance::Transfer("param",_,
+                                        matches!(appearance(r),Appearance::Transfer("param",_,
                                             rustviz_words::Passage::Parameter {from:Tip::Caller,to,..})
                                             if to.at==Tip::Column(u.slot,n)))) {
                                 self.flag(t,"1.forwarded-parameter",(input,u,src));

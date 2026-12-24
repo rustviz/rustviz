@@ -232,7 +232,7 @@ impl Table {
     }
 
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
-        let n=at.point(&self.graph);
+        let n=self.graph.point(at);
         self.flow.loans(at).iter().filter_map(move |force| {
             let loan = force.id;
             if !self.flow.conflicts(place, loan) { return None; }
@@ -283,7 +283,7 @@ impl Table {
         if v.capture.is_some() || v.behind_ref!=Some(How::Shared) {return None}
         let history=self.reaching.get(&self.graph,at);
         let mut names=BTreeSet::new();
-        for k in &self.relations.kept[at.point(&self.graph)] {
+        for k in &self.relations.kept[self.graph.point(at)] {
             let b=&self.borrows[k.loan];
             let holder=&self.vars[k.by];
             if b.place==place && b.source==Source::Reference && b.how==Some(How::Shared)

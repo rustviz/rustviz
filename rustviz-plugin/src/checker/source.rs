@@ -125,14 +125,6 @@ pub(crate) struct Binding {
     pub name: String,
 }
 
-/// Source extent of an inline body, before panel rows are numbered.
-#[derive(Clone)]
-pub(crate) struct Frame {
-    pub first:usize,
-    pub last:usize,
-    pub label:String,
-}
-
 pub(crate) struct BodySource {
     pub frame: Option<Frame>,
     pub ops:Operations,
@@ -709,9 +701,6 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
 pub(crate) struct StatementId(pub usize);
-
-#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
-pub(crate) struct GapId(pub usize);
 
 #[derive(Debug)]
 pub(crate) struct Statement {

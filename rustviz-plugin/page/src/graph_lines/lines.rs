@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 /// What a place shows on an edge, by its name in `STATES`. (A function has
 /// one for each column on each edge.)
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct State(u8);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub struct State(u8);
 const STATES: [&str; 30] = [NOTHING, "soon", "read+shared", "barred", "counted", "own", "own+shared", "own+mut", "partly", "partly+shared", "partly+mut", "maybe", "maybe+shared", "maybe+mut",
     "moved", "!-", "!soon", "!read+shared", "!barred", "!counted", "!own", "!own+shared", "!own+mut", "!partly", "!partly+shared", "!partly+mut", "!maybe", "!maybe+shared", "!maybe+mut", "!moved"];
 impl State {
-    pub(crate) const NOTHING: State = State(0);
-    pub(crate) fn of(name: &str) -> State { State(STATES.iter().position(|s| *s == name).unwrap_or_else(|| panic!("no state of a line: {name}")) as u8) }
+    pub const NOTHING: State = State(0);
+    pub fn of(name: &str) -> State { State(STATES.iter().position(|s| *s == name).unwrap_or_else(|| panic!("no state of a line: {name}")) as u8) }
     /// The same in code that never runs.
     fn unrun(self) -> State { if (self.0 as usize) < STATES.len() / 2 { State(self.0 + STATES.len() as u8 / 2) } else { self } }
     fn bit(self) -> u32 { 1 << self.0 }
@@ -25,14 +25,14 @@ impl PartialEq<str> for State { fn eq(&self, s: &str) -> bool { **self == *s } }
 impl PartialEq<&str> for State { fn eq(&self, s: &&str) -> bool { **self == **s } }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Node { pub row: usize, pub loop_end: usize, pub kind: Kind, pub label: String }
+pub struct Node { pub row: usize, pub loop_end: usize, pub kind: Kind, pub label: String }
 #[derive(Clone, Debug)]
-pub(crate) struct Mark { pub node: usize, pub what: String,
+pub struct Mark { pub node: usize, pub what: String,
     /// It is only the answer for this jump, where several share the
     /// instruction.
     pub exit: Occurs }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum Occurs { Every, Only(Option<usize>) }
+pub enum Occurs { Every, Only(Option<usize>) }
 impl Occurs {
     fn on(self,jump:Option<usize>) -> bool {self==Self::Every || self==Self::Only(jump)}
     fn encode(self) -> String {
@@ -43,7 +43,7 @@ impl Occurs {
     }
 }
 #[derive(Clone, Debug)]
-pub(crate) struct Column {
+pub struct Column {
     pub name: String,
     /// Which column of today's drawing it is, and its places.
     pub hash: u64,
@@ -66,7 +66,7 @@ pub(crate) struct Column {
     pub marks: Vec<Mark>,
 }
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Graph {
+pub struct Graph {
     pub name: String,
     /// The function's own number.
     pub body: usize,
@@ -91,8 +91,8 @@ pub(crate) struct Graph {
 }
 
 /// A piece of a line: a path between two row nodes, in one state.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Piece {
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Piece {
     pub from: usize,
     pub to: usize,
     pub state: State,
@@ -104,8 +104,8 @@ pub(crate) struct Piece {
     pub passes: BTreeSet<usize>,
     pub lane: usize,
 }
-#[derive(Clone, Debug)]
-pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<String>, pub lane: usize, pub spur: bool,
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<String>, pub lane: usize, pub spur: bool,
     /// Whether the value is dropped here, on the ways that go on or end at
     /// the dot itself, and on those that end at its tick.
     pub falls: Falls, pub tick_falls: Falls,
@@ -120,15 +120,15 @@ pub(crate) struct Dot { pub node: usize, pub row: usize, pub what: BTreeSet<Stri
     pub unrun: bool }
 /// On which of the ways through a dot something is dropped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
-pub(crate) enum Falls { #[default] Never, Sometimes, Always }
+pub enum Falls { #[default] Never, Sometimes, Always }
 
 /// The path either carries one state at the point between these
 /// source rows, or it waits for code on a different path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Ink { Here(State), Wait }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Ink { Here(State), Wait }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Drawn {
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Drawn {
     pub name: String,
     pub hash: u64,
     pub reference: String,
@@ -158,21 +158,21 @@ pub(crate) struct Drawn {
 
 /// Where each edge starts: its nodes in every column's own groups. A line's
 /// beginning can stand above the row its node has for the others.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Leaves { of: Rc<Vec<Vec<(usize, usize, usize)>>>, begins: BTreeMap<usize, usize> }
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Leaves { of: Rc<Vec<Vec<(usize, usize, usize)>>>, begins: BTreeMap<usize, usize> }
 impl Leaves {
     /// The place of the next row in this piece. Retain both row
     /// coordinates through contraction, including copies of loop tests.
     /// An edge spanning another way's rows yields to the edge entering
     /// the code beside this stretch.
-    pub(crate) fn entering(&self,p:&Piece,above:usize,below:usize) -> usize {
+    pub fn entering(&self,p:&Piece,above:usize,below:usize) -> usize {
         p.edges.iter().flat_map(|&e| self.of[e].iter().map(move |&(g,start,end)| {
             let start=self.begins.get(&g).copied().unwrap_or(start);
             (end.abs_diff(below),start.abs_diff(above),e)
         })).min().expect("a piece has an input edge").2
     }
     /// The rows an edge leaves from, from above.
-    pub(crate) fn get(&self, edge: usize) -> Vec<usize> {
+    pub fn get(&self, edge: usize) -> Vec<usize> {
         let mut rows: Vec<usize> = self.of.get(edge).into_iter().flatten().map(|(group, row, _)| self.begins.get(group).copied().unwrap_or(*row)).collect();
         rows.sort_unstable();
         rows.dedup();
@@ -180,12 +180,12 @@ impl Leaves {
     }
 }
 
-pub(crate) const NOTHING: &str = "-";
+pub const NOTHING: &str = "-";
 /// Marks a state in code that never runs.
-pub(crate) const UNRUN: char = '!';
+pub const UNRUN: char = '!';
 
 /// The state itself, whether its code runs or not.
-pub(crate) fn seen(state: &str) -> &str { state.trim_start_matches(UNRUN) }
+pub fn seen(state: &str) -> &str { state.trim_start_matches(UNRUN) }
 fn value(state: &str) -> bool { seen(state) != NOTHING }
 
 // ------------------------------------------------------------- one column
@@ -637,8 +637,8 @@ fn beginnings(u: &Unrolled, group: &[usize], row: &[usize], states: &[State], c:
 /// One visit before row contraction. Each input is a predecessor
 /// on this row (None on entry), the original edge and whether the
 /// line was present. An output leaves the row or the function.
-#[derive(Clone,Debug)]
-pub(crate) struct Visit {
+#[derive(Clone,Debug, serde::Serialize)]
+pub struct Visit {
     pub point:usize,
     pub jump:Option<usize>,
     pub inputs:Vec<(Option<usize>,usize,bool)>,
@@ -905,7 +905,7 @@ fn falls(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], states: &[St
     if ticks { (all(&on), all(&end)) } else { (all(&(&on | &end)), Falls::Never) }
 }
 
-pub(crate) fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
+pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
     let mut u = unroll(g);
     // The state a function starts with comes in from above its first row.
     let first = g.source.first().map_or(1, |s| s.0);
@@ -957,13 +957,13 @@ pub(crate) fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Ve
 
 /// Whether a path only waits between two rows it runs code on, one after the
 /// other: what runs in between is another path's.
-pub(crate) fn waits(d: &Drawn, from: usize, above: usize, below: usize) -> bool {
+pub fn waits(d: &Drawn, from: usize, above: usize, below: usize) -> bool {
     d.code.range(above + 1..below.max(above + 1)).any(|r| !d.before.get(&from).is_some_and(|b| b.contains(r)))
 }
 
 // ---------------------------------------------------------------- as text
 
-pub(crate) fn to_text(drawn: &[Drawn]) -> String {
+pub fn to_text(drawn: &[Drawn]) -> String {
     let mut out = String::new();
     for d in drawn {
         let _ = writeln!(out, "{} ({} edges with a value, {} without a line{})", d.name, d.valued, d.unlined.len(),
@@ -981,7 +981,7 @@ pub(crate) fn to_text(drawn: &[Drawn]) -> String {
 }
 
 impl Graph {
-    pub(crate) fn to_text(&self) -> String {
+    pub fn to_text(&self) -> String {
         let mut out = format!("B\t{}\t{}\t{}\n", self.start, self.name, self.body);
         for (r, n, s) in &self.source { let _ = writeln!(out, "S\t{r}\t{n}\t{}", s.trim_end_matches('\n')); }
         for n in &self.nodes { let _ = writeln!(out, "N\t{}\t{}\t{:?}\t{}", n.row, n.loop_end, n.kind, n.label); }
@@ -998,7 +998,7 @@ impl Graph {
     }
 
     #[allow(dead_code)] // (The command-line driver reads it back.)
-    pub(crate) fn from_text(text: &str) -> Option<Graph> {
+    pub fn from_text(text: &str) -> Option<Graph> {
         let mut g = Graph::default();
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
@@ -1023,7 +1023,7 @@ impl Graph {
     }
 }
 #[allow(dead_code)] // (For the command-line driver.)
-pub(crate) fn debug_rows(g: &Graph) {
+pub fn debug_rows(g: &Graph) {
     let u = unroll(g);
     for (i, (n, r)) in u.nodes.iter().zip(rows(g, &u)).enumerate() {
         println!("{i}\t{}\t{:?}\trow {r}\town {}\t{:?}\t-> {:?}", g.nodes[n.0].label, u.kinds[i].1, u.kinds[i].0, n.1, u.edges.iter().filter(|e| e.0 == i).map(|e| e.1).collect::<Vec<_>>());

@@ -7,7 +7,7 @@ description = "Layout of RustViz pages from plain data"
 
 [dependencies]
 rustviz-words = { path = "../words", version = "0.1.0" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 unicode-width = "0.2.2"
 
 [dev-dependencies]

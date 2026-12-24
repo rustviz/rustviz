@@ -5,6 +5,8 @@
 
 pub mod code;
 pub mod data;
+pub mod graph_lines;
+pub mod plan;
 pub mod rows;
 pub mod syntax;
 pub mod width;

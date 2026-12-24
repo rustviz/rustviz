@@ -1,5 +1,5 @@
 //! A drawing takes its reasons from the point and way of each fact.
-pub(crate) mod graph_lines;
+pub(crate) use rustviz_page::graph_lines;
 mod ledger;
 mod hide;
 pub(crate) mod explain;

@@ -7,7 +7,7 @@ use super::lines::{seen, waits, Drawn, Ink, Piece, NOTHING, UNRUN};
 const SLANT: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Brush {
+pub enum Brush {
     /// It can be changed.
     Solid,
     /// It can be read.
@@ -20,7 +20,7 @@ pub(crate) enum Brush {
     Unusable,
 }
 
-pub(crate) struct Stroke {
+pub struct Stroke {
     pub points: Vec<(f64, f64)>,
     pub brush: Brush,
     /// Only other paths run code beside it: long dashes in its own brush.
@@ -32,10 +32,10 @@ pub(crate) struct Stroke {
     pub rows: (usize, usize),
 }
 
-pub(crate) struct Bracket { pub points: [(f64, f64); 4], pub rows: (usize, usize), pub dashed: bool }
+pub struct Bracket { pub points: [(f64, f64); 4], pub rows: (usize, usize), pub dashed: bool }
 
 /// A piece row by row, so that a part of it that only waits shows as such.
-pub(crate) fn stretches(d: &Drawn, p: &Piece) -> Vec<(usize, usize)> {
+pub fn stretches(d: &Drawn, p: &Piece) -> Vec<(usize, usize)> {
     let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
     let mut stops: Vec<usize> = p.rows.iter().copied().filter(|r| a < *r && *r < b).collect();
     stops.insert(0, a);
@@ -49,7 +49,7 @@ fn brush(d: &Drawn, state: &str) -> Brush {
     if state.ends_with("+mut") { Brush::Lent } else if state.ends_with("+shared") || !d.writable { Brush::Hollow } else { Brush::Solid }
 }
 
-pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Stroke> {
+pub fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Stroke> {
     let mut out = Vec::new();
     for (i, p) in d.pieces.iter().enumerate() {
         let (a, b) = (d.rows[&p.from], d.rows[&p.to]);
@@ -72,13 +72,13 @@ pub(crate) fn strokes(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> 
     out
 }
 
-pub(crate) fn bracketed(p:&Piece) -> bool {
+pub fn bracketed(p:&Piece) -> bool {
     !matches!(seen(&p.state), NOTHING | "soon" | "moved" | "barred" | "counted")
 }
 
 /// A reference's bracket: along each stretch on which it is in use, over all
 /// its lanes. Dashed for `&`, unbroken for `&mut`.
-pub(crate) fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
+pub fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -> Vec<Bracket> {
     if d.reference == "own" { return Vec::new(); }
     let live = |p: &&Piece| bracketed(p);
     let mut spans: Vec<(usize, usize, usize)> = d.pieces.iter().filter(live).map(|p| (d.rows[&p.from], d.rows[&p.to], p.lane)).collect();

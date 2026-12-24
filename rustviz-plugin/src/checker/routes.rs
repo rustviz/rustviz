@@ -3,12 +3,6 @@
 //! original source belongs to the arrow, even over several assignments.
 use super::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct Input {
-    pub at: Point,
-    pub index: usize,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Sink {
     Place(Slot),

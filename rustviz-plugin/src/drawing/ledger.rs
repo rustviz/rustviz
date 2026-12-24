@@ -6,64 +6,26 @@ use rustviz_words::{Event, Fact, How, Method, Passage, Stretch};
 use serde::Serialize;
 use std::marker::PhantomData;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum Key {
-    Strand {slot:Slot,above:usize,below:usize},
-    Entry(Slot), Header(Slot), Line(Slot,At), Access(Input),
-    OffGraph(usize,usize), Issue(usize), End(usize), Drop(Point), Cleanup(usize),
-    Saved(usize), Scope(Point,Slot),
-}
+pub(crate) use rustviz_page::plan::{Evidence,Key,Reason,Tip,What};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Tip {
-    Column(Slot,Point),
-    Call(Point),
-    Expression,
-    Caller,
+pub(super) fn evidence(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Evidence {
+    let (row,arms)=t.source.event(at,way);
+    Evidence {fact,at,way,arms,row,jump:None}
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum What { Move, Copy, Lend { mutable:bool }, Back { mutable:bool } }
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Evidence {
-    pub fact: Key,
-    pub at: Point,
-    pub way: Option<Way>,
-    pub arms: Vec<usize>,
-    pub row: usize,
-    #[serde(skip_serializing_if="Option::is_none")]
-    pub jump: Option<Point>,
+pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
+    Evidence {row:t.source.entrance(&t.graph,way),
+          ..evidence(t,fact,t.graph.edges[way].to,Some(way))}
 }
-impl Evidence {
-    pub fn new(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Self {
-        let (row,arms)=t.source.event(at,way);
-        Self {fact,at,way,arms,row,jump:None}
-    }
-    pub fn crossing(t:&Table,fact:Key,way:Way) -> Self {
-        Self {row:t.source.entrance(&t.graph,way),
-              ..Self::new(t,fact,t.graph.edges[way].to,Some(way))}
-    }
-    pub fn event(mut self,t:&Table,what:Event<Tip>) -> Reason {
-        // The point of the call identifies the result. The occurrence
-        // of its receipt belongs to the binding that receives it.
-        if let Event::Transfer(Passage::Result {to,..})=&what {
-            if let Tip::Column(_,at)=to.at {
-                t.source.receipt(&mut self.arms,at);
-            }
+pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
+    // The point of the call identifies the result. The occurrence
+    // of its receipt belongs to the binding that receives it.
+    if let Event::Transfer(Passage::Result {to,..})=&what {
+        if let Tip::Column(_,at)=to.at {
+            t.source.receipt(&mut site.arms,at);
         }
-        let when=t.source.case(&self.arms,self.row);
-        Reason { site:self,data:Fact::Event {what,when,may:false} }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Reason {
-    #[serde(flatten)] pub site:Evidence,
-    pub data:Fact<Tip>,
-}
-impl std::ops::Deref for Reason {
-    type Target=Evidence;
-    fn deref(&self)->&Evidence {&self.site}
+    let when=t.source.case(&site.arms,site.row);
+    Reason { site,data:Fact::Event {what,when,may:false} }
 }
 
 /// The one table of appearances. A new fact or transfer kind requires a
@@ -75,52 +37,50 @@ pub(super) enum Appearance<'a> {
     Rule,
     Line,
 }
-impl Reason {
-    /// Only the occurrence knows which jump led down a shared exit
-    /// and which row the contraction left for this event.
-    pub(super) fn placed(mut self,t:&Table,row:usize,jump:Option<Point>) -> Self {
-        self.site.jump=jump;
-        if let Fact::Event {when,..}=&mut self.data {
-            *when=t.source.occurrence(&mut self.site.arms,row,self.site.row,jump);
-        }
-        self
+/// Only the occurrence knows which jump led down a shared exit
+/// and which row the contraction left for this event.
+pub(super) fn placed(mut r:Reason,t:&Table,row:usize,jump:Option<Point>) -> Reason {
+    r.site.jump=jump;
+    if let Fact::Event {when,..}=&mut r.data {
+        *when=t.source.occurrence(&mut r.site.arms,row,r.site.row,jump);
     }
+    r
+}
 
-    pub(super) fn appearance(&self) -> Appearance<'_> {
-        use rustviz_words::{Destruction,Frequency,State};
-        use Appearance::*;
-        match &self.data {
-            Fact::Rule(_) => Rule,
-            Fact::State(Stretch::Here(State::Guard{..})) if matches!(self.fact,Key::Access(_)) => Dot("guard"),
-            Fact::State(Stretch::Here(State::Empty { .. })) if matches!(self.fact,Key::Access(_)) => Dot("declare"),
-            Fact::State(_) if matches!(self.fact,Key::Entry(_)) => Dot("param"),
-            Fact::State(_) => Line,
-            Fact::Event {what,..} => match what {
-                Event::Transfer(p) => match p {
-                    Passage::Give {method:Method::Move,..} => Transfer("move",What::Move,p),
-                    Passage::Give {method:Method::Copy,..} => Transfer("copy",What::Copy,p),
-                    Passage::Lend {from,..} => Transfer("lend",What::Lend {mutable:from.value.how()==How::Mutable},p),
-                    Passage::Back {to,..} => Transfer("back",What::Back {mutable:to.value.how()==How::Mutable},p),
-                    Passage::Parameter {..} => Transfer("param",What::Move,p),
-                    Passage::Result {method:Method::Move,..} => Transfer("init",What::Move,p),
-                    Passage::Result {method:Method::Copy,..} => Transfer("init",What::Copy,p),
-                },
-                Event::Store(_) => Dot("init"),
-                Event::Inspect {..} => Dot("test"),
-                Event::Change {..} => Dot("change"),
-                Event::End {..} => Dot("back"),
-                Event::Leaves {..} => Dot("scope"),
-                Event::Destruction(d) => Dot(match d {
-                    Destruction::Old {frequency:Frequency::Always,..} => "old",
-                    Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
-                    Destruction::Dropped {..} => "drop",
-                    Destruction::IfPresent => "drop-if",
-                    Destruction::Moved {..} => "never",
-                }),
-                Event::Address {..} => Dot("raw"),
-                Event::UntilDrop {..} => Dot("lend"),
+pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
+    use rustviz_words::{Destruction,Frequency,State};
+    use Appearance::*;
+    match &r.data {
+        Fact::Rule(_) => Rule,
+        Fact::State(Stretch::Here(State::Guard{..})) if matches!(r.fact,Key::Access(_)) => Dot("guard"),
+        Fact::State(Stretch::Here(State::Empty { .. })) if matches!(r.fact,Key::Access(_)) => Dot("declare"),
+        Fact::State(_) if matches!(r.fact,Key::Entry(_)) => Dot("param"),
+        Fact::State(_) => Line,
+        Fact::Event {what,..} => match what {
+            Event::Transfer(p) => match p {
+                Passage::Give {method:Method::Move,..} => Transfer("move",What::Move,p),
+                Passage::Give {method:Method::Copy,..} => Transfer("copy",What::Copy,p),
+                Passage::Lend {from,..} => Transfer("lend",What::Lend {mutable:from.value.how()==How::Mutable},p),
+                Passage::Back {to,..} => Transfer("back",What::Back {mutable:to.value.how()==How::Mutable},p),
+                Passage::Parameter {..} => Transfer("param",What::Move,p),
+                Passage::Result {method:Method::Move,..} => Transfer("init",What::Move,p),
+                Passage::Result {method:Method::Copy,..} => Transfer("init",What::Copy,p),
             },
-        }
+            Event::Store(_) => Dot("init"),
+            Event::Inspect {..} => Dot("test"),
+            Event::Change {..} => Dot("change"),
+            Event::End {..} => Dot("back"),
+            Event::Leaves {..} => Dot("scope"),
+            Event::Destruction(d) => Dot(match d {
+                Destruction::Old {frequency:Frequency::Always,..} => "old",
+                Destruction::Old {frequency:Frequency::Conditional,..} => "old-if",
+                Destruction::Dropped {..} => "drop",
+                Destruction::IfPresent => "drop-if",
+                Destruction::Moved {..} => "never",
+            }),
+            Event::Address {..} => Dot("raw"),
+            Event::UntilDrop {..} => Dot("lend"),
+        },
     }
 }
 
@@ -145,15 +105,15 @@ impl Entry {
     pub fn new(fact:Key, at:Point, slot:Slot) -> Self {
         Self { fact, slot, at, facts:vec![], includes:vec![] }
     }
-    pub fn site(&self,t:&Table) -> Evidence { Evidence::new(t,self.fact,self.at,None) }
-    pub fn event(&mut self,t:&Table,what:Event<Tip>) {self.facts.push(self.site(t).event(t,what));}
+    pub fn site(&self,t:&Table) -> Evidence { evidence(t,self.fact,self.at,None) }
+    pub fn event(&mut self,t:&Table,what:Event<Tip>) {self.facts.push(event(t,self.site(t),what));}
     pub fn state(&mut self,site:Evidence,s:rustviz_words::State) {
         self.facts.push(Reason {site,data:Fact::State(Stretch::Here(s))});
     }
     fn pins(&self,back:bool) -> impl Iterator<Item=Pin<'_>> {
         self.facts.iter().flat_map(move |why| {
             let pin=|slot,at,tag|Some(Pin {slot,at,tag,why});
-            match why.appearance() {
+            match appearance(why) {
                 Appearance::Dot(tag) => [pin(self.slot,why.at,tag),None],
                 Appearance::Transfer(tag,_,p) => match p {
                     Passage::Back {..} => {
@@ -198,7 +158,7 @@ impl Directed {
 impl Entry {
     fn arrows(&self) -> impl Iterator<Item=Directed> + '_ {
         self.facts.iter().filter_map(|r| {
-            if let (Appearance::Transfer(_,what,p),Fact::Event {when,..})=(r.appearance(),&r.data) {
+            if let (Appearance::Transfer(_,what,p),Fact::Event {when,..})=(appearance(r),&r.data) {
                 Some(Directed {site:r.site.clone(),when:when.clone(),transfer:p.clone(),what})
             } else {None}
         })

@@ -4,94 +4,10 @@ use super::graph_lines::{lines as l, rows::Kind, strokes::stretches};
 use super::{explain,events,hide,ledger::*,ways::Occurrences};
 use crate::checker::*;
 use rustviz_page::rows::ModelRow;
-use rustviz_words::{Lending,Caption,Event,Fact,How,Stretch};
+use rustviz_words::{Event,Fact,How,Stretch};
+pub(crate) use rustviz_page::plan::{Arrow,End,Following,Line,Mark,Picture,Section,Shown};
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
-
-/// This is the next gap's own limit. Its identity stays separate
-/// from the event that ended a loan on the way to that gap.
-#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
-pub(crate) struct Following {
-    pub slot: Slot,
-    pub gaps: BTreeSet<At>,
-    pub limit: Lending,
-}
-
-#[derive(Clone,Debug,Default,Serialize)]
-pub(crate) struct Mark {
-    pub causes: Vec<Reason>,
-    #[serde(skip_serializing_if="BTreeMap::is_empty")]
-    pub following: BTreeMap<usize,Following>,
-    #[serde(skip_serializing_if="BTreeSet::is_empty")]
-    pub omitted: BTreeSet<Key>,
-}
-impl Mark {
-    pub(crate) fn text(&self) -> Caption {
-        Self::together(std::iter::once(self))
-    }
-    pub(crate) fn together<'a>(parts:impl Iterator<Item=&'a Self>)->Caption {
-        rustviz_words::with_limits(parts.flat_map(|m|m.causes.iter().filter(|r|!m.omitted.contains(&r.fact) && hide::explanation(r)).map(move |r| {
-            let limit=match r.fact {
-                Key::End(i)=>m.following.get(&i).map(|f|&f.limit),
-                _=>None,
-            };
-            (&r.data,limit)
-        })))
-    }
-    fn add(&mut self, reason:Reason) {
-        if !self.causes.contains(&reason) { self.causes.push(reason); }
-    }
-}
-
-/// A stretch has exactly one of the checker's states. In particular a
-/// waiting lane has no claim about the value and no arm condition.
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Line {
-    pub site:Evidence,
-    pub stretch:Stretch,
-}
-impl Line {
-    pub fn point(&self)->At {
-        let Key::Line(_,at)=self.site.fact else {unreachable!("line key required")};
-        at
-    }
-    pub fn mark(&self)->Mark {
-        Mark { causes:vec![Reason {site:self.site.clone(),data:Fact::State(self.stretch.clone())}],..Default::default() }
-    }
-}
-
-#[derive(Clone,Debug)]
-pub(crate) struct Shown {
-    pub slot:Slot,
-    pub header:Mark,
-    pub drawn:l::Drawn,
-    pub lines:Vec<Vec<Line>>,
-    pub strand:Vec<super::strands::Section>,
-    pub dots:Vec<Mark>,
-}
-
-#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
-pub(crate) enum End { Dot(usize,usize),Call(Point),Caller,Expression {row:usize,early:bool} }
-
-#[derive(Clone,Debug,Serialize)]
-pub(crate) struct Arrow {
-    pub from:End,
-    pub to:End,
-    pub what:What,
-    pub at:Point,
-    pub mark:Mark,
-    /// One complete route per cause, in the same order. A loan
-    /// ending has no chain of move or copy operands.
-    pub via:Vec<Vec<Input>>,
-}
-
-#[derive(Clone,Debug,Default)]
-pub(crate) struct Picture {
-    pub columns:Vec<Shown>,
-    pub arrows:Vec<Arrow>,
-    pub hidden:hide::Counts,
-    pub(super) caller:BTreeMap<usize,Vec<l::Visit>>,
-}
 
 #[derive(Clone)]
 pub(super) struct GapAnswer {
@@ -267,8 +183,8 @@ impl Plan {
 
     fn boundary(&self,t:&Table,ways:&Occurrences,c:usize,at:At,row:usize,wait:bool,span:Option<(usize,usize)>) -> (Line,l::Ink) {
         let s=self.slots[c];
-        let (n,way)=(at.point(&t.graph),at.way());
-        let site=Evidence::new(t,Key::Line(s,at),n,way);
+        let (n,way)=(t.graph.point(at),at.way());
+        let site=evidence(t,Key::Line(s,at),n,way);
         if wait {return (Line {site,stretch:Stretch::Elsewhere},l::Ink::Wait)}
         if let Some((above,below))=span {
             return (Line {site,stretch:Stretch::Inside{above,below}},l::Ink::Here(l::State::of("own")));
@@ -331,7 +247,7 @@ impl Plan {
             } else {self.following(t,ways,i,row)};
             if let Some(after)=after {mark.following.insert(i,after);}
         }
-        mark.add(reason);
+        if !mark.causes.contains(&reason) { mark.causes.push(reason); }
     }
 
     /// A source gap belongs to the instruction that would follow an
@@ -390,7 +306,7 @@ impl Plan {
 
     fn shown(&self,t:&Table,ways:&Occurrences,c:usize,mut d:l::Drawn) -> Shown {
         let s=self.slots[c];
-        let mut site=Evidence::new(t,Key::Header(s),0,None);
+        let mut site=evidence(t,Key::Header(s),0,None);
         site.row=t.source.heading(&t.vars[s]);
         site.arms.clear();
         let header=Mark {causes:explain::header(t,s).into_iter().map(|rule|

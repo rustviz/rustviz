@@ -22,6 +22,7 @@ pub(crate) mod inventory;
 // Second extraction for the independent completeness checks only.
 // The product reads no records from this module.
 pub(crate) mod inspect;
+pub(crate) use rustviz_page::plan::{At,Frame,GapId,Input,Point,Slot,Way};
 mod graph;
 pub(crate) use graph::*;
 mod places;
