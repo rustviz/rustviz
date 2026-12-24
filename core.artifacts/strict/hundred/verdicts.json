@@ -1,0 +1,502 @@
+{
+  "1": [
+    "Judge",
+    "closure entry",
+    "The dot is in the closure. Its environment owns banned. A reference to the Vec works in the closure on L4. E0382 on L5 concerns the outer binding that was moved into it."
+  ],
+  "2": [
+    "Judge",
+    "multi-line call",
+    "The push reservation is at bb19[5]. On normal return loan 3 ends on bb20[1] to bb21. A new mutable borrow of waiters immediately after the call succeeds on L12. L10 is inside a different body."
+  ],
+  "3": [
+    "Judge",
+    "whole and field",
+    "The compiler has two loans of pair.0 to explicit and written, and a distinct loan of the whole pair through which inferred is obtained. The adjacent pair line names inferred. A move of pair.0 conflicts too, but that does not give the field another direct loan."
+  ],
+  "4": [
+    "Judge",
+    "closure entry",
+    "The move closure captures second. Its body borrows field 0 at bb0[1]. Borrowing it as B succeeds there and taking it from this Fn closure gives E0507. The outer move is how it arrived."
+  ],
+  "5": [
+    "Judge",
+    "edge before new borrow",
+    "Loan 0 is shared. Mutating held gets E0502 on the r arm and works on L96. The edge to bb7 releases this loan before the new mutable borrow for push."
+  ],
+  "6": [
+    "Judge",
+    "real temporary",
+    "The move of c at bb4[10] feeds the array _17. The array has a real drop at runtime bb5. Reading c afterwards gives E0382. The method borrows the array."
+  ],
+  "7": [
+    "Judge",
+    "Box destructor",
+    "After b.0 moves, the second component is still readable and borrowing the whole gives E0382. The remaining String drops separately. The two Box destructors still run in normal blocks 6 and 4."
+  ],
+  "8": [
+    "Judge",
+    "edge before new borrow",
+    "A fresh mutable borrow of s1 works on L14 and gets E0502 on L16. The old shared loan for x1 ends at entry to the first arm. The judgment looks at the new loan for m1."
+  ],
+  "9": [
+    "Judge",
+    "real temporary",
+    "The tuple is built even though the second destination is a wildcard. Rustc reports E0382 on using u afterwards. The tuple _36 has a remaining field dropped at runtime bb11."
+  ],
+  "10": [
+    "Judge",
+    "multi-line replacement",
+    "The inserted move on L91 gets E0505 naming the borrow on L86 and the destructor of k. The old N is dropped at bb9[0] after evaluating the match that ends on L97. The E0505 on L98 instead names the separate loan on L94. Dropping the new k first permits moving b."
+  ],
+  "11": [
+    "Page",
+    "nested conditions",
+    "The false inner arm requires outer too. Reading s gives E0382 on L57 but works on L59 when outer is false, regardless of inner. The condition in front leaves that case out."
+  ],
+  "12": [
+    "Judge",
+    "sibling arm",
+    "The mark stands in the [] arm. The release is on bb6 to bb12. A mutable borrow succeeds on L11. L12 starts a different pattern. L15 gets E0502 on yet another arm."
+  ],
+  "13": [
+    "Both",
+    "shadowed binding",
+    "The move at bb8[5] is from a to _7, the first pattern x. The guard introduces a u8 x and then an i32 x. Rustc accepts i32 and rejects String for the x in drop on the displayed row. The bare name there misleads and the judge misses the genuine move to the earlier x."
+  ],
+  "14": [
+    "Judge",
+    "read and write",
+    "The compound addition reads *r at bb0[8] and writes it at bb1[0]. The caption gives both actions. The expanded assignment also compiles."
+  ],
+  "15": [
+    "Judge",
+    "arm entry cleanup",
+    "The failed match takes runtime bb6 then bb7, dropping the Args before the assignment in the else on L8. The read of r in that arm compiles. L10 is the compiler span of the whole statement, not a statement reached later by this return."
+  ],
+  "16": [
+    "Page",
+    "unreachable drop",
+    "The Ok arm consumes r in unwrap while the Err arm moves its payload. Both inserted reads give E0382. The candidate drop in runtime bb8 lies behind an Ok test at bb9 and a flag cleared by moving the whole. No returning arm can drop r here."
+  ],
+  "17": [
+    "Page",
+    "unqualified branch end",
+    "The second test replaces r only after a successful pattern. Rustc accepts moving t just after that replacement, but a move after the whole if gets E0505. The arrow on the shared test row presents this as an unconditional end."
+  ],
+  "18": [
+    "Page",
+    "variant drop",
+    "The caption is expressly about success. In that arm the Ok String was moved to u and the type probe confirms this is its new binding. Only a different variant has a remaining String. A possible drop of the successful Result here is misleading."
+  ],
+  "19": [
+    "Page",
+    "coerced reference",
+    "The borrow of gx itself goes into _4 at bb1[6] and ends just after bb1[7]. At that instruction s borrows through both dereferences of _4. Even with s used later, assigning or mutably borrowing the reference slot succeeds. The page promotes a transient borrow to a relation with s."
+  ],
+  "20": [
+    "Judge",
+    "temporary endpoint",
+    "Rustc accepts the String type for label(). Its result at bb12[7] is _14 with actual drops in runtime bb14 and bb24 on separate paths. The arrow names that result."
+  ],
+  "21": [
+    "Judge",
+    "loop exit",
+    "The arrow expressly says after the last pass. Loan 6 ends on the exit edge bb8 to bb10. A second mutable borrow gives E0499 through L30, including the row the judge considers free. It succeeds on L31."
+  ],
+  "22": [
+    "Judge",
+    "multi-line call",
+    "When c is true the break supplies the reference used by look. The reborrow appears at bb5[0] and the loan on e ends on the normal call edge from bb7[2]. Rustc permits moving e on L33, immediately after the call."
+  ],
+  "23": [
+    "Judge",
+    "later destructor",
+    "Rustc gives E0505 at L113 naming the borrow on L105 and the destructor of shelf. Shelf stores shared in its Watch as well as the vector. Explicitly disposing of shelf and then a before L112 compiles. Disposing of shelf after moving b would itself extend the use of b."
+  ],
+  "24": [
+    "Judge",
+    "real temporary",
+    "The first argument moves into _3 at bb1[3] before the second argument is evaluated. The latter cannot read value (E0382). On early return _3 needs the drop at runtime bb7. Passing it to consume is only one outcome."
+  ],
+  "25": [
+    "Judge",
+    "Box destructor",
+    "On L27 bp.a is gone (E0382) and bp.b is readable. The remaining field has its own drop. The Box itself still has the deallocation call at runtime bb53."
+  ],
+  "26": [
+    "Judge",
+    "tail expression",
+    "The returning expression is the last operation of current. n is available for the index and then leaves at the exit. Inserting a statement after the expression on L14 fails to preserve the function result. There is no intervening statement where n should still be shown."
+  ],
+  "27": [
+    "Judge",
+    "empty arm",
+    "L4 immediately before the closing brace belongs to the empty true arm. A new mutable borrow of *m works there. In the other arm the same probe gets E0499."
+  ],
+  "28": [
+    "Judge",
+    "successive loans",
+    "The edge from bb1[10] ends the loan to x4. L58 then makes another shared loan for m4. Moving s4 on that arm causes later moved-value errors but no conflict with the old loan. In the other arm rustc also gives E0505 for x4."
+  ],
+  "29": [
+    "Judge",
+    "empty arm",
+    "The empty else starts without a further use of h. Rustc accepts moving s at L51. It rejects the move on L48 with E0505. The exit edge from bb0[11] to bb5 is precisely why the loan is gone in the else."
+  ],
+  "30": [
+    "Judge",
+    "real temporary",
+    "The struct update moves p.name and p.tag into _4 at bb4[3]. That P drops at runtime bb2. On L13 rustc rejects a use of p.name with E0382 and accepts p.n."
+  ],
+  "31": [
+    "Page",
+    "holder after swap",
+    "The tuple exchanges the references. Rustc still forbids a new mutable borrow of w before L72 with E0499 and identifies the use of m2 on that row. L73 works. The restriction ends there, but attributing its duration to m1 alone after its last use on L71 misleads."
+  ],
+  "32": [
+    "Judge",
+    "real temporary",
+    "The match builds a tuple in _4. At bb0[4] y moves into the input for its second field. That field has a real drop. Even in the first arm a use of y gives E0382."
+  ],
+  "33": [
+    "Judge",
+    "Box destructor",
+    "The inner Result can have moved, as E0382 at L54 shows. Both allocations are still owned here on the ordinary exit. Runtime bb17 and bb16 contain the Box destructor calls."
+  ],
+  "34": [
+    "Judge",
+    "multi-line call",
+    "The outer loan 0 ends at the thread::scope return from bb3[20] to bb4. A move into a fresh tickets on L17 is legal. Dropping it there breaks the later print, independently of the ended loan. L8 is inside the closure."
+  ],
+  "35": [
+    "Judge",
+    "empty arm",
+    "The outer else ends the old loan on bb0[5] to bb9. Moving s in that arm succeeds on L64. On L58 the test of r gives E0505. Finding the loan absent inside the else agrees with this edge."
+  ],
+  "36": [
+    "Judge",
+    "read and write",
+    "The read from *r at bb1[2] and write at bb2[0] are distinct. The page names both, as in the accepted expansion of the compound addition."
+  ],
+  "37": [
+    "Judge",
+    "temporary endpoint",
+    "The wildcard accepts a String annotation. The result _8 of returned at bb14[2] has its drop at runtime bb15. The judge misses the temporary named on the arrow."
+  ],
+  "38": [
+    "Judge",
+    "real temporary",
+    "The wildcard does not stop construction of the tuple. The move from q3 at bb2[4] feeds _3 which drops at runtime bb1. Reading q3 afterwards gives E0382."
+  ],
+  "39": [
+    "Judge",
+    "temporary endpoint",
+    "The first array element has type &String. The result _4 from bb1[4] is the owned String it references, dropped at runtime bb5. The arrow gives the actual recipient."
+  ],
+  "40": [
+    "Page",
+    "overlapping loans",
+    "The loan going to r5 ends, but x5 has another loan. E0505 on L68 names its creation on L65 and use on L71. The unqualified caption sounds as if s5 is now free. L72 is the first successful move of those tested."
+  ],
+  "41": [
+    "Judge",
+    "closure entry",
+    "The closure owns the captured first. Field 1 is borrowed at bb0[5]. Taking first out of the Fn closure gives E0507, while borrowing it as A succeeds."
+  ],
+  "42": [
+    "Judge",
+    "multi-line result",
+    "The arm on L59 produces a Vec of mutable references, as the inserted type annotation confirms. This is the producer sign. The value goes through _12 at bb12[1] to w at bb18[0] or bb19[0] as the assignment finishes. A lookup for a direct store on the call row misses that transfer."
+  ],
+  "43": [
+    "Judge",
+    "early return",
+    "The failed match on the return path drops the temporary at runtime bb4. b is absent on L58 (E0425). The successful path has b available on L60 and continues until L61. Its later end cannot be used for both paths."
+  ],
+  "44": [
+    "Judge",
+    "multi-line result",
+    "The move starts with f going into Some on L30. The receiving pattern is on L31. The arm can read x as a String there and cannot read f (E0382). The arrow follows that value to x."
+  ],
+  "45": [
+    "Judge",
+    "loop exit",
+    "The disputed sentence explicitly concerns the loop exit. The inserted move on L10 reports E0505 with a later use on L8 of another pass. The release on bb8 to bb10 corresponds to the successful move after the loop on L11."
+  ],
+  "46": [
+    "Judge",
+    "temporary endpoint",
+    "Only the true arm constructs this String, as the condition states. The branch results give an &String. The temporary _5 has drop blocks 23 and 24. The judge does not recognize its name."
+  ],
+  "47": [
+    "Judge",
+    "Box destructor",
+    "A read of bq.s fails with E0382 while bq.k is readable. The call disposing of the Box allocation remains in runtime bb36. The caption makes no claim that s is still in the box."
+  ],
+  "48": [
+    "Judge",
+    "continue",
+    "This continue exits the current iteration at L6. The relevant drop is at runtime bb18. A read immediately before continue is legal. The other arm with the use on L12 is a different way through the loop."
+  ],
+  "49": [
+    "Judge",
+    "type spelling",
+    "A binding of type fn() -> ! accepts f. Divergence concerns the result of calling this function pointer."
+  ],
+  "50": [
+    "Judge",
+    "later destructor",
+    "On this arm r goes into H on L26. E0505 at L37 names the later destructor. Dropping h first permits the move of a. The caption already names r at creation and h at the end."
+  ],
+  "51": [
+    "Judge",
+    "non-dropping field",
+    "Reading all of u or its m can fail with E0382 but u.a is always present. Moving a ManuallyDrop field removes no drop obligation. Rustc emits unconditional drop glue for u of type S at runtime bb7[1], exactly the subject of this caption."
+  ],
+  "52": [
+    "Page",
+    "unwritten name",
+    "The loan ends at the call, but val is compiler storage in the expansion of ?. An inserted read gets E0425. The user can borrow o again on L4. There is no source binding val to explain the release."
+  ],
+  "53": [
+    "Judge",
+    "type spelling",
+    "Rustc accepts route as the higher-ranked function pointer taking a pair of mutable references and returning one. The lifetime binder does not change this type category."
+  ],
+  "54": [
+    "Both",
+    "possible move",
+    "Both elements started initialized. Rustc gives E0382 for u.1 in the body and also for u.0. The checker allows for the second alternative moving u.1. Neither the initial absence suggested by the page nor the assurance of a value from the judgment describes this."
+  ],
+  "55": [
+    "Page",
+    "wrong drop holder",
+    "The arm binding n is an &i32 with no destructor. It does not even exist on the None arm. Rustc drops the temporary Ref at runtime bb16. Moving queue at L9 works."
+  ],
+  "56": [
+    "Judge",
+    "returned closure",
+    "The move of second at bb0[0] builds the closure directly in return place _0. A subsequent use of second in the enclosing function gives E0382. The value sent to the caller is the closure that the arrow names."
+  ],
+  "57": [
+    "Judge",
+    "temporary endpoint",
+    "x can be used as a mutable reference to String. The original loan of _2 ends on bb4[4] to bb5 and the temporary drops in bb5. An added use on L22 would extend the lifetime. The original return arrow names the right loan and temporary."
+  ],
+  "58": [
+    "Judge",
+    "temporary endpoint",
+    "The true edge bb1[6] to bb2 ends the borrow behind r before panic. The other arm uses r. An extra use in the panic arm compiles and would extend that loan. The original arrow names its actual String temporary."
+  ],
+  "59": [
+    "Judge",
+    "Box destructor",
+    "The contents of p.q have moved (E0382). p.z remains readable. The separate Box destructor for p.q is in runtime bb9."
+  ],
+  "60": [
+    "Judge",
+    "real temporary",
+    "The move from _54.0 at bb39[0] feeds the match tuple _51. Both it and the remaining part of Q have drops. Naming the Q shows that taking its String leaves tag readable and a second use of name gives E0382."
+  ],
+  "61": [
+    "Both",
+    "possible move",
+    "Both parts of w were initialized. Naming the scrutinee tuple and reading its last field gives E0382 because the second alternative may move it. The page suggests missing initialization. The judge treats that alternative as absent."
+  ],
+  "62": [
+    "Both",
+    "nested conditions",
+    "The move is compiled at bb2[0]. Rustc reports E0382 on the read after it even though the outer test is !b. The judge denies that move. The page mentions only b being true, omitting the opposing outer requirement on the same row."
+  ],
+  "63": [
+    "Judge",
+    "temporary endpoint",
+    "Rustc accepts String for the result of full_name. The call at bb5[10] stores it in _10, dropped in runtime bb6. The arrow identifies this temporary."
+  ],
+  "64": [
+    "Page",
+    "displaced assignment",
+    "The assignment is inside the first arm on L4. Rustc accepts a read there immediately afterwards. The other arm still gives E0381 before returning. L9 merely closes the match. Putting the acquisition there hides where engine was assigned."
+  ],
+  "65": [
+    "Judge",
+    "real temporary",
+    "The move of b at bb3[8] feeds the array _7. Its drop is at runtime bb4. Using b on the following line gives E0382."
+  ],
+  "66": [
+    "Page",
+    "overlapping loans",
+    "The end is for the first() loan on one edge. The loan through other17 survives. Rustc rejects moving v17 on L21 and L26 and permits it on L27. The unqualified end at the test suggests the restriction has been lifted."
+  ],
+  "67": [
+    "Judge",
+    "read and write",
+    "The capture gives the closure a mutable reference. Inside it bonus is read at bb0[4] and written at bb1[0]. The page shows both and the equivalent explicit assignment compiles."
+  ],
+  "68": [
+    "Page",
+    "displaced scope",
+    "A read of product is still accepted before the closing brace on L25, after the match ends. L26 gets E0425. The scope mark on L24 is one row too early."
+  ],
+  "69": [
+    "Page",
+    "wrong drop holder",
+    "x is _123 of type &String with no drop. Rustc rejects moving e in the body and permits it after the loop. The destructor is for the iterator _116 at runtime bb48. The caption gives that destructor to x and puts it on L23."
+  ],
+  "70": [
+    "Page",
+    "nested conditions",
+    "Breaking with a requires c and d. The probe after moving a in the break gives E0382. When c is false a is still available on this pass whatever d is."
+  ],
+  "71": [
+    "Judge",
+    "identifier matching",
+    "The result goes to _21 at bb6[3]. Rustc accepts a reference to 名前 as &String. Moving it before taking r gives E0382. The endpoint and the Japanese name agree."
+  ],
+  "72": [
+    "Both",
+    "initializer scope",
+    "Inside the labelled block a read of s3 on L9 gives E0425. It is still being initialized. L10 accepts it as (). The unit type is correct, so the judge objects to the wrong thing."
+  ],
+  "73": [
+    "Judge",
+    "real temporary",
+    "The array owns u before the pattern borrows its first element. Rustc rejects access to u on L23 with E0382. The array _36 drops at runtime bb25."
+  ],
+  "74": [
+    "Judge",
+    "read and write",
+    "The multiplication reads the element through only at bb7[2], then stores into it at bb8[0]. Both operations are named and the explicit assignment compiles."
+  ],
+  "75": [
+    "Judge",
+    "arm entry",
+    "The edge from bb0[8] to bb3 releases the loan at the start of the else. A fresh mutable borrow of left succeeds at L72, and gets E0499 on the other arm before l is used."
+  ],
+  "76": [
+    "Judge",
+    "edge before new borrow",
+    "The old loan to r is shared. It ends before push on this arm. A mutable borrow of x works on L6 and fails with E0502 before the use of r on L12. The judgment confuses the new mutable loan with the old one."
+  ],
+  "77": [
+    "Judge",
+    "Box destructor",
+    "The String moves to text, and reading boxed gets E0382. Both Box allocations still require cleanup. The destructor calls are in runtime bb4 and bb8."
+  ],
+  "78": [
+    "Page",
+    "nested conditions",
+    "The last arm runs only when c and d are both false. Reading h works after a = f and gives E0382 after e = h. The condition d alone cannot identify that replacement."
+  ],
+  "79": [
+    "Judge",
+    "type spelling",
+    "Rustc accepts the explicit higher-ranked function pointer annotation for route before L17. The use on L13 did not consume this Copy value."
+  ],
+  "80": [
+    "Page",
+    "earlier iteration",
+    "Before L4 last can still be None or contain a slice from an earlier pass. The new line has only just been bound. The assignment using its trimmed slice comes on L8. The caption gives the current binding as a source of the old value."
+  ],
+  "81": [
+    "Both",
+    "possible move",
+    "t.1 had a P from initialization. The alternative that moves it to x is counted by borrow checking. Reads of t.1 and t.0 both get E0382. The page gives an initialization explanation and the judge disregards the possible move."
+  ],
+  "82": [
+    "Judge",
+    "returned closure",
+    "The capture copies count into the closure in _0 at bb0[3]. Rustc accepts it as u32. The caller receives exactly the closure named by the caption."
+  ],
+  "83": [
+    "Judge",
+    "Box destructor",
+    "Reaching L8 skips the early return. The original contents have already moved, so reading them fails with E0382. Replacing b is allowed. Without replacement the Box destructor is at runtime bb11."
+  ],
+  "84": [
+    "Judge",
+    "analysis-only edge",
+    "Reading saved or passing it to drop after the conditional gives E0381. Rustc explicitly describes the binding as possibly uninitialized, even with this irrefutable source pattern."
+  ],
+  "85": [
+    "Page",
+    "unqualified branch end",
+    "This arrow on the pattern row omits the successful-match condition. A mutable borrow works on L71, but the same use on L74 gets E0502 because x5 is still needed on that path. The unqualified end on L70 is misleading."
+  ],
+  "86": [
+    "Judge",
+    "continuous restriction",
+    "The loan kept by b ends on L41 but the restriction on s continues through d. Moving s before L42 or L43 gives E0505. Before L44 the move succeeds. The claim gives the duration of the restriction."
+  ],
+  "87": [
+    "Judge",
+    "Box destructor",
+    "On this break node.val moves out. The probes allow a read of node.next and reject borrowing all of node. The remaining field and the Box have separate cleanup, including the normal Box call in bb12."
+  ],
+  "88": [
+    "Page",
+    "nested conditions",
+    "The true inner arm requires outer. After this drop rustc rejects the read with E0382. The outer else can use s even when inner is true."
+  ],
+  "89": [
+    "Page",
+    "nested conditions",
+    "The inner test is reached only when c is true. The inserted read gives E0382 after drop and succeeds on the outer else. Stating just the result of the inner test loses the outer condition on this shared row."
+  ],
+  "90": [
+    "Judge",
+    "later destructor",
+    "The boxed closure captures through r. On L56 rustc gives E0505 for moving v, and accepts dropping m before the move. The normal Box drop is in runtime bb3."
+  ],
+  "91": [
+    "Page",
+    "nested conditions",
+    "The break with x needs choose as well as left. E0382 follows the move there. The return path can read x even if left is true."
+  ],
+  "92": [
+    "Both",
+    "possible move",
+    "The pair started initialized. Reading field 1 at L38 gives E0382 while the untouched bool in field 2 is readable. The possible move in the other alternative is missing from both accounts."
+  ],
+  "93": [
+    "Page",
+    "name out of scope",
+    "The Vec already owns the pairs on L12. The earlier word has gone out of scope (E0425) and the new word is not bound yet. The text String is the live source. Moving it here gives E0505."
+  ],
+  "94": [
+    "Page",
+    "unqualified branch end",
+    "This release goes to the failure of the age pattern. The caption says this branch on the very test row without identifying the outcome. Rustc reports E0505 for moving form in the next test because name will be used on L11. The else probe gets only a later moved-value error."
+  ],
+  "95": [
+    "Page",
+    "loop exit",
+    "The loop binding belongs to one iteration. The continue path has moved its payload (E0382 before L58). It remains readable before L63 on the other path, then leaves scope. L64 gets E0425. Saying after the last pass for the iteration binding conflates its exit with the end of the loop."
+  ],
+  "96": [
+    "Page",
+    "wrong drop holder",
+    "h is _17 of type &mut String. It needs no drop. Rustc rejects reading b in the loop with E0502 and permits a fresh mutable borrow afterwards. It is the array iterator _9 that has a destructor in runtime bb8."
+  ],
+  "97": [
+    "Judge",
+    "temporary endpoint",
+    "The call at bb1[9] gives the String _7, dropped in runtime bb5. The type probe succeeds and title has already moved (E0382). The receiving temporary is named."
+  ],
+  "98": [
+    "Judge",
+    "closure entry",
+    "The closure owns s7 on entry and returns it by moving field 0 at bb0[0]. The inserted borrow succeeds inside the closure and fails with E0382 outside at L39."
+  ],
+  "99": [
+    "Judge",
+    "closure entry",
+    "The closure owns the captured String on entry and moves its field 0 at bb0[2]. Rustc accepts the borrow before drop inside. E0382 on L5 describes the outer owned."
+  ],
+  "100": [
+    "Judge",
+    "real temporary",
+    "Rustc moves g at bb0[2] into the tuple construction. The remaining field of _3 has an elaborated drop. The body can read y as a String and cannot read g (E0382). The judge skipped this real intermediate value."
+  ]
+}

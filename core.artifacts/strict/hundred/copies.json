@@ -1,0 +1,1181 @@
+{
+  "1": [
+    [
+      4,
+      "!banned.iter().any(|b| b == word)",
+      "{ let _: &Vec<String> = &banned; !banned.iter().any(|b| b == word) }"
+    ],
+    [
+      5,
+      "let _ = &banned;"
+    ]
+  ],
+  "2": [
+    [
+      12,
+      "let _ = &mut waiters;"
+    ],
+    [
+      9,
+      "waiters.push(",
+      "let _ = &mut waiters; waiters.push("
+    ]
+  ],
+  "3": [
+    [
+      9,
+      "let _: &String = inferred;"
+    ],
+    [
+      9,
+      "drop(pair.0);"
+    ],
+    [
+      10,
+      "drop(pair.0);"
+    ]
+  ],
+  "4": [
+    [
+      6,
+      "second(first(text))",
+      "{ let _: &B = &second; second(first(text)) }"
+    ],
+    [
+      6,
+      "second(first(text))",
+      "{ drop(second); second(first(text)) }"
+    ]
+  ],
+  "5": [
+    [
+      94,
+      "held.push('!');"
+    ],
+    [
+      96,
+      "held.push('!');"
+    ]
+  ],
+  "6": [
+    [
+      3,
+      "drop(c);"
+    ],
+    [
+      4,
+      "let _ = &c;"
+    ]
+  ],
+  "7": [
+    [
+      2,
+      "b.0",
+      "{ let x=b.0; let _=&b.1; x }"
+    ],
+    [
+      2,
+      "b.0",
+      "{ let x=b.0; let _=&b; x }"
+    ]
+  ],
+  "8": [
+    [
+      14,
+      "let _ = &mut s1;"
+    ],
+    [
+      16,
+      "let _ = &mut s1;"
+    ]
+  ],
+  "9": [
+    [
+      21,
+      "drop(u);"
+    ],
+    [
+      22,
+      "let _ = &u;"
+    ]
+  ],
+  "10": [
+    [
+      91,
+      "drop(b);"
+    ],
+    [
+      98,
+      "drop(b);"
+    ],
+    [
+      98,
+      "println!(\"{}\", k.p);",
+      "drop(k); drop(b);"
+    ]
+  ],
+  "11": [
+    [
+      57,
+      "let _ = &s;"
+    ],
+    [
+      59,
+      "let _ = &s;"
+    ]
+  ],
+  "12": [
+    [
+      11,
+      "let _=&mut v;"
+    ],
+    [
+      13,
+      "let _=&mut v;"
+    ],
+    [
+      15,
+      "let _=&mut v;"
+    ]
+  ],
+  "13": [
+    [
+      5,
+      "drop(x)",
+      "{ let _: i32 = x; drop(x) }"
+    ],
+    [
+      5,
+      "drop(x)",
+      "{ let _: String = x; drop(x) }"
+    ],
+    [
+      5,
+      "drop(x)",
+      "{ let _ = &a; drop(x) }"
+    ],
+    [
+      4,
+      "x > 0",
+      "{ let _: u8 = x; x > 0 }"
+    ]
+  ],
+  "14": [
+    [
+      9,
+      "*r += 1;",
+      "*r = *r + 1;"
+    ],
+    [
+      9,
+      "let _=&*r;"
+    ]
+  ],
+  "15": [
+    [
+      8,
+      "let _ = &r;"
+    ],
+    [
+      11,
+      "let _ = &r;"
+    ]
+  ],
+  "16": [
+    [
+      5,
+      "r.unwrap()",
+      "{let out=r.unwrap(); let _=&r; out}"
+    ],
+    [
+      7,
+      "=> b",
+      "=> {let _=&r; b}"
+    ]
+  ],
+  "17": [
+    [
+      10,
+      "drop(t);"
+    ],
+    [
+      10,
+      "r = &s;",
+      "r = &s; drop(t);"
+    ],
+    [
+      11,
+      "drop(t);"
+    ],
+    [
+      13,
+      "drop(t);"
+    ]
+  ],
+  "18": [
+    [
+      16,
+      "res()",
+      "{let a:Result<String,String>=res(); a}"
+    ],
+    [
+      17,
+      "let _: &String = &u;"
+    ],
+    [
+      16,
+      "let Ok(u) = res()",
+      "let Ok(u) = res() && { let _=&u; true }"
+    ]
+  ],
+  "19": [
+    [
+      42,
+      "let s: &String = &gx;",
+      "let mut gx=gx; let s: &String = &gx; gx=&c;"
+    ],
+    [
+      42,
+      "let s: &String = &gx;",
+      "let mut gx=gx; let s: &String = &gx; let _=&mut gx;"
+    ],
+    [
+      43,
+      "let _: &String = s;"
+    ]
+  ],
+  "20": [
+    [
+      19,
+      "label()",
+      "{ let x:String = label(); x }"
+    ]
+  ],
+  "21": [
+    [
+      25,
+      "let _=&mut b;"
+    ],
+    [
+      29,
+      "let _=&mut b;"
+    ],
+    [
+      30,
+      "let _=&mut b;"
+    ],
+    [
+      31,
+      "let _=&mut b;"
+    ]
+  ],
+  "22": [
+    [
+      33,
+      "drop(e);"
+    ],
+    [
+      31,
+      "break re",
+      "let _: &String = re; break re"
+    ]
+  ],
+  "23": [
+    [
+      113,
+      "drop(a);"
+    ],
+    [
+      113,
+      "drop(shelf); drop(a);"
+    ],
+    [
+      112,
+      "drop(shelf); drop(a);"
+    ]
+  ],
+  "24": [
+    [
+      4,
+      "load()?",
+      "{ let _ = &value; load()? }"
+    ],
+    [
+      4,
+      "load()?",
+      "{ let _: String = load()?; String::new() }"
+    ]
+  ],
+  "25": [
+    [
+      27,
+      "let _ = &bp.a;"
+    ],
+    [
+      27,
+      "let _ = &bp.b;"
+    ]
+  ],
+  "26": [
+    [
+      13,
+      "let _: usize = n;"
+    ],
+    [
+      14,
+      "let _=&n;"
+    ]
+  ],
+  "27": [
+    [
+      4,
+      "let _=&mut *m;"
+    ],
+    [
+      5,
+      "let _=&mut *m;"
+    ]
+  ],
+  "28": [
+    [
+      58,
+      "drop(s4);"
+    ],
+    [
+      58,
+      "let s4=s4;"
+    ],
+    [
+      61,
+      "let s4=s4;"
+    ]
+  ],
+  "29": [
+    [
+      51,
+      "drop(s);"
+    ],
+    [
+      48,
+      "drop(s);"
+    ]
+  ],
+  "30": [
+    [
+      12,
+      "drop(p.name);"
+    ],
+    [
+      13,
+      "let _=&p.name;"
+    ],
+    [
+      13,
+      "let _=&p.n;"
+    ]
+  ],
+  "31": [
+    [
+      71,
+      "let _=&mut w;"
+    ],
+    [
+      72,
+      "let _=&mut w;"
+    ],
+    [
+      73,
+      "let _=&mut w;"
+    ]
+  ],
+  "32": [
+    [
+      8,
+      "drop(y);"
+    ],
+    [
+      10,
+      "let _ = &y;"
+    ]
+  ],
+  "33": [
+    [
+      53,
+      "let _=&maybe_nested;"
+    ],
+    [
+      54,
+      "let _=&maybe_nested;"
+    ]
+  ],
+  "34": [
+    [
+      17,
+      "drop(tickets);"
+    ],
+    [
+      8,
+      "let _: &Vec<i32> = &tickets;"
+    ],
+    [
+      17,
+      "let tickets = tickets;"
+    ]
+  ],
+  "35": [
+    [
+      58,
+      "drop(s);"
+    ],
+    [
+      64,
+      "drop(s);"
+    ]
+  ],
+  "36": [
+    [
+      21,
+      "*r += 1;",
+      "*r = *r + 1;"
+    ],
+    [
+      21,
+      "let _=&*r;"
+    ]
+  ],
+  "37": [
+    [
+      97,
+      "let _ =",
+      "let _: String ="
+    ]
+  ],
+  "38": [
+    [
+      21,
+      "drop(q3);"
+    ],
+    [
+      22,
+      "let _ = &q3;"
+    ]
+  ],
+  "39": [
+    [
+      20,
+      "let _: &String = a[0];"
+    ],
+    [
+      19,
+      "String::from(\"x\")",
+      "{let x: String = String::from(\"x\"); x}"
+    ]
+  ],
+  "40": [
+    [
+      67,
+      "drop(s5);"
+    ],
+    [
+      68,
+      "drop(s5);"
+    ],
+    [
+      72,
+      "drop(s5);"
+    ]
+  ],
+  "41": [
+    [
+      6,
+      "second(first(text))",
+      "{ let _: &A = &first; second(first(text)) }"
+    ],
+    [
+      6,
+      "second(first(text))",
+      "{ drop(first); second(first(text)) }"
+    ]
+  ],
+  "42": [
+    [
+      59,
+      "let _: &Vec<&mut String> = &w;"
+    ],
+    [
+      63,
+      "let _: &Vec<&mut String> = &w;"
+    ],
+    [
+      59,
+      "vec![q]",
+      "{ let tmp: Vec<&mut String> = vec![q]; tmp }"
+    ]
+  ],
+  "43": [
+    [
+      58,
+      "let _ = &b;"
+    ],
+    [
+      60,
+      "let _: &String = b;"
+    ]
+  ],
+  "44": [
+    [
+      30,
+      "drop(f);"
+    ],
+    [
+      31,
+      "drop(x)",
+      "{ let _: &String = &x; drop(x) }"
+    ],
+    [
+      31,
+      "drop(x)",
+      "{ let _ = &f; drop(x) }"
+    ]
+  ],
+  "45": [
+    [
+      8,
+      "drop(b);"
+    ],
+    [
+      10,
+      "drop(b);"
+    ],
+    [
+      11,
+      "drop(b);"
+    ]
+  ],
+  "46": [
+    [
+      109,
+      "let _: &String = r;"
+    ],
+    [
+      108,
+      "String::from(\"x\")",
+      "{let t:String=String::from(\"x\"); t}"
+    ]
+  ],
+  "47": [
+    [
+      31,
+      "let _=&bq.s;"
+    ],
+    [
+      31,
+      "let _=&bq.k;"
+    ]
+  ],
+  "48": [
+    [
+      6,
+      "=> continue",
+      "=> {let _=&item; continue}"
+    ],
+    [
+      12,
+      "let _ = &item;"
+    ]
+  ],
+  "49": [
+    [
+      59,
+      "let _: fn() -> ! = f;"
+    ]
+  ],
+  "50": [
+    [
+      37,
+      "drop(a);"
+    ],
+    [
+      37,
+      "drop(h); drop(a);"
+    ]
+  ],
+  "51": [
+    [
+      89,
+      "let _ = &u;"
+    ],
+    [
+      89,
+      "let _ = &u.a;"
+    ],
+    [
+      89,
+      "let _ = &u.m;"
+    ]
+  ],
+  "52": [
+    [
+      4,
+      "let _=&val;"
+    ],
+    [
+      4,
+      "let _=&mut o;"
+    ]
+  ],
+  "53": [
+    [
+      8,
+      "let _: for<'a> fn((&'a mut String, &'a mut String)) -> &'a mut String = route;"
+    ]
+  ],
+  "54": [
+    [
+      4,
+      "let _ = &u.1;"
+    ],
+    [
+      4,
+      "let _ = &u.0;"
+    ]
+  ],
+  "55": [
+    [
+      6,
+      "println!(\"first {}\", n)",
+      "{let _: &i32=n; println!(\"first {}\", n)}"
+    ],
+    [
+      7,
+      "println!(\"empty\")",
+      "{let _ = &n; println!(\"empty\")}"
+    ],
+    [
+      9,
+      "let queue = queue;"
+    ]
+  ],
+  "56": [
+    [
+      6,
+      "move |text| second(first(text))",
+      "{ let f = move |text| second(first(text)); let _=&second; f }"
+    ],
+    [
+      6,
+      "move |text| second(first(text))",
+      "{ let f = move |text| second(first(text)); f }"
+    ]
+  ],
+  "57": [
+    [
+      21,
+      "let _: &mut String = x;"
+    ],
+    [
+      22,
+      "let _ = &*x;"
+    ]
+  ],
+  "58": [
+    [
+      7,
+      "let _: &String = r;"
+    ],
+    [
+      8,
+      "let _ = &*r;"
+    ]
+  ],
+  "59": [
+    [
+      6,
+      "let _=&p.z;"
+    ],
+    [
+      6,
+      "let _=&*p.q;"
+    ]
+  ],
+  "60": [
+    [
+      33,
+      "make_q().name",
+      "{ let v = make_q(); let name: String = v.name; let _ = &v.tag; name }"
+    ],
+    [
+      33,
+      "make_q().name",
+      "{ let v = make_q(); drop(v.name); v.name }"
+    ]
+  ],
+  "61": [
+    [
+      29,
+      "if let (o, (n, _) | (_, n)) = (s3, w) {",
+      "let q=(s3,w); if let (o, (n, _) | (_, n)) = q { let _=&q.1.1;"
+    ],
+    [
+      31,
+      "let _ = &w.1;"
+    ]
+  ],
+  "62": [
+    [
+      4,
+      "let _=&x;"
+    ],
+    [
+      3,
+      "{ x }",
+      "{ let t=x; let _=&x; t }"
+    ],
+    [
+      3,
+      "{ y }",
+      "{ let _=&x; y }"
+    ]
+  ],
+  "63": [
+    [
+      26,
+      "person.full_name()",
+      "{let x: String = person.full_name(); x}"
+    ]
+  ],
+  "64": [
+    [
+      4,
+      "engine = String::from(\"diesel\")",
+      "{ engine = String::from(\"diesel\"); let _ = &engine; }"
+    ],
+    [
+      6,
+      "let _ = &engine;"
+    ],
+    [
+      10,
+      "let _ = &engine;"
+    ]
+  ],
+  "65": [
+    [
+      6,
+      "drop(b);"
+    ],
+    [
+      7,
+      "let _ = &b;"
+    ]
+  ],
+  "66": [
+    [
+      21,
+      "drop(v17);"
+    ],
+    [
+      26,
+      "drop(v17);"
+    ],
+    [
+      27,
+      "drop(v17);"
+    ]
+  ],
+  "67": [
+    [
+      11,
+      "bonus += 1;",
+      "bonus = bonus + 1;"
+    ],
+    [
+      11,
+      "let _=&bonus;"
+    ]
+  ],
+  "68": [
+    [
+      25,
+      "let _=&product;"
+    ],
+    [
+      26,
+      "let _=&product;"
+    ]
+  ],
+  "69": [
+    [
+      24,
+      "drop(e);"
+    ],
+    [
+      26,
+      "drop(e);"
+    ],
+    [
+      24,
+      "let _: &String = x;"
+    ]
+  ],
+  "70": [
+    [
+      10,
+      "{ a }",
+      "{ let x = a; let _ = &a; x }"
+    ],
+    [
+      10,
+      "; }",
+      "; } else { let _ = &a; }"
+    ]
+  ],
+  "71": [
+    [
+      13,
+      "let _: &String = &名前;"
+    ],
+    [
+      12,
+      "let r",
+      "drop(名前); let r"
+    ]
+  ],
+  "72": [
+    [
+      9,
+      "let _: () = s3;"
+    ],
+    [
+      10,
+      "let _: () = s3;"
+    ]
+  ],
+  "73": [
+    [
+      22,
+      "drop(u);"
+    ],
+    [
+      23,
+      "let _=&u;"
+    ]
+  ],
+  "74": [
+    [
+      6,
+      "*only *= 4;",
+      "*only = *only * 4;"
+    ],
+    [
+      6,
+      "let _=&*only;"
+    ]
+  ],
+  "75": [
+    [
+      71,
+      "l.push('!');",
+      "let _=&mut left; l.push('!');"
+    ],
+    [
+      72,
+      "let _=&mut left;"
+    ]
+  ],
+  "76": [
+    [
+      6,
+      "let _=&mut x;"
+    ],
+    [
+      12,
+      "let _=&mut x;"
+    ]
+  ],
+  "77": [
+    [
+      4,
+      "let _=&boxed;"
+    ],
+    [
+      4,
+      "let _: String=text;"
+    ]
+  ],
+  "78": [
+    [
+      48,
+      "a = f",
+      "a = f; let _ = &h;"
+    ],
+    [
+      48,
+      "e = h",
+      "e = h; let _ = &h;"
+    ]
+  ],
+  "79": [
+    [
+      17,
+      "let _: for<'a> fn((&'a mut String, &'a mut String)) -> &'a mut String = route;"
+    ]
+  ],
+  "80": [
+    [
+      4,
+      "let _: Option<&str> = last;"
+    ],
+    [
+      3,
+      "let _: Option<&str> = last;"
+    ],
+    [
+      10,
+      "let _ = &line;"
+    ],
+    [
+      4,
+      "let _ = &mut last;"
+    ]
+  ],
+  "81": [
+    [
+      6,
+      "let _ = &t.1;"
+    ],
+    [
+      6,
+      "let _ = &t.0;"
+    ]
+  ],
+  "82": [
+    [
+      4,
+      "let _: u32 = count;"
+    ],
+    [
+      3,
+      "move || {",
+      "let _copy = count; move || {"
+    ]
+  ],
+  "83": [
+    [
+      7,
+      "let _=&*b;"
+    ],
+    [
+      7,
+      "b=Box::new(String::new());"
+    ]
+  ],
+  "84": [
+    [
+      95,
+      "let _ = &saved;"
+    ],
+    [
+      94,
+      "drop(saved);"
+    ]
+  ],
+  "85": [
+    [
+      71,
+      "let _=&mut s5;"
+    ],
+    [
+      74,
+      "let _=&mut s5;"
+    ]
+  ],
+  "86": [
+    [
+      42,
+      "drop(s);"
+    ],
+    [
+      43,
+      "drop(s);"
+    ],
+    [
+      44,
+      "drop(s);"
+    ]
+  ],
+  "87": [
+    [
+      13,
+      "break 'walk Some(node.val);",
+      "let val=node.val; let _=&node.next; break 'walk Some(val);"
+    ],
+    [
+      13,
+      "break 'walk Some(node.val);",
+      "let val=node.val; let _=&node; break 'walk Some(val);"
+    ]
+  ],
+  "88": [
+    [
+      56,
+      "{ drop(s); } else",
+      "{ drop(s); let _=&s; } else"
+    ],
+    [
+      59,
+      "let _=&s;"
+    ]
+  ],
+  "89": [
+    [
+      22,
+      "drop(s2);",
+      "drop(s2); let _=&s2;"
+    ],
+    [
+      22,
+      "s2.len();",
+      "let _ = &s2; s2.len();"
+    ]
+  ],
+  "90": [
+    [
+      56,
+      "drop(v);"
+    ],
+    [
+      56,
+      "drop(m); drop(v);"
+    ]
+  ],
+  "91": [
+    [
+      3,
+      "{ x }",
+      "{ let a=x; let _ = &x; a }"
+    ],
+    [
+      4,
+      "let _ = &x;"
+    ]
+  ],
+  "92": [
+    [
+      38,
+      "let _ = &else_pair.1;"
+    ],
+    [
+      38,
+      "let _ = &else_pair.2;"
+    ]
+  ],
+  "93": [
+    [
+      12,
+      "let _ = &word;"
+    ],
+    [
+      12,
+      "drop(text);"
+    ],
+    [
+      12,
+      "let _: &Vec<(&str,i32)> = &pairs;"
+    ]
+  ],
+  "94": [
+    [
+      9,
+      "age >= 18",
+      "{ let form = form; age >= 18 }"
+    ],
+    [
+      11,
+      "let form = form;"
+    ],
+    [
+      13,
+      "let form = form;"
+    ],
+    [
+      15,
+      "let form=form;"
+    ]
+  ],
+  "95": [
+    [
+      58,
+      "let _=&o;"
+    ],
+    [
+      63,
+      "let _=&o;"
+    ],
+    [
+      64,
+      "let _=&o;"
+    ]
+  ],
+  "96": [
+    [
+      31,
+      "let _=&b;"
+    ],
+    [
+      31,
+      "let _: &mut String = h;"
+    ],
+    [
+      33,
+      "let _=&mut b;"
+    ]
+  ],
+  "97": [
+    [
+      17,
+      "shorten(title, 11)",
+      "{let x: String = shorten(title, 11); x}"
+    ],
+    [
+      18,
+      "let _ = &title;"
+    ]
+  ],
+  "98": [
+    [
+      38,
+      "|| s7",
+      "|| {let _: &String = &s7; s7}"
+    ],
+    [
+      39,
+      "let _ = &s7;"
+    ]
+  ],
+  "99": [
+    [
+      4,
+      "drop(owned)",
+      "let _: &String = &owned; drop(owned)"
+    ],
+    [
+      5,
+      "let _ = &owned;"
+    ]
+  ],
+  "100": [
+    [
+      16,
+      "drop(g);"
+    ],
+    [
+      17,
+      "let _ = &g;"
+    ],
+    [
+      17,
+      "let _: &String = &y;"
+    ]
+  ]
+}
