@@ -55,10 +55,17 @@ impl Audit {
                 if a.rows.1==d.rows[&piece.to] {meet(piece.to,*a.points.last().unwrap());}
             }
             for dot in &d.dots {meet(dot.node,(x(dot.lane),y(dot.row)));}
+            let mut occupied=BTreeSet::new();
             for a in &strokes {
                 use super::graph_lines::strokes::Brush;
                 use rustviz_words::{State,Stretch};
                 let state=&col.lines[a.of.0][a.of.1].stretch;
+                if let Stretch::Here(_)=state {
+                    let at=col.lines[a.of.0][a.of.1].point();
+                    for r in a.rows.0+1..=a.rows.1 {
+                        if !occupied.insert((r,at)) {self.flag(t,"5.repeated-entrance",(s,r,at));}
+                    }
+                }
                 let missing=matches!(state,Stretch::Here(State::Empty{..}|State::Moved{whole:None,..}));
                 let short=a.brush==Brush::Unusable && !a.waits;
                 if short!=missing {self.flag(t,"5.style",(&v.label,a.rows,state,a.brush));}

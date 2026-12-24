@@ -1,0 +1,12 @@
+Checked 57 pages in 43.15s (static 0.43s; types=590, copy=197, 1.3/1.4=35, 5.x=57, pred=1659/1659 [0 skipped]) -> 20 findings
+      13  agree_column_subject
+       3  source_phantom_column
+       1  source_missing_method_call
+       1  geom_timeline_gap
+       1  story_until_no_end
+       1  type_rustc_mismatch
+
+Prediction disagreement rate by kind of place (excl. ref_not_mut | incl. ref_not_mut):
+  straight  :    0/ 1370 ( 0.00%) | incl ref_not_mut:    0/ 1370 ( 0.00%)
+  branch    :    0/  161 ( 0.00%) | incl ref_not_mut:    0/  161 ( 0.00%)
+  closure   :    0/  128 ( 0.00%) | incl ref_not_mut:    0/  128 ( 0.00%)

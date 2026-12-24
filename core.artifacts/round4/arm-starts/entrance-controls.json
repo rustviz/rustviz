@@ -1,0 +1,949 @@
+[
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            let _=(&a, &b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_86_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            86,
+            49,
+            86,
+            58,
+            "borrow later used here"
+          ]
+        ]
+      },
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "value used here after move"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "move occurs because `a` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            drop(a);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_86_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            86,
+            60,
+            86,
+            70,
+            "borrow later used here"
+          ]
+        ]
+      },
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "value used here after move"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "move occurs because `b` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            drop(b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_86_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            let _=(&a, &b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_87_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            91,
+            16,
+            91,
+            20,
+            "borrow later used here"
+          ]
+        ]
+      },
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "value used here after move"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "move occurs because `a` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(a);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_87_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            86,
+            39,
+            86,
+            49,
+            "borrow later used here"
+          ]
+        ]
+      },
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "value used here after move"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "move occurs because `b` has type `String`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) | A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_0_87_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            let _=(&a, &b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_86_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            86,
+            49,
+            86,
+            58,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            drop(a);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_86_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            86,
+            60,
+            86,
+            70,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            drop(b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_86_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            std::mem::swap(&mut left, &mut right);\n            let _=(&a, &b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_87_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            91,
+            16,
+            91,
+            20,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(a);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_87_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            92,
+            16,
+            92,
+            21,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::X(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_1_87_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            let _=(&a, &b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_86_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            86,
+            49,
+            86,
+            58,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            drop(a);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_86_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            86,
+            18,
+            86,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            86,
+            60,
+            86,
+            70,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            drop(b);             std::mem::swap(&mut left, &mut right);\n            n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_86_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            let _=(&a, &b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_87_read"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `a` occurs here"
+          ],
+          [
+            82,
+            20,
+            82,
+            22,
+            "borrow of `a` occurs here"
+          ],
+          [
+            80,
+            9,
+            80,
+            10,
+            "binding `a` declared here"
+          ],
+          [
+            91,
+            16,
+            91,
+            20,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(a);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_87_a"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            87,
+            18,
+            87,
+            19,
+            "move out of `b` occurs here"
+          ],
+          [
+            83,
+            21,
+            83,
+            23,
+            "borrow of `b` occurs here"
+          ],
+          [
+            81,
+            9,
+            81,
+            10,
+            "binding `b` declared here"
+          ],
+          [
+            92,
+            16,
+            92,
+            21,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn swap_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        std::hint::black_box(*payload);\n    }\n    let copied = slot;\n    assert!(std::ptr::eq(copied.unwrap(), &b));\n    assert!(std::ptr::eq(other, &a));\n}\n\nfn swap_matched_payloads() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    match (&mut left, &mut right) {\n        (Some(first), Some(second)) => {\n            std::mem::swap(second, first);\n            let _ = (*first, *second);\n        }\n        _ => return,\n    }\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn swap_whole_holders() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = Some(&a);\n    let mut right = Some(&b);\n    std::mem::swap(&mut right, &mut left);\n    let copied_left = left;\n    let copied_right = right;\n    assert!(std::ptr::eq(copied_left.unwrap(), &b));\n    assert!(std::ptr::eq(copied_right.unwrap(), &a));\n}\n\nfn main() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n}\n\nfn swap_through_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    let via = &mut left;\n    std::mem::swap(&mut *via, &mut right);\n    assert_eq!(via.as_str(), \"b\");\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nfn swap_through_implicit_alias() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut other = &b;\n    let alias = &mut left;\n    std::mem::swap(alias, &mut other);\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(other.as_str(), \"a\");\n}\n\nenum A {\n    X(u8),\n    Y(u8),\n}\n\nfn swap_in_guard(pattern: A) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut left = &a;\n    let mut right = &b;\n    match pattern {\n        A::Y(n) if {\n            std::mem::swap(&mut left, &mut right);\n            drop(b);             n > 1\n        } => {}\n        _ => {}\n    }\n    assert_eq!(left.as_str(), \"b\");\n    assert_eq!(right.as_str(), \"a\");\n}\n\nenum Outer<'a> {\n    One(Option<&'a String>),\n    Empty,\n}\n\nfn nested_payload() {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut outer = Outer::One(Some(&a));\n    let mut other = &b;\n    if let Outer::One(Some(ref mut payload)) = outer {\n        std::mem::swap(&mut *payload, &mut other);\n        assert_eq!(payload.as_str(), \"b\");\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\nfn same_row_sibling(early: bool) {\n    let a = String::from(\"a\");\n    let b = String::from(\"b\");\n    let mut slot = Some(&a);\n    let mut other = &b;\n    if let Some(ref mut payload) = slot {\n        std::mem::swap(&mut *payload, &mut other);\n        if early { std::hint::black_box(0); } else { std::hint::black_box(*payload); }\n    }\n    assert_eq!(other.as_str(), \"a\");\n}\n\n#[test]\nfn runtime_checks() {\n    swap_payload();\n    swap_matched_payloads();\n    swap_whole_holders();\n    swap_through_alias();\n    swap_through_implicit_alias();\n    swap_in_guard(A::X(1));\n    swap_in_guard(A::Y(2));\n    nested_payload();\n    same_row_sibling(false);\n    same_row_sibling(true);\n}\n",
+    "test": "or_2_87_b"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn pick_first<'a,'b>(x:&'a str, _y:&'b str)->&'a str {\n    let _ = _y.len(); x\n}\n",
+    "test": "unused_False"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn pick_first<'a,'b>(x:&'a str, _y:&'b str)->&'a str {\n    let unused_probe = 0;\n    let _ = _y.len(); x\n}\n",
+    "test": "unused_True"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn condition_is_last_use() {\n    let s = String::from(\"abc\");\n    let vr = vec![s.as_str(), \"rust\"];\n    if vr.is_empty() {\n        let _ = vr.len(); let s2 = s;\n        let _c = || s2.len();\n    }\n}\n\n",
+    "test": "move_from_vec_holder_before"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            5,
+            18,
+            5,
+            19,
+            "move out of `s` occurs here"
+          ],
+          [
+            3,
+            19,
+            3,
+            20,
+            "borrow of `s` occurs here"
+          ],
+          [
+            2,
+            9,
+            2,
+            10,
+            "binding `s` declared here"
+          ],
+          [
+            5,
+            29,
+            5,
+            31,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn condition_is_last_use() {\n    let s = String::from(\"abc\");\n    let vr = vec![s.as_str(), \"rust\"];\n    if vr.is_empty() {\n        let s2 = s; let _ = vr.len();\n        let _c = || s2.len();\n    }\n}\n\n",
+    "test": "move_from_vec_holder_after"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn example(mut v: Vec<String>, c: bool) {\n    let p = v.first();\n    let Some(x) = p else {\n        if c {\n            println!(\"{p:?}\");\n            println!(\"{p:?}\"); v.push(String::new());\n        } else {\n            let r = &v;\n            println!(\"{r:?} {p:?}\");\n        }\n        return;\n    };\n    println!(\"{x}\");\n}\n\nfn main() {}\n",
+    "test": "write_through_vec_before"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0502",
+        "spans": [
+          [
+            6,
+            13,
+            6,
+            34,
+            "mutable borrow occurs here"
+          ],
+          [
+            2,
+            13,
+            2,
+            14,
+            "immutable borrow occurs here"
+          ],
+          [
+            6,
+            47,
+            6,
+            48,
+            "immutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn example(mut v: Vec<String>, c: bool) {\n    let p = v.first();\n    let Some(x) = p else {\n        if c {\n            println!(\"{p:?}\");\n            v.push(String::new()); println!(\"{p:?}\");\n        } else {\n            let r = &v;\n            println!(\"{r:?} {p:?}\");\n        }\n        return;\n    };\n    println!(\"{x}\");\n}\n\nfn main() {}\n",
+    "test": "write_through_vec_after"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        x=1; c = &y;\n    } else {\n        println!(\"{}\", c);\n    }\n}\n",
+    "test": "entrance_1_way_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        c = &y; x=1;\n    } else {\n        println!(\"{}\", c);\n    }\n}\n",
+    "test": "exit_1_way_0"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            4,
+            17,
+            4,
+            19,
+            "`x` is borrowed here"
+          ],
+          [
+            8,
+            9,
+            8,
+            12,
+            "`x` is assigned to here but it was already borrowed"
+          ],
+          [
+            8,
+            29,
+            8,
+            30,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        c = &y;\n    } else {\n        x=1; println!(\"{}\", c);\n    }\n}\n",
+    "test": "entrance_1_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        c = &y;\n    } else {\n        println!(\"{}\", c); x=1;\n    }\n}\n",
+    "test": "exit_1_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        println!(\"{}\", c);\n    } else {\n        x=1; c = &y;\n    }\n}\n",
+    "test": "entrance_0_way_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        println!(\"{}\", c);\n    } else {\n        c = &y; x=1;\n    }\n}\n",
+    "test": "exit_0_way_0"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            4,
+            17,
+            4,
+            19,
+            "`x` is borrowed here"
+          ],
+          [
+            6,
+            9,
+            6,
+            12,
+            "`x` is assigned to here but it was already borrowed"
+          ],
+          [
+            6,
+            29,
+            6,
+            30,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        x=1; println!(\"{}\", c);\n    } else {\n        c = &y;\n    }\n}\n",
+    "test": "entrance_0_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(flag:bool) {\n    let y = 9;\n    let mut x = 8;\n    let mut c = &x;\n    if flag {\n        println!(\"{}\", c); x=1;\n    } else {\n        c = &y;\n    }\n}\n",
+    "test": "exit_0_way_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(cond: bool) {\n    let mut s = String::from(\"a\");\n    let mut other = String::from(\"b\");\n    let mut r = &mut other;\n    if cond {\n        s.clear();{ r = &mut s; }\n    } else {\n        drop(s);\n    }\n    r.push_str(\"!\");\n}\n",
+    "test": "block_1_before_1"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            6,
+            15,
+            6,
+            21,
+            "first mutable borrow occurs here"
+          ],
+          [
+            6,
+            24,
+            6,
+            25,
+            "second mutable borrow occurs here"
+          ],
+          [
+            10,
+            5,
+            10,
+            6,
+            "first borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn test(cond: bool) {\n    let mut s = String::from(\"a\");\n    let mut other = String::from(\"b\");\n    let mut r = &mut other;\n    if cond {\n        { r = &mut s; }s.clear();\n    } else {\n        drop(s);\n    }\n    r.push_str(\"!\");\n}\n",
+    "test": "block_1_before_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn test(cond: bool) {\n    let mut s = String::from(\"a\");\n    let mut other = String::from(\"b\");\n    let mut r = &mut other;\n    if cond {\n        s.clear();r = &mut s;\n    } else {\n        drop(s);\n    }\n    r.push_str(\"!\");\n}\n",
+    "test": "block_0_before_1"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            6,
+            13,
+            6,
+            19,
+            "first mutable borrow occurs here"
+          ],
+          [
+            6,
+            20,
+            6,
+            21,
+            "second mutable borrow occurs here"
+          ],
+          [
+            10,
+            5,
+            10,
+            6,
+            "first borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "fn test(cond: bool) {\n    let mut s = String::from(\"a\");\n    let mut other = String::from(\"b\");\n    let mut r = &mut other;\n    if cond {\n        r = &mut s;s.clear();\n    } else {\n        drop(s);\n    }\n    r.push_str(\"!\");\n}\n",
+    "test": "block_0_before_0"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "enum List {\n    Cons(i32, Box<List>),\n    Nil,\n}\n\nimpl List {\n    fn push(self, value: i32) -> List {\n        let _ = &self; List::Cons(value, Box::new(self))\n    }\n    fn len(&self) -> usize {\n        match self {\n            List::Nil => 0,\n            List::Cons(_, rest) => 1 + rest.len(),\n        }\n    }\n}\n\nfn main() {\n    let mut list = List::Nil;\n    for n in 1..4 {\n        list = list.push(n);\n    }\n    println!(\"{}\", list.len());\n}\n",
+    "test": "box_before"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0382",
+        "spans": [
+          [
+            8,
+            47,
+            8,
+            51,
+            "value moved here"
+          ],
+          [
+            8,
+            63,
+            8,
+            68,
+            "value borrowed here after move"
+          ],
+          [
+            7,
+            13,
+            7,
+            17,
+            "move occurs because `self` has type `List`, which does not implement the `Copy` trait"
+          ]
+        ]
+      }
+    ],
+    "source": "enum List {\n    Cons(i32, Box<List>),\n    Nil,\n}\n\nimpl List {\n    fn push(self, value: i32) -> List {\n        let list = List::Cons(value, Box::new(self)); let _ = &self; list\n    }\n    fn len(&self) -> usize {\n        match self {\n            List::Nil => 0,\n            List::Cons(_, rest) => 1 + rest.len(),\n        }\n    }\n}\n\nfn main() {\n    let mut list = List::Nil;\n    for n in 1..4 {\n        list = list.push(n);\n    }\n    println!(\"{}\", list.len());\n}\n",
+    "test": "box_after"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "enum Choice<'a> { M(&'a mut i32), S(&'a i32) }\nenum Pair<'a> { Values(&'a mut i32, i32) }\n\n\nfn arms(flag: bool) {\n    let mut x = 0;\n    let p = &mut x;\n    let h = if flag {\n        Choice::M(p)\n    } else {\n        Choice::S(&*p)\n    };\n    std::hint::black_box(h);\n}\n\nfn mixed_arms(flag: bool) {\n    let a = 1;\n    let mut x = 2;\n    let mut y = 3;\n    let p = &mut x;\n    let q = &mut y;\n    let bag: Option<(&i32, &mut i32)> = if flag {\n        Some((&a, p))\n    } else {\n        Some((&*p, &mut *q))\n    };\n    println!(\"{bag:?}\");\n}\n\nfn raw() {\n    let mut x = 0;\n    let source = &mut x;\n    let mut y = 2;\n    let mut z = 3;\n    let raw_parent = &mut y;\n    let through = &mut z;\n    let raw_pair: Option<(*const i32, *mut i32, &i32)> =\n        Some((&raw const *source, &raw mut *raw_parent, through));\n    *source = 4;\n    *raw_parent = 5;\n    std::hint::black_box(raw_pair);\n}\n\nfn array() {\n    let a = 1;\n    let mut b = 2;\n    let r = &mut b;\n    let refs: [(&i32, &i32); 1] = [(&a, r)];\n    println!(\"{} {:?}\", *r, refs);\n}\n\nfn alternatives(flag: bool) {\n    let mut a = 1;\n    let mut b = 2;\n    let mut c = 3;\n    let parent = &mut c;\n    let either: Option<(&i32, &i32)> = Some((if flag { &a } else { &b }, parent));\n    println!(\"{either:?}\");\n}\n\nfn rows() {\n    let mut data = [0];\n    let mut x = 1;\n    let q = &mut x;\n    let mut y = 2;\n    let r = &mut y;\n    let multiple: Option<(&i32, &i32, &i32, &i32)> = Some({\n        *q = 3;\n        data[0] = 4;\n        (\n            &*q,\n            &data[0],\n            &*q,\n            r,\n        )\n    });\n    println!(\"{multiple:?}\");\n}\n\nfn reservation() {\n    let mut x = 0;\n    let r = &mut x;\n    let pair = Pair::Values(\n        r,\n        *r,\n    );\n    std::hint::black_box(pair);\n}\n\nfn coerced(s: &mut String) -> (&str,) { (s,) }\nfn maybe(r: &mut i32, gate: Option<()>) -> Option<(&mut i32, ())> {\n    Some((r, gate?))\n}\n\nfn tuple() {\n    let entry = 1;\n    let mut x = 2;\n    let ptr = &mut x;\n    let fields: (&i32, &i32) = (&entry, ptr);\n    println!(\"{} {:?}\", *ptr, fields);\n    *ptr = 3;\n}\n\nfn array_rows() {\n    let mut a = 0;\n    let mut b = 1;\n    let p = &mut a;\n    let refs: [(&i32, &i32); 1] = [(\n        { b = 2; b = 3; &b },\n        p,\n    )];\n    println!(\"{refs:?}\");\n}\n\nfn main() {}\n\nfn stored(flag: bool) {\n    let mut a = 1;\n    let b = 2;\n    let c = 3;\n    let carried: &i32 = &mut a;\n    let mut saved = Vec::new();\n    saved.push((if flag { carried } else { &b }, &c));\n    println!(\"{b} {c} {saved:?}\");\n}\n",
+    "test": "array_before"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0506",
+        "spans": [
+          [
+            109,
+            18,
+            109,
+            20,
+            "`b` is borrowed here"
+          ],
+          [
+            110,
+            11,
+            110,
+            16,
+            "`b` is assigned to here but it was already borrowed"
+          ],
+          [
+            108,
+            36,
+            111,
+            6,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "enum Choice<'a> { M(&'a mut i32), S(&'a i32) }\nenum Pair<'a> { Values(&'a mut i32, i32) }\n\n\nfn arms(flag: bool) {\n    let mut x = 0;\n    let p = &mut x;\n    let h = if flag {\n        Choice::M(p)\n    } else {\n        Choice::S(&*p)\n    };\n    std::hint::black_box(h);\n}\n\nfn mixed_arms(flag: bool) {\n    let a = 1;\n    let mut x = 2;\n    let mut y = 3;\n    let p = &mut x;\n    let q = &mut y;\n    let bag: Option<(&i32, &mut i32)> = if flag {\n        Some((&a, p))\n    } else {\n        Some((&*p, &mut *q))\n    };\n    println!(\"{bag:?}\");\n}\n\nfn raw() {\n    let mut x = 0;\n    let source = &mut x;\n    let mut y = 2;\n    let mut z = 3;\n    let raw_parent = &mut y;\n    let through = &mut z;\n    let raw_pair: Option<(*const i32, *mut i32, &i32)> =\n        Some((&raw const *source, &raw mut *raw_parent, through));\n    *source = 4;\n    *raw_parent = 5;\n    std::hint::black_box(raw_pair);\n}\n\nfn array() {\n    let a = 1;\n    let mut b = 2;\n    let r = &mut b;\n    let refs: [(&i32, &i32); 1] = [(&a, r)];\n    println!(\"{} {:?}\", *r, refs);\n}\n\nfn alternatives(flag: bool) {\n    let mut a = 1;\n    let mut b = 2;\n    let mut c = 3;\n    let parent = &mut c;\n    let either: Option<(&i32, &i32)> = Some((if flag { &a } else { &b }, parent));\n    println!(\"{either:?}\");\n}\n\nfn rows() {\n    let mut data = [0];\n    let mut x = 1;\n    let q = &mut x;\n    let mut y = 2;\n    let r = &mut y;\n    let multiple: Option<(&i32, &i32, &i32, &i32)> = Some({\n        *q = 3;\n        data[0] = 4;\n        (\n            &*q,\n            &data[0],\n            &*q,\n            r,\n        )\n    });\n    println!(\"{multiple:?}\");\n}\n\nfn reservation() {\n    let mut x = 0;\n    let r = &mut x;\n    let pair = Pair::Values(\n        r,\n        *r,\n    );\n    std::hint::black_box(pair);\n}\n\nfn coerced(s: &mut String) -> (&str,) { (s,) }\nfn maybe(r: &mut i32, gate: Option<()>) -> Option<(&mut i32, ())> {\n    Some((r, gate?))\n}\n\nfn tuple() {\n    let entry = 1;\n    let mut x = 2;\n    let ptr = &mut x;\n    let fields: (&i32, &i32) = (&entry, ptr);\n    println!(\"{} {:?}\", *ptr, fields);\n    *ptr = 3;\n}\n\nfn array_rows() {\n    let mut a = 0;\n    let mut b = 1;\n    let p = &mut a;\n    let refs: [(&i32, &i32); 1] = [(\n        { b = 2; &b },\n        { b = 3; p },\n    )];\n    println!(\"{refs:?}\");\n}\n\nfn main() {}\n\nfn stored(flag: bool) {\n    let mut a = 1;\n    let b = 2;\n    let c = 3;\n    let carried: &i32 = &mut a;\n    let mut saved = Vec::new();\n    saved.push((if flag { carried } else { &b }, &c));\n    println!(\"{b} {c} {saved:?}\");\n}\n",
+    "test": "array_after"
+  }
+]

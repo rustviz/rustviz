@@ -1,0 +1,41 @@
+{
+  "pages": 24,
+  "totals": {
+    "active direct": [
+      131,
+      19
+    ],
+    "active linear": [
+      166,
+      18
+    ],
+    "active sole": [
+      32,
+      13
+    ],
+    "carried past an instruction": [
+      166,
+      18
+    ],
+    "inside": [
+      113,
+      16
+    ],
+    "no entrance": [
+      10,
+      1
+    ],
+    "no storage": [
+      1,
+      1
+    ],
+    "single position": [
+      332,
+      24
+    ],
+    "unrelated ways waiting": [
+      2,
+      2
+    ]
+  }
+}

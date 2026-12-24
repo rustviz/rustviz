@@ -2625,3 +2625,62 @@ fn a_fresh_binding_on_another_pass_cannot_extend_this_reference() {
         assert!(c.dots[0].text().words().contains("may end here"));
     });
 }
+
+#[test]
+fn an_arm_keeps_its_entrance_when_the_drawing_absorbs_the_edge() {
+    use rustviz_words::{Stretch,State};
+    use crate::drawing::graph_lines::strokes::stretches;
+    for (body,label,entry,mode) in [
+        ("first","x",17,Mode::Shared),("second","x",9,Mode::Shared),
+        ("in_block","s",29,Mode::Exclusive),("without_block","s",41,Mode::Exclusive),
+    ] {
+        in_body("rare/branch_entrances",body,move|t| {
+            let s=var(t,label);
+            let plan=crate::drawing::project(t);
+            let pic=plan.draw(t).unwrap();
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            let spans=c.drawn.pieces.iter().zip(&c.lines).flat_map(|(p,ms)|
+                stretches(&c.drawn,p).into_iter().zip(ms));
+            let covering=spans.filter_map(|((lo,hi),line)|(
+                lo<entry && entry<=hi && !matches!(line.stretch,Stretch::Elsewhere)).then_some(line)
+            ).collect::<Vec<_>>();
+            assert_eq!(covering.len(),1,"{body}");
+            let line=covering[0];
+            assert!(matches!(line.stretch,Stretch::Here(State::Lent(_))),"{body} {:?}",line.stretch);
+            assert_eq!(t.source.insertions[&entry],t.graph.point(line.point()));
+            assert_eq!(t.interval(s,line.point(),&t.intervals(s)).mode(),Some(mode));
+        });
+    }
+}
+
+#[test]
+fn a_contracted_stroke_cannot_resume_after_invalidation() {
+    use rustviz_words::Stretch;
+    use crate::drawing::graph_lines::strokes::stretches;
+    for (fixture,body,label,first,last) in [
+        ("rv3_let_else_nested_ends","example","p",6,7),
+        ("loan_returned_in_one_arm_1417","condition_is_last_use","vr",77,79),
+    ] {
+        in_body(fixture,body,move|t| {
+            let s=var(t,label);
+            let plan=crate::drawing::project(t);
+            let pic=plan.draw(t).unwrap();
+            let c=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            for row in first+1..=last {
+                let n=t.source.insertions[&row];
+                let state=t.state(s,At::Before(n));
+                assert!(state.spent() && !state.readable);
+                let mut seen=false;
+                for (piece,lines) in c.drawn.pieces.iter().zip(&c.lines) {
+                    for ((a,b),line) in stretches(&c.drawn,piece).into_iter().zip(lines) {
+                        if a<row && row<=b {
+                            assert!(matches!(line.stretch,Stretch::Elsewhere));
+                            seen=true;
+                        }
+                    }
+                }
+                assert!(seen,"keep the waiting path at {row}");
+            }
+        });
+    }
+}

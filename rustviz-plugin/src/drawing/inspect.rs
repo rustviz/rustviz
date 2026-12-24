@@ -158,7 +158,7 @@ impl Plan {
                 paths.push((piece.from,piece.to,piece.lane,d.meets[&piece.from],d.meets[&piece.to],
                     &piece.edges,&piece.approaches,spans));
             }
-            if !joins.is_empty() {out.push(json!([self.slots[c],joins,paths]));}
+            if !paths.is_empty() {out.push(json!([self.slots[c],joins,paths]));}
         }
         Value::Array(out)
     }
@@ -205,6 +205,23 @@ impl Plan {
             }).collect::<Vec<_>>();
             Some((s,&column.name,column.hash,place,stopped,stores,joins))
         }).collect::<Vec<_>>();
-        json!({"slots":slots,"states":table,"omitted":omitted,"stops":stops})
+        // A gap can exist for one column before the next
+        // binding has storage. Keep that fact independent of the
+        // set of lines that the drawing elected to put there.
+        let idle=self.slots.iter().enumerate().flat_map(|(c,&s)| {
+            self.graph.columns[c].idle.iter().copied().filter(|&e|t.source.ops.separates(e))
+                .map(move|e|(s,e,t.flow.live(s,t.graph.edges[e].to)))
+        }).collect::<Vec<_>>();
+        let mut unstored=Vec::new();
+        for (i,at) in t.source.ops.positions(&t.graph) {
+            let cut=&t.source.ops.cuts[i];
+            if cut.first>cut.last {continue;}
+            for &s in &self.slots {
+                if !t.flow.certainty(&t.graph,s,at).stored {
+                    unstored.push((s,i,t.graph.point(at)));
+                }
+            }
+        }
+        json!({"slots":slots,"states":table,"omitted":omitted,"stops":stops,"unstored":unstored,"idle":idle})
     }
 }

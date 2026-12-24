@@ -1,0 +1,45 @@
+{
+  "pages": 57,
+  "totals": {
+    "active direct": [
+      279,
+      51
+    ],
+    "active linear": [
+      619,
+      52
+    ],
+    "active sole": [
+      80,
+      33
+    ],
+    "carried past an instruction": [
+      619,
+      52
+    ],
+    "inside": [
+      163,
+      28
+    ],
+    "no entrance": [
+      10,
+      3
+    ],
+    "no storage": [
+      2,
+      1
+    ],
+    "several entrances": [
+      9,
+      1
+    ],
+    "single position": [
+      986,
+      57
+    ],
+    "unrelated ways waiting": [
+      6,
+      2
+    ]
+  }
+}

@@ -1,0 +1,136 @@
+Unchanged measures in the worktree
+== foundation-needs.py ==
+new parts 0 lines; picture layout 0 ; old foundation 0 lines in 0 files; rest 17098
+BodyFacts has 0 fields; the new parts read 0 []
+picture layout reads 0
+public things of the old foundation: 0 ; named in the new parts: 0 {}
+== one-answer.py ==
+who holds a borrow: 19 functions in 4 files: checker/tests/boundaries.rs 14, drawing/explain.rs 3, checker/loans.rs 1, checker/tests/syntax.rs 1
+where does a borrow end: 13 functions in 3 files: checker/tests/boundaries.rs 11, checker/limits.rs 1, checker/source.rs 1
+is it dropped / what is left: 27 functions in 5 files: checker/tests/boundaries.rs 22, checker/inspect.rs 2, checker/session.rs 1, checker/limits.rs 1, checker/mutability.rs 1
+where does a reference point: 4 functions in 4 files: checker/origins.rs 1, checker/history.rs 1, drawing/explain.rs 1, checker/tests/boundaries.rs 1
+own walks through the graph: 31 places in 10 files: checker/inspect.rs 9, checker/graph.rs 5, checker/origins.rs 5, checker/dataflow.rs 2, checker/loans.rs 2, checker/destruction.rs 2, checker/source.rs 2, checker/source/forks.rs 2, checker/inspect/c9.rs 1
+lines without tests 17098 {'checker': 13622, 'drawing': 2582, 'top level': 830, 'rustviz_library': 41, 'bin': 23}
+== own-reasoning.py ==
+0 lines, 0 functions, 0 without any own reasoning (0 %)
+by file: {}
+== what-else-stays.py ==
+rest of the plugin: 17098 lines
+   2686 checker/tests/boundaries.rs | 4/123 | used by {} | Compiled regression programs with two places, calls or ways that would be indistinguishable if we kept only names and line numbers.
+   1635 checker/inspect.rs | 8/23 | used by {'plugin.rs': 1, 'drawing': 1} | Completeness control. This starts from compiler body owners before layout, captions, or any product extraction. The wire format records
+   1216 checker/source.rs | 5/58 | used by {'checker': 7} | Source coordinates for a checked body. Match by span and control edge. A line number alone identifies neither a binding nor a branch.
+    590 drawing/plan.rs | 1/17 | used by {'drawing': 6, 'checker': 2, 'plugin.rs': 1} | The projection to rows takes mark identifiers along with each contraction. It does not match events by row, name or kind.
+    576 checker/places.rs | 5/25 | used by {'checker': 1} | One key per MIR place, irrespective of how the student spells it.
+    533 checker/dataflow.rs | 2/26 | used by {'checker': 1} | Rustc's fixed points. The join belongs to the point before an instruction, not the preceding edge. Keep both sides of a join. In particular a call
+    522 checker/origins.rs | 3/35 | used by {'checker': 3} | Which loans each lifetime contains, and which variables are live, at every point: the four relations of Polonius's naive analysis that RustViz
+    500 checker/destruction.rs | 5/11 | used by {'checker': 1} | Match destruction in post-elaboration MIR to its original point. Spans alone are not unique: several exits can use the same brace, and one
+    491 lib.rs | 1/24 | used by {} |
+    420 checker/limits.rs | 2/15 | used by {'checker': 1} | An ending is a change of state **on an edge**. Index the endings reachable while a loan remains in force. A joined line can name a
+    413 checker/events.rs | 3/20 | used by {'checker': 2, 'drawing': 1} | Collect operands with rustc's own place visitor. There is one step per instruction, including compiler temporaries, fake reads and implicit calls.
+    409 drawing/ways.rs | 0/21 | used by {'drawing': 1} | Which events survive on every way through a row of a particular column? We still have the paths before contraction, including the
+    397 drawing/structure.rs | 0/3 | used by {'drawing': 1} | Compare the two ends of projection. Start with the compiler's operands and successful stores, independently of the appearance table.
+    379 checker/tokens.rs | 0/13 | used by {'checker': 2} | Links from actual HIR occurrences to their columns or calls. A token can stand for two things (the field and its value in a shorthand).
+    339 plugin.rs | 0/3 | used by {'lib.rs': 1} |
+    333 drawing/events.rs | 0/11 | used by {'checker': 2, 'drawing': 1} | One occurrence per operand, store or lifetime transition. A transfer carries both endpoints. The occurrence is the input to both the
+    304 checker/intervals.rs | 0/14 | used by {'checker': 2} | For a line, distinguish a specific loan from the restriction it contributes to. A later loan can keep up the same restriction.
+    292 checker/tests/syntax.rs | 0/27 | used by {'checker': 1} | The existing markup fixtures include already linked words and XML entities. Derive lexical ranges from their unmarked source, as in the
+    290 checker/history.rs | 0/19 | used by {'checker': 1} | Reaching reference stores. Two fields with the same lifetime may contain different references. Overwriting one replaces its reference
+    289 checker/session.rs | 1/18 | used by {'checker': 7, 'plugin.rs': 1, 'lib.rs': 1} | Collect one set of facts per MIR body while borrow checking still owns the MIR. Query providers are function pointers. The registry
+    287 checker/routes.rs | 0/10 | used by {'checker': 1} | Endpoints of MIR operands. A route retains each input, including a Move of scratch storage after a Copy or a Ref. The operation at the
+    285 checker/loans.rs | 2/6 | used by {'checker': 1} | Which live origin keeps a loan. NLL is authoritative for restrictions. The borrow in force is never inferred from the holder's reference type.
+    278 checker/inventory.rs | 2/10 | used by {'plugin.rs': 1, 'lib.rs': 1, 'drawing': 1, 'checker': 1} | A compiler-only entry for the outside corpus and point probes. No graph is contracted, no entry is hidden, no SVG is built.
+    256 checker/source/forks.rs | 1/12 | used by {'checker': 1} | A choice a reader can find in the program. The checked predecessors include imaginary pattern failures. The two successors of a choice
+    252 drawing/ledger.rs | 0/17 | used by {'drawing': 8} | A row of evidence has a key and typed facts. There is no slot for a caption or an optional arrow. The same fact supplies both the marks
+    246 checker/destruction/paths.rs | 4/14 | used by {'checker': 1} | Which ways through a drop ladder are possible on this arm?
+    234 checker/mutability.rs | 2/8 | used by {'lib.rs': 1, 'checker': 1} | rustc knows which mutable bindings need `mut`. It exposes the complement as a lint. Observe it for the checker, then re-emit at
+    230 checker/file.rs | 0/10 | used by {'checker': 4, 'plugin.rs': 1} | One file as loaded by the compiler. Lex its normalized text once. Source offsets remain in that file even when a marker removes the
+    227 drawing/inspect.rs | 0/5 | used by {'plugin.rs': 1, 'drawing': 1} | Inspect the marks before the SVG renderer assigns any coordinates.
+    226 checker/graph.rs | 2/12 | used by {'checker': 2} | One graph for all questions about order. A node is one MIR location. An edge is a normal way through it. The borrow checker also has imaginary
+    224 checker/columns.rs | 0/4 | used by {'plugin.rs': 1} | Connect the plan's slots to source occurrences. Compiler identities are needed here only. A page receives local body numbers, source
+    211 checker/names.rs | 0/11 | used by {'checker': 3, 'plugin.rs': 1} | Shadowing is numbered across a function and its nested bodies. Slots keep different identities even where two shadows have no
+    200 checker/calls.rs | 0/8 | used by {'checker': 3} | A spelling belongs to an expression, never to an implementation of a trait. The compiler uses the expression span for calls and arithmetic,
+    197 drawing/explain.rs | 1/17 | used by {'drawing': 5} | Select typed reasons for a particular edge of a column. No access to the page, to other marks, or to the text made from these reasons.
+    179 checker/inventory/borders.rs | 1/7 | used by {'plugin.rs': 1, 'lib.rs': 1} | Test input for the independent operation-boundary check. The census is read from the parsed crate, before expansion or lowering. On a marked
+    139 checker/budget.rs | 0/11 | used by {'checker': 9, 'plugin.rs': 1, 'lib.rs': 1, 'drawing': 1} | Bound the data and the work of one function, including its closures. Only the pass being attempted pays for work. The compiler input and
+    127 checker/mod.rs | 0/4 | used by {'checker': 9, 'drawing': 9, 'plugin.rs': 1, 'lib.rs': 1} | Rustc's answers, indexed by MIR point and incoming or outgoing edge. Nothing here depends on the layout, generated SVG or words of a tooltip.
+    116 checker/inventory/anchors.rs | 0/8 | used by {'lib.rs': 1, 'checker': 1} | Join a compiler question to a column without resolving a name ourselves. In the probe copy only, `let _ = name;` asks the resolver
+    101 drawing/hide.rs | 0/5 | used by {'drawing': 3} | The only list of omissions. A rule can remove an entire entry. It cannot create a new one, change an arrow or change a claim.
+     94 checker/inspect/c9.rs | 3/4 | used by {'checker': 1} | Independent eligibility test for the C9 inventory exception. Re-read the complete instruction, including projection indices.
+     62 drawing/strands.rs | 0/1 | used by {'drawing': 1} | The outside strand belongs to the *reference*. Its geometry can run past a reassignment, or alongside several lanes. A claim about its
+
+beside the plugin's source:
+    51519 lines  1637 files  rustviz-plugin/tests .rs
+    32078 lines    52 files  rustviz-lib/tests .rs
+    19682 lines   159 files  core.artifacts/tools .py
+    15328 lines   276 files  rustviz-plugin/tests/rv3_issues .toml
+    13816 lines   819 files  rustviz-plugin/tests/learner .rs
+    11381 lines  1095 files  rustviz-plugin/tests/inline .rs
+     8322 lines    31 files  rustviz-plugin/page/src .rs
+     7918 lines   128 files  core.artifacts/round4 .md
+     6375 lines     2 files  core-notes .md
+     6277 lines    13 files  scripts/truth .py
+     5047 lines     2 files  core.artifacts/reader-check .py
+     5045 lines   192 files  rustviz-plugin/tests/edition2024 .rs
+     3997 lines   103 files  rustviz-plugin/tests/known_bugs .rs
+     3761 lines     8 files  core.artifacts/strict .md
+     3261 lines     8 files  playground/events .rs
+     2974 lines    13 files  playground/frontend .ts
+     2829 lines     3 files  tools/progen .py
+     2803 lines    13 files  core.artifacts/judge .py
+     2763 lines    52 files  core.artifacts/round4 .tsv
+     2557 lines   276 files  rustviz-plugin/tests/rv3_issues .rs
+     2358 lines   138 files  rustviz-plugin/tests/shapes .rs
+     1961 lines     8 files  mdbook-rustviz/test-book .css
+     1927 lines     8 files  mdbook-rustviz/test-book .js
+     1749 lines     7 files  rustviz-plugin/words/src .rs
+     1727 lines     2 files  rustviz-lib/src .rs
+     1465 lines     2 files  playground/frontend .js
+== what-stays.py ==
+
+words (claim.rs): 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+other texts (account/): 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+lines and marks: 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+
+layout (svg_generator/): 0 lines, 0 functions, 0 decide or look up facts themselves (0 %)
+   functions that: {}
+   most of them in: {} | biggest files: {}
+account commits 202 first 2026-12-22 last 2026-12-23
+graph_lines commits 103 first 2026-12-22 last 2026-12-23
+svg_generator commits 1130 first 2026-05-06 last 2026-12-24
+
+Supplementary view of all three crates
+page/src appears under page and words/src under account. Standalone test directories are omitted here.
+== one-answer.py ==
+who holds a borrow: 4 functions in 2 files: drawing/explain.rs 3, checker/loans.rs 1
+where does a borrow end: 2 functions in 2 files: checker/limits.rs 1, checker/source.rs 1
+is it dropped / what is left: 9 functions in 7 files: checker/inspect.rs 2, page/svg/rv_attrs.rs 2, page/plan.rs 1, checker/session.rs 1, checker/limits.rs 1, checker/mutability.rs 1, page/graph_lines/rows.rs 1
+where does a reference point: 9 functions in 7 files: account/claim.rs 2, page/svg/single/graph_page.rs 2, page/data.rs 1, checker/origins.rs 1, checker/history.rs 1, drawing/explain.rs 1, page/svg/arrow_layout.rs 1
+own walks through the graph: 48 places in 12 files: page/graph_lines/lines.rs 11, checker/inspect.rs 9, page/graph_lines/rows.rs 6, checker/graph.rs 5, checker/origins.rs 5, checker/dataflow.rs 2, checker/loans.rs 2, checker/destruction.rs 2, checker/source.rs 2
+lines without tests 23280 {'checker': 10584, 'page': 7712, 'drawing': 2582, 'account': 1508, 'top level': 830, 'rustviz_library': 41, 'bin': 23}
+== own-reasoning.py ==
+1508 lines, 108 functions, 105 without any own reasoning (97 %)
+     2  substitute if nothing fits: 2 functions
+     1  repairs finished sentences: 1 functions
+by file: {'claim.rs': 1, 'lib.rs': 1, 'say.rs': 1}
+    1 in say.rs::with_limits (28 lines): substitute if nothing fits 1
+    1 in lib.rs::hiding (7 lines): repairs finished sentences 1
+    1 in claim.rs::words (30 lines): substitute if nothing fits 1
+    0 in wording.rs::the_whole_list_and_nothing_else (12 lines):
+    0 in wording.rs::template (1 lines):
+    0 in wording.rs::number (1 lines):
+    0 in wording.rs::id (86 lines):
+    0 in type_name.rs::visit_type_path (9 lines):
+    0 in type_name.rs::visit_type (8 lines):
+    0 in type_name.rs::visit_trait_bound (4 lines):
+    0 in type_name.rs::tokens (20 lines):
+    0 in type_name.rs::temporary (17 lines):
+    0 in type_name.rs::path (16 lines):
+    0 in type_name.rs::of (77 lines):

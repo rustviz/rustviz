@@ -36,9 +36,15 @@ pub(crate) fn expansion(span: Span) -> Option<(String, Option<DefId>)> {
 
 use rustc_span::BytePos;
 
+/// How a geometric piece identifies an entrance. Even if it lost
+/// all the incident edges, a unique position can still be shown on
+/// a continuing stroke when there is no line on the exact path.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord)]
+pub(crate) enum Crossing { Direct, Linear, Sole }
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Opening {
-    Here(At,bool),
+    Here(At,Crossing),
     Away,
     Inside,
 }
@@ -599,6 +605,10 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     // The first source instruction in each straight segment. Lifetimes
     // and compiler checks can precede it. Their spans can name the
     // declaration in a different arm, so they don't identify the arm.
+    // A gap can precede several instructions on the very same
+    // way. The line may keep any of their edges after contraction.
+    // Give every uninterrupted run of edges a common identity.
+    syntax.ops.segment=(0..g.edges.len()).collect();
     let mut entry:Vec<_>=(0..sites.len()).collect();
     for &n in g.order.iter().rev() {
         if sites[n].position==Position::Code {continue}
@@ -609,6 +619,11 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     }
     for &n in &g.order {
         let node = &g.nodes[n];
+        if let ([a],[b])=(&node.before[..],&node.after[..]) {
+            if !g.edges[*a].again && !g.edges[*b].again {
+                syntax.ops.segment[*b]=syntax.ops.segment[*a];
+            }
+        }
         let mut incoming = node.before.iter().filter(|&&e| !g.edges[e].again).map(|&e| &edges[e]);
         let mut arms = incoming.next().cloned().unwrap_or_default();
         for other in incoming { arms.retain(|i| other.contains(i)); }
@@ -762,6 +777,8 @@ pub(crate) struct Operations {
     /// Incoming edges of written gaps, including gaps with no
     /// space for a stroke in this formatting of the program.
     stops:BTreeSet<Way>,
+    /// First way since the last decision, join, or back edge.
+    segment:Vec<Way>,
     origins:std::collections::HashMap<hir::HirId,StatementId>,
 }
 
@@ -865,19 +882,29 @@ impl Operations {
 
     /// A row only indexes the gap. The edges of the particular piece
     /// identify which entrance it depicts when several are possible.
-    pub fn opening(&self,g:&Graph,row:usize,edges:&BTreeSet<Way>) -> Opening {
+    pub fn opening(&self,g:&Graph,row:usize,edges:&BTreeSet<Way>,on:&[Interval]) -> Opening {
         let Some(id)=self.lines.get(&row) else {return Opening::Inside};
         let gap=&self.cuts[id.0];
         let through=|n:Point|g.nodes[n].before.iter().any(|e|gap.ways.contains(e) && edges.contains(e));
-        match gap.points.iter().copied().find(|&n|through(n)) {
-            Some(n)=>Opening::Here(self.at(*id,g,n),true),
-            None if gap.points.len()==1=>Opening::Here(self.at(*id,g,*gap.points.first().unwrap()),false),
-            None=>Opening::Away,
-        }
+        // An earlier edge cannot stand in for a continuation
+        // beyond the end of this column. A conflict can end a
+        // reference even on a straight path with no branch.
+        let on_way=|n:Point|g.nodes[n].before.iter().any(|e|gap.ways.contains(e) &&
+            on[*e].tenure==Tenure::Within &&
+            edges.iter().any(|&k|self.segment.get(k)==Some(&self.segment[*e])));
+        let here=|n,how|Opening::Here(self.at(*id,g,n),how);
+        if let Some(&n)=gap.points.iter().find(|&&n|through(n)) {return here(n,Crossing::Direct);}
+        if let Some(&n)=gap.points.iter().find(|&&n|on_way(n)) {return here(n,Crossing::Linear);}
+        if gap.points.len()==1 {return here(*gap.points.first().unwrap(),Crossing::Sole);}
+        Opening::Away
     }
-    pub fn entrances<'a>(&'a self,g:&'a Graph) -> impl Iterator<Item=At>+'a {
+    pub fn positions<'a>(&'a self,g:&'a Graph) -> impl Iterator<Item=(usize,At)>+'a {
         self.cuts.iter().enumerate().flat_map(move |(i,cut)|
-            cut.points.iter().map(move |&n|self.at(GapId(i),g,n)))
+            cut.points.iter().map(move |&n|(i,self.at(GapId(i),g,n))))
+    }
+
+    pub fn entrances<'a>(&'a self,g:&'a Graph) -> impl Iterator<Item=At>+'a {
+        self.positions(g).map(|(_,at)|at)
     }
 
     pub fn joins<'a>(&'a self,g:&'a Graph) -> impl Iterator<Item=(GapId,Point,&'a Gap)>+'a {

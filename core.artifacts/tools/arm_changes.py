@@ -163,7 +163,7 @@ def replay(job):
     return key, dict(by_step=result, errors=errors)
 
 
-def main():
+def main(select=changes, install=sources, record="arm-changes"):
     assert len(folders) % 2 == 0
     rows = {}
     jobs = {}
@@ -196,7 +196,7 @@ def main():
             link.symlink_to(source)
         assert link.resolve() == Path(source)
     assert len(list(suite.glob("*.rs"))) == len(selected)
-    edit = changes()
+    edit = select()
     if not workspace.is_dir():
         workspace.mkdir()
         for name in ["Cargo.lock", "rust-toolchain.toml"]:
@@ -219,7 +219,7 @@ def main():
     }
     for i, label in enumerate(stages):
         print("Step", i, label, flush=True)
-        sources(edit, i)
+        install(edit, i)
         subprocess.run(
             ["cargo", "build", "--offline", "-q", "-p", "rustviz-plugin"],
             cwd=workspace,
@@ -260,10 +260,10 @@ def main():
         compiler_updated=compiler,
     )
     out.mkdir(exist_ok=True, parents=True)
-    (out / "arm-changes.json").write_text(
+    (out / (record + ".json")).write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n"
     )
-    (out / "arm-changes.json.gz").write_bytes(
+    (out / (record + ".json.gz")).write_bytes(
         gzip.compress(json.dumps(rows, sort_keys=True).encode(), mtime=0)
     )
     print(result)

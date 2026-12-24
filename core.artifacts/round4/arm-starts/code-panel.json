@@ -1,0 +1,16 @@
+{
+  "totals": {
+    "programs": 4763,
+    "physical": 100069,
+    "hidden": 80,
+    "lines": 99989,
+    "words": 138975,
+    "spacers": 2133,
+    "without_endpoint": 4315,
+    "columns": 80745,
+    "functions": 53915,
+    "markers": 20
+  },
+  "affected": 0,
+  "issues": {}
+}

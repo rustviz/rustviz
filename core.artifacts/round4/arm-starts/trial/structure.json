@@ -1,0 +1,31 @@
+{
+  "activity": {
+    "calls.adjustment": 1590,
+    "calls.hidden": 22036,
+    "calls.no-transfer": 1446,
+    "calls.signed": 33175
+  },
+  "causes": {
+    "4.spent-gap": 3
+  },
+  "examples": {
+    "4.spent-gap": [
+      "rustviz-plugin/tests/loan_returned_in_one_arm_1417.rs",
+      "condition_is_last_use (\"vr\", 77, 78, Before(35))"
+    ]
+  },
+  "files": 4543,
+  "outside": {},
+  "programs": {
+    "4.spent-gap": 2
+  },
+  "properties": [
+    0,
+    0,
+    0,
+    3,
+    0,
+    0,
+    0
+  ]
+}

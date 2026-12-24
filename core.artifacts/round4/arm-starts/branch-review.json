@@ -1,0 +1,2035 @@
+{
+  "gone": [
+    [
+      "release of a loan",
+      "known_bugs__1796_dead_loan_maybe_repoint",
+      "r@L6:dot:return",
+      "until",
+      "ends",
+      "how",
+      "rustc's loan of x is mutable, not immutable"
+    ],
+    [
+      "release of a loan",
+      "learner__match_none_assigns_shortest",
+      "best>shortest@L7:arrow:static_die",
+      "until",
+      "ends",
+      "place",
+      "rustc has no loan of shortest on L7"
+    ],
+    [
+      "release of a loan",
+      "learner__match_none_assigns_shortest",
+      "best@L7:dot:return",
+      "until",
+      "ends",
+      "place",
+      "rustc has no loan of shortest on L7"
+    ],
+    [
+      "release of a loan",
+      "rv3_issues__1740_repoint_arm_uses_lender_first",
+      "r@L4:dot:return",
+      "until",
+      "ends",
+      "how",
+      "rustc's loan of s is mutable, not immutable"
+    ],
+    [
+      "release of a loan",
+      "rv3_issues__1796_dead_loan_maybe_reassign",
+      "r@L4:dot:return",
+      "until",
+      "ends",
+      "how",
+      "rustc's loan of x is mutable, not immutable"
+    ],
+    [
+      "target and holders of a loan",
+      "shapes__str8_match_arm_after_continuation",
+      "b@b4_p0@L20-21:line:revoked_privilege",
+      "holder",
+      "borrowed",
+      "state",
+      "no mutable borrow of b is in force on L20"
+    ]
+  ],
+  "new": [
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "7": [
+              0
+            ]
+          },
+          "locations": [
+            3,
+            0
+          ],
+          "mark": {
+            "arms": [
+              1
+            ],
+            "at": 10,
+            "data": {
+              "State": {
+                "Here": {
+                  "Reserved": {
+                    "by": {
+                      "Call": "push"
+                    },
+                    "loan": {
+                      "how": "Mutable",
+                      "loan": 0,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": []
+                        },
+                        "text": "v",
+                        "var": "v"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 10
+                }
+              ]
+            },
+            "row": 6,
+            "way": null
+          },
+          "point": 10,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "origin and destination of a borrow",
+        "inline__review_intervals_clear_return_ends_the_restriction_3",
+        "v@L5-6:branch_line:partial_privilege",
+        "holder",
+        "lend",
+        "paths",
+        "L5-6: rustc makes no borrow of v on L5"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 15,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 16,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            3,
+                            16
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            1,
+                            16
+                          ]
+                        },
+                        "value": {
+                          "how": "Shared",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": []
+                            },
+                            "text": "x",
+                            "var": "x"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 54,
+            "way": 15
+          },
+          "paths": {
+            "15": [
+              16,
+              []
+            ],
+            "16": [
+              26,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 16,
+          "result": "one release edge and one continuing edge",
+          "source": 15,
+          "statement": "x"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "dead_loan_note_sibling_branch_1153",
+        "z>x@L53:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L53 to L56 rustc still has this loan of x"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 11,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              1
+            ],
+            "at": 12,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            3,
+                            12
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            1,
+                            12
+                          ]
+                        },
+                        "value": {
+                          "how": "Mutable",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": []
+                            },
+                            "text": "m",
+                            "var": "m"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 58,
+            "way": 11
+          },
+          "paths": {
+            "11": [
+              12,
+              []
+            ],
+            "12": [
+              22,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 12,
+          "result": "one release edge and one continuing edge",
+          "source": 11,
+          "statement": "m"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "dead_loan_write_796",
+        "p>m@L55:arrow:mutable_die",
+        "until",
+        "ends",
+        "kept",
+        "behind L55 the borrow of m is still in force: p keeps it"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 5,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 6,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            5,
+                            6
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            1,
+                            6
+                          ]
+                        },
+                        "value": {
+                          "how": "Shared",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": []
+                            },
+                            "text": "x",
+                            "var": "x"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 6,
+            "way": 5
+          },
+          "paths": {
+            "5": [
+              6,
+              []
+            ],
+            "6": [
+              10,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 6,
+          "result": "one release edge and one continuing edge",
+          "source": 5,
+          "statement": "x"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "known_bugs__1796_dead_loan_maybe_repoint",
+        "r>x@L5:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L5 to L12 rustc still has this loan of x"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 13,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 14,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            5,
+                            14
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            3,
+                            14
+                          ]
+                        },
+                        "value": {
+                          "how": "Shared",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 3,
+                              "projection": []
+                            },
+                            "text": "x",
+                            "var": "x"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 7,
+            "way": 13
+          },
+          "paths": {
+            "13": [
+              14,
+              []
+            ],
+            "14": [
+              24,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 14,
+          "result": "one release edge and one continuing edge",
+          "source": 13,
+          "statement": "x"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "p4_write_loan",
+        "z>x@L6:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L6 to L9 rustc still has this loan of x"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 5,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 6,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            4,
+                            6
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            1,
+                            6
+                          ]
+                        },
+                        "value": {
+                          "how": "Shared",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": []
+                            },
+                            "text": "s",
+                            "var": "s"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 4,
+            "way": 5
+          },
+          "paths": {
+            "5": [
+              6,
+              []
+            ],
+            "6": [
+              10,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 6,
+          "result": "one release edge and one continuing edge",
+          "source": 5,
+          "statement": "s"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "rv3_issues__1740_repoint_arm_uses_lender_first",
+        "r>s@L3:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L3 to L7 rustc still has this loan of s"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "edge": 5,
+          "loan": 0,
+          "locations": [
+            1,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 6,
+            "data": {
+              "Event": {
+                "may": false,
+                "what": {
+                  "Transfer": {
+                    "Back": {
+                      "branch": true,
+                      "from": {
+                        "at": {
+                          "Column": [
+                            5,
+                            6
+                          ]
+                        },
+                        "value": null
+                      },
+                      "to": {
+                        "at": {
+                          "Column": [
+                            1,
+                            6
+                          ]
+                        },
+                        "value": {
+                          "how": "Shared",
+                          "loan": 0,
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": []
+                            },
+                            "text": "x",
+                            "var": "x"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "when": null
+              }
+            },
+            "fact": {
+              "End": 0
+            },
+            "row": 4,
+            "way": 5
+          },
+          "paths": {
+            "5": [
+              6,
+              []
+            ],
+            "6": [
+              10,
+              [
+                0
+              ]
+            ]
+          },
+          "point": 6,
+          "result": "one release edge and one continuing edge",
+          "source": 5,
+          "statement": "x"
+        }
+      ],
+      "finding": [
+        "release of a loan",
+        "rv3_issues__1796_dead_loan_maybe_reassign",
+        "r>x@L3:arrow:static_die",
+        "until",
+        "ends",
+        "paths",
+        "on a way over L3 to L10 rustc still has this loan of x"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "35": []
+          },
+          "locations": [
+            15,
+            5
+          ],
+          "mark": {
+            "arms": [],
+            "at": 35,
+            "data": {
+              "State": {
+                "Here": {
+                  "Empty": {
+                    "may": true,
+                    "what": {
+                      "place": {
+                        "local": 2,
+                        "projection": []
+                      },
+                      "text": "m",
+                      "var": "m"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                2,
+                {
+                  "Before": 35
+                }
+              ]
+            },
+            "forks": [
+              {
+                "along": [
+                  6,
+                  5
+                ],
+                "at": 3,
+                "entering": false,
+                "failure_only": false,
+                "kind": "For",
+                "source": [
+                  3362,
+                  3456
+                ]
+              }
+            ],
+            "row": 162,
+            "way": null
+          },
+          "point": 35,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "state at insertion on line",
+        "edition2024__loop_always_breaks_1467",
+        "m@L161-162:branch_line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L161-162: m has no value yet on every way"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "43": []
+          },
+          "locations": [
+            11,
+            0
+          ],
+          "mark": {
+            "arms": [
+              0,
+              3
+            ],
+            "at": 48,
+            "data": {
+              "State": {
+                "Here": {
+                  "Held": {
+                    "noun": "Option",
+                    "owns": true,
+                    "what": {
+                      "place": {
+                        "local": 2,
+                        "projection": []
+                      },
+                      "text": "o",
+                      "var": "o"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                2,
+                {
+                  "Before": 48
+                }
+              ]
+            },
+            "row": 59,
+            "way": null
+          },
+          "point": 48,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "state at insertion on line",
+        "exit_after_nested_reinit_1135",
+        "o@L58-59:branch_line:partial_privilege",
+        "state",
+        "value",
+        "paths",
+        "L58-59: o is partly moved out"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "4": []
+          },
+          "locations": [
+            3,
+            0
+          ],
+          "mark": {
+            "arms": [
+              1
+            ],
+            "at": 9,
+            "data": {
+              "State": {
+                "Here": {
+                  "Held": {
+                    "noun": "String",
+                    "owns": true,
+                    "what": {
+                      "place": {
+                        "local": 1,
+                        "projection": []
+                      },
+                      "text": "r#gen",
+                      "var": "gen"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 9
+                }
+              ]
+            },
+            "row": 6,
+            "way": null
+          },
+          "point": 9,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "state at insertion on line",
+        "inline__geometry_routes_sibling_brush_raw_identifier",
+        "r#gen@L5-6:branch_line:partial_privilege",
+        "state",
+        "value",
+        "paths",
+        "L5-6: r#gen has no value yet"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "10": [
+              0,
+              1
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                0,
+                4
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 1,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            4,
+            0
+          ],
+          "mark": {
+            "arms": [
+              1
+            ],
+            "at": 14,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 4,
+                          "projection": []
+                        },
+                        "text": "r2",
+                        "var": "r2"
+                      }
+                    ],
+                    "line": 50,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 1,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": []
+                        },
+                        "text": "p",
+                        "var": "p"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 14
+                }
+              ]
+            },
+            "row": 50,
+            "way": null
+          },
+          "point": 14,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "state at insertion on line",
+        "inline__two_borrows_top",
+        "p@b10_p0@L49-50:branch_line:partial_privilege",
+        "state",
+        "readonly",
+        "until",
+        "L49-50: this borrow of p ends on L52, not on L50"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "32": []
+          },
+          "locations": [
+            12,
+            5
+          ],
+          "mark": {
+            "arms": [],
+            "at": 32,
+            "data": {
+              "State": {
+                "Here": {
+                  "Empty": {
+                    "may": true,
+                    "what": {
+                      "place": {
+                        "local": 1,
+                        "projection": []
+                      },
+                      "text": "s",
+                      "var": "s"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 32
+                }
+              ]
+            },
+            "forks": [
+              {
+                "along": [
+                  6,
+                  5
+                ],
+                "at": 3,
+                "entering": false,
+                "failure_only": false,
+                "kind": "For",
+                "source": [
+                  455,
+                  518
+                ]
+              }
+            ],
+            "row": 29,
+            "way": null
+          },
+          "point": 32,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "state at insertion on line",
+        "issue_1909_review_drop",
+        "s@b8_p1@L28-29:branch_line:full_privilege_uninit",
+        "state",
+        "some",
+        "paths",
+        "L28-29: s has no value yet on every way"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "56": [
+              6,
+              7
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                5,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 6,
+              "place": {
+                "local": 2,
+                "projection": [
+                  {
+                    "downcast": 0
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 7,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            10,
+            1
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 55,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 7,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 6,
+                      "what": {
+                        "place": {
+                          "local": 2,
+                          "projection": [
+                            {
+                              "downcast": 0
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside Round",
+                        "var": "shape"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                2,
+                {
+                  "Before": 55
+                }
+              ]
+            },
+            "row": 12,
+            "way": null
+          },
+          "point": 55,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own",
+        "shape@L11-12:branch_line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside Round is in force on L11"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "63": [
+              2,
+              3
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                4,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 2,
+              "place": {
+                "local": 2,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 7,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            7,
+            1
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 61,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 7,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 2,
+                      "what": {
+                        "place": {
+                          "local": 2,
+                          "projection": [
+                            {
+                              "downcast": 1
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside Flat",
+                        "var": "shape"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                2,
+                {
+                  "Before": 61
+                }
+              ]
+            },
+            "row": 12,
+            "way": null
+          },
+          "point": 61,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "inline__guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own",
+        "shape@L11-12:line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside Flat is in force on L11"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "10": [
+              0,
+              1
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                0,
+                4
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 1,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            4,
+            0
+          ],
+          "mark": {
+            "arms": [
+              1
+            ],
+            "at": 14,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 4,
+                          "projection": []
+                        },
+                        "text": "r2",
+                        "var": "r2"
+                      }
+                    ],
+                    "line": 50,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 1,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": []
+                        },
+                        "text": "p",
+                        "var": "p"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 14
+                }
+              ]
+            },
+            "row": 50,
+            "way": null
+          },
+          "point": 14,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "inline__two_borrows_top",
+        "p@b10_p0@L49-50:branch_line:partial_privilege",
+        "holder",
+        "borrowed",
+        "left out",
+        "L49-50: r keeps the borrow of p too, and isn't named; rustc: borrow later used by `r`"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "33": [
+              0,
+              1,
+              10,
+              11
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                7,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 10,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 0
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            7,
+            4
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 32,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 10,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 10,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": [
+                            {
+                              "downcast": 0
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside X",
+                        "var": "pattern"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 32
+                }
+              ]
+            },
+            "row": 86,
+            "way": null
+          },
+          "point": 32,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "pattern@L85-86:branch_line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside X is in force on L85"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "47": [
+              0,
+              1,
+              4,
+              5
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                6,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 4,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            6,
+            4
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 46,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 10,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 4,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": [
+                            {
+                              "downcast": 1
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside Y",
+                        "var": "pattern"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 46
+                }
+              ]
+            },
+            "row": 86,
+            "way": null
+          },
+          "point": 46,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "pattern@L85-86:line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside Y is in force on L85"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "81": [
+              0,
+              1,
+              10,
+              11
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                7,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 10,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 0
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            12,
+            5
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 80,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 10,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 10,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": [
+                            {
+                              "downcast": 0
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside X",
+                        "var": "pattern"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 80
+                }
+              ]
+            },
+            "row": 87,
+            "way": null
+          },
+          "point": 80,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "pattern@L86-87:branch_line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside X is in force on L86"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "92": [
+              0,
+              1,
+              4,
+              5
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                6,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 4,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            9,
+            5
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 90,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 10,
+                          "projection": []
+                        },
+                        "text": "the temporary &u8"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Shared",
+                      "loan": 4,
+                      "what": {
+                        "place": {
+                          "local": 1,
+                          "projection": [
+                            {
+                              "downcast": 1
+                            },
+                            {
+                              "field": 0
+                            }
+                          ]
+                        },
+                        "text": "the value inside Y",
+                        "var": "pattern"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                1,
+                {
+                  "Before": 90
+                }
+              ]
+            },
+            "row": 87,
+            "way": null
+          },
+          "point": 90,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "pattern@L86-87:line:partial_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no immutable borrow of the value inside Y is in force on L86"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "33": [
+              0,
+              1,
+              10,
+              11
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                7,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 10,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 0
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            7,
+            4
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 32,
+            "data": {
+              "State": {
+                "Here": {
+                  "Reference": {
+                    "how": "Shared",
+                    "to": {
+                      "place": {
+                        "local": 1,
+                        "projection": [
+                          {
+                            "downcast": 0
+                          },
+                          {
+                            "field": 0
+                          }
+                        ]
+                      },
+                      "text": "the value inside X",
+                      "var": "pattern"
+                    },
+                    "what": {
+                      "place": {
+                        "local": 10,
+                        "projection": []
+                      },
+                      "text": "the temporary &u8"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                10,
+                {
+                  "Before": 32
+                }
+              ]
+            },
+            "row": 86,
+            "way": null
+          },
+          "point": 32,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "the_temporary_&u8@L85-86:branch_line:partial_privilege",
+        "holder",
+        "points",
+        "place",
+        "the temporary &u8 gets no borrow of the value inside X"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "47": [
+              0,
+              1,
+              4,
+              5
+            ]
+          },
+          "loans": [
+            {
+              "at": [
+                6,
+                1
+              ],
+              "kind": "Shared",
+              "loan": 4,
+              "place": {
+                "local": 1,
+                "projection": [
+                  {
+                    "downcast": 1
+                  },
+                  {
+                    "field": 0
+                  }
+                ]
+              },
+              "store": {
+                "local": 10,
+                "projection": []
+              }
+            }
+          ],
+          "locations": [
+            6,
+            4
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 46,
+            "data": {
+              "State": {
+                "Here": {
+                  "Reference": {
+                    "how": "Shared",
+                    "to": {
+                      "place": {
+                        "local": 1,
+                        "projection": [
+                          {
+                            "downcast": 1
+                          },
+                          {
+                            "field": 0
+                          }
+                        ]
+                      },
+                      "text": "the value inside Y",
+                      "var": "pattern"
+                    },
+                    "what": {
+                      "place": {
+                        "local": 10,
+                        "projection": []
+                      },
+                      "text": "the temporary &u8"
+                    }
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                10,
+                {
+                  "Before": 46
+                }
+              ]
+            },
+            "row": 86,
+            "way": null
+          },
+          "point": 46,
+          "result": "same loan, exact projection and holder on all inputs"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "rv3_1957_shared_payload_swap",
+        "the_temporary_&u8@L85-86:line:partial_privilege",
+        "holder",
+        "points",
+        "place",
+        "the temporary &u8 gets no borrow of the value inside Y"
+      ]
+    },
+    {
+      "evidence": [
+        {
+          "arriving": {
+            "57": [
+              5
+            ]
+          },
+          "locations": [
+            8,
+            9
+          ],
+          "mark": {
+            "arms": [
+              0
+            ],
+            "at": 57,
+            "data": {
+              "State": {
+                "Here": {
+                  "Lent": {
+                    "by": [
+                      {
+                        "place": {
+                          "local": 3,
+                          "projection": []
+                        },
+                        "text": "r",
+                        "var": "r"
+                      }
+                    ],
+                    "line": null,
+                    "loan": {
+                      "how": "Mutable",
+                      "loan": 5,
+                      "what": {
+                        "place": {
+                          "local": 2,
+                          "projection": []
+                        },
+                        "text": "b",
+                        "var": "b"
+                      }
+                    },
+                    "may": false
+                  }
+                }
+              }
+            },
+            "fact": {
+              "Line": [
+                2,
+                {
+                  "Before": 57
+                }
+              ]
+            },
+            "row": 15,
+            "way": null
+          },
+          "point": 57,
+          "result": "see insertion tests"
+        }
+      ],
+      "finding": [
+        "target and holders of a loan",
+        "shapes__str8_match_arm_after_continuation",
+        "b@b4_p0@L20-21:branch_line:revoked_privilege",
+        "holder",
+        "borrowed",
+        "state",
+        "no mutable borrow of b is in force on L20"
+      ]
+    }
+  ],
+  "totals": {
+    "one release edge and one continuing edge": 6,
+    "same loan, exact projection and holder on all inputs": 10,
+    "see insertion tests": 6
+  }
+}

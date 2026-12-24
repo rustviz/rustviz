@@ -248,7 +248,7 @@ impl Plan {
             if bottom<=above {continue;}
             let paths=parts.iter().map(|&j|&d.pieces[j]);
             let all=paths.clone().flat_map(|p|p.edges.iter().copied()).collect();
-            let gap=|r|t.source.ops.opening(&t.graph,r,&all);
+            let gap=|r|t.source.ops.opening(&t.graph,r,&all,&self.intervals[c]);
             let opening=gap(bottom);
             let Opening::Here(at,_)=opening else {continue};
             let n=t.graph.point(at);
@@ -379,55 +379,60 @@ impl Plan {
     /// point is active and its sibling waits.
     fn lines(&self,t:&Table,ways:&Occurrences,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
         let s=self.slots[c];
-        // At a join prefer the piece that was already active. If
-        // only a waiting piece survives it is still responsible for
-        // the joined gap. Its sibling may have ended at a conflict.
-        let mut through=BTreeMap::new();
+        // A contraction can leave the same entrance on several
+        // pieces. Reserve one stroke for each compiler position.
+        // Prefer the incident edge, then a piece on its straight
+        // path. A waiting stroke can supply a missing entrance.
+        let mut active=BTreeMap::new();
         let mut spans=Vec::new();
-        for p in &d.pieces {
+        for (i,p) in d.pieces.iter().enumerate() {
             let mut parts=Vec::new();
             for (a,b) in stretches(d,p) {
-                let e=d.leaves.entering(p,a,b);
-                let own=Self::on_piece(t,p,e);
+                let own=Self::on_piece(t,p,d.leaves.entering(p,a,b));
                 let wait=l::waits(d,p.from,a,b);
-                if a>=b {
-                    parts.push((a,b,own,wait,if wait {Opening::Away} else {Opening::Inside}));
-                    continue;
-                }
-                let mut start=a;
-                let mut cut=Opening::Inside;
+                let mut gaps=Vec::new();
                 for r in a+1..=b {
-                    let here=match t.source.ops.opening(&t.graph,r,&p.edges) {
+                    let gap=match t.source.ops.opening(&t.graph,r,&p.edges,&self.intervals[c]) {
+                        Opening::Inside|Opening::Here(_,Crossing::Sole) if wait=>Opening::Away,
                         Opening::Here(at,_) if !t.flow.certainty(&t.graph,s,at).stored=>Opening::Away,
-                        // This path may wait while the other arm runs
-                        // and then be the only one entering an empty block.
-                        Opening::Inside|Opening::Here(_,false) if wait=>Opening::Away,
+                        here@Opening::Here(at,how)=>{
+                            let rank=(how,wait,i);
+                            active.entry((r,at)).and_modify(|old|*old=std::cmp::min(*old,rank)).or_insert(rank);
+                            here
+                        }
                         other=>other,
                     };
-                    if r>a+1 && cut!=here {
-                        parts.push((start,r-1,own,wait,cut));
-                        start=r-1;
-                    }
-                    cut=here;
-                    if matches!(here,Opening::Here(_,true)) {
-                        let rank=(wait,spans.len());
-                        through.entry(r).and_modify(|old|*old=std::cmp::min(*old,rank)).or_insert(rank);
-                    }
+                    gaps.push(gap);
                 }
-                parts.push((start,b,own,wait,cut));
+                parts.push((a,b,own,wait,gaps));
             }
             spans.push(parts);
         }
         let mut lines=Vec::new();
-        for (p,parts) in d.pieces.iter_mut().zip(spans) {
-            let (text,ink)=parts.into_iter().map(|(a,b,own,wait,cut)| {
+        for (i,(p,stretches)) in d.pieces.iter_mut().zip(spans).enumerate() {
+            let mut parts=Vec::new();
+            for (a,b,own,wait,gaps) in stretches {
+                let mut start=a;
+                let mut cut=if wait {Opening::Away} else {Opening::Inside};
+                for (r,gap) in (a+1..=b).zip(gaps) {
+                    let here=match gap {
+                        Opening::Here(at,_) if active[&(r,at)].2!=i=>Opening::Away,
+                        other=>other,
+                    };
+                    if r>a+1 && here!=cut {
+                        parts.push((start,r-1,own,cut));
+                        start=r-1;
+                    }
+                    cut=here;
+                }
+                parts.push((start,b,own,cut));
+            }
+            let (text,ink)=parts.into_iter().map(|(a,b,own,cut)| {
                 p.rows.extend([a,b]);
                 match cut {
                     Opening::Inside=>self.boundary(t,ways,c,own,a,false,Some((a,b))),
-                    Opening::Here(at,on) if through.range(a+1..=b).all(|(_,rank)|
-                        on && (!wait || *rank==(true,lines.len())))=>
-                        self.boundary(t,ways,c,at,a,false,None),
-                    _=>self.boundary(t,ways,c,own,a,true,None),
+                    Opening::Here(at,_)=>self.boundary(t,ways,c,at,a,false,None),
+                    Opening::Away=>self.boundary(t,ways,c,own,a,true,None),
                 }
             }).unzip();
             d.ink.push(ink);

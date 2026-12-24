@@ -1,0 +1,32 @@
+{
+  "axes": {
+    "claims": 646,
+    "timeline_panel": 646
+  },
+  "baseline": "1967029d",
+  "by_step": {
+    "one stroke per position": 74,
+    "straight path through the entrance": 605
+  },
+  "changed": 646,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare57b-full": {
+      "added": [
+        "branch_entrances"
+      ],
+      "compared": 56
+    },
+    "written57b": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "one stroke per position",
+    "straight path through the entrance"
+  ],
+  "pages": 4762
+}

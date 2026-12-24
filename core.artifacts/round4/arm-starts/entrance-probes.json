@@ -1,0 +1,912 @@
+{
+  "rows": [
+    {
+      "key": [
+        "state",
+        "rustviz-plugin/tests/else_if_join_1294.rs",
+        "in_loop",
+        86,
+        "s",
+        [
+          "in_loop",
+          1
+        ],
+        "move"
+      ],
+      "leave": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__take(s); return __mk();",
+        "spans": []
+      },
+      "original": [
+        "state",
+        "probe met itself in loop",
+        "rustviz-plugin/tests/else_if_join_1294.rs",
+        86,
+        "s",
+        "move",
+        "E0382",
+        "Holds",
+        "in_loop",
+        79,
+        [
+          85,
+          86
+        ],
+        70,
+        null,
+        [
+          "in_loop",
+          1
+        ],
+        [
+          "in_loop",
+          1
+        ],
+        [
+          [
+            83,
+            3,
+            "Other",
+            [
+              [
+                "Close",
+                "t\u208d26\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            86,
+            12,
+            "Assign",
+            [
+              [
+                "Store",
+                "t\u208d43\u208e"
+              ],
+              [
+                "Borrow",
+                "s"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            "s",
+            79,
+            3,
+            [
+              true,
+              true,
+              true,
+              true
+            ],
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            },
+            true,
+            true,
+            false,
+            [],
+            [],
+            [],
+            "Binding"
+          ]
+        ],
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 2,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        },
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `s`",
+            [
+              79,
+              80,
+              86
+            ]
+          ]
+        ]
+      ],
+      "prior": [
+        [
+          86,
+          8,
+          "value moved here, in previous iteration of loop",
+          true
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "errors": [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `s`",
+            [
+              79,
+              80,
+              86
+            ]
+          ]
+        ],
+        "expression": "__take(s);",
+        "spans": [
+          [
+            80,
+            5,
+            "inside of this loop",
+            false
+          ],
+          [
+            86,
+            8,
+            "value moved here, in previous iteration of loop",
+            true
+          ],
+          [
+            79,
+            9,
+            "move occurs because `s` has type `String`, which does not implement the `Copy` trait",
+            false
+          ]
+        ]
+      },
+      "read": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__read(&s);",
+        "spans": []
+      }
+    },
+    {
+      "key": [
+        "state",
+        "rustviz-plugin/tests/join_dot_fallback_1612.rs",
+        "in_loop",
+        57,
+        "s",
+        [
+          "in_loop",
+          0
+        ],
+        "move"
+      ],
+      "leave": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__take(s); return __mk();",
+        "spans": []
+      },
+      "original": [
+        "state",
+        "probe met itself in loop",
+        "rustviz-plugin/tests/join_dot_fallback_1612.rs",
+        57,
+        "s",
+        "move",
+        "E0382",
+        "Holds",
+        "in_loop",
+        50,
+        [
+          56,
+          57
+        ],
+        53,
+        null,
+        [
+          "in_loop",
+          0
+        ],
+        [
+          "in_loop",
+          0
+        ],
+        [
+          [
+            53,
+            3,
+            "Branch",
+            [
+              [
+                "Move",
+                "t\u208d22\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            57,
+            3,
+            "Assign",
+            [
+              [
+                "Store",
+                "t\u208d41\u208e"
+              ],
+              [
+                "Copy",
+                "b"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            "s",
+            50,
+            1,
+            [
+              true,
+              false,
+              true,
+              false
+            ],
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            },
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            "Argument"
+          ]
+        ],
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "s",
+            "var": "s"
+          }
+        },
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `s`",
+            [
+              50,
+              51,
+              57
+            ]
+          ]
+        ]
+      ],
+      "prior": [
+        [
+          57,
+          8,
+          "value moved here, in previous iteration of loop",
+          true
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "errors": [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `s`",
+            [
+              50,
+              51,
+              57
+            ]
+          ]
+        ],
+        "expression": "__take(s);",
+        "spans": [
+          [
+            51,
+            5,
+            "inside of this loop",
+            false
+          ],
+          [
+            57,
+            8,
+            "value moved here, in previous iteration of loop",
+            true
+          ],
+          [
+            50,
+            12,
+            "move occurs because `s` has type `String`, which does not implement the `Copy` trait",
+            false
+          ]
+        ]
+      },
+      "read": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__read(&s);",
+        "spans": []
+      }
+    },
+    {
+      "key": [
+        "state",
+        "rustviz-plugin/tests/learner/iter_peekable_digits.rs",
+        "main",
+        17,
+        "tokens",
+        [
+          "main",
+          2
+        ],
+        "move"
+      ],
+      "leave": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__take(tokens); return __mk();",
+        "spans": []
+      },
+      "original": [
+        "state",
+        "probe met itself in loop",
+        "rustviz-plugin/tests/learner/iter_peekable_digits.rs",
+        17,
+        "tokens",
+        "move",
+        "E0382",
+        "Holds",
+        "main",
+        4,
+        [
+          16,
+          17
+        ],
+        87,
+        null,
+        [
+          "main",
+          2
+        ],
+        [
+          "main",
+          2
+        ],
+        [
+          [
+            6,
+            3,
+            "Other",
+            [
+              [
+                "Close",
+                "t\u208d20\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            17,
+            27,
+            "Assign",
+            [
+              [
+                "Store",
+                "t\u208d55\u208e"
+              ],
+              [
+                "Borrow",
+                "tokens"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            "tokens",
+            4,
+            9,
+            [
+              true,
+              true,
+              true,
+              true
+            ],
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            },
+            true,
+            true,
+            false,
+            [],
+            [],
+            [],
+            "Binding"
+          ]
+        ],
+        [
+          true,
+          true,
+          true,
+          true
+        ],
+        {
+          "noun": "Vec",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 7,
+              "projection": []
+            },
+            "text": "tokens",
+            "var": "tokens"
+          }
+        },
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `tokens`",
+            [
+              4,
+              5,
+              17
+            ]
+          ]
+        ]
+      ],
+      "prior": [
+        [
+          17,
+          8,
+          "value moved here, in previous iteration of loop",
+          true
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "errors": [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `tokens`",
+            [
+              4,
+              5,
+              17
+            ]
+          ]
+        ],
+        "expression": "__take(tokens);",
+        "spans": [
+          [
+            5,
+            5,
+            "inside of this loop",
+            false
+          ],
+          [
+            17,
+            8,
+            "value moved here, in previous iteration of loop",
+            true
+          ],
+          [
+            4,
+            9,
+            "move occurs because `tokens` has type `Vec<String>`, which does not implement the `Copy` trait",
+            false
+          ]
+        ]
+      },
+      "read": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__read(&tokens);",
+        "spans": []
+      }
+    },
+    {
+      "key": [
+        "state",
+        "rustviz-plugin/tests/loop_break_after_move.rs",
+        "with_else",
+        30,
+        "t",
+        [
+          "with_else",
+          0
+        ],
+        "move"
+      ],
+      "leave": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__take(t); return __mk();",
+        "spans": []
+      },
+      "original": [
+        "state",
+        "probe met itself in loop",
+        "rustviz-plugin/tests/loop_break_after_move.rs",
+        30,
+        "t",
+        "move",
+        "E0382",
+        "Holds",
+        "with_else",
+        22,
+        [
+          29,
+          30
+        ],
+        22,
+        null,
+        [
+          "with_else",
+          0
+        ],
+        [
+          "with_else",
+          0
+        ],
+        [
+          [
+            26,
+            3,
+            "Other",
+            [
+              [
+                "Close",
+                "t\u208d12\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            30,
+            18,
+            "Call",
+            [
+              [
+                "Store",
+                "t\u208d22\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            "t",
+            22,
+            1,
+            [
+              true,
+              false,
+              true,
+              false
+            ],
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            },
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            "Binding"
+          ]
+        ],
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "t",
+            "var": "t"
+          }
+        },
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `t`",
+            [
+              22,
+              24,
+              30
+            ]
+          ]
+        ]
+      ],
+      "prior": [
+        [
+          30,
+          8,
+          "value moved here, in previous iteration of loop",
+          true
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "errors": [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `t`",
+            [
+              22,
+              24,
+              30
+            ]
+          ]
+        ],
+        "expression": "__take(t);",
+        "spans": [
+          [
+            24,
+            5,
+            "inside of this loop",
+            false
+          ],
+          [
+            30,
+            8,
+            "value moved here, in previous iteration of loop",
+            true
+          ],
+          [
+            22,
+            9,
+            "move occurs because `t` has type `String`, which does not implement the `Copy` trait",
+            false
+          ]
+        ]
+      },
+      "read": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__read(&t);",
+        "spans": []
+      }
+    },
+    {
+      "key": [
+        "state",
+        "rustviz-plugin/tests/loop_break_value_in_branch.rs",
+        "main",
+        22,
+        "b",
+        [
+          "main",
+          3
+        ],
+        "move"
+      ],
+      "leave": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__take(b); return __mk();",
+        "spans": []
+      },
+      "original": [
+        "state",
+        "probe met itself in loop",
+        "rustviz-plugin/tests/loop_break_value_in_branch.rs",
+        22,
+        "b",
+        "move",
+        "E0382",
+        "Holds",
+        "main",
+        16,
+        [
+          21,
+          22
+        ],
+        61,
+        null,
+        [
+          "main",
+          3
+        ],
+        [
+          "main",
+          3
+        ],
+        [
+          [
+            19,
+            3,
+            "Other",
+            [
+              [
+                "Close",
+                "t\u208d24\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            22,
+            18,
+            "Call",
+            [
+              [
+                "Store",
+                "t\u208d31\u208e"
+              ]
+            ]
+          ]
+        ],
+        [
+          [
+            "b",
+            16,
+            16,
+            [
+              true,
+              false,
+              true,
+              false
+            ],
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            },
+            false,
+            true,
+            false,
+            [],
+            [],
+            [],
+            "Binding"
+          ]
+        ],
+        [
+          true,
+          false,
+          true,
+          false
+        ],
+        {
+          "noun": "String",
+          "owns": true,
+          "what": {
+            "place": {
+              "local": 9,
+              "projection": []
+            },
+            "text": "b",
+            "var": "b"
+          }
+        },
+        [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `b`",
+            [
+              16,
+              17,
+              22
+            ]
+          ]
+        ]
+      ],
+      "prior": [
+        [
+          22,
+          8,
+          "value moved here, in previous iteration of loop",
+          true
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "errors": [
+          [
+            "E0382",
+            "here",
+            "use of moved value: `b`",
+            [
+              16,
+              17,
+              22
+            ]
+          ]
+        ],
+        "expression": "__take(b);",
+        "spans": [
+          [
+            17,
+            13,
+            "inside of this loop",
+            false
+          ],
+          [
+            22,
+            8,
+            "value moved here, in previous iteration of loop",
+            true
+          ],
+          [
+            16,
+            9,
+            "move occurs because `b` has type `String`, which does not implement the `Copy` trait",
+            false
+          ]
+        ]
+      },
+      "read": {
+        "accepted": true,
+        "errors": [],
+        "expression": "__read(&b);",
+        "spans": []
+      }
+    }
+  ],
+  "unresolved": []
+}

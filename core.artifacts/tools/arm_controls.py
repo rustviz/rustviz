@@ -62,7 +62,8 @@ def check(name, src, old, new, expected=None):
     if p.returncode == 0:
         assert not expected, name
     else:
-        assert expected and {x["code"] for x in errors} == {expected}, (
+        codes = set(expected) if isinstance(expected, tuple) else {expected}
+        assert expected and {x["code"] for x in errors} == codes, (
             name,
             p.stderr[:340],
         )
@@ -142,6 +143,66 @@ fn test(a: bool) {
 
 
 def entrances():
+    # Both alternatives of one or-pattern lower the very same written
+    # guard. Test the two entries separately and the original together.
+    src = (tests / "rv3_1957_shared_payload_swap.rs").read_text()
+    alt = "A::X(n) | A::Y(n)"
+    assert src.count(alt) == 1
+    for variant, pat in enumerate([alt] + alt.split(" | ")):
+        text = src.replace(alt, pat)
+        for line, start in [
+            (86, "            std::mem::swap(&mut left, &mut right);"),
+            (87, "            n > 1"),
+        ]:
+            check(
+                f"or_{variant}_{line}_read",
+                text,
+                start,
+                "            let _=(&a, &b); " + start,
+            )
+            for name in ("a", "b"):
+                check(
+                    f"or_{variant}_{line}_{name}",
+                    text,
+                    start,
+                    "            drop(" + name + "); " + start,
+                    # Rustc also checks the next possible attempt
+                    # at the guard of the other alternative.
+                    ("E0505", "E0382") if variant == 0 else "E0505",
+                )
+    for extra in ("", "    let unused_probe = 0;\n"):
+        src = (
+            "fn pick_first<'a,'b>(x:&'a str, _y:&'b str)->&'a str {\n"
+            + extra
+            + "    x\n}\n"
+        )
+        check("unused_" + str(bool(extra)), src, "    x", "    let _ = _y.len(); x")
+    # The tests on either side of the invalidation use the same
+    # reference. A continuing stroke through the nested arm on
+    # the other side cannot be read on this arm.
+    for name, path, action, statement, code in [
+        (
+            "move_from_vec_holder",
+            "loan_returned_in_one_arm_1417",
+            "let s2 = s;",
+            "let _ = vr.len();",
+            "E0505",
+        ),
+        (
+            "write_through_vec",
+            "rv3_let_else_nested_ends",
+            "v.push(String::new());",
+            'println!("{p:?}");',
+            "E0502",
+        ),
+    ]:
+        src = (tests / (path + ".rs")).read_text()
+        if src.count(action) > 1:
+            start = src.index("fn condition_is_last_use()")
+            src = src[start : src.index("fn condition_is_last_use_nested()", start)]
+        check(name + "_before", src, action, statement + " " + action)
+        check(name + "_after", src, action, action + " " + statement, code)
+
     for first in (True, False):
         arms = ["c = &y;", 'println!("{}", c);']
         src = (

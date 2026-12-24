@@ -1,0 +1,282 @@
+[
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// #1467: a loop whose body leaves it on every pass (`break`, `return`)\n// never comes back round, but a `while` / `for` may not run its body at\n// all, and a `break` or `?` before an assignment may skip it. A value a\n// conditional above may have moved, then assigned in such a loop: the\n// join said the old value is dropped \"when it is assigned again\", and\n// with a let-chain the scope end said it is dropped unconditionally,\n// though when the loop doesn't run it is dropped at the scope end, if\n// the conditional didn't move it (a drop flag). A bare `loop` that\n// reaches the assignment first always runs it (`c`, `k`). Each loop's\n// note said it \"may run many times\"; it runs at most once.\n\nfn for_loop(n: i32) {\n    let mut a = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(a);\n    }\n    for _ in 0..n {\n        a = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_after_let_chain() {\n    let mut b = Some(String::from(\"a\"));\n    let go = b.is_some();\n    if let Some(x) = b && x.len() > 1 {\n    }\n    while go {\n        b = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn bare_loop(n: i32) {\n    let mut c = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(c);\n    }\n    loop {\n        c = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_let_return(v: Vec<i32>) {\n    let mut d = Some(String::from(\"a\"));\n    if v.len() > 1 {\n        drop(d);\n    }\n    let mut it = v.into_iter();\n    while let Some(_) = it.next() {\n        d = Some(String::from(\"b\"));\n        return;\n    }\n}\n\nfn labeled(n: i32) {\n    let mut e = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(e);\n    }\n    'outer: for _ in 0..n {\n        for _ in 0..n {\n            e = Some(String::from(\"b\"));\n            break 'outer;\n        }\n    }\n}\n\nfn break_before(n: i32) {\n    let mut f = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(f);\n    }\n    for i in 0..n {\n        if i > 5 {\n            break;\n        }\n        f = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn bare_loop_break_before(c: bool) {\n    let mut g = Some(String::from(\"a\"));\n    if c {\n        drop(g);\n    }\n    loop {\n        if c {\n            break;\n        }\n        g = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_if_else(c: bool) {\n    let mut h = Some(String::from(\"a\"));\n    if c {\n        drop(h);\n    }\n    while c {\n        if c {\n            h = Some(String::from(\"b\"));\n        } else {\n            h = Some(String::from(\"c\"));\n        }\n        break;\n    }\n}\n\nfn bare_loop_if_else(c: bool) {\n    let mut k = Some(String::from(\"a\"));\n    if c {\n        drop(k);\n    }\n    loop {\n        if c {\n            k = Some(String::from(\"b\"));\n        } else {\n            k = Some(String::from(\"c\"));\n        }\n        break;\n    }\n}\n\nfn try_before(n: Option<i32>) -> Option<i32> {\n    let mut w = Some(String::from(\"a\"));\n    if n.is_some() {\n        drop(w);\n    }\n    loop {\n        let _k = n?;\n        w = Some(String::from(\"b\"));\n        break;\n    }\n    Some(1)\n}\n\nfn match_arm(n: i32) {\n    let mut x = Some(String::from(\"a\"));\n    match n {\n        1 => drop(x),\n        _ => {}\n    }\n    for _ in 0..n {\n        x = Some(String::from(\"b\"));\n        break;\n    }\n}\n\n// A `let mut m;` local the loop assigns: there is no later iteration\n// for the assignment to drop an earlier one's value.\nfn let_local(n: i32) {\n    let mut m;\n    for _ in 0..n {\n        m = String::from(\"b\");\nlet _=m.len();         println!(\"{}\", m);\n        break;\n    }\n}\n\n// Moved before the loop, then assigned in it: after the loop it holds a\n// value only if the loop ran.\nfn moved_before(c: bool) {\n    let mut u = String::from(\"a\");\n    drop(u);\n    while c {\n        u = String::from(\"b\");\n        break;\n    }\n    u = String::from(\"c\");\n    println!(\"{}\", u);\n}\n\n// A struct field the loop assigns, and a whole struct.\nstruct P {\n    name: String,\n    n: i32,\n}\n\nfn field(c: bool) {\n    let mut p = P { name: String::from(\"a\"), n: 1 };\n    if c {\n        drop(p.name);\n    }\n    while c {\n        p.name = String::from(\"b\");\n        break;\n    }\n    println!(\"{}\", p.n);\n}\n\nfn whole(c: bool) {\n    let mut q = P { name: String::from(\"a\"), n: 1 };\n    if c {\n        drop(q);\n    }\n    while c {\n        q = P { name: String::from(\"b\"), n: 2 };\n        break;\n    }\n}\n\nfn main() {\n    for_loop(2);\n    while_after_let_chain();\n    bare_loop(2);\n    while_let_return(vec![1]);\n    labeled(2);\n    break_before(2);\n    bare_loop_break_before(true);\n    while_if_else(true);\n    bare_loop_if_else(true);\n    try_before(Some(2));\n    match_arm(3);\n    let_local(2);\n    moved_before(true);\n    field(true);\n    whole(true);\n}\n",
+    "test": "probe_0"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0381",
+        "spans": [
+          [
+            162,
+            7,
+            162,
+            8,
+            "`m` used here but it is possibly-uninitialized"
+          ],
+          [
+            158,
+            9,
+            158,
+            10,
+            "binding initialized here in some conditions"
+          ],
+          [
+            156,
+            9,
+            156,
+            14,
+            "binding declared here but left uninitialized"
+          ]
+        ]
+      }
+    ],
+    "source": "// #1467: a loop whose body leaves it on every pass (`break`, `return`)\n// never comes back round, but a `while` / `for` may not run its body at\n// all, and a `break` or `?` before an assignment may skip it. A value a\n// conditional above may have moved, then assigned in such a loop: the\n// join said the old value is dropped \"when it is assigned again\", and\n// with a let-chain the scope end said it is dropped unconditionally,\n// though when the loop doesn't run it is dropped at the scope end, if\n// the conditional didn't move it (a drop flag). A bare `loop` that\n// reaches the assignment first always runs it (`c`, `k`). Each loop's\n// note said it \"may run many times\"; it runs at most once.\n\nfn for_loop(n: i32) {\n    let mut a = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(a);\n    }\n    for _ in 0..n {\n        a = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_after_let_chain() {\n    let mut b = Some(String::from(\"a\"));\n    let go = b.is_some();\n    if let Some(x) = b && x.len() > 1 {\n    }\n    while go {\n        b = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn bare_loop(n: i32) {\n    let mut c = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(c);\n    }\n    loop {\n        c = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_let_return(v: Vec<i32>) {\n    let mut d = Some(String::from(\"a\"));\n    if v.len() > 1 {\n        drop(d);\n    }\n    let mut it = v.into_iter();\n    while let Some(_) = it.next() {\n        d = Some(String::from(\"b\"));\n        return;\n    }\n}\n\nfn labeled(n: i32) {\n    let mut e = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(e);\n    }\n    'outer: for _ in 0..n {\n        for _ in 0..n {\n            e = Some(String::from(\"b\"));\n            break 'outer;\n        }\n    }\n}\n\nfn break_before(n: i32) {\n    let mut f = Some(String::from(\"a\"));\n    if n > 1 {\n        drop(f);\n    }\n    for i in 0..n {\n        if i > 5 {\n            break;\n        }\n        f = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn bare_loop_break_before(c: bool) {\n    let mut g = Some(String::from(\"a\"));\n    if c {\n        drop(g);\n    }\n    loop {\n        if c {\n            break;\n        }\n        g = Some(String::from(\"b\"));\n        break;\n    }\n}\n\nfn while_if_else(c: bool) {\n    let mut h = Some(String::from(\"a\"));\n    if c {\n        drop(h);\n    }\n    while c {\n        if c {\n            h = Some(String::from(\"b\"));\n        } else {\n            h = Some(String::from(\"c\"));\n        }\n        break;\n    }\n}\n\nfn bare_loop_if_else(c: bool) {\n    let mut k = Some(String::from(\"a\"));\n    if c {\n        drop(k);\n    }\n    loop {\n        if c {\n            k = Some(String::from(\"b\"));\n        } else {\n            k = Some(String::from(\"c\"));\n        }\n        break;\n    }\n}\n\nfn try_before(n: Option<i32>) -> Option<i32> {\n    let mut w = Some(String::from(\"a\"));\n    if n.is_some() {\n        drop(w);\n    }\n    loop {\n        let _k = n?;\n        w = Some(String::from(\"b\"));\n        break;\n    }\n    Some(1)\n}\n\nfn match_arm(n: i32) {\n    let mut x = Some(String::from(\"a\"));\n    match n {\n        1 => drop(x),\n        _ => {}\n    }\n    for _ in 0..n {\n        x = Some(String::from(\"b\"));\n        break;\n    }\n}\n\n// A `let mut m;` local the loop assigns: there is no later iteration\n// for the assignment to drop an earlier one's value.\nfn let_local(n: i32) {\n    let mut m;\n    for _ in 0..n {\n        m = String::from(\"b\");\n        println!(\"{}\", m);\n        break;\n    }\nlet _=m.len(); }\n\n// Moved before the loop, then assigned in it: after the loop it holds a\n// value only if the loop ran.\nfn moved_before(c: bool) {\n    let mut u = String::from(\"a\");\n    drop(u);\n    while c {\n        u = String::from(\"b\");\n        break;\n    }\n    u = String::from(\"c\");\n    println!(\"{}\", u);\n}\n\n// A struct field the loop assigns, and a whole struct.\nstruct P {\n    name: String,\n    n: i32,\n}\n\nfn field(c: bool) {\n    let mut p = P { name: String::from(\"a\"), n: 1 };\n    if c {\n        drop(p.name);\n    }\n    while c {\n        p.name = String::from(\"b\");\n        break;\n    }\n    println!(\"{}\", p.n);\n}\n\nfn whole(c: bool) {\n    let mut q = P { name: String::from(\"a\"), n: 1 };\n    if c {\n        drop(q);\n    }\n    while c {\n        q = P { name: String::from(\"b\"), n: 2 };\n        break;\n    }\n}\n\nfn main() {\n    for_loop(2);\n    while_after_let_chain();\n    bare_loop(2);\n    while_let_return(vec![1]);\n    labeled(2);\n    break_before(2);\n    bare_loop_break_before(true);\n    while_if_else(true);\n    bare_loop_if_else(true);\n    try_before(Some(2));\n    match_arm(3);\n    let_local(2);\n    moved_before(true);\n    field(true);\n    whole(true);\n}\n",
+    "test": "probe_1"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn self_replace(mut b: Box<String>) {\n    *b = *b;\n}\n\nfn partial(p: (String, i32)) {\n    if true { drop(p.0); } else { drop(p); }\n}\n\nfn fully_consumed(p: (String, String)) {\n    if false { drop(p); } else { drop(p.0); drop(p.1); }\n}\n\nfn skipped_write(mut s: String) {\n    if false { s = String::from(\"skip\"); }\n    drop(s);\n}\n\nfn shared() {\n    let r;\n    if true { r = std::rc::Rc::new(String::from(\"shared\")); }\n}\n\nfn first_iteration() {\n    let s;\n    for _ in 0..2 {\n        s = String::new();\nlet _=s.len();         break;\n    }\n}\n",
+    "test": "probe_2"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0381",
+        "spans": [
+          [
+            29,
+            7,
+            29,
+            8,
+            "`s` used here but it is possibly-uninitialized"
+          ],
+          [
+            26,
+            9,
+            26,
+            10,
+            "binding initialized here in some conditions"
+          ],
+          [
+            24,
+            9,
+            24,
+            10,
+            "binding declared here but left uninitialized"
+          ]
+        ]
+      }
+    ],
+    "source": "fn self_replace(mut b: Box<String>) {\n    *b = *b;\n}\n\nfn partial(p: (String, i32)) {\n    if true { drop(p.0); } else { drop(p); }\n}\n\nfn fully_consumed(p: (String, String)) {\n    if false { drop(p); } else { drop(p.0); drop(p.1); }\n}\n\nfn skipped_write(mut s: String) {\n    if false { s = String::from(\"skip\"); }\n    drop(s);\n}\n\nfn shared() {\n    let r;\n    if true { r = std::rc::Rc::new(String::from(\"shared\")); }\n}\n\nfn first_iteration() {\n    let s;\n    for _ in 0..2 {\n        s = String::new();\n        break;\n    }\nlet _=s.len(); }\n",
+    "test": "probe_3"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0384",
+        "spans": [
+          [
+            26,
+            9,
+            26,
+            10,
+            "first assignment to `s`"
+          ],
+          [
+            29,
+            1,
+            29,
+            2,
+            "cannot assign twice to immutable variable"
+          ]
+        ]
+      }
+    ],
+    "source": "fn self_replace(mut b: Box<String>) {\n    *b = *b;\n}\n\nfn partial(p: (String, i32)) {\n    if true { drop(p.0); } else { drop(p); }\n}\n\nfn fully_consumed(p: (String, String)) {\n    if false { drop(p); } else { drop(p.0); drop(p.1); }\n}\n\nfn skipped_write(mut s: String) {\n    if false { s = String::from(\"skip\"); }\n    drop(s);\n}\n\nfn shared() {\n    let r;\n    if true { r = std::rc::Rc::new(String::from(\"shared\")); }\n}\n\nfn first_iteration() {\n    let s;\n    for _ in 0..2 {\n        s = String::new();\n        break;\n    }\ns=String::new(); }\n",
+    "test": "probe_4"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// An exit after a move and a nested conditional that gives the variable\n// a new value on every path (#1135): it owns the new value at the exit,\n// which drops it.\n\nfn ret(c1: bool, c2: bool) {\n    let mut a = String::from(\"init\");\n    if c1 {\n        drop(a);\n        if c2 {\n            a = String::from(\"x\");\n        } else {\n            a = String::from(\"y\");\n        }\n        return;\n    } else {\n        println!(\"{}\", a);\n    }\n}\n\nfn panics(c1: bool, c2: bool) {\n    let mut b = String::from(\"init\");\n    if c1 {\n        drop(b);\n        match c2 {\n            true => b = String::from(\"x\"),\n            false => b = String::from(\"y\"),\n        }\n        panic!(\"stop\");\n    }\n    println!(\"{}\", b);\n}\n\nfn deeper(c1: bool, c2: bool, c3: bool) {\n    let mut d = String::from(\"init\");\n    if c1 {\n        drop(d);\n        if c2 {\n            if c3 {\n                d = String::from(\"x\");\n            } else {\n                d = String::from(\"y\");\n            }\n        } else {\n            d = String::from(\"z\");\n        }\n        return;\n    }\n    println!(\"{}\", d);\n}\n\nfn in_arm(c1: bool, o: Option<String>) {\n    let mut e = String::from(\"init\");\n    match c1 {\n        true => {\n            drop(e);\n            if let Some(x) = o {\n                e = x;\n            } else {\nlet _=o.as_ref();                 e = String::new();\n            }\n            return;\n        }\n        false => println!(\"{}\", e),\n    }\n}\n\nfn next(v: Vec<bool>, c2: bool) {\n    for c in v {\n        let mut f = String::from(\"init\");\n        if c {\n            drop(f);\n            if c2 {\n                f = String::from(\"x\");\n            } else {\n                f = String::from(\"y\");\n            }\n            continue;\n        }\n        println!(\"{}\", f);\n    }\n}\n\nfn main() {\n    ret(true, true);\n    in_arm(true, None);\n    deeper(true, true, true);\n    next(vec![true], true);\n    panics(false, true);\n}\n",
+    "test": "probe_5"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(r#gen: String, c: bool) {\n    let r#gen = if c {\n        let r#gen = r#gen;\n        r#gen\n    } else {\nlet _=r#gen.as_str();         let mut r#gen = r#gen.clone();\n        r#gen.push('r');\n        r#gen\n    };\n    drop(r#gen);\n}\n",
+    "test": "probe_6"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "fn f(mut v: Vec<usize>, c: bool) {\n    v.push(\n        if c {\n            v.len()\n        } else {\nlet _=v.len();             v.capacity()\n        }\n    );\n    v.clear();\n}\n",
+    "test": "probe_7"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0499",
+        "spans": [
+          [
+            2,
+            5,
+            2,
+            6,
+            "first mutable borrow occurs here"
+          ],
+          [
+            6,
+            1,
+            6,
+            2,
+            "second mutable borrow occurs here"
+          ],
+          [
+            2,
+            7,
+            2,
+            11,
+            "first borrow later used by call"
+          ]
+        ]
+      }
+    ],
+    "source": "fn f(mut v: Vec<usize>, c: bool) {\n    v.push(\n        if c {\n            v.len()\n        } else {\nv.clear();             v.capacity()\n        }\n    );\n    v.clear();\n}\n",
+    "test": "probe_8"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            50,
+            6,
+            50,
+            9,
+            "move out of `p.b` occurs here"
+          ],
+          [
+            46,
+            14,
+            46,
+            16,
+            "borrow of `p` occurs here"
+          ],
+          [
+            44,
+            23,
+            44,
+            24,
+            "binding `p` declared here"
+          ],
+          [
+            50,
+            35,
+            50,
+            39,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "pub struct Pair { a: String, b: String }\n\npub fn alone(s: String, c: bool) {\n    let r = &s;\n    if c {\n        drop(s);\n    } else {\n        println!(\"{r}\");\n    }\n}\n\npub fn other_branch(s: String, n: usize) -> usize {\n    let r = &s;\n    let r2 = &s;\n    let mut k = 0;\n    if n > 3 {\n        k = r2.len();\n    } else {\n        k += 1;\n    }\n    k + r.len()\n}\n\npub fn holder_written_again(s: String, t: String, c: bool) -> usize {\n    let r = &s;\n    let mut r2 = &s;\n    if c {\n        r2 = &t;\n    }\n    r2.len() + r.len()\n}\n\npub fn perhaps_another(s: String, t: String, c: bool, d: bool) {\n    let r = if c { &s } else { &t };\n    let r2 = &s;\n    if d {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn part_and_whole(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p;\n    if c {\n        println!(\"no\");\n    } else {\ndrop(p.b);         println!(\"{}\", r2.b);\n    }\n    println!(\"{r}\");\n}\n\npub fn other_field(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p.b;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn passed_on(s: String, c: bool) {\n    let r = &s;\n    let last = r;\n    let r2 = &s;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{last}\");\n}\n",
+    "test": "probe_9"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "pub struct Pair { a: String, b: String }\n\npub fn alone(s: String, c: bool) {\n    let r = &s;\n    if c {\n        drop(s);\n    } else {\n        println!(\"{r}\");\n    }\n}\n\npub fn other_branch(s: String, n: usize) -> usize {\n    let r = &s;\n    let r2 = &s;\n    let mut k = 0;\n    if n > 3 {\n        k = r2.len();\n    } else {\n        k += 1;\n    }\n    k + r.len()\n}\n\npub fn holder_written_again(s: String, t: String, c: bool) -> usize {\n    let r = &s;\n    let mut r2 = &s;\n    if c {\n        r2 = &t;\n    }\n    r2.len() + r.len()\n}\n\npub fn perhaps_another(s: String, t: String, c: bool, d: bool) {\n    let r = if c { &s } else { &t };\n    let r2 = &s;\n    if d {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn part_and_whole(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{}\", r2.b);\ndrop(p.b);     }\n    println!(\"{r}\");\n}\n\npub fn other_field(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p.b;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn passed_on(s: String, c: bool) {\n    let r = &s;\n    let last = r;\n    let r2 = &s;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{last}\");\n}\n",
+    "test": "probe_10"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0505",
+        "spans": [
+          [
+            51,
+            6,
+            51,
+            9,
+            "move out of `p.a` occurs here"
+          ],
+          [
+            45,
+            13,
+            45,
+            17,
+            "borrow of `p.a` occurs here"
+          ],
+          [
+            44,
+            23,
+            44,
+            24,
+            "binding `p` declared here"
+          ],
+          [
+            52,
+            16,
+            52,
+            17,
+            "borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "pub struct Pair { a: String, b: String }\n\npub fn alone(s: String, c: bool) {\n    let r = &s;\n    if c {\n        drop(s);\n    } else {\n        println!(\"{r}\");\n    }\n}\n\npub fn other_branch(s: String, n: usize) -> usize {\n    let r = &s;\n    let r2 = &s;\n    let mut k = 0;\n    if n > 3 {\n        k = r2.len();\n    } else {\n        k += 1;\n    }\n    k + r.len()\n}\n\npub fn holder_written_again(s: String, t: String, c: bool) -> usize {\n    let r = &s;\n    let mut r2 = &s;\n    if c {\n        r2 = &t;\n    }\n    r2.len() + r.len()\n}\n\npub fn perhaps_another(s: String, t: String, c: bool, d: bool) {\n    let r = if c { &s } else { &t };\n    let r2 = &s;\n    if d {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn part_and_whole(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{}\", r2.b);\ndrop(p.a);     }\n    println!(\"{r}\");\n}\n\npub fn other_field(p: Pair, c: bool) {\n    let r = &p.a;\n    let r2 = &p.b;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{r}\");\n}\n\npub fn passed_on(s: String, c: bool) {\n    let r = &s;\n    let last = r;\n    let r2 = &s;\n    if c {\n        println!(\"no\");\n    } else {\n        println!(\"{r2}\");\n    }\n    println!(\"{last}\");\n}\n",
+    "test": "probe_11"
+  },
+  {
+    "accepted": false,
+    "errors": [
+      {
+        "code": "E0502",
+        "spans": [
+          [
+            21,
+            7,
+            21,
+            8,
+            "immutable borrow occurs here"
+          ],
+          [
+            16,
+            21,
+            16,
+            27,
+            "mutable borrow occurs here"
+          ],
+          [
+            13,
+            9,
+            13,
+            10,
+            "mutable borrow later used here"
+          ]
+        ]
+      }
+    ],
+    "source": "// shape: control flow: a match arm placed after its continuation in source row order.\n// Found by str8 (CR50).\nfn touch(s: &mut String) {\n    s.push('!');\n}\n\nfn loop_match_arm_before_top() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let mut r = &mut a;\n    let mut step = 0;\n    loop {\n        r.push('.');\n        match step {\n            0 => {\n                r = &mut b;\n                step = 1;\n            }\n            _ => break,\n        }\nlet _=b.len();     }\n    println!(\"{} {}\", a, b);\n}\n\nfn call_continuation_above_arms(flag: bool) {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let r = &mut a;\n    match flag {\n        true => r.push('+'),\n        false => println!(\"{}\", r),\n    }\n    touch(match flag {\n        true => &mut a,\n        false => &mut b,\n    });\n    println!(\"{} {}\", a, b);\n}\n\nfn main() {\n    loop_match_arm_before_top();\n    call_continuation_above_arms(true);\n    call_continuation_above_arms(false);\n}\n",
+    "test": "probe_12"
+  },
+  {
+    "accepted": true,
+    "errors": [],
+    "source": "// shape: control flow: a match arm placed after its continuation in source row order.\n// Found by str8 (CR50).\nfn touch(s: &mut String) {\n    s.push('!');\n}\n\nfn loop_match_arm_before_top() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let mut r = &mut a;\n    let mut step = 0;\n    loop {\n        r.push('.');\n        match step {\n            0 => {\n                r = &mut b;\n                step = 1;\n            }\n            _ => break,\n        }\n    }\nlet _=b.len();     println!(\"{} {}\", a, b);\n}\n\nfn call_continuation_above_arms(flag: bool) {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let r = &mut a;\n    match flag {\n        true => r.push('+'),\n        false => println!(\"{}\", r),\n    }\n    touch(match flag {\n        true => &mut a,\n        false => &mut b,\n    });\n    println!(\"{} {}\", a, b);\n}\n\nfn main() {\n    loop_match_arm_before_top();\n    call_continuation_above_arms(true);\n    call_continuation_above_arms(false);\n}\n",
+    "test": "probe_13"
+  }
+]

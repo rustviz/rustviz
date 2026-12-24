@@ -1,0 +1,158 @@
+{
+  "dashed": [
+    11619,
+    2371
+  ],
+  "error elsewhere": [
+    40676,
+    4114
+  ],
+  "exact state": [
+    853,
+    258
+  ],
+  "exact word": [
+    31,
+    9
+  ],
+  "other error": [
+    189928,
+    4347
+  ],
+  "point bound": [
+    147225,
+    4447
+  ],
+  "point different body": [
+    836,
+    123
+  ],
+  "point different declaration": [
+    608,
+    114
+  ],
+  "point no HIR column": [
+    25,
+    12
+  ],
+  "q matched": [
+    147211,
+    4447
+  ],
+  "q no solid line": [
+    26045,
+    2342
+  ],
+  "q other binding": [
+    371,
+    107
+  ],
+  "q unreachable": [
+    4517,
+    849
+  ],
+  "raw state": [
+    2015,
+    400
+  ],
+  "raw unexplained-read": [
+    82,
+    36
+  ],
+  "raw word": [
+    247,
+    70
+  ],
+  "solid": [
+    165994,
+    4461
+  ],
+  "state agree bound": [
+    360553,
+    4447
+  ],
+  "state agree different body": [
+    839,
+    88
+  ],
+  "state agree different declaration": [
+    732,
+    83
+  ],
+  "state agree no HIR column": [
+    33,
+    12
+  ],
+  "state different body": [
+    669,
+    87
+  ],
+  "state different declaration": [
+    493,
+    80
+  ],
+  "state point also disagrees": [
+    38,
+    17
+  ],
+  "state probe met itself in loop": [
+    801,
+    239
+  ],
+  "state same next Code": [
+    4,
+    2
+  ],
+  "state same row Code": [
+    4,
+    1
+  ],
+  "state same row Silent": [
+    6,
+    2
+  ],
+  "unexplained-read different body": [
+    63,
+    25
+  ],
+  "unexplained-read different declaration": [
+    19,
+    11
+  ],
+  "without words": [
+    15728,
+    2190
+  ],
+  "word agree bound": [
+    49095,
+    3378
+  ],
+  "word agree different declaration": [
+    84,
+    32
+  ],
+  "word different declaration": [
+    216,
+    61
+  ],
+  "word point also disagrees": [
+    6,
+    3
+  ],
+  "word same next Code": [
+    4,
+    2
+  ],
+  "word same row Code": [
+    4,
+    1
+  ],
+  "word same row Silent": [
+    6,
+    2
+  ],
+  "word word disagrees with chosen instruction": [
+    11,
+    4
+  ]
+}

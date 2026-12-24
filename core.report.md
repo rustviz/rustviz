@@ -2,7 +2,9 @@
 
 ## Current answer
 
-The new core draws all 127 Book programs. All 4,486 programs in `rustviz-plugin/tests` and 220 reader programs gave two parseable SVG panels on the first full render. The old `facts` and `account` trees have been deleted. There are still conflicts with rustc on the lines. A successful render and a good explanation are separate results.
+The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [branch entrance run](core.artifacts/round4/arm-starts/README.md) drew all 4,486 test inputs, 220 reader inputs and 57 extra controls. The latest [outside release check](core.artifacts/round4/written-forks/release/summary.md) was on 54h. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
+
+**The accuracy goal is still open.** In particular, putting a short-circuit expression on two rows can change what the caller is told. Reformatting a match can add a temporary. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
 ## How to follow one mark
 
@@ -172,3 +174,9 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 [56p](core.artifacts/round4/arm-forks/README.md) distinguishes the holder's possible end at a choice from the lender's definite end on an arm. 690 such holder positions in 341 programs have both compiler witnesses. Holder returns off a stroke went from 58 to five, with ten more in columns without any stroke. 165 changed pages have the expected cause. One page failed the comparison. A loop uses the name `best` again, but the current reference has ended. Strict reports fell from 5,779 to 5,771 while the number of affected programs rose from 1,508 to 1,537. [Tests of written names and both positions of the arrow](core.artifacts/judge/README.md) leave 2,973 reports in 1,169 programs. Two marks in a parenthesized dereference still name “the call”.
 
 [56r](core.artifacts/round4/arm-held/README.md) repairs the loop binding. Fourteen pages changed from 56p, all at the choice. The comparison with 56o now accounts for all 178 changes. The five detached holders and three detached lenders are retained as open cases.
+
+## Where a branch begins
+
+[57b](core.artifacts/round4/arm-starts/README.md) restores 1,554 missing states in 592 programs, including 237 borrow statements. None of the previous distinct states disappeared. Of 4,762 existing pages, 646 changed. Replaying the two changes accounts for every one. The occupied arm stays visible with the arms reversed and with an extra block. A reference invalidated by a write or a move stays off that path. Five of the eight original comparisons now agree directly.
+
+The same strict review rose from 5,771 to 5,787 findings. The [22 additions and six removals](core.artifacts/round4/arm-starts/branch-review.json) have separate evidence. The 37-rule reader fell from 368 to 364, while the 49-rule reader stayed at 551. All 192 active plugin tests passed. Three were ignored. [Counting all three crates](core.artifacts/round4/arm-starts/README.md#current-size) gives 23,280 lines by the supplied measure.

@@ -1,0 +1,363 @@
+{
+  "cases": [
+    {
+      "body": "swap_in_guard",
+      "comparison": "same span and loans on root",
+      "line": 86,
+      "missing": 46,
+      "observed": "missing on one way",
+      "positions": [
+        {
+          "active": [
+            0,
+            1,
+            10,
+            11
+          ],
+          "line": 86,
+          "location": [
+            7,
+            4
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                2
+              ],
+              "kind": "Shared",
+              "loan": 0,
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "point": 32,
+          "span": [
+            2185,
+            2222
+          ],
+          "ways": [
+            33
+          ]
+        },
+        {
+          "active": [
+            0,
+            1,
+            4,
+            5
+          ],
+          "line": 86,
+          "location": [
+            6,
+            4
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                2
+              ],
+              "kind": "Shared",
+              "loan": 0,
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "point": 46,
+          "span": [
+            2185,
+            2222
+          ],
+          "ways": [
+            47
+          ]
+        }
+      ],
+      "program": "rv3_1957_shared_payload_swap",
+      "slot": 2
+    },
+    {
+      "body": "swap_in_guard",
+      "comparison": "same span and loans on root",
+      "line": 87,
+      "missing": 90,
+      "observed": "missing on one way",
+      "positions": [
+        {
+          "active": [
+            0,
+            1,
+            10,
+            11
+          ],
+          "line": 87,
+          "location": [
+            12,
+            5
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                2
+              ],
+              "kind": "Shared",
+              "loan": 0,
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "point": 80,
+          "span": [
+            2236,
+            2237
+          ],
+          "ways": [
+            81
+          ]
+        },
+        {
+          "active": [
+            0,
+            1,
+            4,
+            5
+          ],
+          "line": 87,
+          "location": [
+            9,
+            5
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                2
+              ],
+              "kind": "Shared",
+              "loan": 0,
+              "place": {
+                "local": 2,
+                "projection": []
+              },
+              "store": {
+                "local": 4,
+                "projection": []
+              }
+            }
+          ],
+          "point": 90,
+          "span": [
+            2236,
+            2237
+          ],
+          "ways": [
+            92
+          ]
+        }
+      ],
+      "program": "rv3_1957_shared_payload_swap",
+      "slot": 2
+    },
+    {
+      "body": "swap_in_guard",
+      "comparison": "same span and loans on root",
+      "line": 86,
+      "missing": 46,
+      "observed": "missing on one way",
+      "positions": [
+        {
+          "active": [
+            0,
+            1,
+            10,
+            11
+          ],
+          "line": 86,
+          "location": [
+            7,
+            4
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                5
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "store": {
+                "local": 5,
+                "projection": []
+              }
+            }
+          ],
+          "point": 32,
+          "span": [
+            2185,
+            2222
+          ],
+          "ways": [
+            33
+          ]
+        },
+        {
+          "active": [
+            0,
+            1,
+            4,
+            5
+          ],
+          "line": 86,
+          "location": [
+            6,
+            4
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                5
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "store": {
+                "local": 5,
+                "projection": []
+              }
+            }
+          ],
+          "point": 46,
+          "span": [
+            2185,
+            2222
+          ],
+          "ways": [
+            47
+          ]
+        }
+      ],
+      "program": "rv3_1957_shared_payload_swap",
+      "slot": 3
+    },
+    {
+      "body": "swap_in_guard",
+      "comparison": "same span and loans on root",
+      "line": 87,
+      "missing": 90,
+      "observed": "missing on one way",
+      "positions": [
+        {
+          "active": [
+            0,
+            1,
+            10,
+            11
+          ],
+          "line": 87,
+          "location": [
+            12,
+            5
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                5
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "store": {
+                "local": 5,
+                "projection": []
+              }
+            }
+          ],
+          "point": 80,
+          "span": [
+            2236,
+            2237
+          ],
+          "ways": [
+            81
+          ]
+        },
+        {
+          "active": [
+            0,
+            1,
+            4,
+            5
+          ],
+          "line": 87,
+          "location": [
+            9,
+            5
+          ],
+          "on_place": [
+            {
+              "at": [
+                2,
+                5
+              ],
+              "kind": "Shared",
+              "loan": 1,
+              "place": {
+                "local": 3,
+                "projection": []
+              },
+              "store": {
+                "local": 5,
+                "projection": []
+              }
+            }
+          ],
+          "point": 90,
+          "span": [
+            2236,
+            2237
+          ],
+          "ways": [
+            92
+          ]
+        }
+      ],
+      "program": "rv3_1957_shared_payload_swap",
+      "slot": 3
+    }
+  ],
+  "totals": {
+    "same span and loans on root": 4
+  }
+}

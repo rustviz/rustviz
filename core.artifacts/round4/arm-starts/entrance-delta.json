@@ -1,0 +1,30 @@
+{
+  "gained": {
+    "Carrier": 50,
+    "Empty": 64,
+    "Guard": 19,
+    "Held": 893,
+    "Lent": 237,
+    "Moved": 144,
+    "Reference": 161,
+    "Reserved": 1
+  },
+  "rows": {
+    "newly visible": [
+      1554,
+      592
+    ],
+    "only silent or waiting": [
+      1611,
+      442
+    ],
+    "same state": [
+      2867,
+      582
+    ],
+    "same states with different multiplicity": [
+      45,
+      26
+    ]
+  }
+}
