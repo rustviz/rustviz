@@ -55,12 +55,24 @@ def run(key):
     names={b['body']:b['name'] for b in checks['rustc']}
     rows=[]
     tally=Counter()
+    changes=[]
+    path=outer/'truth-programs'/(key+'.json.gz')
+    original=json.loads(gzip.decompress(path.read_bytes()))['rows'] if path.exists() else None
+    if original is not None: assert len(original)==len(results),key
     for j,(mid,sentence,kind,form,a) in enumerate(results):
-        if a.v!='contradicted': continue
-        tally[mid,a.v,kind,form,a.way,a.cause or '']+=1
+        grade=(a.v,a.why,a.way,a.cause)
+        if original is not None:
+            before=original[j]
+            assert before[:4]==[mid,sentence,kind,form], (key,j,mid)
+            if before[4]!=a.v or before[6:]!=list(grade[2:]):
+                changes.append([key,j,mid,sentence,kind,form,before[4:],grade])
+            grade=before[4:]
+        verdict,why,way,cause=grade
+        if verdict!='contradicted': continue
+        tally[mid,verdict,kind,form,way,cause or '']+=1
         mark=by_id.get(mid)
-        row={'id':mid,'file':key,'kind':kind,'form':form,'cause':a.cause,
-             'available':[b.name for b in checker.bodies],'way':a.way,'text':sentence,'why':a.why,'page':data['claims'].get(raw_id.get(mid,mid)),
+        row={'id':mid,'file':key,'kind':kind,'form':form,'cause':cause,
+             'available':[b.name for b in checker.bodies],'way':way,'text':sentence,'why':why,'page':data['claims'].get(raw_id.get(mid,mid)),
              'translated':page['claims'].get(raw_id.get(mid,mid))}
         if mark:
             row.update(body=names.get(mark['body']),on=mark['on'],mark=mark['kind'],proof=mark['reason'])
@@ -80,19 +92,23 @@ def run(key):
     frame.clear()
     if tally!=raw_answers[key]:
         return key,rows,[str(tally-raw_answers[key])[:215],str(raw_answers[key]-tally)[:215]]
-    return key,rows,None
+    return key,rows,None,changes
 
 if __name__=='__main__':
     keys=sorted(raw_answers)[:limit]
     total=0
     failed=[]
+    drift=[]
     tag='trace-test' if limit else 'trace'
     print(len(keys),'programs,',sum(sum(raw_answers[k].values()) for k in keys),'verdicts',flush=True)
     with ProcessPoolExecutor(int(os.environ['STEVEDORE_THREADS'])) as pool,(outer/(tag+'.jsonl')).open('w') as out:
-        for ix,(k,rows,err) in enumerate(pool.map(run,keys,chunksize=1)):
+        for ix,(k,rows,err,*diff) in enumerate(pool.map(run,keys,chunksize=1)):
             if err:failed.append([k,err])
+            if diff:drift.extend(diff[0])
             total+=len(rows)
             for r in rows:print(json.dumps(r,separators=(',',':'),ensure_ascii=False),file=out)
             if ix%500==499:print(ix+1,total,len(failed),flush=True)
     (outer/(tag+'-differences.json')).write_text(json.dumps(failed,indent=2)+'\n')
+    (outer/(tag+'-replay.json')).write_text(json.dumps(drift,indent=2,ensure_ascii=False)+'\n')
+    print('changes on repeat of the same questions:',len(drift),'in',len({x[0] for x in drift}),'programs')
     print('observed',total,'differing programs',len(failed),str(failed[:1])[:215])

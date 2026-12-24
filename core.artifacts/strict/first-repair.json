@@ -1,0 +1,497 @@
+{
+  "cases": {
+    "all": [
+      10398,
+      2648
+    ],
+    "review": [
+      8257,
+      2253
+    ],
+    "measurement": [
+      2141,
+      951
+    ],
+    "review release of a loan": [
+      1449,
+      411
+    ],
+    "review origin and destination of a borrow": [
+      1340,
+      364
+    ],
+    "review operand classified as read": [
+      938,
+      726
+    ],
+    "measurement read and write on one mark": [
+      833,
+      530
+    ],
+    "review target and holders of a loan": [
+      748,
+      344
+    ],
+    "measurement kind 13 names no unused holder": [
+      692,
+      375
+    ],
+    "review destruction and remaining value": [
+      676,
+      403
+    ],
+    "review destination of an operand": [
+      664,
+      170
+    ],
+    "review passage endpoints": [
+      629,
+      345
+    ],
+    "review state at geometric junction": [
+      628,
+      357
+    ],
+    "review state at insertion on line": [
+      445,
+      236
+    ],
+    "measurement no longer live at entry of arm": [
+      387,
+      142
+    ],
+    "review placement of scope exit": [
+      366,
+      208
+    ],
+    "measurement compiler raw pointer type": [
+      225,
+      17
+    ],
+    "review state when a parameter arrives": [
+      209,
+      125
+    ],
+    "review branch condition": [
+      89,
+      54
+    ],
+    "review duration of a loan": [
+      43,
+      13
+    ],
+    "review move building": [
+      25,
+      12
+    ],
+    "review reason changes": [
+      5,
+      5
+    ],
+    "measurement different declaration": [
+      4,
+      3
+    ],
+    "review move result": [
+      3,
+      1
+    ]
+  },
+  "examples": {
+    "measurement read and write on one mark": [
+      "measurement",
+      "read and write on one mark",
+      "adapter_loops_on_mut_1066",
+      "x@b8_p0@L9:dot:acquire+test",
+      "reason",
+      "reads",
+      "act",
+      "what x points to is written on L9",
+      [
+        {
+          "local": 21,
+          "projection": [
+            "deref"
+          ]
+        },
+        {
+          "Inspect": [
+            8,
+            "Copy",
+            [
+              12,
+              6
+            ]
+          ],
+          "Change": [
+            8,
+            "Assignment",
+            [
+              14,
+              0
+            ]
+          ]
+        },
+        9
+      ]
+    ],
+    "review target and holders of a loan": [
+      "review",
+      "target and holders of a loan",
+      "advanced_deref2",
+      "y@L3-8:bracket:partial_privilege",
+      "holder",
+      "points",
+      "place",
+      "L5-6: on a path here y borrows c, not x",
+      [
+        "IsReference",
+        [
+          "Line"
+        ]
+      ]
+    ],
+    "review operand classified as read": [
+      "review",
+      "operand classified as read",
+      "advanced_deref2",
+      "y@L7:dot:acquire+test",
+      "reason",
+      "reads",
+      "act",
+      "what y points to is written on L7",
+      [
+        "Reads",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "measurement kind 13 names no unused holder": [
+      "measurement",
+      "kind 13 names no unused holder",
+      "advanced_deref2",
+      "y>x@L3:arrow:mutable_die",
+      "arrow",
+      "oneend",
+      "one end",
+      "it doesn't name y: nothing in it goes from y to x",
+      [
+        [
+          3,
+          {
+            "End": 0
+          },
+          {
+            "Column": [
+              2,
+              5
+            ]
+          },
+          {
+            "Column": [
+              1,
+              5
+            ]
+          }
+        ]
+      ]
+    ],
+    "review release of a loan": [
+      "review",
+      "release of a loan",
+      "aggregate_hold_end_1941",
+      "copy@b20_p8>a@b20_p10@L157:arrow:static_die",
+      "until",
+      "ends",
+      "until",
+      "no borrow of a is in force on L157: it ended before",
+      [
+        "BorrowEnds",
+        [
+          "End"
+        ]
+      ]
+    ],
+    "review state at geometric junction": [
+      "review",
+      "state at geometric junction",
+      "aggregate_hold_end_1941",
+      "b@b14_p5@L76:dot",
+      "state",
+      "readonly",
+      "state",
+      "rustc accepts `let _ = &mut b;` behind L76",
+      [
+        "Restricted",
+        [
+          "Junction"
+        ]
+      ]
+    ],
+    "review origin and destination of a borrow": [
+      "review",
+      "origin and destination of a borrow",
+      "aggregate_hold_end_1941",
+      "a@b20_p10@L157:dot:borrow+return",
+      "holder",
+      "lend",
+      "state",
+      "rustc makes no borrow of a on L157",
+      [
+        "BorrowMade",
+        [
+          "Access",
+          "End"
+        ]
+      ]
+    ],
+    "review destination of an operand": [
+      "review",
+      "destination of an operand",
+      "aggregate_hold_end_1941",
+      "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+      "move",
+      "moves",
+      "act",
+      "nothing is done with pair on L153",
+      [
+        "CopiedTo",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review placement of scope exit": [
+      "review",
+      "placement of scope exit",
+      "aggregate_hold_end_1941",
+      "pair@b20_p5@L153:dot:acquire+duplicate+owner_go_out_of_scope",
+      "drop",
+      "scope",
+      "scope",
+      "pair's scope ends on L157, not on L153",
+      [
+        "OutOfScope",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review passage endpoints": [
+      "review",
+      "passage endpoints",
+      "aggregate_hold_end_1941",
+      "EMPTY>caller@L166:arrow:static_borrow",
+      "arrow",
+      "arrow",
+      "arrow",
+      "it doesn't name caller: nothing in it goes from EMPTY to caller",
+      [
+        "",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review duration of a loan": [
+      "review",
+      "duration of a loan",
+      "aggregate_iterator_controls_agg7",
+      "first@L22:dot:borrow",
+      "until",
+      "stretches",
+      "kept",
+      "behind L22 the borrow is still in force: a hidden value, r keeps it",
+      [
+        "MayComeFrom",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review move building": [
+      "review",
+      "move building",
+      "aggregate_operand_loans_1657",
+      "r@b24_p2>pair@L83:arrow:copy",
+      "move",
+      "building",
+      "act",
+      "nothing is done with what r points to on L83",
+      [
+        "CopiedIntoNew",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "measurement compiler raw pointer type": [
+      "measurement",
+      "compiler raw pointer type",
+      "aggregate_reborrow_1657",
+      "address@L42-43:line:partial_privilege",
+      "state",
+      "value",
+      "type",
+      "L42-43: address is a `*const i32`, not a raw pointer",
+      [
+        {
+          "local": 6,
+          "projection": []
+        },
+        "*const i32"
+      ]
+    ],
+    "review state when a parameter arrives": [
+      "review",
+      "state when a parameter arrives",
+      "alias_d_slot_capture",
+      "m@b6_p1@L14:dot:acquire+parameter",
+      "state",
+      "value",
+      "type",
+      "m is a `&mut &i32`, not a immutable reference",
+      [
+        "Holds",
+        [
+          "Access",
+          "Entry"
+        ]
+      ]
+    ],
+    "review state at insertion on line": [
+      "review",
+      "state at insertion on line",
+      "anonymous_copy_source",
+      "(temporary)@L7-8:line:full_privilege_uninit",
+      "state",
+      "partly",
+      "state",
+      "L7-8: nothing of the temporary on L5 moved out",
+      [
+        "MovedOut",
+        [
+          "Line"
+        ]
+      ]
+    ],
+    "measurement no longer live at entry of arm": [
+      "measurement",
+      "no longer live at entry of arm",
+      "arm_no_events_own_rows_843",
+      "name@L8:dot:return",
+      "until",
+      "ends",
+      "place",
+      "rustc has no loan of name on L8",
+      [
+        3,
+        0,
+        {
+          "local": 1,
+          "projection": []
+        },
+        [
+          2,
+          7
+        ],
+        [
+          5,
+          0
+        ],
+        8,
+        [
+          1
+        ]
+      ]
+    ],
+    "review destruction and remaining value": [
+      "review",
+      "destruction and remaining value",
+      "arrow_tracks_1300",
+      "v@b8_p0@L28:dot:owner_go_out_of_scope",
+      "drop",
+      "dropped",
+      "scope",
+      "v's scope ends on L32, not on L28",
+      [
+        "ItsDropped",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "measurement different declaration": [
+      "measurement",
+      "different declaration",
+      "assign_branch_vec_holder_1477",
+      "r@b4_p1>y@L54:arrow:move",
+      "move",
+      "moves",
+      "act",
+      "nothing is done with r on L54",
+      [
+        "r",
+        [
+          19,
+          []
+        ],
+        [
+          [
+            21,
+            []
+          ]
+        ]
+      ]
+    ],
+    "review branch condition": [
+      "review",
+      "branch condition",
+      "c3__shop_checkout",
+      "lamp@L19:dot:owner_go_out_of_scope",
+      "when",
+      "stillmaybe",
+      "drop",
+      "lamp has its value on every way: it is always dropped",
+      [
+        "DroppedIfThere",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review reason changes": [
+      "review",
+      "reason changes",
+      "e2__replace_state",
+      "self@b15_p0.state@L16:dot:acquire+drop",
+      "reason",
+      "changes",
+      "act",
+      "nothing changes self.state on L16",
+      [
+        "Changes",
+        [
+          "Access"
+        ]
+      ]
+    ],
+    "review move result": [
+      "review",
+      "move result",
+      "inline__temporary_receipts_staging_preserves_each_row_of_a_multiline_tuple",
+      "String::new>(temporary)@L2:arrow:move",
+      "move",
+      "result",
+      "act",
+      "String::new isn't called on L2",
+      [
+        "ResultIsTemporary",
+        [
+          "Access"
+        ]
+      ]
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+[
+  [
+    "learner__generics_stack_limit",
+    [
+      "Counter({('(temporary)@L19:dot:owner_go_out_of_scope', 'contradicted', 'drop', 'dropped', 'read', 'paths'): 1})",
+      "Counter()"
+    ]
+  ]
+]

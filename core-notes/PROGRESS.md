@@ -215,3 +215,41 @@ structure9 word 6 groups (cases/programs) different body 269/71, different decla
 2026-12-24T02:23:27Z pages7 truth-all {'confirmed': [439157, 4704], 'contradicted': [10398, 2648], 'undecided': [16178, 2419]} unread {'unread/': [108, 43]} 21 groups (cases/programs) act 1143/673, arrow 116/50, condition 102/31, dest 274/80, drop 145/101, ended 104/67, holder 762/174, how 66/20, kept 344/177, left out 23/14, mode 791/619, one end 1205/667, part 525/298, paths 663/243, place 745/307, scope 436/220, state 1912/685, state/partly 1/1, stretch 167/46, type 416/62, until 458/119
 2026-12-24T02:26:26Z structure9 questions on named part or referent 1656 (cases/programs) column itself 10472/1720, agree mut 697/233, agree read 697/233, other or unresolved binding 640/107, part 503/170, agree assign 228/91, referent 211/80, no source expression 208/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
 2026-12-24T02:27:25Z Probe the place named by each restriction as well as the column
+2026-12-24T02:27:25Z efe6a07d5d2588022767b22d28f542e162424509 Probe the place named by each restriction as well as the column
+2026-12-24T02:27:47Z pages7 all [10398, 2648] 0 groups (cases/programs) 
+pages7 measurement [2141, 951] 5 groups (cases/programs) read and write on one mark 833/530, kind 13 names no unused holder 692/375, no longer live at entry of arm 387/142, compiler raw pointer type 225/17, different declaration 4/3
+pages7 review [8257, 2253] 16 groups (cases/programs) release of a loan 1449/411, origin and destination of a borrow 1340/364, operand classified as read 938/726, target and holders of a loan 748/344, destruction and remaining value 676/403, destination of an operand 664/170, passage endpoints 629/345, state at geometric junction 628/357, state at insertion on line 445/236, placement of scope exit 366/208, state when a parameter arrives 209/125, branch condition 89/54, duration of a loan 43/13, move building 25/12, reason changes 5/5, move result 3/1
+2026-12-24T02:27:52Z pages7 all [10398, 2648] 0 groups (cases/programs) 
+pages7 measurement [2141, 951] 5 groups (cases/programs) read and write on one mark 833/530, kind 13 names no unused holder 692/375, no longer live at entry of arm 387/142, compiler raw pointer type 225/17, different declaration 4/3
+pages7 review [8257, 2253] 16 groups (cases/programs) release of a loan 1449/411, origin and destination of a borrow 1340/364, operand classified as read 938/726, target and holders of a loan 748/344, destruction and remaining value 676/403, destination of an operand 664/170, passage endpoints 629/345, state at geometric junction 628/357, state at insertion on line 445/236, placement of scope exit 366/208, state when a parameter arrives 209/125, branch condition 89/54, duration of a loan 43/13, move building 25/12, reason changes 5/5, move result 3/1
+2026-12-24T02:27:58Z needed0 unnamed places 4706 files, 2 error groups. Cases/programs drop matched twice 844/418, error column without lifetime 1811/995, error name without lifetime 1936/1046, lifetime hidden 1205/764, named place 2785/1361, old spelling 15600/1361, same type and row 24/23, sole keeper at boundary 5/3, visible place 2660/1310
+2026-12-24T02:30:13Z Strict repair 1 with 119282fd. pages7 review printed twice due to replay, ONE change and ONE round. Raw 12861 -> 10398 (undecided 15553 -> 16178 worse). Matched 10690 -> 8257. Released loan 2079 -> 1449, scope 1470 -> 366, loan subject 778 -> 0. Worse: target/holders 698 -> 748, junction 541 -> 628, line state 424 -> 445, branch condition 13 -> 89 (82 drop decisions, e.g. shared cleanup on a jump). First replay added a contradiction to learner/generics_stack_limit L19 (drop of temporary Result on top of conditional drop, originally undecided). Saved all raw results and compared by statement and index. Second replay no differences. Original raw verdict always counted. Two-round target <=5345 on same starting count.
+2026-12-24T02:30:13Z #34 #35 before changing visibility: 1811/995 unnamed places with columns without either reason, 1936/1046 named in sentences, same type and line 24/23 among the ones already visible with a reason. One example: chain_writes_1082.rs L24 two Vec<String> with actual drops. Won't number them. Full program:
+```rs
+fn ch(a: &mut Vec<i32>, b: &mut Vec<i32>) {
+    for x in a.iter_mut().chain(b.iter_mut()) {
+        *x += 1;
+    }
+}
+fn z(c: &mut Vec<i32>, d: &mut Vec<i32>) {
+    for (x, y) in std::iter::zip(c.iter_mut(), d.iter_mut()) {
+        *y += *x;
+    }
+}
+fn moved(e: &mut Vec<String>, f: &mut Vec<String>) {
+    for x in e.iter_mut().chain(f) {
+        *x = String::new();
+    }
+}
+fn main() {
+    let mut p = vec![1];
+    let mut q = [2, 3];
+    for x in p.iter_mut().chain(q.iter_mut()).rev() {
+        *x *= 2;
+    }
+    ch(&mut p, &mut vec![2]);
+    z(&mut p, &mut vec![2]);
+    moved(&mut vec![String::new()], &mut vec![String::new()]);
+}
+```
+2026-12-24T02:30:13Z Record the first strict repair and check every replay against the original questions
