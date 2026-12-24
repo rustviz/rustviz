@@ -22,6 +22,7 @@ pub(crate) enum Change { Fork, Join, Start, End, State }
 pub(crate) enum Tip {
     Column(Slot,Point),
     Call(Point),
+    Expression,
     Caller,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -142,13 +143,13 @@ impl Entry {
                         let (a,b)=p.ends();
                         let named=|tip:&Tip,kind| match tip {
                             Tip::Column(s,n) => pin(*s,*n,kind),
-                            Tip::Caller|Tip::Call(_) => None,
+                            Tip::Caller|Tip::Expression|Tip::Call(_) => None,
                         };
                         [named(b,tag),named(a,"gives")]
                     }
                     Passage::Parameter {..}|Passage::Result {..} => match *p.ends().1 {
                         Tip::Column(s,n) => [pin(s,n,tag),None],
-                        Tip::Call(_)|Tip::Caller => [None,None],
+                        Tip::Call(_)|Tip::Expression|Tip::Caller => [None,None],
                     },
                     Passage::Give {..}|Passage::Lend {..} => [pin(self.slot,why.at,tag),None],
                 },

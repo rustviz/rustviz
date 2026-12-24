@@ -101,9 +101,17 @@ pub enum Event<A> {
     UntilDrop { loan:Loan, holder:Keeper, line:usize },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Binding {
+    Fixed,
+    Mutable { used: Option<bool> },
+}
+
+/// The declaration behind a name belongs to its type explanation.
+/// Fields have a type, but no declaration of their own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Rule {
-    PassingMutable {what:Name},
-    Assigning { what:Name, noun:String, copies:bool },
+    PassingMutable {what:Name,binding:Option<Binding>},
+    Assigning { what:Name, noun:String, copies:bool, binding:Option<Binding> },
     Immutable { what:Name },
     Declaration { what:Name, rule:Declaration },
     Signature { of:String, result:Name, inputs:[Name;2] },

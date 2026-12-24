@@ -85,6 +85,9 @@ impl Audit {
                         self.flag(t,"2.missing-end",(c,i));
                     }
                     End::Caller => {}
+                    End::Expression{..} => if a.to!=End::Caller {
+                        self.flag(t,"2.expression-without-caller",a.at);
+                    }
                 }
             }
             for r in &a.mark.causes {
@@ -157,7 +160,8 @@ impl Audit {
                 let input=Input {at:n,index};
                 let key=Key::Access(input);
                 if hidden.contains(&key) { continue; }
-                if u.op==Operation::Store && step.call.is_some() && step.form!=Form::Diverge &&
+                if u.op==Operation::Store && (step.call.is_some() || u.slot==0 && !t.routes.forwarded.contains(&n))
+                    && step.form!=Form::Diverge &&
                     !t.vars[u.slot].ty.unit {
                     if transfers.remove(&key).is_none() { self.flag(t,"1.result",(input,t.routes.result[n])); }
                     continue;

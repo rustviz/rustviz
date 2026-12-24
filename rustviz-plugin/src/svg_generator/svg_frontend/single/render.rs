@@ -31,7 +31,8 @@ pub(super) fn render_with(
     let plan_only = plan_out.is_some();
     let mut rs = RenderState::new(bodies, output, vd, layout, registry, width, plan_only, rctx);
     graph_page::draw(&mut rs);
-    let place = |row: usize| rs.display.range(ModelRow(row)..).next().or_else(|| rs.display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
+    let display = &rs.display;
+    let place = |row: usize| display.range(ModelRow(row)..).next().or_else(|| display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
     let arrows = listed::arrows(rs.bodies, rs.vd, &rs.tips, &place);
     if let Some(slot) = plan_out {
         *slot = Some(PlannedArrows {
@@ -44,7 +45,7 @@ pub(super) fn render_with(
         });
         return (0, rs.width);
     }
-    graph_page::ways_out(&mut rs, &arrows);
+    graph_page::ways_out(rs.bodies, &mut rs.own_marks, &place);
     finalize_dots_and_render_arrows(rs, arrows)
 }
 

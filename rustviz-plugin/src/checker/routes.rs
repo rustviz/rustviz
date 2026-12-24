@@ -50,6 +50,9 @@ pub(crate) struct Routes {
     /// Where a freshly written value goes, including call results.
     pub result: Vec<Option<Sink>>,
     pub destination: Vec<Option<Point>>,
+    /// Stores of the return place reached by an existing named value or
+    /// a call result. Other stores construct a result at the expression.
+    pub forwarded: BTreeSet<Point>,
 }
 
 impl Table {
@@ -178,14 +181,28 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
             paths.insert(input,Route { via,to });
         }
     }
-    let destination=steps.iter().enumerate().map(|(n,a)| {
+    let destination: Vec<_>=steps.iter().enumerate().map(|(n,a)| {
         let dst=a.dest()?;
         Some(idx.through(dst).map_or(n,|i| paths[&i].via.last().unwrap().at))
     }).collect();
-    let result = steps.iter().map(|a| {
+    let result: Vec<_> = steps.iter().map(|a| {
         let dst = a.dest()?;
         if dst == 0 { return Some(Sink::Caller); }
         Some(idx.through(dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
     }).collect();
-    Routes { uses:idx.uses, paths, result, destination }
+    let mut forwarded = BTreeSet::new();
+    for (input,path) in &paths {
+        if path.to != Sink::Caller { continue; }
+        let u = steps[input.at].uses[input.index];
+        let v = &vars[u.slot];
+        if !matches!(u.op, Operation::Move | Operation::Copy | Operation::Borrow)
+            || u.slot == 0 || v.temporary() && idx.uses[v.root()].single() { continue; }
+        forwarded.insert(path.via.last().unwrap().at);
+    }
+    for (n,step) in steps.iter().enumerate() {
+        if step.call.is_some() && result[n] == Some(Sink::Caller) {
+            forwarded.insert(destination[n].unwrap());
+        }
+    }
+    Routes { uses:idx.uses, paths, result, destination, forwarded }
 }

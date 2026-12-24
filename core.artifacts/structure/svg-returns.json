@@ -1,0 +1,31 @@
+{
+  "counts": {
+    "bad.lost-arrow": 23,
+    "elements.arrow": 51770,
+    "elements.call": 21366,
+    "elements.dot": 128190,
+    "elements.fn": 19944,
+    "elements.line": 180240,
+    "wanted.arrow": 52557,
+    "wanted.call": 22105,
+    "wanted.dot": 176475,
+    "wanted.fn": 19944,
+    "wanted.line": 180240
+  },
+  "examples": {
+    "lost-arrow": [
+      "assign_branch_keeps_ref_1430",
+      [
+        "arrow",
+        3,
+        "{\"Column\":4}",
+        "{\"Column\":4}",
+        "{\"Access\":{\"at\":35,\"index\":1}}"
+      ]
+    ]
+  },
+  "files": 4706,
+  "programs": {
+    "lost-arrow": 14
+  }
+}

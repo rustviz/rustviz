@@ -101,6 +101,14 @@ fn ways(a: &Between, blank: &BTreeMap<i64, usize>) -> Vec<Way> {
     // one corner.)
     let reach = |row: f64, d: f64, leg: f64| if w < 3.2 * LEG { vec![((t.0 + h.0) / 2.0, row, d)] } else { vec![(t.0 + s * leg, row, d), (h.0 - s * leg, row, d)] };
     let track = |row: f64, d: f64| reach(row, d, LEG);
+    if t == h {
+        // The same place can be both source and destination. A short
+        // loop keeps a visible tail and a full arrowhead on that dot.
+        return [1.0, -1.0].into_iter().map(|side| {
+            let x = t.0 + side * 26.0;
+            way(vec![(x,t.1,13.0),(x,t.1,-13.0)],None,if side>0.0 {0.0} else {1.0})
+        }).collect();
+    }
     if t.1 == h.1 {
         let mut out = vec![way(Vec::new(), None, 0.0), way(track(t.1, TRACK), None, 0.0), way(track(t.1, -TRACK), None, cost::ABOVE)];
         // (The second track also by a steeper way: there and back between the

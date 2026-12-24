@@ -101,3 +101,10 @@ pages2 SVGs 4706 3 issue groups (cases/programs) extra-arrow 1437/910, lost-arro
 2026-12-24T01:08:46Z The single stuck child rustc killed on type_ever_larger supplied no evidence. Its first blind result must be excluded. Subsequent runs use a 60 s limit per question and report the program as not asked on timeout. First run omitted 53 (52 list/scalar error at UntilDrop, fixed in adapter, 1 type_names_itself rejected by the independent rustc driver).
 2026-12-24T01:08:46Z First line repair round, +1177 word agreements, -328 conflicts but +154 refused reads with no explanation, mostly at joins. The second must address what defines a place of insertion or trigger the rethink. First finished SVG audit above (4706). Wrong lane includes waiting brushes whose style lost its wait bit. During layout returns with no named column were invented separately and the renderer kept only one of several arrows to the caller.
 2026-12-24T01:08:46Z Place field events on distinct columns and explain Copy independently of destruction
+2026-12-24T01:08:46Z 92796838a91da72f8e7ae777d8f306dd10eb1a29 Place field events on distinct columns and explain Copy independently of destruction
+2026-12-24T01:12:04Z structure6 {'calls.hidden': 22564, 'calls.signed': 34120, 'junctions': 15506, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T01:13:34Z pages3 SVGs 4706 1 issue groups (cases/programs) lost-arrow 23/14
+2026-12-24T01:16:46Z pages3sm2 SVGs 166 1 issue groups (cases/programs) lost-arrow 5/2
+2026-12-24T01:18:25Z 29 read. Route pricing experiment set aside under route0. The loop arrows on coincident ends are in verification. Next establish the exact marker binding and insertion cut on the unmodified graph, then check arm joins and exits.
+2026-12-24T01:19:58Z pages4 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T01:20:21Z Carry return expressions and moves to the same place through SVG routing

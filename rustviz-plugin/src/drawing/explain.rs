@@ -20,10 +20,14 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     let what = &v.name;
     let mut rules = Vec::new();
     if !v.temporary() && v.storage!=Storage::Static {
+        use rustviz_words::Binding;
+        let binding = v.parent.is_none().then_some(if v.writable {
+            Binding::Mutable {used:v.requires_mut}
+        } else {Binding::Fixed});
         if v.ty.reference==Some(How::Mutable) {
-            rules.push(Rule::PassingMutable {what:what.clone()});
+            rules.push(Rule::PassingMutable {what:what.clone(),binding});
         } else if let Some(ty)=&v.ty.assignment_type {
-            rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy});
+            rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy,binding});
         }
     }
     if v.ty.reference.is_none() && !v.writable && !v.temporary() && v.parent.is_none() && v.storage!=Storage::Static {

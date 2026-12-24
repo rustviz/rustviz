@@ -84,6 +84,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
                 End::Dot(c,_)=>picture.columns[c].drawn.name.clone(),
                 End::Call(q)=>explain::call_name(&t,q),
                 End::Caller=>"caller".to_string(),
+                End::Expression{..}=>"return".to_string(),
             };
             record(format!("{} → {}",label(a.from),label(a.to)),"arrow",t.source.sites[n].row,t.source.sites[n].row,&a.mark);
         }

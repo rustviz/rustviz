@@ -28,7 +28,9 @@ pub(super) fn arrows(bodies: &[SingleBody], vd: &VisualizationData, tips: &Tips,
     let mut out = ModelArrows::default();
     for body in bodies {
         for a in &body.graph.arrows {
-            arrow(&mut out,body,body.function.body.index,a,vd,tips,place);
+            if matches!(a.from, Tip::Expression{..}) {continue;}
+            arrow(&mut out,body,body.function.body.index,a,vd,tips,place)
+                .expect("checked arrow lost a registered endpoint");
         }
     }
     out
@@ -55,6 +57,7 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&
                 if tip == tail { let at = called(l)?; row = Some(row.map_or(at, |r| r.min(at))); }
             }
             Tip::Caller => *side = Some(ResourceTy::Caller),
+            Tip::Expression{..} => unreachable!("caller gutter"),
             Tip::Dot(..) => {}
         }
     }
@@ -65,7 +68,6 @@ fn arrow(out: &mut ModelArrows, body: &SingleBody, ix: DefIndex, a: &Arrow, vd:&
         if y != get_y_axis_pos(row) { out.end_ys.insert((id, hash), y); }
     }
     out.identities.insert(id,Identity::of(ix.as_u32(),&a.mark));
-    if head==Tip::Caller { out.caller_rows.insert((ix,row)); }
     out.events.push((row, if tail == Tip::Caller { let ResourceTy::Value(param) = t? else { return None }; GivenArrow::InitParam { param, id } } else { event(a.what, f?, t?, id) }));
     Some(())
 }

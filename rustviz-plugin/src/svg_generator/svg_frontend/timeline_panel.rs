@@ -124,7 +124,7 @@ impl DotLayer {
         self.place_signs();
         let items = std::mem::take(&mut self.lanes.items);
         self.lanes.lay_gutter(&items);
-        let mut between: Vec<Between> = self.lanes.ends.iter().filter(|(_, (head, tail, _))| head != tail)
+        let mut between: Vec<Between> = self.lanes.ends.iter()
             .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
         between.sort_by_key(|b| b.key);
         let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), settled: !taken.is_empty(), ..Default::default() };
@@ -679,7 +679,23 @@ fn compute_column_layout<'a>(
     bodies: &[single::SingleBody],
 ) -> (BTreeMap< u64, TimelineColumnData>, i32) {
     let mut resource_owners_layout = BTreeMap::new();
-    let mut max_x: i64 = 0;
+    // One complete caller arrow for each expression or call result,
+    // even for several functions or arms on the same source row.
+    use crate::drawing::End;
+    let mut results = BTreeMap::new();
+    for b in bodies {
+        for a in &b.graph.arrows {
+            if a.to != End::Caller { continue; }
+            let row = match a.from {
+                End::Call(n) => b.rows[n],
+                End::Expression {row,..} => row,
+                End::Dot(..)|End::Caller => continue,
+            };
+            *results.entry(row).or_insert(0i64) += 1;
+        }
+    }
+    let gutter=(results.into_values().max().unwrap_or(1)-1)*RESULT_SPACE;
+    let mut max_x = gutter;
     let mut extent_map: HashMap<u64, (i64, i64)> = HashMap::new();
 
     // get the left/right extent of each timeline (in BRANCH_WEIGHT units):
@@ -756,7 +772,7 @@ fn compute_column_layout<'a>(
         // lines on both sides, before the panel's inserted rows.
         let mut x = hashes.iter()
             .filter_map(|h| boundary.get(&starts.get(h)?.line))
-            .copied().max().unwrap_or(0);
+            .copied().max().unwrap_or(0).max(gutter);
         let mut owner: i64 = -1;
         let mut owner_x: i64 = 0;
         let mut last_x: i64 = 0;
@@ -1267,9 +1283,6 @@ struct ArrowLanes {
     gutter: BTreeMap<ArrowKey, (f64, i64)>,
     /// The dots of the arrows to the caller, and each one's side and track.
     corner_dots: BTreeMap<ArrowKey, (f64, f64)>,
-    /// The ones at the edge that only show their ƒ: the last one of their row
-    /// has the arrow to the caller.
-    gutter_signs: BTreeSet<ArrowKey>,
     /// Those that are a failing `?`'s way out.
     early: BTreeSet<ArrowKey>,
     /// The arrows from a ƒ on another row than their dot, to be placed.
@@ -1306,6 +1319,7 @@ const LANE_STEP: i64 = LINE_SPACE / 2;
 /// its L's bend (`render_function_result_arrow`); each later result on
 /// the row goes half a row lower, with its bend this much farther right.
 const FN_RESULT_LOGO_X: f64 = 14.0;
+const RESULT_SPACE: i64 = 46;
 const FN_RESULT_BEND_X: f64 = 44.0;
 const FN_RESULT_SLOT_DX: f64 = 14.0;
 
@@ -1326,20 +1340,9 @@ impl ArrowLanes {
         let mut rows: BTreeMap<i64, Vec<ArrowKey>> = BTreeMap::new();
         for it in items.iter().filter(|it| matches!(it.kind, LaneKind::FnResult)) { rows.entry(it.y).or_default().push(it.key); }
         for (_, mut keys) in rows {
-            // (Several results that go to the caller on one row: their ƒ side by
-            // side, and one arrow up, on the right of the last.)
-            // (A `?` that leaves here is another function's than the results
-            // are, a closure's on its row: those have an arrow of their own.)
             keys.sort_by_key(|k| (self.early.contains(k), k.0));
-            let up = keys.iter().filter(|k| !self.early.contains(*k)).last().copied();
-            let room = keys.len().min(3) as f64;
-            let first = if room > 1.0 { (FN_RESULT_LOGO_X - 8.0 * (room - 1.0)).max(0.0) } else { FN_RESULT_LOGO_X };
-            let last = keys.len() - 1;
-            for (i, key) in keys.into_iter().enumerate() {
-                // (More than three: the first ones above.)
-                let (at, line) = if i + 3 > last { (room - 1.0 - (last - i) as f64, 0) } else { ((i % 3) as f64, ((last - i) / 3) as i64) };
-                self.gutter.insert(key, (first + at * 15.0, -line * LANE_STEP));
-                if i < last && Some(key) != up { self.gutter_signs.insert(key); }
+            for (i,key) in keys.into_iter().enumerate() {
+                self.gutter.insert(key,(FN_RESULT_LOGO_X + i as f64 * RESULT_SPACE as f64,0));
             }
         }
     }
@@ -1716,16 +1719,15 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
                 .identity(&ctx.arrows.arrow_identity(id))),
         };
-        let alone = dots.lanes.gutter_signs.contains(&key);
-        if !alone { dots.lanes.capture(Drawn {
+        dots.lanes.capture(Drawn {
             pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
             tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), 
-        }, &ctx.arrows); }
+        }, &ctx.arrows);
         dots.lanes.capture(Drawn {
             logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
         }, &ctx.arrows);
         let out = &mut output.get_mut(&-1).unwrap().0;
-        if !alone { out.arrows.push_str(&rendered); }
+        out.arrows.push_str(&rendered);
         out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
 }
 
@@ -1854,7 +1856,7 @@ fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &
             draw_route(&route, data, from_variable, output, resource_owners_layout, dots, arrows);
             return true;
         }
-        // (Without a route both ends are the same dot.)
+        // The first pass registers both endpoints, including a move back to its source.
         if dots.lanes.recording {
             dots.lanes.ends.insert(key, ((x1, y1), (x2, y2), get_y_axis_pos(*line_number)));
         }
@@ -2056,13 +2058,7 @@ fn render_all_arrows(
     ctx: &RenderCtx,
 ) {
     for (line_number, arrow) in &ctx.arrows.events {
-        match arrow {
-            // A place moved out and back into the same place (`p.b` in
-            // `p = Pair { a: .., b: p.b };`, #1411): its dot says both;
-            // an arrow from the column to itself would read as a stub.
-            GivenArrow::Move { from: ResourceTy::Value(f), to: ResourceTy::Value(t), .. } if f.hash() == t.hash() => {}
-            _ => render_arrow(line_number, arrow, out, resource_owners_layout, dots, registry, ctx),
-        }
+        render_arrow(line_number, arrow, out, resource_owners_layout, dots, registry, ctx);
     }
     for mark in &ctx.arrows.own_marks {
         render_own_mark(mark, out, dots, ctx);
@@ -2078,11 +2074,8 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
     dots.lanes.record(key, row_y as i64, FN_RESULT_LOGO_X - 2.0, FN_RESULT_BEND_X + 6.0, LaneKind::FnResult);
     let (logo_x, y) = dots.lanes.gutter.get(&key).map_or((FN_RESULT_LOGO_X, row_y), |&(x, d)| (x, row_y + d as f64));
     if mark.early { dots.lanes.early.insert(key); }
-    // (Two arrows beside each other are short.)
-    let two = dots.lanes.early.iter().any(|k| k.1 == mark.row);
-    let beside: Vec<bool> = dots.lanes.gutter.iter().filter(|(k, _)| two && k.1 == mark.row && **k != key).map(|(_, at)| at.0 < logo_x).collect();
-    let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X + if beside.contains(&true) { 4.0 } else { 0.0 };
-    let source_x = if beside.is_empty() { logo_x + 4.0 } else { bend_x - 11.0 };
+    let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X;
+    let source_x = logo_x + 4.0;
     let head_end_y = row_y - 5.0;
     let tip: f64 = 12.75;
     let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("return").on(Stands::Returned, "return").to(Stands::Caller, "caller").row(mark.row).identity(&mark.identity));

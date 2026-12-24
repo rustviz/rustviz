@@ -33,7 +33,12 @@ fn beside(p: &[Xy], by: f64) -> Vec<Xy> {
 
 /// The words of `data-rv-state` for a stroke.
 fn state(stroke:&Stroke) -> State {
-    let s=if stroke.waits { LineState::Gray } else { LineState::Full };
+    // A path which is waiting has no state, including on a
+    // segment otherwise painted as unusable, partial or lent.
+    if stroke.waits {
+        return State::FullPrivilege { s: LineState::Gray };
+    }
+    let s=LineState::Full;
     match stroke.brush {
         Brush::Solid=>State::FullPrivilege { s },
         Brush::Hollow=>State::PartialPrivilege { s },
@@ -49,11 +54,11 @@ fn paint(s: &Stroke, hash: u64, rv: &str) -> String {
     let ink = match s.brush {
         Brush::Solid => line("solid", &s.points, dash(waits)),
         Brush::Hollow | Brush::Unusable => {
-            let dashes = if s.brush == Brush::Hollow { waits } else { "4 4" };
+            let dashes = if s.waits || s.brush == Brush::Hollow { waits } else { "4 4" };
             [-SIDE, SIDE].map(|by| line("hollow", &beside(&s.points, by), dash(dashes))).concat()
         }
-        Brush::Lent => line("lent", &s.points, String::new()),
-        Brush::Part => line("part", &s.points, String::new()),
+        Brush::Lent => line("lent", &s.points, dash(waits)),
+        Brush::Part => line("part", &s.points, dash(waits)),
     };
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
     format!("        <g class=\"tooltip-trigger\" data-tooltip-text=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
@@ -142,22 +147,18 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     }
 }
 
-/// The ways out that no column shows: a value no column ever holds, or what a
-/// failing `?` hands on, goes to the caller. One sign at the edge of a row,
-/// unless an arrow of the row goes there. (A call that touches no variable has
-/// no sign.)
-pub(super) fn ways_out(rs: &mut RenderState<'_>, arrows: &ModelArrows) {
-    for body in rs.bodies {
+/// Expressions which give the caller a value without a named source.
+/// Each has its own checked arrow, even when it shares its row with
+/// another return (for example a closure on the same line).
+pub(super) fn ways_out(bodies: &[SingleBody], marks: &mut Vec<OwnMark>, place: &dyn Fn(usize) -> usize) {
+    for body in bodies {
         let ix=body.function.body.index;
-        for end in &body.graph.returns {
-            let Some(&SvgRow(row))=rs.display.get(&ModelRow(end.row)) else {continue};
-            if arrows.caller_rows.contains(&(ix,row)) {continue}
-            let identity=Identity::of(ix.as_u32(),&end.mark);
-            if let Some(m)=rs.own_marks.iter_mut().find(|m|m.row==row && m.identity.body()==Some(ix.as_u32())) {
-                m.identity=Identity::merge([m.identity.clone(),identity]);
-            } else {
-                rs.own_marks.push(OwnMark { id:OWN_MARK_BASE+rs.own_marks.len(),row,early:end.early,identity });
-            }
+        for arrow in &body.graph.arrows {
+            let drawing::End::Expression {row,early} = arrow.from else { continue };
+            marks.push(OwnMark {
+                id: OWN_MARK_BASE+marks.len(), row: place(row), early,
+                identity: Identity::of(ix.as_u32(),&arrow.mark),
+            });
         }
     }
 }

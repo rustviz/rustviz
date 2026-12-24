@@ -129,10 +129,21 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         let arrival=match target {
             Tip::Column(dest,_) if !t.vars[dest].temporary() => receipt(t,dest),
             Tip::Caller => receipt(t,0),
+            Tip::Expression => unreachable!("a return expression is a source"),
             Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
         };
         let method=if v.ty.copy {Method::Copy} else {Method::Move};
         e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));
+    } else if s == 0 {
+        // For a forwarded value the source operation already delivers
+        // this exact store. A freshly computed result leaves directly
+        // from the expression, without a variable column.
+        if !t.routes.forwarded.contains(&n) {
+            let method = if v.ty.copy { Method::Copy } else { Method::Move };
+            e.event(t, Event::Transfer(Passage::Result {
+                from: Tip::Expression, to: Located::new(Tip::Caller, receipt(t,s)), method,
+            }));
+        }
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
         let address=t.reaching.get(&t.graph,At::Before(n)).target(&base.key);

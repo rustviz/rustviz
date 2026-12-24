@@ -43,7 +43,7 @@ pub(crate) struct Shown {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
-pub(crate) enum End { Dot(usize,usize),Call(Point),Caller }
+pub(crate) enum End { Dot(usize,usize),Call(Point),Caller,Expression {row:usize,early:bool} }
 
 #[derive(Clone,Debug,Serialize)]
 pub(crate) struct Arrow {
@@ -57,14 +57,10 @@ pub(crate) struct Arrow {
 
 #[derive(Clone,Debug,Default)]
 pub(crate) struct Picture {
-    pub returns:Vec<Return>,
     pub columns:Vec<Shown>,
     pub arrows:Vec<Arrow>,
     pub hidden:hide::Counts,
 }
-
-#[derive(Clone,Debug)]
-pub(crate) struct Return { pub row:usize,pub early:bool,pub mark:Mark }
 
 pub(crate) struct Plan {
     pub graph:l::Graph,
@@ -307,10 +303,13 @@ impl Plan {
                 }
             }
         }
-        let resolve=|key,tip| match tip {
-            Tip::Column(s,n) => self.column[s].and_then(|c|points.get(&(c,n)).copied()).ok_or(MissingEndpoint {key,tip}),
+        let resolve=|fact:&Reason,tip| match tip {
+            Tip::Column(s,n) => self.column[s].and_then(|c|points.get(&(c,n)).copied()).ok_or(MissingEndpoint {key:fact.fact,tip}),
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
+            Tip::Expression => Ok(End::Expression {
+                row:fact.row, early:t.source.sites[fact.at].jump==Some(Jump::Residual),
+            }),
         };
         let mut arrows=Vec::<Arrow>::new();
         let mut backs=BTreeMap::<(End,End,bool),usize>::new();
@@ -318,7 +317,7 @@ impl Plan {
                 let fact=directed.reason();
                 let what=directed.what;
                 let (&a,&b)=directed.transfer.ends();
-                let (from,to)=(resolve(fact.fact,a)?,resolve(fact.fact,b)?);
+                let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
                 if let What::Back {mutable}=what {
                     let k=*backs.entry((from,to,mutable)).or_insert(arrows.len());
                     if let Some(previous)=arrows.get_mut(k) {
@@ -332,11 +331,6 @@ impl Plan {
                 };
                 arrows.push(Arrow {from,to,what,at:fact.at,via,mark:Mark {causes:vec![fact.clone()]}});
         }
-        let returns=self.ledger.entries.iter().flat_map(|e|e.pins())
-            .filter(|p|p.slot==0 && p.tag=="init").map(|p|Return {
-                row:p.why.row,early:t.source.sites[p.why.at].jump==Some(Jump::Residual),
-                mark:Mark {causes:vec![p.why.clone()]},
-            }).collect();
-        Ok(Picture {columns,arrows,returns,hidden:self.hidden.counts.clone()})
+        Ok(Picture {columns,arrows,hidden:self.hidden.counts.clone()})
     }
 }

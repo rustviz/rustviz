@@ -30,7 +30,7 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
             match *p.ends().1 {
                 Tip::Column(s,_) => place=s,
                 Tip::Caller => return None,
-                Tip::Call(_) => {}
+                Tip::Call(_)|Tip::Expression => {}
             }
         }
     }
@@ -57,7 +57,7 @@ pub(super) fn arrow(t:&Table,p:&rustviz_words::Passage<Tip>) -> Option<Reason> {
     let (from,to)=p.ends();
     [from,to].into_iter().find_map(|tip|match *tip {
         Tip::Column(s,n)=>storage(t,s,n),
-        Tip::Call(_)|Tip::Caller=>None,
+        Tip::Call(_)|Tip::Expression|Tip::Caller=>None,
     })
 }
 

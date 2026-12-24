@@ -31,8 +31,6 @@ struct ModelArrows {
     end_ys: BTreeMap<(usize, u64), i64>,
     /// What each stands for.
     identities: BTreeMap<usize, Identity>,
-    /// Where something is handed to the caller, and the rows it leaves on.
-    caller_rows: BTreeSet<(rustc_hir::def_id::DefIndex, usize)>,
 }
 
 /// Compiler places already assigned by column registration. Holder consumers
@@ -216,6 +214,7 @@ pub(crate) fn inventory(bodies:&[SingleBody]) -> serde_json::Value {
     let list=bodies.iter().map(|b| {
         let end=|tip| match tip {
             End::Caller=>json!("Caller"),
+            End::Expression{..}=>json!("Returned"),
             End::Call(n)=>json!({"Function":b.calls[&n].name()}),
             End::Dot(c,_)=>json!({"Column":b.graph.columns[c].drawn.hash}),
         };
