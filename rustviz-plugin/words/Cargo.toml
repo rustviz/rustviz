@@ -6,6 +6,9 @@ license = "MIT"
 description = "The sentences of a RustViz page, from typed reasons"
 
 [dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "2", features = ["full", "visit"] }
+unicode-ident = "1"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

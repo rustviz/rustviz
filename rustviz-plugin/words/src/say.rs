@@ -172,8 +172,8 @@ mod tests {
     #[test]
     fn movement_and_caption_have_the_same_two_ends() {
         check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves to t.");
-        check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:"String".into()},"The caller passes a String as s.");
-        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:"String".into()}),method:Method::Move},"s gets a String.");
+        check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller passes a String as s.");
+        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s gets a String.");
     }
     #[test]
     fn two_loans_of_one_place_have_two_identities_and_one_subject() {

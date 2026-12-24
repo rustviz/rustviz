@@ -1,7 +1,8 @@
 //! One key per MIR place, irrespective of how the student spells it.
 use super::*;
 use mir::{LocalInfo, ProjectionElem as Projection, VarDebugInfoContents};
-use rustc_middle::ty::TypeVisitableExt;
+use rustc_middle::ty::{TypeVisitableExt, TypeFoldable, TypeSuperFoldable};
+use rustviz_words::{TypeName, TypeForm as Form};
 
 pub(crate) type Slot = usize;
 
@@ -27,10 +28,10 @@ impl PlaceId {
 pub(crate) enum Storage { Binding, Argument, Temporary, Generated, Static, Return, Capture }
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Type {
-    pub noun: Option<String>,
-    pub spelling: String,
+    pub noun: Option<TypeName>,
+    pub spelling: TypeName,
     pub copy: bool,
-    pub assignment_type: Option<String>,
+    pub assignment_type: Option<TypeName>,
     pub reference: Option<How>,
     pub pointee_copy: bool,
     pub pointee_freeze: bool,
@@ -99,6 +100,113 @@ pub(super) struct Places<'tcx> {
     types: std::collections::HashMap<Ty<'tcx>, Rc<Type>>,
 }
 
+// Type syntax comes from the type tree. Never use the diagnostic path of
+// a local item, or the debug representation of a closure or constructor.
+struct Spelling<'tcx>(TyCtxt<'tcx>);
+
+fn syntax(s: &str) -> TypeName {
+    TypeName::of(Form::Rust(s.parse().unwrap_or_else(|_| panic!("not a type: {s}"))))
+}
+
+impl<'tcx> Spelling<'tcx> {
+    fn item(&self, id:DefId) -> rustviz_words::RustType {
+        let name=self.0.item_name(id);
+        let raw=name.is_reserved(||rustc_span::edition::Edition::Edition2024) && name.can_be_raw();
+        if raw {format!("r#{name}").parse().unwrap()} else {name.as_str().parse().unwrap()}
+    }
+
+    fn constant(&self, c:ty::Const<'tcx>)->rustviz_words::ConstExpr {
+        let s=match c.kind() {
+            ty::ConstKind::Param(p)=>p.name.to_string(),
+            ty::ConstKind::Unevaluated(uv) if uv.def.is_local()=>{
+                self.0.sess.source_map().span_to_snippet(self.0.def_span(uv.def)).unwrap_or_else(|_|c.to_string())
+            }
+            _=>ty::print::with_no_trimmed_paths!(c.to_string()),
+        };
+        s.parse().unwrap_or_else(|_|panic!("const:{s}"))
+    }
+
+    fn named(&self,id:DefId,args:ty::GenericArgsRef<'tcx>)->Form {
+        use rustviz_words::Parameter as P;
+        let args=self.0.generics_of(id).own_args_no_defaults(self.0,args);
+        let args=args.iter().map(|arg|match arg.kind() {
+            ty::GenericArgKind::Type(t)=>P::Type(self.spell(t)),
+            ty::GenericArgKind::Const(n)=>P::Const(self.constant(n)),
+            ty::GenericArgKind::Lifetime(_)=>P::Erased,
+        }).collect();
+        Form::Apply(self.item(id),args)
+    }
+
+    fn opaque(&self,id:DefId,args:ty::GenericArgsRef<'tcx>)->String {
+        use ty::print::{FmtPrinter,PrettyPrinter};
+        let mut p=FmtPrinter::new(self.0,rustc_hir::def::Namespace::TypeNS);
+        ty::print::with_no_trimmed_paths!(p.pretty_print_opaque_impl_type(id,args)).unwrap();
+        p.into_buffer()
+    }
+
+    fn spell(&self,t:Ty<'tcx>)->TypeName {
+        let how=|m:mir::Mutability| if m.is_mut() {How::Mutable} else {How::Shared};
+        let bounds=|s:String|Form::Trait(s.parse().unwrap_or_else(|_|panic!("bounds:{s}")));
+        let form=match *t.kind() {
+            ty::Adt(d,args)=>self.named(d.did(),args),
+            ty::Foreign(id)=>Form::Apply(self.item(id),vec![]),
+            ty::Tuple(elements)=>Form::Elements(elements.iter().map(|x|self.spell(x)).collect()),
+            ty::Ref(_,x,m)=>Form::Through(how(m),self.spell(x)),
+            ty::RawPtr(x,m)=>Form::Pointer(how(m),self.spell(x)),
+            ty::Array(x,n)=>Form::ArrayOf(self.spell(x),self.constant(n)),
+            ty::Slice(x)=>Form::SliceOf(self.spell(x)),
+            ty::Closure(..)|ty::CoroutineClosure(..)=>Form::Closure,
+            ty::Coroutine(..)|ty::CoroutineWitness(..)=>Form::Coroutine,
+            ty::FnDef(..)=>Form::Function,
+            ty::Pat(x,pat)=>Form::Pattern(self.spell(x),format!("{pat:?}").parse().unwrap()),
+            ty::UnsafeBinder(..)=>Form::UnsafeBinder(ty::print::with_no_trimmed_paths!(t.to_string()).parse().unwrap()),
+            ty::Alias(a)=>match a.kind {
+                ty::Free {def_id}=>self.named(def_id,a.args),
+                ty::Opaque {def_id}=>bounds(self.opaque(def_id,a.args)),
+                ty::Projection {def_id} if self.0.opt_rpitit_info(def_id).is_some()=>
+                    bounds(self.opaque(def_id,a.args)),
+                ty::Projection {def_id}|ty::Inherent {def_id}=>{
+                    let owner=self.spell(a.args.type_at(0));
+                    let via=matches!(a.kind,ty::Projection {..}).then(||
+                        TypeName::of(self.named(self.0.parent(def_id),a.args)));
+                    Form::Associated(owner,via,TypeName::of(self.named(def_id,a.args)))
+                }
+            },
+            ty::Dynamic(..)=>bounds(self.bound(t)),
+            ty::FnPtr(..)=>return syntax(&self.bound(t)),
+            ty::Param(p) if p.name.as_str().starts_with("impl") && p.name.as_str().contains(char::is_whitespace)=>bounds(p.name.to_string()),
+            ty::Never|ty::Str|ty::Bool|ty::Char|ty::Float(_)|ty::Uint(_)|ty::Int(_)|ty::Param(_)|
+            ty::Placeholder(_)|ty::Bound(..)|ty::Error(_)|ty::Infer(_)=>return syntax(&t.to_string()),
+        };
+        TypeName::of(form)
+    }
+
+    // Keep rustc's binding of named regions across a complete function
+    // signature, including the ABI, safety and higher-ranked parameters.
+    fn bound(&self,t:Ty<'tcx>)->String {
+        let folded=t.fold_with(&mut Spelling(self.0));
+        ty::print::with_no_trimmed_paths!(folded.to_string())
+    }
+}
+
+impl<'tcx> ty::TypeFolder<TyCtxt<'tcx>> for Spelling<'tcx> {
+    fn cx(&self) -> TyCtxt<'tcx> { self.0 }
+
+    fn fold_ty(&mut self, t: Ty<'tcx>) -> Ty<'tcx> {
+        let name = match t.kind() {
+            ty::Closure(..) | ty::CoroutineClosure(..) => "closure",
+            ty::Coroutine(..) | ty::CoroutineWitness(..) => "coroutine",
+            ty::FnDef(..) => "function",
+            ty::Alias(ty::AliasTy { kind:ty::Opaque{def_id},args,.. })=>{
+                let name=format!("({})",self.opaque(*def_id,args));
+                return Ty::new_param(self.0,0,rustc_span::Symbol::intern(&name));
+            }
+            _ => return t.super_fold_with(self),
+        };
+        Ty::new_param(self.0, 0, rustc_span::Symbol::intern(name))
+    }
+}
+
 fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let mut regions = BTreeSet::new();
     tcx.for_each_free_region(&ty, |r| {
@@ -113,26 +221,26 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
             if let ty::ReVar(v) = r.kind() { outer = Some(v.index()); }
             let how = if m.is_mut() { How::Mutable } else { How::Shared };
             reference = Some(how);
-            Some(format!("{} reference", how.adjective()))
+            Some(TypeName::of(Form::Reference(how)))
         }
         ty::Adt(def, _) => {
             has_destructor = def.has_dtor(tcx);
             if has_destructor {
                 nameable_parts = def.all_fields().any(|f| f.vis.is_accessible_from(body.source.def_id(),tcx));
             }
-            Some(tcx.item_name(def.did()).to_string())
+            Some(TypeName::of(Form::Rust(Spelling(tcx).item(def.did()))))
         }
-        ty::Tuple(parts) if parts.is_empty() => Some("unit value".into()),
-        ty::Tuple(_) => Some("tuple".into()),
-        ty::Slice(_) => Some("slice".into()),
-        ty::Array(..) => Some("array".into()),
-        ty::RawPtr(..) => Some("raw pointer".into()),
-        ty::Closure(..) | ty::CoroutineClosure(..) => Some("closure".into()),
-        ty::Coroutine(..) => Some("coroutine".into()),
-        ty::FnDef(..) => Some("function".into()),
-        ty::FnPtr(..) => Some("function pointer".into()),
-        ty::Str => Some("str".into()),
-        ty::Bool | ty::Char | ty::Uint(_) | ty::Int(_) | ty::Float(_) => Some(ty.to_string()),
+        ty::Tuple(parts) if parts.is_empty() => Some(TypeName::of(Form::UnitValue)),
+        ty::Tuple(_) => Some(TypeName::of(Form::Tuple)),
+        ty::Slice(_) => Some(TypeName::of(Form::Slice)),
+        ty::Array(..) => Some(TypeName::of(Form::Array)),
+        ty::RawPtr(..) => Some(TypeName::of(Form::RawPointer)),
+        ty::Closure(..) | ty::CoroutineClosure(..) => Some(TypeName::of(Form::Closure)),
+        ty::Coroutine(..) => Some(TypeName::of(Form::Coroutine)),
+        ty::FnDef(..) => Some(TypeName::of(Form::Function)),
+        ty::FnPtr(..) => Some(TypeName::of(Form::FunctionPointer)),
+        ty::Str => Some(syntax("str")),
+        ty::Bool | ty::Char | ty::Uint(_) | ty::Int(_) | ty::Float(_) => Some(syntax(&ty.to_string())),
         _ => None,
     };
     let t = tcx.erase_and_anonymize_regions(ty);
@@ -148,21 +256,21 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
         _ => (false,false),
     };
     let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
-    let spelling=ty::print::with_forced_trimmed_paths!(t.to_string());
+    let spelling = Spelling(tcx).spell(t);
     Type {
-        spelling,
         pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(
             t.kind(),ty::Str|ty::Slice(_)|ty::Dynamic(..)|ty::Foreign(_)|ty::Error(_)|ty::Never
         ) {
             Some(match t.kind() {
-                ty::Closure(..)|ty::CoroutineClosure(..) => "The closure type".into(),
-                ty::Coroutine(..) => "The coroutine type".into(),
-                ty::FnDef(..) => "The function item".into(),
-                _ => t.to_string(),
+                ty::Closure(..)|ty::CoroutineClosure(..) => TypeName::of(Form::ClosureType),
+                ty::Coroutine(..) => TypeName::of(Form::CoroutineType),
+                ty::FnDef(..) => TypeName::of(Form::FunctionItem),
+                _ => spelling.clone(),
             })
         } else {None},
+        spelling,
         mutable_inside: traits && tcx.lang_items().freeze_trait().is_some() && !frozen(t),
         needs_drop: traits && t.needs_drop(tcx, env),
         generic: t.has_param() || t.has_aliases(),
@@ -205,8 +313,11 @@ impl<'tcx> Places<'tcx> {
                 (Storage::Temporary, format!("t₍{}₎", local.index()))
             };
             let unnamed = matches!(storage,Storage::Temporary|Storage::Generated|Storage::Capture);
-            let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
-            let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
+            let name = if unnamed {
+                Name::temporary(&ty.spelling, key.source())
+            } else {
+                Name { text: label.clone(), var: Some(label.clone()), place: Some(key.source()) }
+            };
             let id = p.add(Place::from(local), Variable {
                 key, storage, written:None, guard_of:origin.guard_of, name, label, ty, field: false, captured:None, capture:None,
                 static_def:match *decl.local_info() {LocalInfo::StaticRef{def_id,..}=>Some(def_id),_=>None},

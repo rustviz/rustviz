@@ -19,7 +19,7 @@ src/checker/inventory/borders.rs	0	1
 src/checker/limits.rs	0	0
 src/checker/loans.rs	0	0
 src/checker/mod.rs	0	0
-src/checker/places.rs	0	18
+src/checker/places.rs	0	11
 src/checker/routes.rs	0	0
 src/checker/signature.rs	0	0
 src/checker/source.rs	0	1
@@ -77,4 +77,5 @@ words/src/claim.rs	0	0
 words/src/fact.rs	0	0
 words/src/lib.rs	0	0
 words/src/say.rs	0	0
+words/src/type_name.rs	0	0
 words/src/wording.rs	0	0

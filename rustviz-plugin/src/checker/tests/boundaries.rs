@@ -558,9 +558,9 @@ fn only_a_remaining_field_has_a_destructor_in_the_ladder() {
         let effects=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
             .flat_map(|c| c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
                 if let Fact::Event {what:Event::Destruction(End::Dropped{noun}),..}=&r.data {
-                    Some((t.vars[c.slot].label.as_str(),noun.as_str()))
+                    Some((t.vars[c.slot].label.as_str(),serde_json::to_value(noun).unwrap()))
                 } else {None})).collect::<Vec<_>>();
-        assert_eq!(effects,vec![("t.items","Vec")]);
+        assert_eq!(effects,vec![("t.items",serde_json::json!("Vec"))]);
     });
 }
 
@@ -1140,7 +1140,7 @@ fn each_result_keeps_only_the_drop_before_the_unsuccessful_arm() {
     in_body("edition2024/temporary_let_chain_partly_moved","main",|t| {
         let mut by_slot=BTreeMap::new();
         for c in &t.cleanup {
-            if t.vars[c.place].ty.noun.as_deref()!=Some("Result") {continue}
+            if serde_json::to_value(&t.vars[c.place].ty.noun).unwrap()!="Result" {continue}
             let d=&t.destruction[&c.at];
             assert!(!d.blocks.is_empty());
             assert_eq!(d.frequency,c.frequency);
@@ -1651,5 +1651,32 @@ fn a_reservation_limits_even_a_gap_without_a_read() {
         let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
         assert!(col.lines.iter().flatten().any(|l|l.point()==at &&
             matches!(l.stretch,Stretch::Here(State::Reserved{..}))));
+    });
+}
+
+#[test]
+fn type_names_use_the_argument_tree_and_never_a_closure_location() {
+    in_body("inline/brief_conditions_refcell_can_lend_its_vec_while_r_borrows_the_cell", "f", |t| {
+        let v = &t.vars[var(t, "r")];
+        assert_eq!(serde_json::to_value(&v.ty.spelling).unwrap(), "&RefCell<Vec<i32>>");
+        assert_eq!(v.ty.assignment_type.as_ref(), Some(&v.ty.spelling));
+    });
+    with("learner/closures_returned_with_borrow", |t| {
+        let names: Vec<_> = t.vars.iter().map(|v| serde_json::to_value(&v.ty.spelling).unwrap()).collect();
+        assert!(names.iter().any(|s| s == "&(impl for<'a> Fn(&'a u32) -> bool + '_)"), "{names:?}");
+    });
+    with("call_in_iter_loop", |t| {
+        let mut found = false;
+        for v in &t.vars {
+            let data = serde_json::to_value(&v.ty.spelling).unwrap();
+            let printed = data.as_str().unwrap();
+            assert!(!printed.contains("closure@"), "{printed}");
+            assert!(!printed.contains("::vec::"), "{printed}");
+            if printed.contains("Map<") && printed.contains("closure>") {
+                assert!(printed.contains("Iter<"), "{printed}");
+                found = true;
+            }
+        }
+        assert!(found);
     });
 }

@@ -1,0 +1,27 @@
+{
+  "counts": {
+    "5.states": 8,
+    "arrow": 52,
+    "bracket": 9,
+    "branch_line": 2,
+    "call": 14,
+    "closure_frame": 3,
+    "closure_frame.no-claim": 3,
+    "dot": 92,
+    "fn": 18,
+    "header": 34,
+    "header.no-claim": 2,
+    "line": 96,
+    "line.no-claim": 8
+  },
+  "problems": {
+    "borrowed_bounds": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `show` (internal error at places.rs:141: not a type: &impl std::fmt::Display + Clone). Please report it at https://github.com/rustviz/rustviz/issues with your snippet.",
+    "nested_array_label": "error[E0605]: non-primitive cast: `std::boxed::Box<[[i32; 1]; 1]>` as `std::boxed::Box<[[u8; 1]]>`",
+    "nested_local_type": "error: rustviz: unsupported: RustViz can't visualize this program yet: it couldn't draw `main` (internal error at places.rs:141: not a type: main::{closure#0}::Tag). Please report it at https://github.com/rustviz/rustviz/issues with your snippet."
+  },
+  "programs": 12,
+  "statuses": {
+    "compiler": 3,
+    "ok": 9
+  }
+}

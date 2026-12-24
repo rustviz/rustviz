@@ -937,7 +937,7 @@ fn render_labels_string(
             y_val,
             hash: hash.to_string(),
             // (A static in a trait's function: `<T as Tr>::f::X`.)
-            name: names::escape_xml_attr(&column_data.name),
+            name: names::escape_label(&column_data.name),
             rv: drawing.slot(Rv::new(rv_attrs::HEADER).var_for(*hash, &column_data.name, column_ids)),
         };
 

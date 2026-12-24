@@ -48,14 +48,15 @@ pub(super) fn escape_tooltip_name(name: &str) -> String {
     out
 }
 
-/// Escape bare `<`, bare `"` and bare `&` (not already starting a valid XML
-/// entity) for `data-tooltip-text="..."` XML attribute values.
-pub(crate) fn escape_xml_attr(text: &str) -> String {
-    if !text.contains(['<', '&', '"']) { return text.to_owned(); }
+/// A label is character data in a text element. Even there, the XML
+/// delimiter `]]>` is reserved. It occurs at the end of nested arrays.
+pub(crate) fn escape_label(text: &str) -> String {
+    if !text.contains(['<', '&', '"']) && !text.contains("]]>") { return text.to_owned(); }
     let mut out = String::with_capacity(text.len());
     for (i, ch) in text.char_indices() {
         match ch {
             '<' => out.push_str("&lt;"),
+            '>' if text[..i].ends_with("]]") => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '&' if !starts_entity(&text[i..]) => out.push_str("&amp;"),
             _ => out.push(ch),
@@ -75,6 +76,12 @@ fn starts_entity(s: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_end_of_a_nested_array_is_character_data() {
+        assert_eq!(escape_label("Box<[[u8; 1]]>"), "Box&lt;[[u8; 1]]&gt;");
+        assert_eq!(escape_label("]]>"), "]]&gt;");
+    }
+
     // bkfix3 (m_01): a run of spaces in a string literal survives HTML's
     // whitespace collapsing; spaces in code outside literals don't change.
     #[test]
@@ -92,7 +99,7 @@ mod tests {
     #[test]
     fn escapes_bare_lt_and_amp_without_double_escaping() {
         assert_eq!(
-            escape_xml_attr("the Vec<String> & &amp;lt; and &quot;quoted&quot; & &x"),
+            escape_label("the Vec<String> & &amp;lt; and &quot;quoted&quot; & &x"),
             "the Vec&lt;String> &amp; &amp;lt; and &quot;quoted&quot; &amp; &amp;x"
         );
     }
@@ -101,7 +108,7 @@ mod tests {
     fn capitalizes_plain_start_only_and_keeps_code_span_lowercase() {
         use rustviz_words::{caption,Fact,State,Stretch};
         let hover=|what:&str| caption([&Fact::<()>::State(Stretch::Here(
-            State::Held {what:what.into(),owns:false,noun:"Vec<T>".into()}
+            State::Held {what:what.into(),owns:false,noun:rustviz_words::TypeName::of(rustviz_words::TypeForm::Rust("Vec<T>".parse().unwrap()))}
         ))]).words();
         assert_eq!(escape_tooltip_name(&hover("the temporary")), "The temporary holds a Vec&amp;lt;T&amp;gt;.");
         assert_eq!(escape_tooltip_name(&hover("x")), "x holds a Vec&amp;lt;T&amp;gt;.");

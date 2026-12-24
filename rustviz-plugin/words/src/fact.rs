@@ -1,7 +1,7 @@
 //! Public input of the words layer. An anchor A is opaque to this crate.
 //! For the drawing it is the exact place and instruction, call or caller
 //! that the arrow touches. Words and arrow thus use the same two ends.
-use super::{Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
+use super::{TypeName,Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -29,9 +29,9 @@ pub enum Stretch {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum State {
-    Held { what:Name, owns:bool, noun:String },
+    Held { what:Name, owns:bool, noun:TypeName },
     Reference { what:Name, how:How, to:Name },
-    Carrier { what:Keeper, noun:String, borrows:NonEmpty<Loan> },
+    Carrier { what:Keeper, noun:TypeName, borrows:NonEmpty<Loan> },
     Empty { what:Name, may:bool },
     Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:bool, whole:Option<Name>, until_new:bool },
     Lent(Lending),
@@ -57,9 +57,9 @@ pub enum Method { Move, Copy }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
-    Into { what:Name, noun:String },
-    Caller { noun:String },
-    Temporary { of:String, noun:String },
+    Into { what:Name, noun:TypeName },
+    Caller { noun:TypeName },
+    Temporary { of:String, noun:TypeName },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Duration {
@@ -74,7 +74,7 @@ pub enum Passage<A> {
     Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
     Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
     Back { from:Located<A,Option<Keeper>>, to:Located<A,Loan>, branch:bool },
-    Parameter { from:A, to:Located<A,Name>, noun:String },
+    Parameter { from:A, to:Located<A,Name>, noun:TypeName },
     Result { from:A, to:Located<A,Receipt>, method:Method },
 }
 impl<A> Passage<A> {
@@ -95,7 +95,7 @@ pub enum Frequency { Always, Conditional }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
     Old { of:Name, frequency:Frequency },
-    Dropped { noun:String },
+    Dropped { noun:TypeName },
     IfPresent,
     Moved { lines:NonEmpty<Row> },
 }
@@ -124,7 +124,7 @@ pub enum Binding {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Rule {
     PassingMutable {what:Name,binding:Option<Binding>},
-    Assigning { what:Name, noun:String, copies:bool, binding:Option<Binding> },
+    Assigning { what:Name, noun:TypeName, copies:bool, binding:Option<Binding> },
     Immutable { what:Name },
     Declaration { what:Name, rule:Declaration },
     Signature { of:String, result:Name, inputs:[Name;2] },

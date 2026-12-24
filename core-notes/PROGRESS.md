@@ -3317,3 +3317,34 @@ written41 grouped loans {'panels': [4706, 4706], 'hovers': [409465, 4706], 'mark
 2026-12-24T12:16:25Z written42 Carry a parsed type in every noun slot, and escape nested array labels.
 written42 boundary files 80 compiler tokens 691 strings 230
 2026-12-24T12:18:04Z Retain every loan behind a grouped end and verify every timed release on the page
+2026-12-24T12:18:04Z 80fc933ad3c9d6bd536f98e0c1d2fa4cff146eab Retain every loan behind a grouped end and verify every timed release on the page
+12 {'compiler': 3, 'ok': 9} 0.14
+{'closure_frame': 3, 'closure_frame.no-claim': 3, 'header': 34, 'line': 96, 'bracket': 9, 'arrow': 52, 'dot': 92, 'call': 14, 'fn': 18, 'line.no-claim': 8, '5.states': 8, 'header.no-claim': 2, 'branch_line': 2}
+12 {'ok': 12} 0.16
+{'header': 40, 'header.no-claim': 4, 'line': 103, 'bracket': 10, 'arrow': 57, 'dot': 105, 'call': 16, 'fn': 21, 'closure_frame': 4, 'closure_frame.no-claim': 4, 'line.no-claim': 9, '5.states': 9, 'branch_line': 2}
+12 {'ok': 12} 0.17
+{'header': 40, 'header.no-claim': 4, 'line': 103, 'bracket': 10, 'arrow': 57, 'dot': 105, 'call': 16, 'fn': 21, 'closure_frame': 4, 'closure_frame.no-claim': 4, 'line.no-claim': 9, '5.states': 9, 'branch_line': 2}
+2026-12-24T12:32:45Z written42d Derive names from the type tree, with explicit bound syntax and escaped nested arrays.
+written42d boundary files 80 compiler tokens 691 strings 230
+2026-12-24T12:34:03Z op42d {'calls.hidden': 23034, 'calls.signed': 33685, 'calls.no-transfer': 1443} structure on 4498 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T12:34:08Z op42d raw 3 groups (cases/programs) state 1803/392, unexplained-read 77/36, word 242/69
+op42d exact 2 groups (cases/programs) state 849/258, word 29/8
+op42d q 4 groups (cases/programs) matched 146154/4447, no solid line 27105/2603, other binding 368/108, unreachable 4517/849
+op42d point 4 groups (cases/programs) bound 146376/4447, different body 812/123, different declaration 603/114, no HIR column 19/11
+op42d state 7 groups (cases/programs) different body 464/73, different declaration 490/80, point also disagrees 38/17, probe met itself in loop 797/239, same next Code 4/2, same row Code 4/1, same row Silent 6/2
+op42d unexplained-read 2 groups (cases/programs) different body 58/25, different declaration 19/11
+op42d word 6 groups (cases/programs) different declaration 213/61, point also disagrees 6/3, same next Code 4/2, same row Code 4/1, same row Silent 6/2, word disagrees with chosen instruction 9/3
+2026-12-24T12:34:09Z op41 to op42d disposition (cases/programs) state persists 849/258, word persists 29/8
+2026-12-24T12:34:14Z op42d questions on named part or referent 2031 (cases/programs) column itself 10727/1757, agree mut 822/264, agree read 822/264, part 539/175, other or unresolved binding 490/74, agree assign 343/130, referent 300/106, no source expression 204/77, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, other refusal Shared assign E0277 10/1, other subject 9/7, no comparison 1/1
+2026-12-24T12:34:17Z op42d limits at insertion probes pieces/programs shown 12230/1905, same body 12228/1904, file not asked 2/1
+op42d questions/programs [712576, 4457] here [96337, 3437] bound [89491, 3389]
+op42d borrow {'bound': [37451, 1851], 'told': [37346, 1847], 'different reason': [105, 18], 'silent': [0, 0], 'silent previous iteration': [0, 0], 'silent flag permits': [0, 0]} silent sites 0
+op42d move {'bound': [50316, 2232], 'told': [48878, 2035], 'different reason': [628, 181], 'silent': [810, 242], 'silent previous iteration': [810, 242], 'silent flag permits': [795, 239]} silent sites 810
+op42d uninitialized {'bound': [2424, 169], 'told': [2412, 169], 'different reason': [12, 1], 'silent': [0, 0], 'silent previous iteration': [0, 0], 'silent flag permits': [0, 0]} silent sites 0
+op42d 99739 questions, compiling 0
+op42d 99739 questions, compiling 0
+op42d reverse questions/programs {'questions': [99739, 3292], 'refused here': [90612, 3286], 'read allowed': [7781, 1309], 'accepted despite limit': [25, 8], 'read refused': [0, 0], 'passed a Copy value': [993, 209], 'other refusal': [236, 29], 'error elsewhere': [92, 29], 'compiler failed': [0, 0]}
+op42d raw acceptances 25 sources 8 {'shared to owned': 5, 'shared to mutable': 20}
+12 {'ok': 12} 0.16
+{'header': 40, 'header.no-claim': 4, 'line': 103, 'bracket': 10, 'arrow': 57, 'dot': 105, 'call': 16, 'fn': 21, 'closure_frame': 4, 'closure_frame.no-claim': 4, 'line.no-claim': 9, '5.states': 9, 'branch_line': 2}
+2026-12-24T12:34:43Z Build type names from rustc types and keep nested array labels valid in XML

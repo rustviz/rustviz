@@ -132,7 +132,7 @@ mod tests {
         let svg = "<g><circle data-rv-hover=\"\" data-rv-id=\"v@L1:dot\"/><g data-rv-hover=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-rv-hover=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";
         use rustviz_words::{caption, Fact, State, Stretch, Event, Passage, Located, Method, To};
         let holds=caption([&Fact::<()>::State(Stretch::Here(State::Held {
-            what:"v".into(),owns:true,noun:"Vec<u8>".into()
+            what:"v".into(),owns:true,noun:rustviz_words::TypeName::of(rustviz_words::TypeForm::Rust("Vec<u8>".parse().unwrap()))
         }))]);
         let moves=caption([&Fact::Event {what:Event::Transfer(Passage::Give {
             from:Located::new((),"a".into()),to:Located::new((),To::Place("b".into())),method:Method::Move,

@@ -1,12 +1,12 @@
 //! Select typed reasons for a particular edge of a column. No access to
 //! the page, to other marks, or to the text made from these reasons.
 use crate::checker::*;
-use rustviz_words::{Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name};
+use rustviz_words::{TypeName,TypeForm,Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name};
 use std::collections::BTreeSet;
 
-pub(super) fn noun(v: &Variable) -> String {
+pub(super) fn noun(v: &Variable) -> TypeName {
     if v.temporary() {return v.ty.spelling.clone()}
-    v.ty.noun.clone().unwrap_or_else(||"value".into())
+    v.ty.noun.clone().unwrap_or_else(||TypeName::of(TypeForm::Value))
 }
 
 pub(super) fn name(t:&Table,s:Slot) -> Name { t.vars[s].name.clone() }

@@ -1,5 +1,5 @@
 //! A claim and its certainty are also the data exported for independent checks.
-use super::{Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
+use super::{TypeName,Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
 use serde::Serialize;
 use crate::Wording as W;
 
@@ -32,7 +32,7 @@ pub enum To {
     /// A call, a closure, a `match`: in the words of the page.
     Into(String),
     /// Into a struct, tuple or variant that is made here, by its name in the source.
-    New { noun: Option<String> },
+    New { noun: Option<TypeName> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -58,7 +58,7 @@ pub enum Declaration {
     ImmutableReference { target: Name },
     BehindReference { target: Name },
     ThroughIndex { index: String },
-    HasDrop { noun: String },
+    HasDrop { noun: TypeName },
     AlreadyAssigned,
 }
 
@@ -68,20 +68,20 @@ fn no(v: &bool) -> bool { !*v }
 /// choice of wording depends only on these fields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
-    Holds { what: Name, owns: bool, noun: String },
+    Holds { what: Name, owns: bool, noun: TypeName },
     IsReference { what: Name, how: How, to: Name },
-    IsBorrowing { what: Keeper, noun: String, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
+    IsBorrowing { what: Keeper, noun: TypeName, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
     NoValue { what: Name, may: bool },
     MovedOut { what: Vec<Name>, lines: Vec<Row>, may: bool, whole: Option<Name>, until_new: bool },
     Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<Deadline> },
     OtherPathBeside,
-    GetsNew { what: Name, noun: String },
-    CallerGetsThis { noun: String },
-    Passed { noun: String, to: Name },
-    ResultIsTemporary { of: String, noun: String },
+    GetsNew { what: Name, noun: TypeName },
+    CallerGetsThis { noun: TypeName },
+    Passed { noun: TypeName, to: Name },
+    ResultIsTemporary { of: String, noun: TypeName },
     Moves { what: Name, to: To },
     CopiedTo { what: Name, to: Name, into: bool },
-    CopiedIntoNew { what: Name, noun: Option<String> },
+    CopiedIntoNew { what: Name, noun: Option<TypeName> },
     Reads { what: Name, discriminant: bool },
     Changes { what: Name },
     ChangesThrough { what: Name, through: Name },
@@ -89,13 +89,13 @@ pub enum Claim {
                  #[serde(skip_serializing_if="no")] reborrow: bool },
     BorrowEnds { last: Option<Keeper>, #[serde(flatten)] loans: Loans, branch: bool },
     OutOfScope { what: Name },
-    ItsDropped { noun: String },
+    ItsDropped { noun: TypeName },
     DroppedIfThere,
     ItMovedOut { lines: Vec<Row> },
     OldDropped { of: Name, conditional: bool },
     NotMut { what: Name },
     PassingMutable { what:Name,binding:Option<crate::Binding> },
-    Assigning { what: Name, noun: String, copies: bool, binding:Option<crate::Binding> },
+    Assigning { what: Name, noun: TypeName, copies: bool, binding:Option<crate::Binding> },
     Declared { what: Name, rule: Declaration },
     Reserved { by: By, #[serde(flatten)] loan: Loan },
     Guard { what: Name },
@@ -119,7 +119,7 @@ fn an(noun: &str) -> bool {
         matches!(noun, "F" | "H" | "L" | "M" | "N" | "R" | "S" | "X") ||
         noun.starts_with("Rc") || noun.starts_with("Rw") || noun.starts_with("Rng")
 }
-fn new(noun: &Option<String>) -> String { format!("the new {}",noun.as_deref().unwrap_or("value")) }
+fn new(noun: &Option<TypeName>) -> String { format!("the new {}",noun.as_ref().map(TypeName::label).unwrap_or("value")) }
 fn rows(lines: &[Row]) -> String {
     let mut names = lines.iter().map(|n| format!("L{}",n.number())).collect::<Vec<_>>();
     if let Some(first) = names.first_mut() { first.remove(0); }
@@ -174,10 +174,10 @@ impl Claim {
     fn fill(&self,may:bool) -> Filled {
         use Claim::*;
         match self {
-            Holds { what, owns, noun } => fill!(if *owns { W::Own } else { W::Hold }, "x"=what,"T"=noun),
+            Holds { what, owns, noun } => fill!(if *owns { W::Own } else { W::Hold }, "x"=what,"T"=noun.label()),
             IsReference { what, how, to } => fill!(W::Reference,"r"=what,"place"=to).with(*how),
             IsBorrowing { what, noun, borrows } =>
-                fill!(W::Carry,"x"=what,"T"=noun,"s"=list(&borrows.iter().map(Loan::what).collect::<Vec<_>>(),"and")),
+                fill!(W::Carry,"x"=what,"T"=noun.label(),"s"=list(&borrows.iter().map(Loan::what).collect::<Vec<_>>(),"and")),
             NoValue { what, may } => fill!(if *may { W::MaybeEmpty } else { W::Empty },"x"=what),
             MovedOut { what, lines, may, whole, until_new } => {
                 let moved = list(what,if *may { "or" } else { "and" });
@@ -203,10 +203,10 @@ impl Claim {
                 a
             }
             OtherPathBeside => fill!(W::Other),
-            GetsNew { what, noun } => fill!(if may { W::MayGets } else { W::Gets },"x"=what,"T"=noun),
-            CallerGetsThis { noun } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun),
-            Passed { noun, to } => fill!(W::Passed,"x"=to,"T"=noun),
-            ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of,"T"=noun),
+            GetsNew { what, noun } => fill!(if may { W::MayGets } else { W::Gets },"x"=what,"T"=noun.label()),
+            CallerGetsThis { noun } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun.label()),
+            Passed { noun, to } => fill!(W::Passed,"x"=to,"T"=noun.label()),
+            ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of,"T"=noun.label()),
             Moves { what, to: To::Place(to) } => fill!(if may { W::MayMove } else { W::Move },"x"=what,"y"=to),
             Moves { what, to: To::Into(f) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=f),
             Moves { what, to: To::New { noun } } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=new(noun)),
@@ -233,20 +233,20 @@ impl Claim {
                 }.with(loans.how())
             }
             OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what),
-            ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun),
+            ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun.label()),
             DroppedIfThere => fill!(W::IfPresent),
             ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
             OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else if may { W::MayOld } else { W::Old },"x"=of),
             PassingMutable {what,..} => fill!(W::PassMut,"x"=what),
             Assigning { what, noun, copies,.. } =>
-                fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun),
+                fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun.label()),
             NotMut { what } => fill!(W::NotMut,"x"=what),
             Declared { what, rule } => match rule {
                 Declaration::AlreadyAssigned => fill!(W::AlreadyAssigned,"x"=what),
                 Declaration::ImmutableReference { target } => fill!(W::ImmutableReference,"r"=what,"place"=target),
                 Declaration::BehindReference { target } => fill!(W::BehindReference,"r"=what,"place"=target),
                 Declaration::ThroughIndex { index } => fill!(W::Index,"v"=what,"i"=index),
-                Declaration::HasDrop { noun } => fill!(W::HasDrop,"T"=noun),
+                Declaration::HasDrop { noun } => fill!(W::HasDrop,"T"=noun.label()),
             },
             Reserved { by, loan } => fill!(W::Reserve,"f"=by,"v"=loan.what()),
             Guard { what } => fill!(W::Guard,"x"=what),
@@ -319,7 +319,7 @@ mod tests {
         let text = vec![
             maybe(Claim::BorrowEnds {last:None,loans:Loan::of_a_test("form.name", How::Shared).into(),branch:false}),
             maybe(Claim::OutOfScope { what: n("x") }),
-            maybe(Claim::ItsDropped { noun: "String".into() }),
+            maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }),
         ];
         assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, its String is dropped.");
         assert_eq!(print(&[]), "");
@@ -343,12 +343,12 @@ mod coverage {
         let who = || Keeper::of_a_test("r");
         let loan = || Loan::of_a_test("s",How::Shared);
         let name = || Name::from("s");
-        let noun = || "String".to_owned();
+        let noun = || crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()));
         let mut data = vec![
             Holds { what:name(), owns:true, noun:noun() },
-            Holds { what:"x".into(), owns:false, noun:"i32".into() },
+            Holds { what:"x".into(), owns:false, noun:crate::TypeName::of(crate::TypeForm::Rust("i32".parse().unwrap())) },
             IsReference { what:"r".into(), how:How::Mutable, to:name() },
-            IsBorrowing { what:who(), noun:"Option".into(), borrows:vec![loan()] },
+            IsBorrowing { what:who(), noun:crate::TypeName::of(crate::TypeForm::Rust("Option".parse().unwrap())), borrows:vec![loan()] },
             PassingMutable {what:name(),binding:None}, OtherPathBeside, GetsNew { what:name(), noun:noun() }, CallerGetsThis { noun:noun() },
             ResultIsTemporary { of:"f".into(), noun:noun() }, Passed { noun:noun(), to:name() },
             Moves { what:name(), to:To::Place("y".into()) }, Moves { what:name(), to:To::Into("f".into()) },
@@ -367,7 +367,7 @@ mod coverage {
         ];
         for rule in [Declaration::AlreadyAssigned, Declaration::BehindReference { target:"what r points to".into() },
                      Declaration::ImmutableReference { target:"what r points to".into() },
-                     Declaration::ThroughIndex { index:"0".into() },Declaration::HasDrop { noun:"Tidy".into() }] {
+                     Declaration::ThroughIndex { index:"0".into() },Declaration::HasDrop { noun:crate::TypeName::of(crate::TypeForm::Rust("Tidy".parse().unwrap())) }] {
             data.push(Declared { what:"r".into(), rule });
         }
         for b in [false,true] {
@@ -407,7 +407,7 @@ mod coverage {
 
     #[test]
     fn source_is_opaque_and_one_condition_covers_several_facts() {
-        let mut text: Text = vec![Claim::OutOfScope { what:"line".into() }.into(),Claim::ItsDropped { noun:"String".into() }.into()];
+        let mut text: Text = vec![Claim::OutOfScope { what:"line".into() }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }.into()];
         for s in &mut text { s.when = Some(Case::Early); }
         assert_eq!(print(&text),"When ? returns early, line goes out of scope; its String is dropped here.");
         let s = Claim::Moves { what:"v[{s}]".into(), to:To::Place("w[{x}]".into()) };
