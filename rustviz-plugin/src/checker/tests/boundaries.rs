@@ -1204,3 +1204,37 @@ fn an_old_pointer_is_still_an_alternative_to_the_other_referent() {
         assert!(matches!(piece.stretch,rustviz_words::Stretch::Here(rustviz_words::State::Held{..})));
     });
 }
+
+#[test]
+fn the_identifier_decides_whether_a_desugared_binding_has_a_name() {
+    in_body("inline/tooltip_receiver_interval_split_question","write",|t| {
+        let generated=var(t,"val");
+        assert_eq!(t.vars[generated].storage,Storage::Generated);
+        assert!(!t.source.bindings.contains_key(&generated));
+        let plan=crate::drawing::project(t);
+        assert!(!plan.slots.contains(&generated));
+        let pic=plan.draw(t).unwrap();
+        assert!(pic.columns.iter().flat_map(|c|&c.dots).all(|m|
+            !m.text().words().split_whitespace().any(|s|s=="val")));
+    });
+    in_body("inline/ref_last_line","last_line",|t| {
+        let line=var(t,"line");
+        let iter=var(t,"iter");
+        assert_eq!(t.vars[line].storage,Storage::Binding);
+        assert_eq!(t.source.bindings[&line].name,"line");
+        assert_eq!(t.vars[iter].storage,Storage::Generated);
+        assert!(!t.source.bindings.contains_key(&iter));
+        assert!(crate::drawing::project(t).slots.contains(&line));
+    });
+}
+
+#[test]
+fn a_captured_field_is_its_written_place() {
+    in_body("boxed_closure_borrow_1104","Bag::kept::{closure#0}",|t| {
+        let n=var(t,"self.n");
+        assert_eq!(t.vars[n].captured,Some(n));
+        let plan=crate::drawing::project(t);
+        assert!(plan.slots.contains(&n));
+        assert!(!plan.slots.contains(&t.vars[n].root()));
+    });
+}

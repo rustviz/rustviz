@@ -99,7 +99,8 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         let raw=portable::get_body_with_borrowck_facts(tcx,d);
         let body=&raw.body;
         let graph=Graph::new(tcx,body);
-        let mut p=Places::new(tcx,body);
+        let mut surface=source::surface(tcx,d);
+        let mut p=Places::new(tcx,body,&mut surface);
         let (steps,_,_)=events::read(tcx,raw,&graph,&mut p);
         let points=graph.nodes.iter().enumerate().map(|(n,q)| {
             let step=&steps[n];
@@ -136,7 +137,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         }).map(|(n,_)|n).collect();
         let mut evidence=Json::Null;
         let written=table.then(|| {
-            let src=source::read(tcx,d,body,&graph,&p.vars,&steps);
+            let src=source::read(surface,d,body,&graph,&p.vars,&steps);
             let region=|i:source::StatementId|area(src.ops.written[i.0].span);
             let statements=src.ops.written.iter().map(|s| {
                 let exits=s.exits.iter().map(|&e| {

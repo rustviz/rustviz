@@ -1,0 +1,408 @@
+[
+  {
+    "file": "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    "row": 9,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    "row": 9,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    "row": 10,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2.rs",
+    "row": 10,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 9,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 9,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 10,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 10,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 11,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 11,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 12,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 12,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 13,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "assign",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  },
+  {
+    "file": "rustviz-plugin/tests/learner/closures_retain_reads_own_limit.rs",
+    "row": 13,
+    "field": "self.limit",
+    "body": "Shelf::tidy::{closure#0}",
+    "op": "mut",
+    "before": {
+      "debug": "debug self__limit => (*((*_1).0: &u32));",
+      "mutable": false,
+      "shared": true
+    },
+    "after": {
+      "debug": "debug self__limit => (*((*_1).0: &mut u32));",
+      "mutable": true,
+      "shared": false
+    },
+    "controls": [
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      },
+      {
+        "debug": "debug self__limit => (*((*_1).0: &u32));",
+        "mutable": false,
+        "shared": true
+      }
+    ]
+  }
+]

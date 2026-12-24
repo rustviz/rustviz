@@ -74,7 +74,10 @@ pub(crate) struct Variable {
 fn type_data<S: serde::Serializer>(ty: &Type, s: S) -> Result<S::Ok, S::Error> { ty.serialize(s) }
 impl Variable {
     pub fn root(&self) -> Slot { self.key.local.index() }
-    pub fn temporary(&self) -> bool { matches!(self.storage, Storage::Temporary | Storage::Generated) }
+    pub fn temporary(&self) -> bool {
+        matches!(self.storage, Storage::Temporary | Storage::Generated)
+            || self.storage==Storage::Capture && self.captured.is_none()
+    }
 }
 
 pub(super) struct Places<'tcx> {
@@ -161,7 +164,7 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 }
 
 impl<'tcx> Places<'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>) -> Self {
+    pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>) -> Self {
         let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
@@ -173,15 +176,16 @@ impl<'tcx> Places<'tcx> {
         }
         for (local, decl) in body.local_decls.iter_enumerated() {
             let span = decl.source_info.span;
-            let origin=source::declaration(tcx,decl);
             let key = PlaceId::root(local);
             let ty = p.ty(decl.ty);
             let arg = local.index() > 0 && local.index() <= body.arg_count;
+            let named=names.get(&local).filter(|_|decl.is_user_variable() || arg);
+            let origin=syntax.declaration(local,decl,named);
             let (storage, label) = if local == mir::RETURN_PLACE {
                 (Storage::Return, "the return value".to_string())
             } else if let LocalInfo::StaticRef { def_id, .. } = *decl.local_info() {
                 (Storage::Static, tcx.item_name(def_id).to_string())
-            } else if let Some(id) = names.get(&local).filter(|_| decl.is_user_variable() || arg) {
+            } else if let Some(id) = named {
                 let storage = if origin.implicit { Storage::Generated }
                     else if arg { Storage::Argument } else { Storage::Binding };
                 (storage, id.clone())
@@ -190,7 +194,7 @@ impl<'tcx> Places<'tcx> {
             } else {
                 (Storage::Temporary, format!("t₍{}₎", local.index()))
             };
-            let unnamed = matches!(storage,Storage::Temporary|Storage::Generated);
+            let unnamed = matches!(storage,Storage::Temporary|Storage::Generated|Storage::Capture);
             let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
@@ -212,10 +216,15 @@ impl<'tcx> Places<'tcx> {
             if p.vars[q.local.index()].storage != Storage::Capture { continue; }
             let id = p.intern(q);
             let v = &mut p.vars[id];
-            if let Some(upvar) = q.projection.iter().find_map(|part| match part {
+            let label=if let Some(upvar) = q.projection.iter().find_map(|part| match part {
                 Projection::Field(i, _) => upvars.get(i.index()),
                 _ => None,
-            }) { v.writable &= upvar.mutability.is_mut(); }
+            }) {
+                v.writable &= upvar.mutability.is_mut();
+                // Debug info joins captured fields with two underscores.
+                // The projected HIR place keeps the actual field names.
+                upvar.to_string(tcx).trim_start_matches('*').to_owned()
+            } else {label};
             v.captured=Some(id);
             v.name.text=label.clone();
             v.label=label.clone();

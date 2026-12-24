@@ -1,0 +1,6621 @@
+{
+  "counts": {
+    "same named binding": [
+      218,
+      171
+    ],
+    "detected missing dereference": [
+      218,
+      171
+    ],
+    "detected missing binding": [
+      218,
+      171
+    ],
+    "dereferenced name": [
+      367,
+      171
+    ],
+    "verified iterator": [
+      33,
+      33
+    ],
+    "wrong iterator rejected": [
+      33,
+      33
+    ],
+    "wrong iterator spelling rejected": [
+      33,
+      33
+    ],
+    "temporary across a gap": [
+      18,
+      17
+    ],
+    "keeper name": [
+      151,
+      17
+    ]
+  },
+  "raw": 1517,
+  "verified": 421,
+  "unresolved": [
+    [
+      "error column without lifetime",
+      "alias_d_capture",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "alias_d_slot_capture",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "approx_async_135",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "approx_closure_body_133",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "approx_closure_body_133",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "approx_closure_body_133",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "approx_closure_body_133",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "bkfix3_review",
+      18,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "bkfix3_review",
+      28,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "bkfix3_review",
+      29,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_02_fnonce_move_return",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_03_fnmut_counter",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_05_closure_to_fn",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_07_into_iter_filter",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_11_sort_by_key_fnmut",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "book__c13_12_closure_borrow_then_use",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "borrow_target_types_q_occ",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "borrow_wording_review_1909",
+      41,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "borrow_wording_review_1909",
+      42,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_borrow_1104",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_borrow_1104",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_borrow_1104",
+      15,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_borrow_1104",
+      17,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_borrow_1104",
+      19,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_drop_1107",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_drop_1107",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "boxed_closure_drop_1107",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "c1__iter_zip_scores",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "c3__game_tictactoe_turns",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "c3__iter_uppercase",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "c3__todo_find_mut",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "clos1_body_local",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "clos1_capture_events",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "clos1_capture_events",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_arg_move_captures",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_arg_ref_captures",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_arg_ref_captures",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_arg_ref_captures",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_arg_ref_captures",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_borrow_imm",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_borrow_mut",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_arm_tail_1523",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_arm_tail_1523",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_arm_tail_1523",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_arm_tail_1523",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_drops_1148",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_drops_1148",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_drops_1148",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_drops_1148",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_drops_1148",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_through_ref",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_through_ref",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_through_ref",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_capture_through_ref",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_captures_ref_var_1180",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_captures_ref_var_1180",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_captures_ref_var_1180",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_disjoint_field_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_disjoint_field_capture",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_call",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_call",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_call_once",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_capture_through_ref_1093",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_capture_through_ref_1093",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_capture_through_ref_1093",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_field_capture_through_ref_1093",
+      15,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_arm_nested_if_1528",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_arm_nested_if_1528",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_arm_nested_if_1528",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_one_line_arm_1420",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_one_line_arm_1420",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_one_line_arm_1420",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_one_line_arm_1420",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_in_one_line_arm_1420",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_kept_by_callee",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_kept_by_callee",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_kept_by_callee",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_kept_by_callee",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_move_multi",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_move_single",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_moved_in_branch_1158",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_moved_in_branch_1158",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_moved_or_copied",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_moved_or_copied",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_moved_or_copied",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_mutex_795",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_never_call_1562",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_owning_still_resource",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_owning_still_resource",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_return_move",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_return_move",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_rwlock_795",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_tuple_element_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_tuple_element_capture",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_value_not_resource",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_value_not_resource",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_value_not_resource",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_value_not_resource",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_value_not_resource",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_whole_struct_capture",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "closure_with_cond",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "cn1_census_producers",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "code_panel_colours_1189_1190",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "cond_with_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "cond_with_move_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "copy_value_wording",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "cursor_for_list_iter_2023",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_01_counter",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_02_make_counter",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_04_map_cache",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_05_count_matches",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_06_move_name",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_06_move_name",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_07_log",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__closure_07_log",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "d__parser_02_result",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "e2__adventure_player_inventory",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "e2__question_user_email",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__if_let_chain_closure_move",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__if_let_chain_fnonce_call",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_1127_01_event_on_dead_column",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_1127_44_event_on_dead_column",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_01_event_on_dead_column",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_12_oracle_usable",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_42_oracle_borrowed",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_42_oracle_borrowed",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_44_oracle_usable",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_45_oracle_usable",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_2711_remaining_02",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_closure_branch",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_restored_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1906_restored_closure",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1967_6607_let_chain_projected_release",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__progen_1968_6607_stored_borrow_before_closure_move",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1907_shared_row_reservation",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1907_shared_row_reservation",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1954_short_circuit",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1955_09",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1955_closure_join",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00001",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00002",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00009",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00101",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00101",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00101",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00108",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "edition2024__rv3_1969_00272",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "else_if_chain_in_left_arm_1539",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "field_value_borrow_find_closure_1100",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "field_value_borrow_find_closure_1100",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnmut_call_unchanged",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_conditional",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_copy_result",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_drops_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_nested_1140",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_nested_1140",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_nested_1140",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_nested_1140",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_nested_1140",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_returns_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_value_tail_1526",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_value_tail_1526",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_value_tail_1526",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_value_tail_1526",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_call_value_tail_1526",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fnonce_closure_moved_to_binding",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fubatch1_closure_capture_drops",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "fx1_intu10_followups",
+      29,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "generic_fn_param_call",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "geometry_1907__rv3_1907_1127_34_arrow_along_leg",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "geometry_1907__rv3_1907_2711_04_arrow_along_leg",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "geometry_1907__rv3_1907_2711_28_arrow_along_leg",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "holder_closure_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "holder_closure_ref",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "holder_drop_resource",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "identity_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_apply_discount",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_count_calls",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_filter_passed",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_map_prices",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_parse_all",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_retain_search",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__clos_retain_search",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__closure_place_closure_place_of_a_captures_end",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__closure_place_closure_place_of_a_captures_end_2",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__corpus_str3f_c016_fnmut_closure_call_borrow_and_shadowed_callee",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__corpus_str3f_c016_fnmut_closure_call_borrow_and_shadowed_callee",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__crossings_a_move_uses_the_field_in_the_same_closure_capture",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__crossings_a_move_uses_the_field_in_the_same_closure_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__enum_parse_command",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__geometry_routes_continuation_try_success_is_not_a_second_invocation",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__geometry_routes_invalidated_conditional_or_independent_holder",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_2",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__held_loans_a_returned_borrow_does_not_restrict_the_line_below",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__indexed_places_conditional_return_follows_the_borrow_and_keeps_the_som",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__inv_remove_item",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__return_paths_moved_capture_can_supply_a_separate_return_reborrow",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__return_paths_only_the_returned_capture_gets_a_receipt",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__return_paths_slice_result_reborrow_on_the_successful_index_edge",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__return_paths_two_paths_inside_the_same_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction_2",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction_4",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__shadow_identity_two_closures_capture_their_own_sibling_binding",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__shadow_identity_two_closures_capture_their_own_sibling_binding",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__temporary_intervals_calls_in_an_async_fn_have_no_receipts",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__temporary_intervals_closure_body_can_span_rows_but_a_later_input_can_s",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__temporary_intervals_closure_operand_is_distinct_from_the_iterator",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tooltip_capture_transfer_enclosing_condition_does_not_rename_the_closu",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tooltip_competing_loan_ends_on_entry_to_a_second_test",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tooltip_competing_loan_ends_on_entry_to_a_second_test",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tooltip_guard_attempt_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tooltip_partial_move_covers_both_let_else_outcomes_on_the_selected_leg",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "inline__tracking_cut_borrowing_a_ref_guard_has_two_distinct_last_uses",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "interior_mut_opaque",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "issue_1909_closure_break",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "issue_1909_review_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "issue_1909_review_closure",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "issue_1909_review_closure",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1136_try_after_fnonce",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1148_move_closure_mut_ref",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1623_fn_once_param_call",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1627_closure_unique_capture",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1627_closure_unique_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1686_nested_chain",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      22,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      27,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      35,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      36,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      38,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      44,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      46,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      47,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      48,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      50,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      64,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      65,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      70,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      71,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      79,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      80,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "known_bugs__1736_try_call_arguments",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__arrays_place_mark",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__async_borrow_across_await",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__async_borrow_across_await",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__async_move_block_and_borrow",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__async_question_never_run",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__async_question_never_run",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_borrow_one_field",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_borrow_tuple_part",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_boxed_by_branch",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_boxed_steps",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_button_callback",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_cacher_struct",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_called_in_while",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_capture_late_init",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_capture_vec_of_refs",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_cleanup_taken_once",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_compose",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_compose",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_consumed_in_match",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_counter",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_counter_returned_twice",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_dropped_to_end_borrow",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_dyn_visitor",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_dyn_visitor",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_end_inside_if",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_fallback_moves_name",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_field_behind_mut_ref",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_field_behind_mut_ref_break",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_fnmut_parameter",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_fnonce_called_or_not",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_fnonce_called_or_not",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_fnonce_in_branch",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_handlers_made_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_inner_in_scope",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_inner_in_scope",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_made_in_one_branch",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_make_closures",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_make_closures",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_copies_number",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_one_field",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_takes_reference",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_vec",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_vec",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_move_vec",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_mut_ref_parameter",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_nested_note",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_nested_note",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_optional_check",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_passed_by_reference",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_push_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_question_leaves_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_question_leaves_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_retain_reads_own_limit",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_retry_until_ok",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_return_a_counter",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_returned_counter",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_returned_fnonce",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_returned_format",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_returned_greeter",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_returned_with_borrow",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_shadowed_names",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_shared_borrow_ends",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_shared_borrow_ends",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_shared_borrow_ends",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_skipped_when_empty",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_skipped_when_empty",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_struct_with_fnmut",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_tally_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_unwrap_or_else_pushes",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_vec_of_fnmut",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__closures_vec_of_fnmut",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_all_or_give_back",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_any_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_filter_map_keeps_bad",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_filter_with_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_find_mut_or_push",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_first_error_wins",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_first_error_wins",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_flat_map_teams",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_flat_map_teams",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_fold_page_owned",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_for_each_builds_line",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_for_each_builds_line",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_lazy_map_with_break",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_returned_filter",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__iter_take_while_captures",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__lets_assign_or_leave",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__lets_else_continue_get_or_insert",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__lets_else_parse_ok",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__lifetimes_nearest_or_error",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__maps_count_then_winner",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__match_loop_result_moves",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_child_or_insert",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_find_slot_then_log",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_get_mut_or_add",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_move_task_to_done",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_sell_from_shop",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__methods_slot_position_first",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__moves_give_guests_back",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__option_get_or_insert_returned",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__option_lend_or_refuse",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__option_or_else_with_default",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__option_take_matching_card",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_collect_results",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_leaves_loop_keeps_log",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_map_err_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_map_err_returns_input",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_ok_or",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_steps_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__question_twice_on_one_iterator",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__slices_command_patterns",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_arc_try_unwrap",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_clone_for_thread",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_give_data_back",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_maybe_background",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_finds_winner",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_finds_winner",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_in_loop",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_loop_and_count",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_loop_and_count",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_loop_and_count",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_move_in_loop",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_move_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_mutates",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_mutates",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_result",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_result",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_sum_chunks",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_sum_chunks",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_sum_chunks",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_fields",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_fields",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_fields",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_halves",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_halves",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_halves",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_readers",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_readers",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__threads_scope_two_readers",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_finish_first_match",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_retain_closure_rows",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_retain_first_seen",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_retain_small",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_sort_by_wanted_order",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_sort_by_wanted_order",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__vecs_sort_counting_comparisons",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "learner__y55",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "let_x_block_break_skip_1507",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loan_returned_in_one_arm_1417",
+      16,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "loop_exit_texts_1043",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "manually_drop_take_paths",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "match_guard_fnonce_247",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "match_with_closure_arms",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "match_with_closure_arms",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "move_closure_copy_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "move_closure_copy_capture",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "move_evaluation_review",
+      16,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "move_evaluation_review",
+      18,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "nfix1_callee_short_names",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "nfix1_callee_short_names",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "nfix1_callee_short_names",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "nfix1_neon_p03_callee_name",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "no_crash__macro_made_closure",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "one_line_move_closure_bindings_1536",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "one_line_move_closure_bindings_1536",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "one_line_move_closure_bindings_1536",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "one_line_move_closure_bindings_1536",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_arm_identity",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_arm_identity",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_arm_review",
+      19,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_arm_review",
+      20,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_arm_review",
+      25,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_declarations",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "p4_note_review",
+      18,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "push_owned_not_holder",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "ref_column_styles_1860",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rtfix1_rt03_closure_unique_immutable_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_1954_inline_calls",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_1954_inline_calls",
+      23,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_1969_review",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_arrow_operand_provenance",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_holder_review",
+      55,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_call_relationships",
+      20,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_capture_body_writes",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_capture_body_writes",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      16,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      18,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      20,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      22,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      24,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      26,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      28,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      30,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      32,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      34,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_call_results",
+      39,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      16,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      22,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_closure_review",
+      25,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_constructs",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_constructs",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_review_1833",
+      23,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_review_1833",
+      47,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_review_1833",
+      49,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_facts_review_1851",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1622_run_move_closure_returns_capture",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1627_closure_unique_capture_of_mut_ref",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1634_unwrap_or_else_closure_ref",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1659_map_ignoring_closure_b",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1678_closure_shared_capture_read_before_call",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1678_closure_shared_capture_read_before_call_b",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1690_by_value_receiver_lifetime",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1691_move_and_named_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1691_move_and_named_closure",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1701_move_ref_into_closure_arg",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1702_fnmut_closure_takes_capture",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1703_local_fnonce_fresh_result",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1716_closure_unique_capture_of_struct",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1734_boxed_closure_captures_deref_of_ref",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1734_boxed_closure_captures_deref_of_ref_b",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1758_closure_two_field_captures",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1759_closure_copied_out_of_scope",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1759_closure_moved_in_one_arm",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_issues__1762_ref_valued_field_borrows",
+      9,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_part_loan_titles",
+      22,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_v2_reference_contents",
+      15,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "rv3_wrapped_call_resources",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_closure_fate",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_matrix_closures",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_matrix_closures",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_matrix_closures",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_matrix_closures",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shadow_matrix_closures",
+      13,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_n27_closure_capture",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_n27_closure_capture",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_p05_nested_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_p05_nested_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_p05_nested_closure",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_p06_async",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cr_p25_box_dyn",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cxrt1_p07_generic_closure_field",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__cxrt1_p43_get_or_insert_capture",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__str8_closure_defined_above_call",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__str8_closure_defined_above_call",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13_s25_closure_capture_ref_map",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13_s26_fnonce_vs_fn",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13_s26_fnonce_vs_fn",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13_s39_big150",
+      11,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13_s45_closure_returns_local",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f02_iter_chain_borrowed",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f17_fnmut_counter",
+      6,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "shapes__v13b_f19_retain_sort_closure",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "skipped_var_uncoloured_1313",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "stored_inputs_1888",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "t2_result_targets",
+      24,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_after_fnonce_call_1136",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_after_fnonce_call_1136",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_after_fnonce_call_1136",
+      8,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_after_fnonce_call_1136",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_after_fnonce_call_1136",
+      12,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_beside_closure",
+      5,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_no_drop_glue_1137",
+      14,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "try_no_drop_glue_1137",
+      15,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "unreachable_closure_1935",
+      4,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "unreachable_return_after_break_1935",
+      7,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "unwind_paths_1884",
+      10,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "value_not_resource_1163",
+      22,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "vfix5_chain_operand_conditions",
+      25,
+      "1"
+    ],
+    [
+      "error column without lifetime",
+      "y2_owner_value",
+      12,
+      "1"
+    ],
+    [
+      "error keeper",
+      "learner__threads_move_vec",
+      5,
+      "6"
+    ],
+    [
+      "error keeper",
+      "learner__threads_scope_two_halves",
+      7,
+      "5"
+    ],
+    [
+      "error name without lifetime",
+      "alias_d_capture",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "alias_d_slot_capture",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "approx_async_135",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "approx_closure_body_133",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "approx_closure_body_133",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "approx_closure_body_133",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "approx_closure_body_133",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "bkfix3_review",
+      18,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "bkfix3_review",
+      28,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "bkfix3_review",
+      29,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_02_fnonce_move_return",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_03_fnmut_counter",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_05_closure_to_fn",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_07_into_iter_filter",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_11_sort_by_key_fnmut",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "book__c13_12_closure_borrow_then_use",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "borrow_target_types_q_occ",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "borrow_wording_review_1909",
+      41,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "borrow_wording_review_1909",
+      42,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_borrow_1104",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_borrow_1104",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_borrow_1104",
+      15,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_borrow_1104",
+      17,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_borrow_1104",
+      19,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_drop_1107",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_drop_1107",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "boxed_closure_drop_1107",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "c1__iter_zip_scores",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "c3__game_tictactoe_turns",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "c3__iter_uppercase",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "c3__todo_find_mut",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "clos1_body_local",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "clos1_capture_events",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "clos1_capture_events",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_arg_move_captures",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_arg_ref_captures",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_arg_ref_captures",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_arg_ref_captures",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_arg_ref_captures",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_borrow_imm",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_borrow_mut",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_arm_tail_1523",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_arm_tail_1523",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_arm_tail_1523",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_arm_tail_1523",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_drops_1148",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_drops_1148",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_drops_1148",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_drops_1148",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_drops_1148",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_through_ref",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_through_ref",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_through_ref",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_capture_through_ref",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_captures_ref_var_1180",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_captures_ref_var_1180",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_captures_ref_var_1180",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_disjoint_field_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_disjoint_field_capture",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_call",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_call",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_call_once",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_capture_through_ref_1093",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_capture_through_ref_1093",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_capture_through_ref_1093",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_field_capture_through_ref_1093",
+      15,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_arm_nested_if_1528",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_arm_nested_if_1528",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_arm_nested_if_1528",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_one_line_arm_1420",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_one_line_arm_1420",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_one_line_arm_1420",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_one_line_arm_1420",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_in_one_line_arm_1420",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_kept_by_callee",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_kept_by_callee",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_kept_by_callee",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_kept_by_callee",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_move_multi",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_move_single",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_moved_in_branch_1158",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_moved_in_branch_1158",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_moved_or_copied",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_moved_or_copied",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_moved_or_copied",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_mutex_795",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_never_call_1562",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_owning_still_resource",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_owning_still_resource",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_return_move",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_return_move",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_rwlock_795",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_tuple_element_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_tuple_element_capture",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_value_not_resource",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_value_not_resource",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_value_not_resource",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_value_not_resource",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_value_not_resource",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_whole_struct_capture",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "closure_with_cond",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "cn1_census_producers",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "code_panel_colours_1189_1190",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "cond_with_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "cond_with_move_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "copy_value_wording",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "cursor_for_list_iter_2023",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_01_counter",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_02_make_counter",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_04_map_cache",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_05_count_matches",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_06_move_name",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_06_move_name",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_07_log",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__closure_07_log",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "d__parser_02_result",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "e2__adventure_player_inventory",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "e2__question_user_email",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__closure_keeps_param_borrow_1419",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__if_let_chain_closure_move",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__if_let_chain_fnonce_call",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_1127_01_event_on_dead_column",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_1127_44_event_on_dead_column",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_01_event_on_dead_column",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_12_oracle_usable",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_42_oracle_borrowed",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_42_oracle_borrowed",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_44_oracle_usable",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_45_oracle_usable",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_2711_remaining_02",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_closure_branch",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_restored_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1906_restored_closure",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1967_6607_let_chain_projected_release",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1968_6607_conditional_shared_end_before_move",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__progen_1968_6607_stored_borrow_before_closure_move",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1907_shared_row_reservation",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1907_shared_row_reservation",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1954_short_circuit",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1955_09",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1955_closure_join",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00001",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00002",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00009",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00101",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00101",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00101",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00108",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "edition2024__rv3_1969_00272",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "else_if_chain_in_left_arm_1539",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "field_value_borrow_find_closure_1100",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "field_value_borrow_find_closure_1100",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnmut_call_unchanged",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_conditional",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_copy_result",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_drops_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_nested_1140",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_nested_1140",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_nested_1140",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_nested_1140",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_nested_1140",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_returns_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_value_tail_1526",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_value_tail_1526",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_value_tail_1526",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_value_tail_1526",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_call_value_tail_1526",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fnonce_closure_moved_to_binding",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fubatch1_closure_capture_drops",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "fx1_intu10_followups",
+      29,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "generic_fn_param_call",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "geometry_1907__rv3_1907_1127_34_arrow_along_leg",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "geometry_1907__rv3_1907_2711_04_arrow_along_leg",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "geometry_1907__rv3_1907_2711_28_arrow_along_leg",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "holder_closure_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "holder_closure_ref",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "holder_drop_resource",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "identity_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_apply_discount",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_count_calls",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_filter_passed",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_map_prices",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_parse_all",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_retain_search",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__clos_retain_search",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__closure_place_closure_place_of_a_captures_end",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__closure_place_closure_place_of_a_captures_end_2",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__corpus_str3f_c016_fnmut_closure_call_borrow_and_shadowed_callee",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__corpus_str3f_c016_fnmut_closure_call_borrow_and_shadowed_callee",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__crossings_a_move_uses_the_field_in_the_same_closure_capture",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__crossings_a_move_uses_the_field_in_the_same_closure_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__enum_parse_command",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__geometry_routes_continuation_try_success_is_not_a_second_invocation",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__geometry_routes_invalidated_conditional_or_independent_holder",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__held_loans_a_receiver_is_lent_inside_the_calls_closure_2",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__held_loans_a_returned_borrow_does_not_restrict_the_line_below",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__indexed_places_conditional_return_follows_the_borrow_and_keeps_the_som",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__inv_remove_item",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__return_paths_moved_capture_can_supply_a_separate_return_reborrow",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__return_paths_only_the_returned_capture_gets_a_receipt",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__return_paths_slice_result_reborrow_on_the_successful_index_edge",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__return_paths_two_paths_inside_the_same_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction_2",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__review_intervals_clear_return_ends_the_restriction_4",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__shadow_identity_two_closures_capture_their_own_sibling_binding",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__shadow_identity_two_closures_capture_their_own_sibling_binding",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__temporary_intervals_calls_in_an_async_fn_have_no_receipts",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__temporary_intervals_closure_body_can_span_rows_but_a_later_input_can_s",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__temporary_intervals_closure_operand_is_distinct_from_the_iterator",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tooltip_capture_transfer_enclosing_condition_does_not_rename_the_closu",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tooltip_competing_loan_ends_on_entry_to_a_second_test",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tooltip_competing_loan_ends_on_entry_to_a_second_test",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tooltip_guard_attempt_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tooltip_partial_move_covers_both_let_else_outcomes_on_the_selected_leg",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "inline__tracking_cut_borrowing_a_ref_guard_has_two_distinct_last_uses",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "interior_mut_opaque",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "issue_1909_closure_break",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "issue_1909_review_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "issue_1909_review_closure",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "issue_1909_review_closure",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1136_try_after_fnonce",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1148_move_closure_mut_ref",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1622_closure_arg_taken_by_call",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1623_fn_once_param_call",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1627_closure_captures_review",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1627_closure_unique_capture",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1627_closure_unique_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1678_closure_shared_read",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1686_nested_chain",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      22,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      27,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      35,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      36,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      38,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      44,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      46,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      47,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      48,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      50,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      64,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      65,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      70,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      71,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      79,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1689_kept_field_loans",
+      80,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "known_bugs__1736_try_call_arguments",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__arrays_place_mark",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__async_borrow_across_await",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__async_borrow_across_await",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__async_move_block_and_borrow",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__async_question_never_run",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__async_question_never_run",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_borrow_one_field",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_borrow_tuple_part",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_boxed_by_branch",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_boxed_steps",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_button_callback",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_cacher_struct",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_called_in_while",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_capture_late_init",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_capture_vec_of_refs",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_cleanup_taken_once",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_compose",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_compose",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_consumed_in_match",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_counter",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_counter_returned_twice",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_dropped_to_end_borrow",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_dyn_visitor",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_dyn_visitor",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_end_inside_if",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_fallback_moves_name",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_field_behind_mut_ref",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_field_behind_mut_ref_break",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_fnmut_parameter",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_fnonce_called_or_not",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_fnonce_called_or_not",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_fnonce_in_branch",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_handlers_made_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_inner_in_scope",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_inner_in_scope",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_made_in_one_branch",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_make_closures",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_make_closures",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_copies_number",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_one_field",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_takes_reference",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_vec",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_vec",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_move_vec",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_mut_ref_parameter",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_nested_note",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_nested_note",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_optional_check",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_passed_by_reference",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_push_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_question_leaves_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_question_leaves_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_retain_reads_own_limit",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_retry_until_ok",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_return_a_counter",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_returned_counter",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_returned_fnonce",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_returned_format",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_returned_greeter",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_returned_with_borrow",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_shadowed_names",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_shared_borrow_ends",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_shared_borrow_ends",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_shared_borrow_ends",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_skipped_when_empty",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_skipped_when_empty",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_struct_with_fnmut",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_tally_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_unwrap_or_else_pushes",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_vec_of_fnmut",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__closures_vec_of_fnmut",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_all_or_give_back",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_any_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_filter_map_keeps_bad",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_filter_with_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_find_mut_or_push",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_first_error_wins",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_first_error_wins",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_flat_map_teams",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_flat_map_teams",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_fold_page_owned",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_for_each_builds_line",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_for_each_builds_line",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_lazy_map_with_break",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_returned_filter",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__iter_take_while_captures",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__lets_assign_or_leave",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__lets_else_continue_get_or_insert",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__lets_else_parse_ok",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__lifetimes_nearest_or_error",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__maps_count_then_winner",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__match_loop_result_moves",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_child_or_insert",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_find_slot_then_log",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_get_mut_or_add",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_move_task_to_done",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_sell_from_shop",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__methods_slot_position_first",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__moves_give_guests_back",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__option_get_or_insert_returned",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__option_lend_or_refuse",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__option_or_else_with_default",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__option_take_matching_card",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_collect_results",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_leaves_loop_keeps_log",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_map_err_in_loop",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_map_err_returns_input",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_ok_or",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_steps_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__question_twice_on_one_iterator",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__slices_command_patterns",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_arc_try_unwrap",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_clone_for_thread",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_give_data_back",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_maybe_background",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_finds_winner",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_finds_winner",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_in_loop",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_loop_and_count",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_loop_and_count",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_loop_and_count",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_move_in_loop",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_move_in_loop",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_mutates",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_mutates",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_result",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_result",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_sum_chunks",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_sum_chunks",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_sum_chunks",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_fields",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_fields",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_fields",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_halves",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_halves",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_halves",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_readers",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_readers",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__threads_scope_two_readers",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_finish_first_match",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_retain_closure_rows",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_retain_first_seen",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_retain_small",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_sort_by_wanted_order",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_sort_by_wanted_order",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__vecs_sort_counting_comparisons",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "learner__y55",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "let_x_block_break_skip_1507",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loan_returned_in_one_arm_1417",
+      16,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "loop_exit_texts_1043",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "manually_drop_take_paths",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "match_guard_fnonce_247",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "match_with_closure_arms",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "match_with_closure_arms",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "move_closure_copy_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "move_closure_copy_capture",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "move_evaluation_review",
+      16,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "move_evaluation_review",
+      18,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "nfix1_callee_short_names",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "nfix1_callee_short_names",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "nfix1_callee_short_names",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "nfix1_neon_p03_callee_name",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "no_crash__macro_made_closure",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "one_line_move_closure_bindings_1536",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "one_line_move_closure_bindings_1536",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "one_line_move_closure_bindings_1536",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "one_line_move_closure_bindings_1536",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_arm_identity",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_arm_identity",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_arm_review",
+      19,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_arm_review",
+      20,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_arm_review",
+      25,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_declarations",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "p4_note_review",
+      18,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "push_owned_not_holder",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "ref_column_styles_1860",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rtfix1_rt03_closure_unique_immutable_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_1954_inline_calls",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_1954_inline_calls",
+      23,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_1969_review",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_arrow_operand_provenance",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_holder_review",
+      55,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_call_relationships",
+      20,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_capture_body_writes",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_capture_body_writes",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      16,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      18,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      20,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      22,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      24,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      26,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      28,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      30,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      32,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      34,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_call_results",
+      39,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      16,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      22,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_closure_review",
+      25,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_constructs",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_constructs",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_review_1833",
+      23,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_review_1833",
+      47,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_review_1833",
+      49,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_facts_review_1851",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1622_run_move_closure_returns_capture",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1627_closure_unique_capture_of_mut_ref",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1634_unwrap_or_else_closure_ref",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1659_map_ignoring_closure_b",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1678_closure_shared_capture_read_before_call",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1678_closure_shared_capture_read_before_call_b",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1690_by_value_receiver_lifetime",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1691_move_and_named_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1691_move_and_named_closure",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1701_move_ref_into_closure_arg",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1702_fnmut_closure_takes_capture",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1703_local_fnonce_fresh_result",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1716_closure_unique_capture_of_struct",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1734_boxed_closure_captures_deref_of_ref",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1734_boxed_closure_captures_deref_of_ref_b",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1758_closure_two_field_captures",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1759_closure_copied_out_of_scope",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1759_closure_moved_in_one_arm",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_issues__1762_ref_valued_field_borrows",
+      9,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_part_loan_titles",
+      22,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_v2_reference_contents",
+      15,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "rv3_wrapped_call_resources",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_closure_fate",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_matrix_closures",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_matrix_closures",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_matrix_closures",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_matrix_closures",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shadow_matrix_closures",
+      13,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_n27_closure_capture",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_n27_closure_capture",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_p05_nested_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_p05_nested_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_p05_nested_closure",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_p06_async",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cr_p25_box_dyn",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cxrt1_p07_generic_closure_field",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__cxrt1_p43_get_or_insert_capture",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__str8_closure_defined_above_call",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__str8_closure_defined_above_call",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s25_closure_capture_ref_map",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s26_fnonce_vs_fn",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s26_fnonce_vs_fn",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s39_big150",
+      11,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13_s45_closure_returns_local",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f02_iter_chain_borrowed",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f06_nested_closures_move_ref",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f17_fnmut_counter",
+      6,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "shapes__v13b_f19_retain_sort_closure",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "skipped_var_uncoloured_1313",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "stored_inputs_1888",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "t2_result_targets",
+      24,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_after_fnonce_call_1136",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_after_fnonce_call_1136",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_after_fnonce_call_1136",
+      8,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_after_fnonce_call_1136",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_after_fnonce_call_1136",
+      12,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_beside_closure",
+      5,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_no_drop_glue_1137",
+      14,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "try_no_drop_glue_1137",
+      15,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "unreachable_closure_1935",
+      4,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "unreachable_return_after_break_1935",
+      7,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "unwind_paths_1884",
+      10,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "value_not_resource_1163",
+      22,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "vfix5_chain_operand_conditions",
+      25,
+      "1"
+    ],
+    [
+      "error name without lifetime",
+      "y2_owner_value",
+      12,
+      "1"
+    ]
+  ],
+  "failures": []
+}

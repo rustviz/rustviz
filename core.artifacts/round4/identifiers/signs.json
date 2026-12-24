@@ -1,0 +1,30 @@
+{
+  "programs": 4486,
+  "before": 33549,
+  "after": 33535,
+  "cases": {
+    "lost name or projection Give": [
+      14,
+      11
+    ]
+  },
+  "examples": {
+    "lost name or projection Give": [
+      "edition2024__cn2w2_producers_batch_b",
+      22,
+      56,
+      [
+        [
+          "name or projection",
+          "Give",
+          "val\u2082>take@L52:arrow:move"
+        ],
+        [
+          "name or projection",
+          "Give",
+          "val\u2082>take@L52:fn:move"
+        ]
+      ]
+    ]
+  }
+}

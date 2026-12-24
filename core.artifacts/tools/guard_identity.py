@@ -7,6 +7,8 @@ import gzip,sys,json,os,re
 from collections import Counter,defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).parent))
+from written_names import positions
 
 def names(x):
     if isinstance(x,list):
@@ -51,8 +53,17 @@ def loop_receiver(body,s):
 def loop_label(name):
     return name['text']=='the loop' and name.get('var') is None and not name['place']['projection']
 
+def capture(body,src,q,label):
+    if body['kind']!='Closure' or q['local']!=1 or not body['vars'][1]['arg']:return False
+    matches=[n for n in body['vars'][1]['names'] if n['place']['projection'] and
+             n['place']['projection']==q['projection'][:len(n['place']['projection'])]]
+    if len(matches)!=1:return False
+    label=re.sub('[₀-₉]+','',label)
+    return bool(positions(body,src,label,q))
+
 def check(pair):
-    root,key=pair
+    root,key,path=pair
+    src=Path(path).read_bytes()
     doc=json.load(gzip.open(root/'pages'/(key+'.json.gz')))
     cs=doc['checks']
     compiler={b['body']:b['vars'] for b in cs['rustc']}
@@ -62,6 +73,34 @@ def check(pair):
     visible=defaultdict(lambda:defaultdict(set))
     uses=defaultdict(set)
     loops=defaultdict(list)
+    captures=defaultdict(set)
+    raw={b['body']:b for b in cs['rustc']}
+    def environment(b,s):
+        return table[b]['temporaries'].get(str(s),[None])[0]=='Capture'
+    def field(b,mid,q,name,kind):
+        # By-value FnOnce can have both a visible field and an
+        # anonymous environment with its own elaborated Drop.
+        if not q['projection'] and q['local']==1 and raw[b]['kind']=='Closure':
+            life=table[b]['lifetimes'].get('1')
+            var=compiler[b][1]
+            location=re.fullmatch(r'\{closure@(?:.*/)?([^/]+?:\d+:\d+): \d+:\d+\}',var['ty'])
+            if (location and name=='the temporary {closure@'+location[1]+'}' and
+                var['arg'] and var['needs_drop'] and life and 'Drop' in life[0] and
+                life[1][0] and life[1][1]['frequency']!='Never' and
+                any(not x['cleanup'] and x['runtime'][0] in life[1][1]['blocks']
+                    and x.get('place',{}).get('local')==1 for x in raw[b]['runtime'])):
+                stats['closure with its own drop']+=1
+                return
+        if not capture(raw[b],src,q,name):
+            bad.append(['capture mismatch',b,mid,q,name])
+            return
+        if capture(raw[b],src,dict(q,projection=[]),name) or capture(raw[b],src,q,'wrong_'+name):
+            bad.append(['missed wrong capture',b,mid,q,name])
+            return
+        stats['projected capture '+kind]+=1
+        stats['wrong capture rejected']+=1
+        stats['environment rejected']+=1
+        captures[b,q['local']].add(kind)
     bad=[]
     def guard(body,p):
         return bool(compiler[body][p['local']].get('guard_ref'))
@@ -85,6 +124,9 @@ def check(pair):
             if (b,c['hash']) in checked:continue
             checked.add((b,c['hash']))
             for q in c['places']:
+                if environment(b,q['local']):
+                    field(b,mid,q,c['label'],'column')
+                    continue
                 if not guard(b,q):continue
                 if not q['projection'] and keeper(b,q):
                     if c['label']!=keeper_name(b,q) or c['places']!=[q]:
@@ -109,10 +151,13 @@ def check(pair):
         for name in names(doc['claims'].get(mid,[])):
             q=name['place']
             parts=m['reason']['parts']
-            bodies=[m['body']] if len(parts)<=1 else [b for b,r in parts if name in names(r)]
+            bodies=[m['body']] if len(parts)<=1 else [b for b,r in parts if name in names(r)] or [m['body']]
             for b in bodies:
                 if b not in compiler:continue
                 i=q['local']
+                if environment(b,i):
+                    field(b,mid,q,name.get('var') or name['text'],'name')
+                    continue
                 if str(i)in table[b]['temporaries'] and str(i)not in table[b]['lifetimes'] and not guard(b,q):
                     loops[b,i].append(name)
                 if not guard(b,q):continue
@@ -130,6 +175,26 @@ def check(pair):
                     bad.append(['wrong binder',b,mid,name])
                 else:stats['dereferenced name']+=1
     proven=set()
+    for (b,s),seen in captures.items():
+        for kind in seen:
+            proven.add(('error '+kind+' without lifetime',key,b,str(s)))
+        # A keeper of a loan of a captured place. Repeat ALL of the
+        # lifetime test, looking up the named field, not just its root.
+        if 'column' not in seen:continue
+        for index,(cause,proof) in table[b]['lifetimes'].items():
+            if 'Keeper' not in cause:continue
+            at,live,by,chain=proof
+            loan=cause['Keeper']['loan']
+            q=raw[b]['loans'][loan]['place']
+            if q['local']!=s:continue
+            if not (at and any(f['id']==loan for f in live) and by==[int(index)] and
+                    chain['loan']==loan and chain['via'] and
+                    any(capture(raw[b],src,q,n['name'].replace('__','.'))
+                        for n in compiler[b][s]['names'])):
+                bad.append(['keeper of capture',b,s,index,q])
+                continue
+            proven.add(('error keeper',key,b,index))
+            stats['keeper of named capture']+=1
     for b,s in set(visible)|set(uses):
         places=visible[b,s]
         if not places or any(len(v)!=1 for v in places.values()):
@@ -151,11 +216,12 @@ def check(pair):
 
 if __name__=='__main__':
     root=Path(sys.argv[1])
-    keys=sorted(json.loads((root/'sources.json').read_bytes()))
+    paths=json.loads((root/'sources.json').read_bytes())
+    keys=sorted(paths)
     raw={tuple(x[:4]) for x in map(json.loads,(root/'visible-temps.jsonl').open())}
     total=Counter();prog=Counter();proven=set();bad=[]
     with ProcessPoolExecutor(int(os.environ['STEVEDORE_THREADS'])) as pool:
-        for (counts,ok,misses),key in zip(pool.map(check,((root,k) for k in keys),chunksize=8),keys):
+        for (counts,ok,misses),key in zip(pool.map(check,((root,k,paths[k]) for k in keys),chunksize=8),keys):
             total.update(counts);prog.update(counts.keys())
             proven.update(ok);bad.extend([[key,*m]for m in misses])
     out={'counts':{k:[v,prog[k]] for k,v in total.items()},'raw':len(raw),'verified':len(raw&proven),

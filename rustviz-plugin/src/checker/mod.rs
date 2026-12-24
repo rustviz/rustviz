@@ -69,12 +69,13 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let raw = crate::portable::get_body_with_borrowck_facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
-    let mut p = Places::new(tcx, b);
+    let mut surface=source::surface(tcx,def);
+    let mut p=Places::new(tcx,b,&mut surface);
     let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p);
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
-    let source = source::read(tcx,def,b,&graph,&p.vars,&steps);
+    let source = source::read(surface,def,b,&graph,&p.vars,&steps);
     let flow = dataflow::analyze(tcx, raw, &graph, &p, &borrows, &moves,&path_slots,&source,&steps,&detached);
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);

@@ -74,12 +74,6 @@ pub(super) struct Declaration {
     pub implicit:bool,
 }
 
-pub(super) fn declaration(tcx:TyCtxt<'_>,decl:&mir::LocalDecl<'_>)->Declaration {
-    let span=decl.source_info.span;
-    Declaration {row:row(tcx,span),generated:Written::at(span),
-        implicit:decl.is_ref_for_guard() || span.from_expansion()}
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Jump { Break, Continue, Return, Residual }
 
@@ -248,7 +242,8 @@ impl BodySource {
     }
 }
 
-struct Surface<'tcx> {
+pub(super) struct Surface<'tcx> {
+    named: BTreeMap<Slot,Binding>,
     tcx: TyCtxt<'tcx>,
     bindings: Vec<Binding>,
     ops: Operations,
@@ -574,32 +569,49 @@ impl Surface<'_> {
         }
     }
 
-    fn find_binding(&self, v: &Variable, b: &Body<'_>) -> Option<Binding> {
-        let decl = &b.local_decls[v.key.local];
-        let mut spans = vec![v.span];
-        if let mir::LocalInfo::User(mir::BindingForm::Var(form)) = decl.local_info() {
-            spans.extend(form.introductions.iter().map(|i| i.span));
+    /// Debug names belong to compiler locals. To use one in the
+    /// drawing we need a binding identifier in the reader's source.
+    /// An entire desugared pattern can include a genuine identifier,
+    /// and a synthetic binding can have a user expression as its span.
+    pub(super) fn declaration(&mut self,local:Local,decl:&mir::LocalDecl<'_>,name:Option<&String>)->Declaration {
+        let span=decl.source_info.span;
+        let mut spans=vec![span];
+        if let mir::LocalInfo::User(mir::BindingForm::Var(form))=decl.local_info() {
+            spans.extend(form.introductions.iter().map(|i|i.span));
             spans.push(form.pat_span);
         }
-        self.bindings.iter().filter(|x| x.name == v.label &&
-            spans.iter().any(|&s| contains(s,x.span))).min_by_key(|x| x.span.lo().0.abs_diff(v.span.lo().0)).cloned()
+        let binding=name.filter(|_|!decl.is_ref_for_guard()).and_then(|name|
+            self.bindings.iter().filter(|x| x.name==*name && !x.span.from_expansion()
+                && spans.iter().any(|&s|contains(s,x.span))
+                && self.code(x.span).trim_start_matches("r#")==name)
+            .min_by_key(|x| x.span.lo().0.abs_diff(span.lo().0)));
+        let implicit=binding.is_none();
+        if let Some(b)=binding {self.named.insert(local.index(),b.clone());}
+        let generated=if implicit {
+            spans.into_iter().map(Written::at).find(|&s|s!=Written::User).unwrap_or(Written::User)
+        } else {Written::User};
+        Declaration {row:row(self.tcx,span),generated,implicit}
     }
 }
 
-pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, d: LocalDefId, b: &Body<'tcx>,
+pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
+    let mut syntax=Surface {tcx,named:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+        jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],tests_with_bindings:vec![],bindings:vec![],local:None};
+    syntax.visit_body(tcx.hir_body_owned_by(d));
+    syntax
+}
+
+pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>,
                           g: &Graph, vars: &[Variable], steps: &[Step]) -> BodySource {
-    let mut syntax = Surface { tcx, ops:Operations::default(), arms: vec![], jumps: vec![], loops: vec![], tests:vec![], patterns:vec![], tests_with_bindings:vec![], bindings: vec![], local:None };
-    let body = tcx.hir_body_owned_by(d);
-    syntax.visit_body(body);
+    let tcx=syntax.tcx;
+    let body=tcx.hir_body_owned_by(d);
     let closure = tcx.is_closure_like(d.to_def_id());
     let coroutine = b.coroutine.is_some();
     let owner = closure.then(|| tcx.local_parent(d));
     let span = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d)).source_callsite();
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
-    let bindings:BTreeMap<_,_> = vars.iter().enumerate().filter(|(_,v)| v.parent.is_none() &&
-        matches!(v.storage,Storage::Binding|Storage::Argument|Storage::Generated))
-        .filter_map(|(s,v)| Some((s,syntax.find_binding(v,b)?))).collect();
+    let bindings=std::mem::take(&mut syntax.named);
     let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(g,steps,n)).collect();
     for (n,step) in steps.iter().enumerate() {
         for u in &step.uses {
