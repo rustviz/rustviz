@@ -107,6 +107,17 @@ class Page:
         cs = doc["checks"]
         src = Path(source).read_bytes()
         self.bodies = {b["body"]: Body(b, src) for b in cs["rustc"]}
+        for b in self.bodies.values():
+            b.captures = []
+        for outer in self.bodies.values():
+            for e in outer.events:
+                agg = e.get("aggregate") or {}
+                if (
+                    agg.get("kind") == "closure"
+                    and agg.get("owner") in self.bodies
+                    and outer.active(e["at"])
+                ):
+                    self.bodies[agg["owner"]].captures.append((outer, e))
         m = cs["marks"]
         self.mark = {}
         self.ambiguous = set()
@@ -186,9 +197,13 @@ class Question:
     def arrow(self):
         return ":arrow:" in self.mid
 
-    def ids(self):
+    def ids(self, function=False):
         sides = self.mid.split("@L")[0]
-        if not self.arrow() or not isinstance(self.end, dict) or "Column" not in self.end:
+        if (
+            not (self.arrow() or function and ":fn:" in self.mid)
+            or not isinstance(self.end, dict)
+            or "Column" not in self.end
+        ):
             return False
 
         def fits(ep, s):

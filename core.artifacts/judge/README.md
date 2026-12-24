@@ -11,3 +11,11 @@ All changes here start from the 4,706 pages drawn by `fddae3f7`. I kept the raw 
 [The check](temporary.py) needs a named type, a real unnamed place and a non-cleanup drop of that storage or of an owned part in elaborated MIR. An argument transfer needs the actual move or copy, followed through single-successor direct assignments. A call result needs a returning call to the named function. A borrow going back needs the exact loan, mode, borrower and end edge. The drawn columns and the two ends encoded in arrow IDs must agree. Claims about conditions or about how long a loan lasts stay separate.
 
 All 6,519 controls stayed in review, including substituting another temporary of the same type 290 times, and removing the runtime evidence 963 times. The check finds 17 of the original hundred, all independently graded as judge errors alone.
+
+## A call across lines or a closure across bodies
+
+[2,892 / 1,062 → 2,550 / 937](review2.json). A probe below a call's opening line can be inside another argument. A probe outside a closure can find the old outer variable. Neither answers the question on the page.
+
+[The check](calls.py) proves 126 short loans by following the borrow to an argument and requiring its exact end on the normal return edge of the named multi-line call. A shared reborrow with no index needs a unique initializing loan that ends there. There are 147 closure parameters with the actual field number and name, type and drop requirement of the operand used to construct the matching closure. There are 29 reads of closure fields inside the body, 18 moves or copies into a closure constructed directly in the return place and 22 call results that reach the recipient through a temporary on another line. A captured reference cannot prove that the closure owns its pointee.
+
+The 2,102 new controls include taking away the closure constructor, changing the call, parameter, transfer endpoint or type, and leaving only cleanup ends. All 8,621 controls stayed in review. The additional 12 finds among the hundred are all judge errors alone.
