@@ -82,9 +82,9 @@ pub(crate) fn typed_blocks(tcx:TyCtxt<'_>)->Json {
     let mut v=Types(tcx,vec![]);
     let mut spans=vec![];
     for d in owners(tcx) {
-        if portable::left_out(tcx,d).is_none() {
+        if session::left_out(tcx,d).is_none() {
             hir::intravisit::Visitor::visit_body(&mut v,tcx.hir_body_owned_by(d));
-            let body=&portable::get_body_with_borrowck_facts(tcx,d).body;
+            let body=&session::facts(tcx,d).body;
             let graph=Graph::new(tcx,body);
             spans.extend(graph.nodes.iter().map(|q|area(q.span)));
         }
@@ -95,8 +95,8 @@ pub(crate) fn typed_blocks(tcx:TyCtxt<'_>)->Json {
 pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
     let mut out=vec![];
     for d in owners(tcx) {
-        if portable::left_out(tcx,d).is_some(){continue;}
-        let raw=portable::get_body_with_borrowck_facts(tcx,d);
+        if session::left_out(tcx,d).is_some(){continue;}
+        let raw=session::facts(tcx,d);
         let body=&raw.body;
         let graph=Graph::new(tcx,body);
         let mut surface=source::surface(tcx,d);

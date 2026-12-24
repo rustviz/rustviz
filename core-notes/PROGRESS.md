@@ -3631,3 +3631,42 @@ rare44b-full {'programs': 28, 'headers': [103, 28], 'mismatches': [2, 2], 'quest
 28 {'ok': 28} 0.35
 {'header': 103, 'line': 310, 'bracket': 19, 'arrow': 146, 'dot': 280, 'call': 43, 'fn': 54, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
 2026-12-24T13:25:33Z Replay all 169 old closure probes and compare all 66,832 planned transfer causes
+2026-12-24T13:25:33Z d7007d7c82775e40e2057f2b1fc02effb6bc2884 Replay all 169 old closure probes and compare all 66,832 planned transfer causes
+written45b programs in the original cohort 4706 additional 28 total 4734
+{'base': 'rare44b-full', 'current': 'rare45b-full', 'programs': 28, 'identical files': 28, 'equal panels and data': 28, 'differing parts': Counter(), 'added': []}
+{'base': 'written44b', 'current': 'written45b', 'programs': 4706, 'identical files': 4706, 'equal panels and data': 4706, 'differing parts': Counter(), 'added': []}
+lint0 ['a', 'b'] [] [[False], [True]] 0 match
+lint1 ['a', 'b'] [] [[False], [True]] 0 match
+lint2 ['a', 'b'] [] [[False], [True]] 0 match
+lint3 ['a', 'b'] [] [[False], [True]] 0 match
+lint4 ['a', 'b'] [] [[False], [True]] 0 match
+lint5 None None None 1 changed
+bound None None ['a', 'b@b3_p0', 'b@b4_p1', 'c', 'n', 's'] [] None 0 match
+bound RV3_MAX_WORK 300 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_CELLS 8 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 30000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 10000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 5000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 2500 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 1000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+module None ['s'] [] None 0 match
+module main.rs ['s'] [] None 0 match
+module side.rs ['end', 'value'] [] None 0 match
+lint0 ['a', 'b'] [] [[False], [True]] 0 match
+lint1 ['a', 'b'] [] [[False], [True]] 0 match
+lint2 ['a', 'b'] [] [[False], [True]] 0 match
+lint3 ['a', 'b'] [] [[False], [True]] 0 match
+lint4 ['a', 'b'] [] [[False], [True]] 0 match
+lint5 None None None 1 changed
+bound None None ['a', 'b@b3_p0', 'b@b4_p1', 'c', 'n', 's'] [] None 0 match
+bound RV3_MAX_WORK 300 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_CELLS 8 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 30000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 10000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 5000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 2500 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+bound RV3_MAX_STEPS 1000 ['n'] ['Lines 1 to 6 aren’t drawn because `big` is too large for RustViz.'] None 0 match
+module None ['s'] [] None 0 match
+module main.rs ['s'] [] None 0 match
+module side.rs ['end', 'value'] [] None 0 match
+2026-12-24T13:34:15Z Read compiler session inputs, cost and lint answers together in the checker

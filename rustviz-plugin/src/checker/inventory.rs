@@ -3,7 +3,7 @@
 use super::*;
 pub(crate) mod anchors;
 pub(crate) mod borders;
-use crate::portable;
+use crate::checker::session;
 use serde_json::{json, Value as Json};
 
 #[derive(Default, Serialize)]
@@ -98,7 +98,7 @@ impl Inventory {
 pub(crate) fn owners(tcx: TyCtxt<'_>) -> Vec<LocalDefId> {
     let mut defs = Vec::new();
     for d in tcx.hir_body_owners() {
-        if portable::has_body(tcx,d) && portable::captured(d) { defs.push(d); }
+        if session::has_body(tcx,d) && session::captured(d) { defs.push(d); }
     }
     defs.sort_by_key(|d| (tcx.def_span(*d).source_callsite().lo(), d.local_def_index.as_u32()));
     defs
@@ -108,15 +108,15 @@ pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
     let mut report = Inventory::default();
     report.many("owners",tcx.hir_body_owners().count());
     for d in owners(tcx) {
-        crate::working_on(Some(d));
-        if let Some(reason) = portable::left_out(tcx,d) {
+        let omitted=session::begin(tcx,d);
+        if let Some(reason) = omitted {
             report.skipped.push(format!("{} {reason:?}",tcx.def_path_str(d)));
             continue;
         }
         let t = read(tcx,d);
-        report.add(&t,&portable::get_body_with_borrowck_facts(tcx,d).body,full);
+        report.add(&t,&session::facts(tcx,d).body,full);
     }
-    crate::working_on(None);
+    crate::checker::budget::finish();
     report
 }
 
@@ -129,8 +129,8 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
     let names=anchors::Names::scan(tcx);
     let with_ids=std::env::var("RV3_SURVEY").as_deref()==Ok("anchors");
     for d in owners(tcx) {
-        crate::working_on(Some(d));
-        if portable::left_out(tcx,d).is_some() { continue; }
+        let omitted=session::begin(tcx,d);
+        if omitted.is_some() { continue; }
         let t=read(tcx,d);
         let ids=names.columns(tcx,&t);
         for (n,step) in t.steps.iter().enumerate() {
@@ -153,7 +153,7 @@ pub(crate) fn survey(tcx: TyCtxt<'_>) -> Vec<Json> {
             } else {report.push(json!([site.row,t.name,n,vars]));}
         }
     }
-    crate::working_on(None);
+    crate::checker::budget::finish();
     report
 }
 

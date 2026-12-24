@@ -78,7 +78,7 @@ impl Subsets {
             let mut seen = BTreeMap::from([(start,start)]);
             let mut work = std::collections::VecDeque::from([start]);
             while let Some(r) = work.pop_front() {
-                crate::work::work(crate::work::Work::Holds, 1);
+                crate::checker::budget::Work::Holds.charge(1);
                 for &s in self.edges.get(&r).into_iter().flatten() {
                     if let std::collections::btree_map::Entry::Vacant(e) = seen.entry(s) {
                         e.insert(r);
@@ -121,7 +121,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
         (Origin::from_usize(l.region), rustc_borrowck::consumers::BorrowIndex::from_usize(l.id), point)
     }).collect();
     let full = if labels.is_empty() {
-        crate::portable::full_polonius(raw.body.source.def_id(), input)
+        crate::checker::session::full_polonius(raw.body.source.def_id(), input)
     } else { Rc::new(crate::loan_flow::with_labels(input, &labels)) };
     for &(point, id) in &input.loan_invalidated_at {
         if let Some(n) = g.id(table.to_location(point)) { rel.invalidates[n].push(id.index()); }

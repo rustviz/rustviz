@@ -53,3 +53,15 @@ The full table went from 80 files, 810 compiler tokens and 278 strings to 79 fil
 | `src/used_mut.rs` | table | 22 → 22 | 2 → 2 | Collects rustc's unused-mut result once for the checker, then restores the user's lint behaviour. Keep beside the borrowck hook. |
 | `src/utils.rs` | source | 10 → 7 | 2 → 2 | Source markers, source annotation and character escaping. Isolate the span helpers and keep pure escaping on the page. Unused lookup removed. |
 | `src/work.rs` | table | 6 → 6 | 0 → 0 | Counts work against the per-body limit. Only the checker needs compiler identity. Removed counters with no callers. |
+
+## Update 45b on compiler inputs
+
+Refs outside checker fell from 411 to 314. Literals with a space outside words fell from 226 to 225. The original 4,706 and all 28 additional page files are byte-identical to 44b including the control data. See core.artifacts/round4/compiler-session. The counts below track nonblank lines including tests from 44b, normalized for whitespace. Matching content in a new path counts as a move. Other differences include rewrites.
+
+| Retired | Moved | Removed or rewritten | What remains necessary |
+|---|---:|---:|---|
+| portable.rs | 104 | 238 | Query registration, pinned facts, cross-host drop handling in checker/session. The process-global file switch and rescans of all bodies are gone. |
+| work.rs | 17 | 58 | Original cost model and limits under checker/budget. One active owner and one current body. |
+| used_mut.rs | 43 | 55 | rustc lint adapter in checker/mutability, restoration on unwind and a single debug-name index per body. |
+
+All changed files together gained 81 nonblank lines. 169 moved, 441 removed or rewritten, 522 added or rewritten. This is a boundary improvement. New controls continue to count both.

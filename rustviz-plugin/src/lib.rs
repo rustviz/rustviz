@@ -45,8 +45,7 @@ pub(crate) mod expr_visitor_utils;
 pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
 pub(crate) mod svg_generator;
-pub(crate) mod portable;
-mod used_mut;
+use checker::{budget::{self,TooLarge,WhyLeftOut},session};
 mod loan_flow;
 pub(crate) mod row_space;
 
@@ -140,7 +139,7 @@ impl RustcPlugin for RVPlugin {
     );
     // Said twice on purpose. A project's incremental cache can be from an
     // earlier plugin, for which `shallow_lint_levels_on` had another result
-    // (`used_mut::levels`): rustc takes that for a bug of its own and stops.
+    // (`checker::mutability::levels`): rustc takes that for a bug of its own and stops.
     // It leaves a cache alone that was made with other lint flags.
     compiler_args.extend(["--allow", "warnings"].map(str::to_owned));
     // rustc exposes region membership only in the NLL dump: all of its MIR
@@ -166,9 +165,11 @@ struct RVCallbacks {
 impl rustc_driver::Callbacks for RVCallbacks {
 
     fn config(&mut self, config: &mut rustc_interface::Config) {
-      // You MUST configure rustc to ensure `get_body_with_borrowck_facts` will work.
-      config.override_queries = Some(portable::override_queries);
-      portable::ANY_FILE.store(self.args.file.is_some(), std::sync::atomic::Ordering::Relaxed);
+      config.override_queries = Some(if self.args.file.is_some() {
+          session::install::<true>
+      } else {
+          session::install::<false>
+      });
       // The plugin runs with `--allow warnings`, so a warning that an
       // `#[expect(..)]` waits for may never come. That mustn't fail a crate
       // that denies unfulfilled expectations and that plain rustc accepts.
@@ -221,7 +222,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
       _compiler: &rustc_interface::interface::Compiler,
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
-      let _session = portable::SessionGuard;
+      let _session = session::SessionGuard;
       match catch_plugin_panic(|| plugin::rv_visitor(tcx, &self.args)) {
         // allow compilation to continue.
         Ok(()) => rustc_driver::Compilation::Continue,
@@ -259,26 +260,6 @@ const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 #[derive(Debug)]
 pub struct Refusal(pub String);
 
-/// Leave out the function being worked on: it turned out too large
-/// (`portable::too_large` is the bound known beforehand).
-pub(crate) struct TooLarge;
-
-pub(crate) mod work;
-
-/// How many cells a function may have, one for each column at each
-/// instruction that runs. The states and the model take 0.4 to 0.9 KB for
-/// each: 1 GB at this size. (The time is `work`'s.) RustViz's own largest
-/// program has 347,000.
-const MAX_CELLS: usize = 1_200_000;
-
-/// Leave the function out if it would have more than `MAX_CELLS`. Asked as
-/// soon as its columns are known. (`RV3_MAX_CELLS`: a smaller bound, for
-/// tests.)
-pub(crate) fn bound_cells(columns: usize, instructions: usize) {
-  let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
-  if columns * instructions > bound { std::panic::panic_any(TooLarge) }
-}
-
 /// Refuse the program (see `Refusal`).
 pub fn refuse(reason: String) -> ! {
   std::panic::panic_any(Refusal(reason))
@@ -314,14 +295,14 @@ impl BodyFailure {
     let detail = recorded.unwrap_or_else(|| payload.downcast_ref::<String>().cloned()
       .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
       .unwrap_or_else(|| "panic".into()));
-    BodyFailure { func: func.to_owned(), detail, def: WORKING_ON.get(), compile_error: payload.is::<rustc_data_structures::FatalErrorMarker>() }
+    BodyFailure { func: func.to_owned(), detail, def: budget::current(), compile_error: payload.is::<rustc_data_structures::FatalErrorMarker>() }
   }
 
   /// The failure behind the panic that ended a render, if it can be told
   /// which body it was in.
   fn of_render(tcx: rustc_middle::ty::TyCtxt<'_>, payload: &(dyn std::any::Any + Send)) -> Option<Self> {
     if let Some(failure) = payload.downcast_ref::<BodyFailure>() { return Some(failure.clone()); }
-    let def = WORKING_ON.get()?;
+    let def = budget::current()?;
     Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
 
@@ -361,14 +342,6 @@ pub(crate) fn maybe_fail(phase: &'static str, func: &str) {
   }
 }
 
-thread_local! {
-  /// The body the plugin works on now, for `BodyFailure::of_render`.
-  static WORKING_ON: std::cell::Cell<Option<rustc_hir::def_id::LocalDefId>> = const { std::cell::Cell::new(None) };
-}
-
-/// A panic from here on is in `body` (`None`: in none in particular).
-pub(crate) fn working_on(body: Option<rustc_hir::def_id::LocalDefId>) { WORKING_ON.set(body); work::on(body); }
-
 /// Run `render` until it comes through, each time without the function the
 /// last run panicked in; the names of the functions left out.
 pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render: impl FnMut() -> T) -> T {
@@ -378,8 +351,7 @@ pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render:
 
 fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: bool, mut render: impl FnMut() -> T) -> T {
   loop {
-    work::restart();
-    working_on(None);
+    budget::restart();
     let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut render)) {
       Ok(done) => return done,
       Err(payload) => payload,
@@ -387,14 +359,14 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
     let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
     let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
-      portable::WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
+      WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
     } else if payload.is::<TooLarge>() {
-      portable::WhyLeftOut::TooLarge
+      WhyLeftOut::TooLarge
     } else {
       eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
-      portable::WhyLeftOut::Failed
+      WhyLeftOut::Failed
     };
-    if !portable::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
+    if !session::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
     forget_last_panic();
     // (rustc's `bug!` counts as an error of the program, which has none: the
     // render starts after the analysis went through.)
@@ -553,10 +525,10 @@ mod body_failure_tests {
     struct Run<F, T>(Option<F>, Option<T>);
     impl<T: Send, F: FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send> rustc_driver::Callbacks for Run<F, T> {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>) -> rustc_driver::Compilation {
-        let _session = portable::SessionGuard;
+        let _session = session::SessionGuard;
         self.1 = self.0.take().map(|f| f(tcx));
         rustc_driver::Compilation::Stop
       }
@@ -637,7 +609,7 @@ mod body_failure_tests {
           .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
         if let Some(name) = name {
           let d = names.iter().find(|(n, _)| n == name).unwrap().1;
-          assert!(portable::leave_out(tcx, d, portable::WhyLeftOut::Failed));
+          assert!(session::leave_out(tcx, d, WhyLeftOut::Failed));
         }
         let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
         let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));
@@ -704,14 +676,14 @@ mod render_ctx_tests {
     struct Run(Option<Result<Vec<u8>, String>>);
     impl rustc_driver::Callbacks for Run {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(
         &mut self,
         _: &rustc_interface::interface::Compiler,
         tcx: rustc_middle::ty::TyCtxt<'tcx>,
       ) -> rustc_driver::Compilation {
-        let _session = portable::SessionGuard;
+        let _session = session::SessionGuard;
         let args = RVPluginArgs::parse_from(["rv-plugin"]);
         let mut rendered = None;
         let res = catch_plugin_panic(|| {
@@ -869,7 +841,7 @@ mod render_ctx_tests {
     assert!(status.success(), "multi-crate check failed: {status}");
   }
 
-  /// Exercises `RenderCtx` and `portable::SessionGuard` on the exact same OS
+  /// Exercises `RenderCtx` and `session::SessionGuard` on the exact same OS
   /// thread (since `rustc_driver::run_compiler` spawns a fresh worker thread
   /// per compilation): two back-to-back `render_crate` calls on the same
   /// thread produce byte-identical output, and `SessionGuard` empties the
@@ -879,7 +851,7 @@ mod render_ctx_tests {
     struct Run(Option<Result<(), String>>);
     impl rustc_driver::Callbacks for Run {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(
         &mut self,
@@ -889,26 +861,26 @@ mod render_ctx_tests {
         let tid = std::thread::current().id();
         let res = catch_plugin_panic(|| {
           let (first, second, counts_during) = {
-            let _session = portable::SessionGuard;
+            let _session = session::SessionGuard;
             let args = RVPluginArgs::parse_from(["rv-plugin"]);
             let (_, rv1) = plugin::render_crate(tcx, &args).expect("first render_crate");
-            let counts = portable::session_counts();
+            let counts = session::session_counts();
             // An issued loan in this fixture survives into its use.
             // Removing all issuances must produce different relations,
             // even under the same body id. Only V2 needs a second read.
             let mut checked = false;
             for id in crate::checker::inventory::owners(tcx) {
-              let bwf = portable::get_body_with_borrowck_facts(tcx, id);
+              let bwf = session::facts(tcx, id);
               let Some(input) = bwf.input_facts.as_deref() else { continue };
               if input.loan_issued_at.is_empty() { continue; }
-              let full = portable::full_polonius(id.to_def_id(), input);
+              let full = session::full_polonius(id.to_def_id(), input);
               let Some(loan) = input.loan_issued_at.iter().map(|&(_, k, _)| k)
                 .find(|k| full.loan_live_at.values().any(|live| live.contains(k))) else { continue };
               let mut changed = input.clone();
               changed.loan_issued_at.clear();
-              let without = portable::full_polonius(id.to_def_id(), &changed);
+              let without = session::full_polonius(id.to_def_id(), &changed);
               assert!(!without.loan_live_at.values().any(|live| live.contains(&loan)));
-              let again = portable::full_polonius(id.to_def_id(), input);
+              let again = session::full_polonius(id.to_def_id(), input);
               assert!(std::rc::Rc::ptr_eq(&full, &again));
               checked = true;
               break;
@@ -927,23 +899,23 @@ mod render_ctx_tests {
           assert!(counts_during.0 > 0, "borrowck_facts bridge must be populated during analysis");
           assert!(counts_during.1 > 0, "unreachable_built bridge must be populated during analysis");
           assert_eq!(
-            portable::session_counts(),
+            session::session_counts(),
             (0, 0),
             "SessionGuard must clear SESSION on drop"
           );
           // Also verify cleanup on unwind on the same thread.
           let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _session = portable::SessionGuard;
-            portable::record_unreachable_built(
+            let _session = session::SessionGuard;
+            session::record_unreachable_built(
               rustc_hir::def_id::CRATE_DEF_ID,
               vec![rustc_span::DUMMY_SP],
             );
-            assert_eq!(portable::session_counts(), (0, 1));
+            assert_eq!(session::session_counts(), (0, 1));
             panic!("synthetic unwind");
           }));
           assert!(unwound.is_err());
           assert_eq!(
-            portable::session_counts(),
+            session::session_counts(),
             (0, 0),
             "SessionGuard must clear SESSION on unwind"
           );

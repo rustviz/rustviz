@@ -89,7 +89,7 @@ impl Order {
     let mut queue: BinaryHeap<(u32, u32)> = (0..n as u32).map(|p| (key(p), p)).collect();
     while let Some((_, p)) = queue.pop() {
       if !std::mem::take(&mut waits[p as usize]) { continue; }
-      crate::work::work(crate::work::Work::Loans, 1);
+      crate::checker::budget::Work::Loans.charge(1);
       if step(p as usize) { for &q in to.of(p as usize) { if !std::mem::replace(&mut waits[q as usize], true) { queue.push((key(q), q)); } } }
     }
   }
@@ -230,7 +230,7 @@ impl<'a> Added<'a> {
       }
       seen
     }).collect();
-    crate::work::work(crate::work::Work::Reach, pairs.len() + steps);
+    crate::checker::budget::Work::Reach.charge(pairs.len() + steps);
     added
   }
   /// The ends of the pairs that this lifetime reaches by what holds in the
@@ -260,7 +260,7 @@ impl<'a> Added<'a> {
     for (&a, &here) in alive.iter().zip(&at) {
       let ways = self.from(a, here);
       if ways.is_empty() { continue; }
-      crate::work::work(crate::work::Work::Reach, alive.len() + ways.len() * self.whole.words);
+      crate::checker::budget::Work::Reach.charge(alive.len() + ways.len() * self.whole.words);
       let mut row = vec![0u64; self.whole.words];
       for p in ways.iter().filter_map(|&i| self.ends[i].1) { row[p / 64] |= 1 << (p % 64); for (x, y) in row.iter_mut().zip(self.whole.row(p)) { *x |= y; } }
       for (&b, &there) in alive.iter().zip(&at) {

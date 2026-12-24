@@ -136,7 +136,7 @@ impl Graph {
         if backwards { queue.make_contiguous().reverse(); }
         let seed = Rc::new(seed);
         while let Some(n) = queue.pop_front() {
-            crate::work::work(crate::work::Work::Graph, 1);
+            crate::checker::budget::Work::Graph.charge(1);
             queued[n] = false;
             let node = &self.nodes[n];
             let (incoming, outgoing) = if backwards { (&node.after, &node.before) } else { (&node.before, &node.after) };
@@ -169,7 +169,7 @@ impl Graph {
         let mut seen = BTreeSet::new();
         while let Some(n) = todo.pop() {
             if !seen.insert(n) { continue; }
-            crate::work::work(crate::work::Work::Graph, 1);
+            crate::checker::budget::Work::Graph.charge(1);
             if !visit(n) { continue; }
             let outgoing = if direction == Direction::Forward { &self.nodes[n].after } else { &self.nodes[n].before };
             for &e in outgoing {

@@ -1,0 +1,31 @@
+{
+  "start": "bea25e46",
+  "totals": {
+    "before": 7224,
+    "same path": 6614,
+    "moved out": 169,
+    "removed or rewritten": 441,
+    "moved in": 169,
+    "added or rewritten": 522,
+    "after": 7305
+  },
+  "destinations": {
+    "src/lib.rs": {
+      "src/checker/session.rs": 2,
+      "src/checker/budget.rs": 3
+    },
+    "src/portable.rs": {
+      "src/checker/session.rs": 90,
+      "src/checker/budget.rs": 7,
+      "src/checker/mutability.rs": 7
+    },
+    "src/used_mut.rs": {
+      "src/checker/mutability.rs": 40,
+      "src/checker/budget.rs": 3
+    },
+    "src/work.rs": {
+      "src/checker/mutability.rs": 2,
+      "src/checker/budget.rs": 15
+    }
+  }
+}

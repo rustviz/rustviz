@@ -1611,7 +1611,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
 /// One record per body written in the file.
 pub(crate) fn records(tcx: TyCtxt<'_>, in_file: &dyn Fn(Span) -> bool) -> Vec<Value> {
     let written = tcx.hir_body_owners().filter(|&d| in_file(tcx.def_span(d).source_callsite()));
-    written.map(|d| scan(tcx, crate::portable::get_body_with_borrowck_facts(tcx, d))).collect()
+    written.map(|d| scan(tcx, crate::checker::session::facts(tcx, d))).collect()
 }
 
 /// `RV3_RUSTC_EVENTS=FILE`: writes them there, one a line.

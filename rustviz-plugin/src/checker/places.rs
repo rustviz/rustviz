@@ -330,7 +330,7 @@ impl<'tcx> Places<'tcx> {
                 writable: decl.mutability.is_mut(),
                 binding: matches!(storage, Storage::Binding | Storage::Argument).then(|| {
                     if decl.mutability.is_mut() {
-                        Binding::Mutable { used: crate::portable::uses_its_mut(body, local) }
+                        Binding::Mutable { used: crate::checker::session::uses_mut(body, local) }
                     } else { Binding::Fixed }
                 }),
                 can_move_out: true, behind_ref: None,

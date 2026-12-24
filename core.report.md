@@ -128,3 +128,7 @@ On [six additional programs](core.artifacts/round4/morning/README.md) the suppli
 [The 49-rule reader](core.artifacts/round4/closure-rights/README.md) found 6,233 flags, down from 7,051. Prediction disagreements fell from 169 to seven in 40,178 trials. I repeated all seven and traced all 169 old ones. Type disagreements, internal closure locations and missing non-`mut` explanations for references all fell to zero. Holder flags rose from 12 to 26. The edit changes what the closure captures in all 19 closure cases.
 
 [The two original SVGs on each of 4,706 programs and 28 additional drawings](core.artifacts/round4/group-arrows/README.md) passed the structural checks. One duplicate copy sentence disappeared. Strict confirmations fell by one to 403,153. The 6,839 raw objections, 2,588 cases for review and 1,872 undecided are unchanged.
+
+## Compiler and page boundary
+
+[The checker session](core.artifacts/round4/compiler-session/README.md) replaced three files. Of their 515 nonblank lines, 164 moved and 351 were removed or rewritten. The total grew by 81 lines. Compiler references outside the checker fell from 411 to 314. All 4,734 compared pages matched byte for byte and [13,930 of 13,934 valid outside programs](core.artifacts/outside/session/45b.md) still drew. The only diagnostic difference in the extra compiler tests is the tracked file and line of a reissued lint.

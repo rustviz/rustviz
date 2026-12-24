@@ -12,6 +12,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+pub(crate) mod budget;
+mod mutability;
+pub(crate) mod session;
 pub(crate) mod inventory;
 // Second extraction for the independent completeness checks only.
 // The product reads no records from this module.
@@ -88,7 +91,7 @@ impl Table {
 
 pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&crate::expr_visitor_utils::BindingNameCache,
                          panel:&rustviz_words::Panel)->Table {
-    let raw = crate::portable::get_body_with_borrowck_facts(tcx, def);
+    let raw = crate::checker::session::facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
     let mut surface=source::surface(tcx,def);

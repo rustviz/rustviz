@@ -5,7 +5,7 @@ use std::fs::OpenOptions;
 use log::error;
 use rustc_hir::ItemKind;
 use rustc_middle::ty::TyCtxt;
-use crate::portable;
+use crate::checker::session;
 use crate::RVPluginArgs;
 use crate::utils::{RV1Helper, annotate_enum_variant, annotate_toplevel_fn, annotate_struct_field};
 
@@ -279,7 +279,7 @@ pub(crate) fn render_crate(
       Step::Body(def_id) if drawn.contains(&def_id) => def_id,
       Step::Body(_) => continue,
     };
-    crate::working_on(Some(def_id));
+    let omitted=session::begin(tcx,def_id);
     let closure = tcx.is_closure_like(def_id.to_def_id());
     if closure && tcx.opt_parent(def_id.to_def_id()).and_then(|p| p.as_local()).is_some_and(|p| untraced.contains(&p)) {
       continue;
@@ -312,14 +312,14 @@ pub(crate) fn render_crate(
         drawing_columns.inline_parents.insert(def_id.to_def_id(), around.unwrap_or(parent_line));
       }
     }
-    if let Some(reason)=portable::left_out(tcx,def_id) {
+    if let Some(reason)=omitted {
       if !closure {
         let func=tcx.def_path_str(def_id.to_def_id());
         let last=tcx.end_row_of(hir_body.value.span.source_callsite()).0;
         reader_notes.push(match reason {
-          portable::WhyLeftOut::TooLarge=>format!("Lines {fn_start_line} to {last} aren’t drawn because `{func}` is too large for RustViz."),
-          portable::WhyLeftOut::Refused(reason)=>format!("Lines {fn_start_line} to {last} aren’t drawn. {reason}"),
-          portable::WhyLeftOut::Failed=>format!("RustViz couldn't draw this function: `{func}`. Please report it at {}.",crate::ISSUES_URL),
+          checker::budget::WhyLeftOut::TooLarge=>format!("Lines {fn_start_line} to {last} aren’t drawn because `{func}` is too large for RustViz."),
+          checker::budget::WhyLeftOut::Refused(reason)=>format!("Lines {fn_start_line} to {last} aren’t drawn. {reason}"),
+          checker::budget::WhyLeftOut::Failed=>format!("RustViz couldn't draw this function: `{func}`. Please report it at {}.",crate::ISSUES_URL),
         });
       }
       continue;
@@ -329,7 +329,7 @@ pub(crate) fn render_crate(
       crate::maybe_fail("facts",&func);
       let t=checker::read_named(tcx,def_id,&ctx.bindings,&panel);
       if export.is_some() {
-        inventory.add(&t,&portable::get_body_with_borrowck_facts(tcx,def_id).body,true);
+        inventory.add(&t,&session::facts(tcx,def_id).body,true);
       }
       crate::maybe_fail("model",&func);
       let start=body_columns::FunctionStart { body:t.def,line:fn_start_line };
@@ -364,7 +364,7 @@ pub(crate) fn render_crate(
       Err(e)=>crate::BodyFailure::caught(&func,&*e).fail(),
     });
   }
-  crate::working_on(None);
+  crate::checker::budget::finish();
   for note in &reader_notes {
     rustc_errors::Diag::<()>::new(tcx.dcx(),rustc_errors::Level::Note,note.clone()).emit();
   }

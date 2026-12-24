@@ -203,8 +203,8 @@ fn debate(fixture: &str, test: impl Fn(&Table) + Send) {
     crate::body_failure_tests::with_tcx_as(&path,"lib", move |tcx| {
         let mut count = 0;
         for def in tcx.hir_body_owners() {
-            if !crate::portable::has_body(tcx, def) { continue; }
-            let b = &crate::portable::get_body_with_borrowck_facts(tcx,def).body;
+            if !crate::checker::session::has_body(tcx, def) { continue; }
+            let b = &crate::checker::session::facts(tcx,def).body;
             let t = read(tcx,def);
             if std::env::var_os("RV_DEBUG_TABLE").is_some() { dump(&t); eprintln!("saved {:?}",t.saved); }
             let mut all: BTreeSet<_> = t.graph.nodes.iter().map(|q| q.at).collect();

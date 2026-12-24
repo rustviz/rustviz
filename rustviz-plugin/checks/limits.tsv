@@ -5,6 +5,7 @@ src/annotated_source_gen/words.rs	0	2
 src/bin/cargo-rv-plugin.rs	3	0
 src/bin/rv-plugin-driver.rs	4	0
 src/body_columns.rs	15	2
+src/checker/budget.rs	0	0
 src/checker/dataflow.rs	0	0
 src/checker/destruction.rs	0	0
 src/checker/destruction/paths.rs	0	0
@@ -21,8 +22,10 @@ src/checker/inventory/borders.rs	0	1
 src/checker/limits.rs	0	0
 src/checker/loans.rs	0	0
 src/checker/mod.rs	0	0
+src/checker/mutability.rs	0	2
 src/checker/places.rs	0	9
 src/checker/routes.rs	0	0
+src/checker/session.rs	0	1
 src/checker/signature.rs	0	0
 src/checker/source.rs	0	1
 src/checker/temporaries.rs	0	0
@@ -42,10 +45,9 @@ src/drawing/strands.rs	0	0
 src/drawing/structure.rs	0	4
 src/drawing/ways.rs	0	0
 src/expr_visitor_utils.rs	52	1
-src/lib.rs	68	17
+src/lib.rs	66	17
 src/loan_flow.rs	4	0
 src/plugin.rs	88	11
-src/portable.rs	67	2
 src/row_space.rs	3	1
 src/rustviz_library/mod.rs	0	0
 src/rustviz_library/rv.rs	0	0
@@ -70,9 +72,7 @@ src/svg_generator/svg_frontend/syntax.rs	1	4
 src/svg_generator/svg_frontend/templates.rs	0	6
 src/svg_generator/svg_frontend/themes.rs	0	14
 src/svg_generator/svg_frontend/timeline_panel.rs	0	29
-src/used_mut.rs	22	2
 src/utils.rs	7	2
-src/work.rs	6	0
 words/src/claim.rs	0	0
 words/src/fact.rs	0	0
 words/src/lib.rs	0	0

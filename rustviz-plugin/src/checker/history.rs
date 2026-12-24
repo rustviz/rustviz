@@ -275,7 +275,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {
-        crate::work::work(crate::work::Work::Values, state.references.0.len());
+        crate::checker::budget::Work::Values.charge(state.references.0.len());
         entered[n] = state.clone();
         tr.apply(n, state);
     });

@@ -1,7 +1,8 @@
 //! Inspect the marks before the SVG renderer assigns any coordinates.
 use super::*;
 use super::graph_lines::{lines,svg,strokes::stretches};
-use crate::{checker::{self,inventory::owners},portable,working_on};
+use crate::{checker::{self,inventory::owners}};
+use crate::checker::session;
 use rustc_middle::ty::TyCtxt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -16,8 +17,8 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
     let mut bodies=vec![];
     let mut missing=BTreeMap::<String,usize>::new();
     for def in owners(tcx) {
-        working_on(Some(def));
-        if let Some(reason)=portable::left_out(tcx,def) {
+        let omitted=session::begin(tcx,def);
+        if let Some(reason)=omitted {
             skipped.push(format!("{} {reason:?}",tcx.def_path_str(def)));
             continue;
         }
@@ -101,7 +102,7 @@ pub(crate) fn inspect(tcx:TyCtxt<'_>,full:bool) -> Value {
                 "svg":svg::render(&p.graph,&drawn),"hidden":picture.hidden}));
         }
     }
-    working_on(None);
+    crate::checker::budget::finish();
     counts.extend(audit.totals);
     json!({"counts":counts,"violations":audit.examples,"unknown":unknown,"skipped":skipped,"missing":missing,"bodies":bodies})
 }

@@ -296,7 +296,7 @@ impl Table {
     }
 
     pub fn state(&self, place: Slot, at: At) -> State {
-        crate::work::work(crate::work::Work::State,1);
+        crate::checker::budget::Work::State.charge(1);
         let v = &self.vars[place];
         let value = self.flow.value(&self.graph, place, at);
         let history = self.reaching.get(&self.graph,at);

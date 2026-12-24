@@ -193,7 +193,7 @@ pub(crate) fn project(t:&Table) -> Plan {
         let root=&t.vars[parent];
         (t.source.order(root),parent,s!=parent,s)
     });
-    crate::bound_cells(slots.len(),t.steps.len());
+    crate::checker::budget::bound_cells(slots.len(),t.steps.len());
     let mut ids = BTreeMap::new();
     let mut intervals = Vec::new();
     let mut g = graph(t);
