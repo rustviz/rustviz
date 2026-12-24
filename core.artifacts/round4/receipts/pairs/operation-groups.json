@@ -1,0 +1,188 @@
+{
+  "pages": 24,
+  "counts": {
+    "visits": [
+      367,
+      24
+    ],
+    "outside evaluated statement": [
+      66,
+      21
+    ],
+    "operation and column": [
+      204,
+      24
+    ],
+    "more than one row": [
+      21,
+      12
+    ],
+    "different events on multiple rows": [
+      21,
+      12
+    ],
+    "repeated expression result": [
+      2,
+      2
+    ],
+    "visits on each exit [1]": [
+      2,
+      2
+    ],
+    "exactly one on multiple rows": [
+      1,
+      1
+    ],
+    "rejected missing and doubled": [
+      4,
+      2
+    ],
+    "exactly one on one row": [
+      1,
+      1
+    ],
+    "jump exit": [
+      10,
+      3
+    ],
+    "edge": [
+      11,
+      6
+    ]
+  },
+  "programs": {
+    "p3_3_multiline_short_circuit_narrow": [
+      {
+        "slot": 9,
+        "op": 0,
+        "read": [
+          2
+        ],
+        "counts": [
+          1
+        ]
+      },
+      {
+        "slot": 12,
+        "op": 0,
+        "read": [
+          10
+        ],
+        "counts": [
+          0,
+          1
+        ]
+      },
+      {
+        "slot": 11,
+        "op": 0,
+        "read": [
+          4
+        ],
+        "counts": [
+          1
+        ]
+      },
+      {
+        "slot": 13,
+        "op": 0,
+        "read": [
+          12
+        ],
+        "counts": [
+          0,
+          1
+        ]
+      },
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          13,
+          19
+        ],
+        "rows": [
+          4,
+          5
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ],
+    "p3_3_multiline_short_circuit_wide": [
+      {
+        "slot": 9,
+        "op": 0,
+        "read": [
+          2
+        ],
+        "counts": [
+          1
+        ]
+      },
+      {
+        "slot": 12,
+        "op": 0,
+        "read": [
+          10
+        ],
+        "counts": [
+          0,
+          1
+        ]
+      },
+      {
+        "slot": 11,
+        "op": 0,
+        "read": [
+          4
+        ],
+        "counts": [
+          1
+        ]
+      },
+      {
+        "slot": 13,
+        "op": 0,
+        "read": [
+          12
+        ],
+        "counts": [
+          0,
+          1
+        ]
+      },
+      {
+        "body": 7,
+        "op": 0,
+        "points": [
+          13,
+          19
+        ],
+        "rows": [
+          4
+        ],
+        "target": {
+          "at": "Caller",
+          "value": {
+            "Caller": {
+              "noun": "bool"
+            }
+          }
+        },
+        "counts": [
+          1
+        ]
+      }
+    ]
+  }
+}

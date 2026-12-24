@@ -1,0 +1,1296 @@
+{
+  "counts": {
+    "was confirmed": 144,
+    "now undecided": 51,
+    "now confirmed": 2
+  },
+  "reasons": {
+    "now rustc's code writes no result here": 51
+  },
+  "programs": {
+    "bk1_book_pass": {
+      "before": {
+        "return>caller@L7:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "book/c5_09_can_hold": {
+      "before": {
+        "return>caller@L8:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "book/c6_02_match_coin": {
+      "before": {
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1,
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a u8.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      }
+    },
+    "book/c6_03_plus_one": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "c2__game_rock_paper": {
+      "before": {
+        "return>caller@L15:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1,
+        "return>caller@L16:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1,
+        "return>caller@L17:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1,
+        "return>caller@L18:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {
+        "return>caller@L19:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a bool.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      }
+    },
+    "c3__input_yes_no": {
+      "before": {
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L7:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "c4__input_parse_age": {
+      "before": {
+        "return>caller@L7:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L9:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "crfix2_strlit_arm": {
+      "before": {
+        "return>caller@L7:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a bool.\t": 1,
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {
+        "return>caller@L9:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a bool.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "d__option_05_door_key": {
+      "before": {
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L10:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "d__parser_08_first_error": {
+      "before": {
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L12:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "d__phone_05_remove_result": {
+      "before": {
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L7:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "d__shapes_04_factory": {
+      "before": {
+        "return>caller@L22:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L23:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L24:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L25:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "d__text_04_vowels": {
+      "before": {
+        "return>caller@L2:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "e1__borrow_struct_config": {
+      "before": {
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "e1__replace_option_value": {
+      "before": {
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "e3__adventure_opposite": {
+      "before": {
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Direction.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Direction.\t": 1,
+        "return>caller@L14:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Direction.\t": 1,
+        "return>caller@L15:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Direction.\t": 1
+      },
+      "after": {
+        "return>caller@L16:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Direction.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      }
+    },
+    "e3__adventure_try_move": {
+      "before": {
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L12:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 5,
+        "after": 2,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      }
+    },
+    "e3__cart_coupon_code": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "else_if_chain_diverges": {
+      "before": {
+        "return>caller@L24:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1,
+        "return>caller@L25:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1
+      },
+      "after": {
+        "return>caller@L26:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a usize.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 6,
+        "after": 5,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "enum_param": {
+      "before": {
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an f64.\t": 1,
+        "return>caller@L14:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an f64.\t": 1
+      },
+      "after": {
+        "return>caller@L15:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an f64.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/drop_glyphs_the_surviving_array_element_has_a_destructor": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/enum_traffic_light": {
+      "before": {
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Light.\t": 1,
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Light.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Light.\t": 1,
+        "return>caller@L19:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u32.\t": 1,
+        "return>caller@L20:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u32.\t": 1,
+        "return>caller@L21:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u32.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Light.\trustc's code writes no result here": 1,
+        "return>caller@L22:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a u32.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 6,
+        "after": 2,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 2,
+        "grouped_stores": 6,
+        "across rows": 2
+      }
+    },
+    "inline/field_arms_failed_guard_releases_before_the_next_payload_move": {
+      "before": {
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L7:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "inline/geometry_routes_array_fallback_has_one_dot_for_copy_and_move": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/geometry_routes_call_slot_near_branch": {
+      "before": {
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "inline/geometry_routes_guarded_copy_and_move_have_a_connected_fallback": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/guard_lane_guard_reads_on_the_first_arm": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a usize.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a usize.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "inline/guard_rest_guard_rest_argument_leaves_from_the_guard": {
+      "before": {
+        "return>caller@L7:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an i32.\t": 1,
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1
+      },
+      "after": {
+        "return>caller@L9:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an i32.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/guard_split_tuple_guard_reads_before_a_gap": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L7:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor": {
+      "before": {
+        "return>caller@L2:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_2": {
+      "before": {
+        "return>caller@L2:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_3": {
+      "before": {
+        "return>caller@L3:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_4": {
+      "before": {
+        "return>caller@L7:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/indexed_places_the_match_uses_only_a_proved_range_bound": {
+      "before": {
+        "return>caller@L2:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/indexed_places_the_match_uses_only_a_proved_range_bound_2": {
+      "before": {
+        "return>caller@L3:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    },
+    "inline/move_queue_worker": {
+      "before": {
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L11:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/opposed_choices_two_distinct_guard_releases_keep_their_actual_failure_": {
+      "before": {
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/own_lane_own_lane_of_a_ref_binding": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a tuple.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "inline/tooltip_competing_loan_ends_of_a_guard_belong_to_its_own_arm": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "inline/tooltip_component_certainty_array_alternative_and_join": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "inner_block_before_all_exit_1139": {
+      "before": {
+        "return>caller@L23:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L24:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1
+      },
+      "after": {
+        "return>caller@L25:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an i32.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "learner/box_list_push_front": {
+      "before": {
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1,
+        "return>caller@L13:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1
+      },
+      "after": {
+        "return>caller@L14:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a usize.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "learner/closures_boxed_operation": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L3:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L4:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 2,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "learner/enums_match_ref_self_field": {
+      "before": {
+        "return>caller@L18:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L19:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L20:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "learner/enums_matches_before_move": {
+      "before": {
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L13:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "learner/lifetimes_tuple_of_slices": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a tuple.\t": 1
+      },
+      "after": {
+        "return>caller@L5:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a tuple.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "learner/match_nested_option": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "learner/match_none_with_two_guards": {
+      "before": {
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get an Option.\t": 1,
+        "return>caller@L12:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L13:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 3,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      }
+    },
+    "learner/question_steps_in_loop": {
+      "before": {
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L11:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "learner/question_then_break_in_loop": {
+      "before": {
+        "return>caller@L3:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L4:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L6:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "learner/results_window_or_reason": {
+      "before": {
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a Result.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Result.\t": 1
+      },
+      "after": {
+        "return>caller@L12:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Result.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "no_crash/associated_type_generic": {
+      "before": {
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an Option.\t": 1
+      },
+      "after": {
+        "return>caller@L12:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an Option.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "no_crash/match_many_characters": {
+      "before": {
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1,
+        "return>caller@L7:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {
+        "return>caller@L8:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a bool.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "p4_arm_macro": {
+      "before": {
+        "return>caller@L6:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1,
+        "return>caller@L6:arrow:return#3\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a u8.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "on one row": 1
+      }
+    },
+    "p4_arm_review": {
+      "before": {
+        "return>caller@L40:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a bool.\t": 1,
+        "return>caller@L41:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {
+        "return>caller@L42:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a bool.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "ref_pattern_whole_880": {
+      "before": {
+        "return>caller@L7:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1,
+        "return>caller@L8:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets an i32.\t": 1
+      },
+      "after": {
+        "return>caller@L9:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets an i32.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "rv3_call_holder_review": {
+      "before": {
+        "return>caller@L29:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Maybe.\t": 1,
+        "return>caller@L30:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Maybe.\t": 1,
+        "return>caller@L31:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Maybe.\t": 1
+      },
+      "after": {
+        "return>caller@L32:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Maybe.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 8,
+        "after": 6,
+        "stores": 8,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "rv3_call_holders": {
+      "before": {
+        "return>caller@L9:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Choice.\t": 1,
+        "return>caller@L10:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Choice.\t": 1,
+        "return>caller@L11:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a Choice.\t": 1
+      },
+      "after": {
+        "return>caller@L12:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a Choice.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      }
+    },
+    "shapes/cr_n17_slice_rest": {
+      "before": {
+        "return>caller@L5:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller may get a usize.\t": 1,
+        "return>caller@L6:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1
+      },
+      "after": {
+        "return>caller@L7:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a usize.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "temporary_drop_early_exit": {
+      "before": {
+        "return>caller@L53:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1,
+        "return>caller@L54:arrow:return\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a usize.\t": 1
+      },
+      "after": {
+        "return>caller@L55:arrow:return\tundecided\tmove\tcallergets\t\t\tThe caller gets a usize.\trustc's code writes no result here": 1
+      },
+      "groups": {
+        "pages": 1,
+        "before": 6,
+        "after": 5,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      }
+    },
+    "vfix14c_nc14_expr_tree_eval": {
+      "before": {
+        "return>caller@L10:arrow:return#2\tconfirmed\tmove\tcallergets\tread\t\tThe caller gets a bool.\t": 1
+      },
+      "after": {},
+      "groups": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      }
+    }
+  }
+}

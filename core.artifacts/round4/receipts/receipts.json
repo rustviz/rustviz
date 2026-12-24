@@ -1,0 +1,2111 @@
+{
+  "total": 4706,
+  "changed": {
+    "pages": 61,
+    "before": 188,
+    "after": 97,
+    "stores": 188,
+    "unchanged_with_new_number": 2,
+    "formerly_possible": 34,
+    "now_possible": 0,
+    "grouped": 62,
+    "grouped_stores": 153,
+    "on one row": 11,
+    "across rows": 51
+  },
+  "issues": {},
+  "programs": [
+    {
+      "name": "bk1_book_pass",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":17,\"index\":0}},null]",
+          "return>caller@L7:arrow:return#2",
+          false,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "book__c5_09_can_hold",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":13,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L8:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L8:arrow:return#2",
+          false,
+          "return>caller@L8:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "book__c6_02_match_coin",
+      "changes": [
+        [
+          "[12,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[12,{\"Access\":{\"at\":8,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[12,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[12,{\"Access\":{\"at\":12,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "book__c6_03_plus_one",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":11,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "c2__game_rock_paper",
+      "changes": [
+        [
+          "[6,{\"Access\":{\"at\":11,\"index\":0}},null]",
+          "return>caller@L18:arrow:return",
+          false,
+          "return>caller@L19:arrow:return"
+        ],
+        [
+          "[6,{\"Access\":{\"at\":24,\"index\":0}},null]",
+          "return>caller@L15:arrow:return",
+          false,
+          "return>caller@L19:arrow:return"
+        ],
+        [
+          "[6,{\"Access\":{\"at\":26,\"index\":0}},null]",
+          "return>caller@L16:arrow:return",
+          false,
+          "return>caller@L19:arrow:return"
+        ],
+        [
+          "[6,{\"Access\":{\"at\":28,\"index\":0}},null]",
+          "return>caller@L17:arrow:return",
+          false,
+          "return>caller@L19:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "c3__input_yes_no",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":25,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":38,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":40,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "c4__input_parse_age",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":54,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":84,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "crfix2_strlit_arm",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":4,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":8,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          true,
+          "return>caller@L9:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "d__option_05_door_key",
+      "changes": [
+        [
+          "[6,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L10:arrow:return"
+        ],
+        [
+          "[6,{\"Access\":{\"at\":17,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          false,
+          "return>caller@L10:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "d__parser_08_first_error",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          true,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":46,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          true,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":59,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "d__phone_05_remove_result",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":30,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":59,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "d__shapes_04_factory",
+      "changes": [
+        [
+          "[14,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L24:arrow:return",
+          false,
+          "return>caller@L25:arrow:return"
+        ],
+        [
+          "[14,{\"Access\":{\"at\":20,\"index\":0}},null]",
+          "return>caller@L22:arrow:return",
+          true,
+          "return>caller@L25:arrow:return"
+        ],
+        [
+          "[14,{\"Access\":{\"at\":34,\"index\":0}},null]",
+          "return>caller@L23:arrow:return",
+          true,
+          "return>caller@L25:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "d__text_04_vowels",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L2:arrow:return",
+          false,
+          "return>caller@L2:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L2:arrow:return#2",
+          false,
+          "return>caller@L2:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "e1__borrow_struct_config",
+      "changes": [
+        [
+          "[9,{\"Access\":{\"at\":55,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[9,{\"Access\":{\"at\":86,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "e1__replace_option_value",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":17,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "e3__adventure_opposite",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L15:arrow:return",
+          false,
+          "return>caller@L16:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":8,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L16:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L16:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":12,\"index\":0}},null]",
+          "return>caller@L14:arrow:return",
+          false,
+          "return>caller@L16:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "e3__adventure_try_move",
+      "changes": [
+        [
+          "[8,{\"Access\":{\"at\":33,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          true,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[8,{\"Access\":{\"at\":36,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          true,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[8,{\"Access\":{\"at\":54,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[8,{\"Access\":{\"at\":60,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 5,
+        "after": 2,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "e3__cart_coupon_code",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":7,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":11,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":14,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "else_if_chain_diverges",
+      "changes": [
+        [
+          "[5,{\"Access\":{\"at\":20,\"index\":0}},null]",
+          "return>caller@L25:arrow:return",
+          false,
+          "return>caller@L26:arrow:return"
+        ],
+        [
+          "[5,{\"Access\":{\"at\":28,\"index\":0}},null]",
+          "return>caller@L24:arrow:return",
+          false,
+          "return>caller@L26:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 6,
+        "after": 5,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "enum_param",
+      "changes": [
+        [
+          "[10,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L14:arrow:return",
+          false,
+          "return>caller@L15:arrow:return"
+        ],
+        [
+          "[10,{\"Access\":{\"at\":24,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L15:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__drop_glyphs_the_surviving_array_element_has_a_destructor",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":16,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":32,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__enum_traffic_light",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":5,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":7,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[5,{\"Access\":{\"at\":5,\"index\":0}},null]",
+          "return>caller@L21:arrow:return",
+          false,
+          "return>caller@L22:arrow:return"
+        ],
+        [
+          "[5,{\"Access\":{\"at\":7,\"index\":0}},null]",
+          "return>caller@L19:arrow:return",
+          false,
+          "return>caller@L22:arrow:return"
+        ],
+        [
+          "[5,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L20:arrow:return",
+          false,
+          "return>caller@L22:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 6,
+        "after": 2,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 2,
+        "grouped_stores": 6,
+        "across rows": 2
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__field_arms_failed_guard_releases_before_the_next_payload_move",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":3,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":66,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":82,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__geometry_routes_array_fallback_has_one_dot_for_copy_and_move",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":11,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":30,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__geometry_routes_call_slot_near_branch",
+      "changes": [
+        [
+          "[11,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":52,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":65,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__geometry_routes_guarded_copy_and_move_have_a_connected_fallback",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":35,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":45,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__guard_lane_guard_reads_on_the_first_arm",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":4,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":31,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":48,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__guard_rest_guard_rest_argument_leaves_from_the_guard",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":3,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":33,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          true,
+          "return>caller@L9:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__guard_split_tuple_guard_reads_before_a_gap",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":35,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":45,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":16,\"index\":0}},null]",
+          "return>caller@L2:arrow:return",
+          false,
+          "return>caller@L2:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":22,\"index\":0}},null]",
+          "return>caller@L2:arrow:return#2",
+          false,
+          "return>caller@L2:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_2",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":14,\"index\":0}},null]",
+          "return>caller@L2:arrow:return",
+          false,
+          "return>caller@L2:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L2:arrow:return#2",
+          false,
+          "return>caller@L2:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_3",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":17,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L3:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":23,\"index\":0}},null]",
+          "return>caller@L3:arrow:return#2",
+          false,
+          "return>caller@L3:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_only_a_match_on_the_slice_reference_receives_this_rebor_4",
+      "changes": [
+        [
+          "[8,{\"Access\":{\"at\":16,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[8,{\"Access\":{\"at\":22,\"index\":0}},null]",
+          "return>caller@L7:arrow:return#2",
+          false,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_the_match_uses_only_a_proved_range_bound",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L2:arrow:return",
+          false,
+          "return>caller@L2:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":25,\"index\":0}},null]",
+          "return>caller@L2:arrow:return#2",
+          false,
+          "return>caller@L2:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__indexed_places_the_match_uses_only_a_proved_range_bound_2",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":22,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L3:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":28,\"index\":0}},null]",
+          "return>caller@L3:arrow:return#2",
+          false,
+          "return>caller@L3:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__move_queue_worker",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L11:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":13,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          false,
+          "return>caller@L11:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__opposed_choices_two_distinct_guard_releases_keep_their_actual_failure_",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":43,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":53,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__own_lane_own_lane_of_a_ref_binding",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":16,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":32,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__tooltip_competing_loan_ends_of_a_guard_belong_to_its_own_arm",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":3,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":66,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":82,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inline__tooltip_component_certainty_array_alternative_and_join",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":27,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "inner_block_before_all_exit_1139",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":48,\"index\":0}},null]",
+          "return>caller@L24:arrow:return",
+          false,
+          "return>caller@L25:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":52,\"index\":0}},null]",
+          "return>caller@L23:arrow:return",
+          false,
+          "return>caller@L25:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__box_list_push_front",
+      "changes": [
+        [
+          "[12,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ],
+        [
+          "[12,{\"Access\":{\"at\":16,\"index\":0}},null]",
+          "return>caller@L13:arrow:return",
+          false,
+          "return>caller@L14:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__closures_boxed_operation",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":23,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":27,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [
+        [
+          "[4,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L3:arrow:return#2",
+          "return>caller@L3:arrow:return",
+          "[3,{\"Access\":{\"at\":23,\"index\":0}},null]",
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[5,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L4:arrow:return#2",
+          "return>caller@L4:arrow:return",
+          "[3,{\"Access\":{\"at\":27,\"index\":0}},null]",
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "totals": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 2,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__enums_match_ref_self_field",
+      "changes": [
+        [
+          "[14,{\"Access\":{\"at\":4,\"index\":0}},null]",
+          "return>caller@L19:arrow:return",
+          false,
+          "return>caller@L20:arrow:return"
+        ],
+        [
+          "[14,{\"Access\":{\"at\":10,\"index\":0}},null]",
+          "return>caller@L18:arrow:return",
+          false,
+          "return>caller@L20:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__enums_matches_before_move",
+      "changes": [
+        [
+          "[9,{\"Access\":{\"at\":23,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L13:arrow:return"
+        ],
+        [
+          "[9,{\"Access\":{\"at\":29,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L13:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 2,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__lifetimes_tuple_of_slices",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":59,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          false,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__match_nested_option",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":12,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":33,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":36,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__match_none_with_two_guards",
+      "changes": [
+        [
+          "[11,{\"Access\":{\"at\":8,\"index\":0}},null]",
+          "return>caller@L12:arrow:return",
+          false,
+          "return>caller@L13:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":43,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          true,
+          "return>caller@L13:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":56,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          true,
+          "return>caller@L13:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":80,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          true,
+          "return>caller@L13:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 1,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 3,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 4,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__question_steps_in_loop",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":15,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          true,
+          "return>caller@L11:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":36,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L11:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":40,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          true,
+          "return>caller@L11:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__question_then_break_in_loop",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":7,\"index\":0}},null]",
+          "return>caller@L3:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":39,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":51,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 5,
+        "after": 3,
+        "stores": 5,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "learner__results_window_or_reason",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":49,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          true,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":86,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":89,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 2,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "no_crash__associated_type_generic",
+      "changes": [
+        [
+          "[10,{\"Access\":{\"at\":29,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[10,{\"Access\":{\"at\":35,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "no_crash__match_many_characters",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          false,
+          "return>caller@L8:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L8:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "p4_arm_macro",
+      "changes": [
+        [
+          "[4,{\"Access\":{\"at\":8,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L6:arrow:return#2",
+          false,
+          "return>caller@L6:arrow:return"
+        ],
+        [
+          "[4,{\"Access\":{\"at\":24,\"index\":0}},null]",
+          "return>caller@L6:arrow:return#3",
+          false,
+          "return>caller@L6:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "on one row": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "p4_arm_review",
+      "changes": [
+        [
+          "[24,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L41:arrow:return",
+          false,
+          "return>caller@L42:arrow:return"
+        ],
+        [
+          "[24,{\"Access\":{\"at\":51,\"index\":0}},null]",
+          "return>caller@L40:arrow:return",
+          true,
+          "return>caller@L42:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "ref_pattern_whole_880",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L8:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":13,\"index\":0}},null]",
+          "return>caller@L7:arrow:return",
+          false,
+          "return>caller@L9:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "rv3_call_holder_review",
+      "changes": [
+        [
+          "[19,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L31:arrow:return",
+          false,
+          "return>caller@L32:arrow:return"
+        ],
+        [
+          "[19,{\"Access\":{\"at\":9,\"index\":0}},null]",
+          "return>caller@L29:arrow:return",
+          false,
+          "return>caller@L32:arrow:return"
+        ],
+        [
+          "[19,{\"Access\":{\"at\":14,\"index\":0}},null]",
+          "return>caller@L30:arrow:return",
+          false,
+          "return>caller@L32:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 8,
+        "after": 6,
+        "stores": 8,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "rv3_call_holders",
+      "changes": [
+        [
+          "[11,{\"Access\":{\"at\":2,\"index\":0}},null]",
+          "return>caller@L11:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":12,\"index\":0}},null]",
+          "return>caller@L9:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ],
+        [
+          "[11,{\"Access\":{\"at\":20,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L12:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 3,
+        "after": 1,
+        "stores": 3,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 3,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "shapes__cr_n17_slice_rest",
+      "changes": [
+        [
+          "[3,{\"Access\":{\"at\":6,\"index\":0}},null]",
+          "return>caller@L6:arrow:return",
+          false,
+          "return>caller@L7:arrow:return"
+        ],
+        [
+          "[3,{\"Access\":{\"at\":39,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          true,
+          "return>caller@L7:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 1,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "temporary_drop_early_exit",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":46,\"index\":0}},null]",
+          "return>caller@L54:arrow:return",
+          false,
+          "return>caller@L55:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":51,\"index\":0}},null]",
+          "return>caller@L53:arrow:return",
+          false,
+          "return>caller@L55:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 6,
+        "after": 5,
+        "stores": 6,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "vfix14c_nc14_expr_tree_eval",
+      "changes": [
+        [
+          "[14,{\"Access\":{\"at\":3,\"index\":0}},null]",
+          "return>caller@L10:arrow:return",
+          false,
+          "return>caller@L10:arrow:return"
+        ],
+        [
+          "[14,{\"Access\":{\"at\":7,\"index\":0}},null]",
+          "return>caller@L10:arrow:return#2",
+          false,
+          "return>caller@L10:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 4,
+        "after": 3,
+        "stores": 4,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    }
+  ]
+}

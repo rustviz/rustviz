@@ -7143,3 +7143,156 @@ written59a review, undecided and confirmed with programs 5787/1541 1773/680 4018
 written59a event coverage {'no avoiding path': [110322, 4706], 'rejected end on no path': [8756, 2438], 'lane After the last pass': [462, 292], 'lane On each pass': [2186, 826], 'several instructions False': [17900, 4201], 'rejected added may': [217975, 4706], 'plain no lending': [20037, 2392], 'unprojected scope': [45150, 4610], 'avoiding path': [6308, 1714], 'release seen from fork': [728, 365], 'rejected lost may': [12375, 1763], 'possible no same-row join': [2718, 683], 'rejected definite end on some paths': [2905, 728], 'lane When ? returns early': [1893, 360], 'lane limits domain': [2338, 381], 'lane When ? succeeds': [666, 287], 'plain limit': [297, 70], 'release at a holder drop': [121, 66], 'several instructions True': [563, 294], 'possible after join': [181, 36], 'failure cannot weaken continuation': [42, 27], 'possible no limit behind join': [196, 37], 'one return on every exit': [62, 61], 'rejected missing and repeated result': [153, 61], 'expression result, row possible False': [119, 61], 'member destruction': [340, 171], 'qualifies a possible scope end ItMovedOut': [107, 83], 'plain same loan on other way': [17, 6], 'rejected wrong member coverage': [2, 1], 'omitted conditional part on parent': [2, 1], 'alternative return can be skipped or repeated': [14, 14], 'expression result, row possible True': [34, 23], 'avoiding path on named lane': [120, 55], 'only on a failing path': [18, 11], 'plain different place': [14, 6], 'plain no common way': [4, 2], 'qualifies a possible scope end DroppedIfThere': [33, 19], 'consequence directly after receipt': [52, 31], 'rejected reversed receipt': [52, 31], 'rejected wrong drop coverage': [64, 37], 'omitted uncertain old value on possible write': [12, 6], 'plain ways differ': [46, 15], 'variable outlives variant test': [32, 30], 'omitted deadline on possible loan': [4, 4], 'several writes behind the receipt': [2, 1]}
 written59a initially silent borrow questions on actual SVG {'rejected prior wording': [742, 96], 'rejected neutral hover': [744, 97], 'rejected different claim': [744, 97], 'explained': [744, 97]}
 2026-12-24T22:26:04Z Show one result when every way through the expression supplies one value
+2026-12-24T22:26:04Z 5e2c47b635b799693f746ce0d4d9ed826c696ae4 Show one result when every way through the expression supplies one value
+written59a Checked 4706 pages (+ 3983 rustc probes, 17 skipped) in 48.98s -> 364 findings {'total': [364, 195], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [68, 25], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [4, 3], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [0, 0], 'story_certainty_flip': [14, 12], 'story_drop_contradicts_state': [8, 5], 'story_after_scope_end': [0, 0], 'story_borrow_not_reflected': [17, 13], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [0, 0], 'agree_line_style': [0, 0], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [0, 0], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [190, 127], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [0, 0], 'hover_contradict_drop': [0, 0], 'hover_dangling_if_it_does': [4, 3], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [0, 0], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [0, 0], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'predict_rustc_disagree': [1, 1], 'predict_rustc_ref_not_mut': [0, 0]}
+written59a all hovers / programs {'parsed with caption': [409799, 4706], 'sentences': [480838, 4706], 'rejected extra prose': [409799, 4706], 'hovers': [409799, 4706]}
+written59a reverse drops {'all Drop': [28118, 4076], 'unwind Drop': [14352, 4016], 'normal Drop': [13766, 3996], 'said': [13383, 3959], 'rejected empty claim': [13383, 3959], 'rejected empty hover': [13383, 3959], 'rejected other place': [13383, 3959], 'place local': [9935, 3455], 'place argument': [1714, 846], 'place temporary': [1278, 554], 'place projection': [1038, 530], 'all Box': [523, 127], 'hidden Desugaring(ForLoop)': [463, 303], 'unwind Box': [288, 124], 'normal Box': [235, 119], 'inside dropped owner': [115, 64], 'missing replacement through reference': [51, 37], 'hidden conditional part': [51, 27], 'conditional part without column': [49, 26], 'place environment': [36, 29], 'mark without explanation': [24, 19], 'unspoken replacement Sometimes': [11, 6], 'hidden owner': [8, 8], 'some entrances only': [4, 4], 'hidden Desugaring(Await)': [4, 3], 'conditional part on shared exit': [2, 1], 'in frame': [2, 2], 'impossible variant': [1, 1], 'unspoken replacement Always': [1, 1]}
+op59a compiler labels {'E0381': [2795, 170], 'E0381 bound': [2631, 170], 'E0381 bound / another claim': [12, 1], 'E0381 bound / same rows': [2619, 170], 'E0381 here': [2795, 170], 'E0381 rejected different declaration': [2619, 170], 'E0382': [98298, 4116], 'E0382 bound': [51048, 2250], 'E0382 bound / different rows': [679, 39], 'E0382 bound / extra page row': [937, 62], 'E0382 bound / only inserted move': [1564, 393], 'E0382 bound / same rows': [47861, 2038], 'E0382 bound / unidentified cause': [7, 2], 'E0382 elsewhere': [44313, 4113], 'E0382 here': [53985, 2306], 'E0382 multiple rows': [694, 84], 'E0382 rejected extra and missing row': [47861, 2038], 'E0382 requires panel numbering': [114, 13], 'E0382 self on previous iteration': [1612, 396], 'earlier conflict on read': [6352, 729], 'repeats same': [104095, 4138]}
+written59a deadlines {'numeric line': [9795, 1819], 'matching end on every way': [10157, 1819], 'not start': [1231, 259], 'no line line': [3665, 779], 'numeric after': [362, 87], 'outside': [37, 17], 'no line after': [116, 26], 'many ways': [6, 6], 'renumbered': [21, 6], 'end without explicit loan': [1, 1], 'for': [1, 1]}
+written59a states following possible events {'possible loan without local index': [124, 101], 'possible loan remains at join': [875, 194], 'loan remains after possible issue': [616, 158], 'rejected definite loan at join': [875, 194], 'one loan reaches every way': [2337, 651], 'loan remains after possible end': [380, 108], 'may have moved at join': [2110, 483], 'rejected definite move at join': [2110, 483], 'move without arriving alternative': [1245, 410], 'may have no value at join': [49, 15], 'rejected definite absence at join': [49, 15], 'receipt on every surviving path': [258, 78], 'review limit missing may': [19, 8], 'review no live origin': [2, 2]}
+written59a printed types {'unchanged': [244961, 4706], 'assignment names': [32516, 4666], 'before long path': [579, 136], 'after long path': [579, 136], 'changed hovers': [195, 61], 'different slot': [193, 61], 'other spelling': [2, 1]}
+rare59a-full SVGs 60 0 issue groups (cases/programs) 
+rare59a-full all hovers / programs {'parsed with caption': [3174, 60], 'sentences': [3754, 60], 'rejected extra prose': [3174, 60], 'hovers': [3174, 60]}
+rare59a-full deadlines {'numeric line': [95, 27], 'matching end on every way': [98, 27], 'no line line': [27, 8], 'renumbered': [2, 1], 'not start': [1, 1], 'numeric after': [3, 1], 'many ways': [1, 1]}
+{'programs': 60, 'before': Counter({'Holds': 794, 'GetsNew': 384, 'BorrowMade': 340, 'Assigning': 275, 'OutOfScope': 258, 'Moves': 207, 'NotMut': 196, 'BorrowEnds': 185, 'Passed': 172, 'Borrowed': 129, 'MovedOut': 119, 'OtherPathBeside': 89, 'IsReference': 87, 'CopiedTo': 82, 'ItsDropped': 79, 'CallerGetsThis': 71, 'Reads': 65, 'Declared': 62, 'ItMovedOut': 53, 'IsBorrowing': 29, 'PassingMutable': 23, 'Guard': 21, 'DroppedIfThere': 15, 'Changes': 10, 'CopiedIntoNew': 4, 'OldDropped': 3, 'NoValue': 3, 'Reserved': 2, 'UntilDrop': 2}), 'after': Counter({'Holds': 794, 'GetsNew': 370, 'BorrowMade': 334, 'Assigning': 275, 'OutOfScope': 249, 'NotMut': 196, 'BorrowEnds': 175, 'Passed': 172, 'Moves': 156, 'Borrowed': 129, 'Restricted': 129, 'MovedOut': 119, 'May': 112, 'OtherPathBeside': 89, 'IsReference': 87, 'CopiedTo': 80, 'ItsDropped': 77, 'CallerGetsThis': 67, 'Reads': 57, 'ItMovedOut': 51, 'Declared': 34, 'IsBorrowing': 29, 'OnlyReads': 28, 'PassingMutable': 23, 'Guard': 21, 'DroppedIfThere': 15, 'Changes': 10, 'CopiedIntoNew': 4, 'Old': 3, 'NoValue': 2, 'Reserved': 2, 'MayComeFrom': 2, 'MayLack': 1}), 'originals': 3759, 'translated': 3892}
+2026-12-24T22:28:14Z rare59a-full truth-all {'confirmed': [3068, 60], 'contradicted': [126, 34], 'undecided': [79, 17]} unread {'unread/': [21, 4]} 15 groups (cases/programs) act 7/5, arrow 10/7, dest 52/13, drop 2/2, holder 4/2, how 2/2, kept 1/1, mode 1/1, one end 16/10, part 2/2, paths 1/1, place 9/3, state 5/3, stretch 4/2, type 10/2
+written59a reader written58n -> written59a
+total: 364 -> 364
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 68 -> 68 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 4 -> 4 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 0 -> 0
+story_certainty_flip: 14 -> 14 (still nonzero)
+story_drop_contradicts_state: 8 -> 8 (still nonzero)
+story_after_scope_end: 0 -> 0
+story_borrow_not_reflected: 17 -> 17 (still nonzero)
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 0 -> 0
+agree_line_style: 0 -> 0
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 0 -> 0
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 190 -> 190 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 0 -> 0
+hover_contradict_drop: 0 -> 0
+hover_dangling_if_it_does: 4 -> 4 (still nonzero)
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 0 -> 0
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 0 -> 0
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+predict_rustc_disagree: 1 -> 1 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+written59a source assignments {'sentences': [1680, 953], 'compound assignment': [964, 608], 'assignment': [717, 440]}
+written59a {'programs': 4706, 'headers': [36905, 4704], 'mismatches': [5, 4], 'questions for review': {'assign / other diagnostic': [5933, 985], 'mut / other diagnostic': [14, 4], 'mut / missing header': [2, 1]}}
+rare59a-full source assignments {'sentences': [10, 8], 'compound assignment': [8, 6], 'assignment': [2, 2]}
+rare59a-full {'programs': 60, 'headers': [313, 60], 'mismatches': [2, 2], 'questions for review': {}}
+2026-12-24T22:28:33Z written59a independent reader v2 all 49 rules, all types and loans, seed 42, 41000 requested
+written59a Checked 4706 pages in 437.60s (static 5.25s; types=73444, copy=22947, 1.3/1.4=3163, 5.x=6259, pred=40184/262089 [816 skipped]) -> 551 findings {'total': [551, 291], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [68, 25], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [4, 3], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [0, 0], 'story_certainty_flip': [14, 12], 'story_drop_contradicts_state': [8, 5], 'story_after_scope_end': [0, 0], 'story_borrow_not_reflected': [0, 0], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [0, 0], 'agree_line_style': [0, 0], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [0, 0], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [265, 173], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [0, 0], 'hover_contradict_drop': [0, 0], 'hover_dangling_if_it_does': [0, 0], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [0, 0], 'type_unreadable_name': [0, 0], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [0, 0], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'source_missing_tail_return': [0, 0], 'source_missing_method_call': [5, 4], 'source_missing_fn_arg': [0, 0], 'source_missing_drop_mark': [0, 0], 'geom_segment_overlap': [0, 0], 'geom_timeline_gap': [16, 12], 'geom_arrow_reversed': [0, 0], 'type_rustc_mismatch': [83, 59], 'copy_rustc_mismatch': [0, 0], 'ref_target_rustc_mismatch': [3, 2], 'borrow_holder_rustc_mismatch': [20, 16], 'predict_rustc_disagree': [7, 5], 'predict_rustc_ref_not_mut': [0, 0]}
+paired uses 148 verified
+7 {('capture shared to mutable', 'change'): 5, ('elsewhere E0525', 'change'): 2}
+25 u 0 ['E0499']
+26 u 0 ['E0499']
+27 u 0 ['ok']
+25 u 1 ['E0499']
+26 u 1 ['E0499']
+27 u 1 ['ok']
+25 u 2 ['E0499']
+26 u 2 ['ok']
+27 u 2 ['ok']
+25 u 3 ['ok']
+26 u 3 ['ok']
+27 u 3 ['ok']
+25 w 0 ['E0499']
+26 w 0 ['E0499']
+27 w 0 ['ok']
+25 w 1 ['E0499']
+26 w 1 ['E0499']
+27 w 1 ['ok']
+25 w 2 ['E0499']
+26 w 2 ['ok']
+27 w 2 ['ok']
+25 w 3 ['ok']
+26 w 3 ['ok']
+27 w 3 ['ok']
+47 p 0 ['E0502', 'E0596']
+47 p 1 ['E0502', 'E0596']
+47 p 2 ['E0502', 'E0596']
+47 p 3 ['E0596']
+written59a reader2 written58n -> written59a
+total: 551 -> 551
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 68 -> 68 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 4 -> 4 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 0 -> 0
+story_certainty_flip: 14 -> 14 (still nonzero)
+story_drop_contradicts_state: 8 -> 8 (still nonzero)
+story_after_scope_end: 0 -> 0
+story_borrow_not_reflected: 0 -> 0
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 0 -> 0
+agree_line_style: 0 -> 0
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 0 -> 0
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 265 -> 265 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 0 -> 0
+hover_contradict_drop: 0 -> 0
+hover_dangling_if_it_does: 0 -> 0
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 0 -> 0
+type_unreadable_name: 0 -> 0
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 0 -> 0
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+source_missing_tail_return: 0 -> 0
+source_missing_method_call: 5 -> 5 (still nonzero)
+source_missing_fn_arg: 0 -> 0
+source_missing_drop_mark: 0 -> 0
+geom_segment_overlap: 0 -> 0
+geom_timeline_gap: 16 -> 16 (still nonzero)
+geom_arrow_reversed: 0 -> 0
+type_rustc_mismatch: 83 -> 83 (still nonzero)
+copy_rustc_mismatch: 0 -> 0
+ref_target_rustc_mismatch: 3 -> 3 (still nonzero)
+borrow_holder_rustc_mismatch: 20 -> 20 (still nonzero)
+predict_rustc_disagree: 7 -> 7 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+written59a review7 raw / matched / frozen / repaired [9826, 2486] [7898, 1957] [7351, 1800] [3059, 1194]
+written59a confirmed by  written call destination 2728/491, temporary with a real drop 925/275, calls and closures 308/153, function pointer 139/23, Box destructor 138/94, loan on one arm 54/37
+written59a review  passage endpoints 748/434, destination of an operand 463/155, release of a loan 435/229, target and holders of a loan 419/234, destruction and remaining value 402/207, operand classified as read 142/112, state at insertion on line 130/53, state when a parameter arrives 119/97, placement of scope exit 63/51, origin and destination of a borrow 50/18, duration of a loan 26/11, move building 22/17, branch condition 19/12, state readonly 11/5, reason changes 8/4, holder going 2/1
+planted and caught 26109 {'written call destination / wrong row': [2728, 491], 'written call destination / different operand': [2728, 491], 'written call destination / different source name': [2728, 491], 'written call destination / swapped endpoints': [1899, 491], 'written call destination / other call and matching ID': [2728, 491], 'written call destination / no corresponding compiler input': [2728, 491], 'calls and closures / wrong row': [308, 153], 'calls and closures / different binding': [308, 153], 'calls and closures / different name': [308, 153], 'calls and closures / wrong ownership': [144, 98], 'calls and closures / missing capture initializer': [144, 98], 'calls and closures / different type': [166, 102], 'temporary with a real drop / no drop in runtime MIR': [925, 275], 'temporary with a real drop / wrong type': [925, 275], 'temporary with a real drop / replace by return place': [925, 275], 'temporary with a real drop / wrong line': [925, 275], 'temporary with a real drop / reversed arrow': [679, 275], 'temporary with a real drop / different source on arrow': [679, 275], 'temporary with a real drop / false result noun': [368, 206], 'calls and closures / reverse arrow': [40, 16], 'calls and closures / wrong endpoint': [40, 16], 'temporary with a real drop / other temporary of the same type': [285, 65], 'calls and closures / wrong operation': [24, 24], 'calls and closures / different call': [100, 29], 'calls and closures / wrong mode': [100, 29], 'calls and closures / different duration': [100, 29], 'calls and closures / only cleanup ends': [100, 29], 'temporary with a real drop / reverse mode': [38, 17], 'Box destructor / moved payload stated instead': [138, 94], 'Box destructor / wrong row': [138, 94], 'Box destructor / pointee as receiver': [138, 94], 'Box destructor / no destructor': [138, 94], 'Box destructor / normal path around drop': [138, 94], 'temporary with a real drop / wrong operand': [519, 80], 'loan on one arm / wrong row': [54, 37], 'loan on one arm / different loan mode': [54, 37], 'loan on one arm / wrong lender': [54, 37], 'loan on one arm / wrong holder': [54, 37], 'loan on one arm / wrong branch status': [54, 37], 'loan on one arm / absent test': [42, 33], 'loan on one arm / imaginary end': [54, 37], 'loan on one arm / end only on sibling': [40, 31], 'loan on one arm / overlapping loan survives': [54, 37], 'function pointer / wrong row': [139, 23], 'function pointer / reference claimed': [139, 23], 'function pointer / raw pointer claimed': [139, 23], 'function pointer / different variable': [139, 23], 'function pointer / owns claimed': [89, 21], 'function pointer / function item': [139, 23], 'function pointer / reference to pointer': [139, 23], 'function pointer / wrapper around pointer': [139, 23], 'function pointer / closure': [139, 23], 'function pointer / move claimed': [48, 21], 'loan on one arm / reverse arrow': [9, 7], 'loan on one arm / another iteration': [12, 4]}
+written59a review8 raw / matched / frozen / repaired [9826, 2486] [7898, 1957] [7351, 1800] [3058, 1194]
+written59a confirmed by  written call destination 2728/491, temporary with a real drop 925/275, calls and closures 308/153, function pointer 139/23, Box destructor 138/94, loan on one arm 54/37, release at a choice 1/1
+written59a review  passage endpoints 748/434, destination of an operand 463/155, release of a loan 434/229, target and holders of a loan 419/234, destruction and remaining value 402/207, operand classified as read 142/112, state at insertion on line 130/53, state when a parameter arrives 119/97, placement of scope exit 63/51, origin and destination of a borrow 50/18, duration of a loan 26/11, move building 22/17, branch condition 19/12, state readonly 11/5, reason changes 8/4, holder going 2/1
+planted and caught 26117 {'written call destination / wrong row': [2728, 491], 'written call destination / different operand': [2728, 491], 'written call destination / different source name': [2728, 491], 'written call destination / swapped endpoints': [1899, 491], 'written call destination / other call and matching ID': [2728, 491], 'written call destination / no corresponding compiler input': [2728, 491], 'calls and closures / wrong row': [308, 153], 'calls and closures / different binding': [308, 153], 'calls and closures / different name': [308, 153], 'calls and closures / wrong ownership': [144, 98], 'calls and closures / missing capture initializer': [144, 98], 'calls and closures / different type': [166, 102], 'temporary with a real drop / no drop in runtime MIR': [925, 275], 'temporary with a real drop / wrong type': [925, 275], 'temporary with a real drop / replace by return place': [925, 275], 'temporary with a real drop / wrong line': [925, 275], 'temporary with a real drop / reversed arrow': [679, 275], 'temporary with a real drop / different source on arrow': [679, 275], 'temporary with a real drop / false result noun': [368, 206], 'calls and closures / reverse arrow': [40, 16], 'calls and closures / wrong endpoint': [40, 16], 'temporary with a real drop / other temporary of the same type': [285, 65], 'calls and closures / wrong operation': [24, 24], 'calls and closures / different call': [100, 29], 'calls and closures / wrong mode': [100, 29], 'calls and closures / different duration': [100, 29], 'calls and closures / only cleanup ends': [100, 29], 'temporary with a real drop / reverse mode': [38, 17], 'Box destructor / moved payload stated instead': [138, 94], 'Box destructor / wrong row': [138, 94], 'Box destructor / pointee as receiver': [138, 94], 'Box destructor / no destructor': [138, 94], 'Box destructor / normal path around drop': [138, 94], 'temporary with a real drop / wrong operand': [519, 80], 'loan on one arm / wrong row': [54, 37], 'loan on one arm / different loan mode': [54, 37], 'loan on one arm / wrong lender': [54, 37], 'loan on one arm / wrong holder': [54, 37], 'loan on one arm / wrong branch status': [54, 37], 'loan on one arm / absent test': [42, 33], 'loan on one arm / imaginary end': [54, 37], 'loan on one arm / end only on sibling': [40, 31], 'loan on one arm / overlapping loan survives': [54, 37], 'release at a choice / wrong choice row': [1, 1], 'release at a choice / wrong loan mode': [1, 1], 'release at a choice / nonexistent lender': [1, 1], 'release at a choice / identifies a single arm': [1, 1], 'release at a choice / names a last use': [1, 1], 'release at a choice / different holder': [1, 1], 'release at a choice / no compiler end': [1, 1], 'release at a choice / no surviving exit': [1, 1], 'function pointer / wrong row': [139, 23], 'function pointer / reference claimed': [139, 23], 'function pointer / raw pointer claimed': [139, 23], 'function pointer / different variable': [139, 23], 'function pointer / owns claimed': [89, 21], 'function pointer / function item': [139, 23], 'function pointer / reference to pointer': [139, 23], 'function pointer / wrapper around pointer': [139, 23], 'function pointer / closure': [139, 23], 'function pointer / move claimed': [48, 21], 'loan on one arm / reverse arrow': [9, 7], 'loan on one arm / another iteration': [12, 4]}
+written59a review9 raw / matched / frozen / repaired [9826, 2486] [7898, 1957] [7351, 1800] [2986, 1172]
+written59a confirmed by  written call destination 2728/491, temporary with a real drop 925/275, calls and closures 308/153, function pointer 139/23, Box destructor 138/94, return across rows 72/48, loan on one arm 54/37, release at a choice 1/1
+written59a review  passage endpoints 748/434, destination of an operand 463/155, target and holders of a loan 419/234, destruction and remaining value 402/207, release of a loan 362/191, operand classified as read 142/112, state at insertion on line 130/53, state when a parameter arrives 119/97, placement of scope exit 63/51, origin and destination of a borrow 50/18, duration of a loan 26/11, move building 22/17, branch condition 19/12, state readonly 11/5, reason changes 8/4, holder going 2/1
+planted and caught 27125 {'return across rows / wrong row': [72, 48], 'return across rows / different loan mode': [72, 48], 'return across rows / wrong lender': [72, 48], 'return across rows / wrong holder': [72, 48], 'return across rows / wrong branch status': [72, 48], 'return across rows / reverse arrow': [72, 48], 'return across rows / absent test': [72, 48], 'return across rows / imaginary end': [72, 48], 'return across rows / end only on sibling': [72, 48], 'return across rows / overlapping loan survives': [72, 48], 'return across rows / no arrowhead': [72, 48], 'return across rows / different origin': [72, 48], 'return across rows / same row': [72, 48], 'return across rows / wrong destination row': [72, 48], 'written call destination / wrong row': [2728, 491], 'written call destination / different operand': [2728, 491], 'written call destination / different source name': [2728, 491], 'written call destination / swapped endpoints': [1899, 491], 'written call destination / other call and matching ID': [2728, 491], 'written call destination / no corresponding compiler input': [2728, 491], 'calls and closures / wrong row': [308, 153], 'calls and closures / different binding': [308, 153], 'calls and closures / different name': [308, 153], 'calls and closures / wrong ownership': [144, 98], 'calls and closures / missing capture initializer': [144, 98], 'calls and closures / different type': [166, 102], 'temporary with a real drop / no drop in runtime MIR': [925, 275], 'temporary with a real drop / wrong type': [925, 275], 'temporary with a real drop / replace by return place': [925, 275], 'temporary with a real drop / wrong line': [925, 275], 'temporary with a real drop / reversed arrow': [679, 275], 'temporary with a real drop / different source on arrow': [679, 275], 'temporary with a real drop / false result noun': [368, 206], 'calls and closures / reverse arrow': [40, 16], 'calls and closures / wrong endpoint': [40, 16], 'temporary with a real drop / other temporary of the same type': [285, 65], 'calls and closures / wrong operation': [24, 24], 'calls and closures / different call': [100, 29], 'calls and closures / wrong mode': [100, 29], 'calls and closures / different duration': [100, 29], 'calls and closures / only cleanup ends': [100, 29], 'temporary with a real drop / reverse mode': [38, 17], 'Box destructor / moved payload stated instead': [138, 94], 'Box destructor / wrong row': [138, 94], 'Box destructor / pointee as receiver': [138, 94], 'Box destructor / no destructor': [138, 94], 'Box destructor / normal path around drop': [138, 94], 'temporary with a real drop / wrong operand': [519, 80], 'loan on one arm / wrong row': [54, 37], 'loan on one arm / different loan mode': [54, 37], 'loan on one arm / wrong lender': [54, 37], 'loan on one arm / wrong holder': [54, 37], 'loan on one arm / wrong branch status': [54, 37], 'loan on one arm / absent test': [42, 33], 'loan on one arm / imaginary end': [54, 37], 'loan on one arm / end only on sibling': [40, 31], 'loan on one arm / overlapping loan survives': [54, 37], 'release at a choice / wrong choice row': [1, 1], 'release at a choice / wrong loan mode': [1, 1], 'release at a choice / nonexistent lender': [1, 1], 'release at a choice / identifies a single arm': [1, 1], 'release at a choice / names a last use': [1, 1], 'release at a choice / different holder': [1, 1], 'release at a choice / no compiler end': [1, 1], 'release at a choice / no surviving exit': [1, 1], 'function pointer / wrong row': [139, 23], 'function pointer / reference claimed': [139, 23], 'function pointer / raw pointer claimed': [139, 23], 'function pointer / different variable': [139, 23], 'function pointer / owns claimed': [89, 21], 'function pointer / function item': [139, 23], 'function pointer / reference to pointer': [139, 23], 'function pointer / wrapper around pointer': [139, 23], 'function pointer / closure': [139, 23], 'function pointer / move claimed': [48, 21], 'loan on one arm / reverse arrow': [9, 7], 'loan on one arm / another iteration': [12, 4]}
+2026-12-24T22:40:41Z #112 93,533,892,608 bytes before. Staged first 690 groups of superseded outputs, cmp succeeded. steve trash cannot create the trash folder from this sandbox. Details outbox/raw-outputs.md. Preserved required baselines, sources, summaries, evidence and 57b 58n 59a.
+2026-12-24T22:41:28Z Verify the 153 stores behind 62 returns and account for 51 new undecided rows

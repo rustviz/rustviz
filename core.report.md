@@ -2,9 +2,9 @@
 
 ## Current answer
 
-The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [arm selection run](core.artifacts/round4/arm-selection/README.md) drew all 4,486 test inputs, 220 reader inputs and 59 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
+The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [return run](core.artifacts/round4/receipts/README.md) drew all 4,486 test inputs, 220 reader inputs and 60 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
 
-**The accuracy goal is still open.** In particular, putting a short-circuit expression on two rows can change what the caller is told. Reformatting a match can change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
+**The accuracy goal is still open.** Returning a short-circuit expression now gives the same answer on one or two rows. Reformatting a match can still change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
 ## How to follow one mark
 
@@ -201,3 +201,10 @@ The [neutral change run](core.artifacts/round4/neutral/README.md) on 57d flags 2
 ## After a guard
 
 [58n](core.artifacts/round4/arm-selection/README.md) puts the body entrance after the move of the binding. The extra temporary in the narrow example has gone. The five new sets exposed 777 missing boundaries and 195 wrong points or incoming edges. All 72,801 executable markers in the seven sets now agree with rustc. All 24 guarded `Result` examples that failed to draw now draw. There was no visible change on the 4,764 existing pages. Two objections about empty variants have [separate evidence from rustc](core.artifacts/round4/arm-selection/guarded-parts.json). The certainty of the move still differs between the two spellings of the match.
+
+
+## One return for one result
+
+[On 61 pages](core.artifacts/round4/receipts/README.md), 153 compiler instructions supply 62 results. The new drawings have 91 fewer redundant arrows. Each return still identifies every instruction supplying it. All 61 differences reproduced on a [rebuild of both versions](core.artifacts/round4/receipts/receipt-changes.json). Six of eight layout pairs agree directly.
+
+[The supplied judge](core.artifacts/round4/receipts/return-verdicts.json) confirms 142 fewer sentences and leaves 51 more undecided. It looks for a write on the row at the end of the expression. The compiler wrote the value on the alternatives leading there. A separate check follows every path back from the exit. Both independent reader totals and both review totals stayed the same.

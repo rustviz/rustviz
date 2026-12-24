@@ -1,0 +1,7 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+src/checker/inventory.rs	267	266	0	1	0	2	268
+src/checker/source.rs	1338	1337	0	1	0	40	1377
+src/checker/tests/boundaries.rs	2656	2656	0	0	0	36	2692
+src/drawing/plan.rs	574	573	0	1	0	3	576
+src/drawing/ways.rs	387	387	0	0	0	38	425
+changed files	5222	5219	0	3	0	119	5338

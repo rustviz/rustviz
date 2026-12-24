@@ -1,0 +1,30 @@
+{
+  "axes": {
+    "claims": 61,
+    "timeline_panel": 61
+  },
+  "baseline": "1a1bf666",
+  "by_step": {
+    "one result per evaluation": 61
+  },
+  "changed": 61,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare59a-full": {
+      "added": [
+        "evaluated_returns"
+      ],
+      "compared": 59
+    },
+    "written59a": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "one result per evaluation"
+  ],
+  "pages": 4765
+}

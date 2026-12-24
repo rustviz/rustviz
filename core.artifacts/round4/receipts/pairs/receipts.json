@@ -1,0 +1,81 @@
+{
+  "total": 24,
+  "changed": {
+    "pages": 2,
+    "before": 4,
+    "after": 2,
+    "stores": 4,
+    "unchanged_with_new_number": 0,
+    "formerly_possible": 2,
+    "now_possible": 0,
+    "grouped": 2,
+    "grouped_stores": 4,
+    "across rows": 1,
+    "on one row": 1
+  },
+  "issues": {},
+  "programs": [
+    {
+      "name": "p3_3_multiline_short_circuit_narrow",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":13,\"index\":0}},null]",
+          "return>caller@L5:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          true,
+          "return>caller@L5:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 2,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "across rows": 1
+      },
+      "errors": []
+    },
+    {
+      "name": "p3_3_multiline_short_circuit_wide",
+      "changes": [
+        [
+          "[7,{\"Access\":{\"at\":13,\"index\":0}},null]",
+          "return>caller@L4:arrow:return",
+          false,
+          "return>caller@L4:arrow:return"
+        ],
+        [
+          "[7,{\"Access\":{\"at\":19,\"index\":0}},null]",
+          "return>caller@L4:arrow:return#2",
+          false,
+          "return>caller@L4:arrow:return"
+        ]
+      ],
+      "ordinals": [],
+      "totals": {
+        "pages": 1,
+        "before": 2,
+        "after": 1,
+        "stores": 2,
+        "unchanged_with_new_number": 0,
+        "formerly_possible": 0,
+        "now_possible": 0,
+        "grouped": 1,
+        "grouped_stores": 2,
+        "on one row": 1
+      },
+      "errors": []
+    }
+  ]
+}

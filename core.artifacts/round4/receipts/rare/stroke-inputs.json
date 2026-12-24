@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "departures": 10,
+    "different inputs": 8,
+    "joined gap": 1,
+    "meetings": 11,
+    "part of a join": 53,
+    "separate arrivals": 23,
+    "shared tails": 2,
+    "whole inputs": 61
+  },
+  "files": 60,
+  "issues": {}
+}
