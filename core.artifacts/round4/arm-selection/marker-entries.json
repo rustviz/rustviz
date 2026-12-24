@@ -1,0 +1,755 @@
+{
+  "markers-all": {
+    "files": 4706,
+    "cases": {
+      "source boundaries": [
+        63018,
+        4706
+      ],
+      "edges agree": [
+        61080,
+        4706
+      ],
+      "agrees": [
+        61080,
+        4706
+      ],
+      "matched marker": [
+        61080,
+        4706
+      ],
+      "before": [
+        49816,
+        4706
+      ],
+      "after": [
+        41568,
+        4554
+      ],
+      "body preserved": [
+        11903,
+        4706
+      ],
+      "after tail": [
+        2757,
+        1651
+      ],
+      "absent in both": [
+        1938,
+        1098
+      ],
+      "no anchor": [
+        1938,
+        1098
+      ],
+      "empty": [
+        1067,
+        654
+      ],
+      "test mode only before": [
+        15,
+        2
+      ],
+      "test mode only after": [
+        15,
+        2
+      ],
+      "edge split by marker": [
+        4,
+        4
+      ],
+      "edge-specific marker": [
+        4,
+        4
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "adapter_loops_on_mut_1066",
+        [
+          239,
+          338,
+          [
+            249,
+            332
+          ],
+          [
+            51
+          ]
+        ]
+      ],
+      "no anchor": [
+        "approx_loop_nested_853",
+        [
+          679,
+          [
+            [
+              "after",
+              [
+                576,
+                680,
+                668,
+                674,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "edge-specific marker": [
+        "loop_maybe_init_in_arm_1495",
+        [
+          "match_arm_loop",
+          731,
+          17,
+          [
+            15
+          ],
+          [
+            15,
+            45
+          ]
+        ]
+      ],
+      "test mode only before": [
+        "rv3_1954_inline_calls",
+        [
+          1346,
+          [
+            1340,
+            1602,
+            1346,
+            1381,
+            "statement"
+          ],
+          [
+            [
+              "runtime_checks",
+              [
+                0
+              ]
+            ]
+          ]
+        ]
+      ],
+      "test mode only after": [
+        "rv3_1954_inline_calls",
+        [
+          1386,
+          [
+            1340,
+            1602,
+            1346,
+            1381,
+            "statement"
+          ],
+          [
+            [
+              "runtime_checks",
+              [
+                34
+              ]
+            ]
+          ]
+        ]
+      ]
+    }
+  },
+  "rare": {
+    "files": 59,
+    "cases": {
+      "source boundaries": [
+        500,
+        59
+      ],
+      "edges agree": [
+        487,
+        59
+      ],
+      "agrees": [
+        487,
+        59
+      ],
+      "matched marker": [
+        487,
+        59
+      ],
+      "before": [
+        369,
+        59
+      ],
+      "after": [
+        302,
+        58
+      ],
+      "body preserved": [
+        137,
+        59
+      ],
+      "empty": [
+        37,
+        25
+      ],
+      "after tail": [
+        15,
+        8
+      ],
+      "absent in both": [
+        13,
+        5
+      ],
+      "no anchor": [
+        13,
+        5
+      ],
+      "edge split by marker": [
+        3,
+        1
+      ],
+      "edge-specific marker": [
+        2,
+        1
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "argument_of_failing_operation",
+        [
+          441,
+          463,
+          [
+            443,
+            461
+          ],
+          []
+        ]
+      ],
+      "no anchor": [
+        "argument_of_failing_operation",
+        [
+          81,
+          [
+            [
+              "after",
+              [
+                50,
+                82,
+                61,
+                80,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "edge-specific marker": [
+        "body_selection",
+        [
+          "try_it",
+          409,
+          32,
+          [
+            27
+          ],
+          [
+            27,
+            112
+          ]
+        ]
+      ]
+    }
+  },
+  "markers": {
+    "files": 78,
+    "cases": {
+      "source boundaries": [
+        528,
+        78
+      ],
+      "edges agree": [
+        450,
+        78
+      ],
+      "agrees": [
+        450,
+        78
+      ],
+      "matched marker": [
+        450,
+        78
+      ],
+      "before": [
+        306,
+        78
+      ],
+      "after": [
+        216,
+        78
+      ],
+      "after tail": [
+        88,
+        76
+      ],
+      "body preserved": [
+        80,
+        78
+      ],
+      "absent in both": [
+        78,
+        77
+      ],
+      "no anchor": [
+        78,
+        77
+      ],
+      "empty": [
+        76,
+        76
+      ],
+      "edge split by marker": [
+        1,
+        1
+      ],
+      "edge-specific marker": [
+        1,
+        1
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "arm_10",
+        [
+          48,
+          230,
+          [
+            54,
+            228
+          ],
+          [
+            81
+          ]
+        ]
+      ],
+      "no anchor": [
+        "arm_10",
+        [
+          174,
+          [
+            [
+              "after",
+              [
+                137,
+                175,
+                155,
+                161,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "edge-specific marker": [
+        "p3_5_multiline_spurious_temp_narrow",
+        [
+          "long",
+          358,
+          35,
+          [
+            31
+          ],
+          [
+            31,
+            79
+          ]
+        ]
+      ]
+    }
+  },
+  "extended": {
+    "files": 674,
+    "cases": {
+      "source boundaries": [
+        5173,
+        674
+      ],
+      "edges agree": [
+        4552,
+        674
+      ],
+      "agrees": [
+        4552,
+        674
+      ],
+      "matched marker": [
+        4552,
+        674
+      ],
+      "before": [
+        2696,
+        674
+      ],
+      "after": [
+        1861,
+        674
+      ],
+      "empty": [
+        1290,
+        674
+      ],
+      "after tail": [
+        835,
+        674
+      ],
+      "body preserved": [
+        674,
+        674
+      ],
+      "absent in both": [
+        621,
+        529
+      ],
+      "no anchor": [
+        621,
+        529
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "all_0_0_exit",
+        [
+          61,
+          213,
+          [
+            67,
+            211
+          ],
+          [
+            45
+          ]
+        ]
+      ],
+      "no anchor": [
+        "all_0_0_exit",
+        [
+          197,
+          [
+            [
+              "after",
+              [
+                82,
+                211,
+                92,
+                188,
+                "block expr"
+              ]
+            ],
+            [
+              "before",
+              [
+                82,
+                211,
+                197,
+                205,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ]
+    }
+  },
+  "chosen": {
+    "files": 492,
+    "cases": {
+      "source boundaries": [
+        3125,
+        492
+      ],
+      "edges agree": [
+        2396,
+        492
+      ],
+      "agrees": [
+        2396,
+        492
+      ],
+      "matched marker": [
+        2396,
+        492
+      ],
+      "before": [
+        1968,
+        492
+      ],
+      "after": [
+        1353,
+        492
+      ],
+      "absent in both": [
+        729,
+        414
+      ],
+      "no anchor": [
+        729,
+        414
+      ],
+      "after tail": [
+        615,
+        492
+      ],
+      "body preserved": [
+        492,
+        492
+      ],
+      "empty": [
+        296,
+        156
+      ],
+      "edge split by marker": [
+        44,
+        44
+      ],
+      "edge-specific marker": [
+        44,
+        44
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "alls_0_0_0",
+        [
+          46,
+          226,
+          [
+            52,
+            224
+          ],
+          [
+            53
+          ]
+        ]
+      ],
+      "no anchor": [
+        "alls_0_0_0",
+        [
+          167,
+          [
+            [
+              "after",
+              [
+                127,
+                168,
+                145,
+                154,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "edge-specific marker": [
+        "bound_0_2_0",
+        [
+          "check",
+          133,
+          36,
+          [
+            30
+          ],
+          [
+            30,
+            70,
+            75
+          ]
+        ]
+      ]
+    }
+  },
+  "circuits": {
+    "files": 412,
+    "cases": {
+      "source boundaries": [
+        2424,
+        412
+      ],
+      "edges agree": [
+        2004,
+        412
+      ],
+      "agrees": [
+        2004,
+        412
+      ],
+      "matched marker": [
+        2004,
+        412
+      ],
+      "before": [
+        1504,
+        412
+      ],
+      "after": [
+        768,
+        368
+      ],
+      "after tail": [
+        736,
+        412
+      ],
+      "absent in both": [
+        420,
+        324
+      ],
+      "no anchor": [
+        420,
+        324
+      ],
+      "body preserved": [
+        412,
+        412
+      ],
+      "empty": [
+        384,
+        256
+      ],
+      "edge split by marker": [
+        48,
+        32
+      ],
+      "edge-specific marker": [
+        32,
+        32
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "bind_0_0_0",
+        [
+          47,
+          137,
+          [
+            53,
+            135
+          ],
+          []
+        ]
+      ],
+      "no anchor": [
+        "bind_0_0_0",
+        [
+          127,
+          [
+            [
+              "after",
+              [
+                87,
+                128,
+                105,
+                114,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "edge-specific marker": [
+        "both_0_0_0",
+        [
+          "check",
+          103,
+          14,
+          [
+            11
+          ],
+          [
+            11,
+            13
+          ]
+        ]
+      ]
+    }
+  },
+  "alts": {
+    "files": 256,
+    "cases": {
+      "source boundaries": [
+        2112,
+        256
+      ],
+      "edges agree": [
+        1832,
+        256
+      ],
+      "agrees": [
+        1832,
+        256
+      ],
+      "matched marker": [
+        1832,
+        256
+      ],
+      "before": [
+        1024,
+        256
+      ],
+      "after": [
+        768,
+        256
+      ],
+      "empty": [
+        576,
+        256
+      ],
+      "absent in both": [
+        280,
+        256
+      ],
+      "no anchor": [
+        280,
+        256
+      ],
+      "body preserved": [
+        256,
+        256
+      ],
+      "after tail": [
+        256,
+        256
+      ]
+    },
+    "examples": {
+      "after tail": [
+        "or_0_0_0_0",
+        [
+          84,
+          283,
+          [
+            90,
+            281
+          ],
+          [
+            55
+          ]
+        ]
+      ],
+      "no anchor": [
+        "or_0_0_0_0",
+        [
+          231,
+          [
+            [
+              "after",
+              [
+                191,
+                232,
+                209,
+                218,
+                "statement"
+              ]
+            ]
+          ]
+        ]
+      ]
+    }
+  }
+}

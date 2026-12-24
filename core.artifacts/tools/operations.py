@@ -89,7 +89,7 @@ def mapping(additions):
         return None,c+(pos-b)
     return lookup
 
-def align(base,added,position,report=lambda *_:None):
+def align(base,added,position,report=lambda *_:None,source=None):
     original=base['points']
     marked=added['points']
     cuts={}
@@ -110,27 +110,52 @@ def align(base,added,position,report=lambda *_:None):
         if not body or body!=marker*(len(body)//4):
             return {},['unexpected sequence',at,body]
 
-    if len(retained)==len(original)+1:
+    splits=len(retained)-len(original)
+    separate={}
+    if splits==1 or splits>1 and source is not None:
         # If two ways originally entered the head of a loop directly,
         # inserting a marker on just one requires its own outgoing jump.
         # Check that it is an unconditional, operand-free jump from the
         # last marker instruction to a shared successor and keep verifying
         # every original edge, including the one crossing the marker.
-        from_marker={marked[i][3][0]:at for i,at in cuts.items() if len(marked[i][3])==1}
+        from_marker={marked[i][3][0]:at for i,at in cuts.items() if len(marked[i][3])==1 and marked[i][1:3]==marker[-1]}
         gotos=set(added['gotos'])
         fanin=Counter(n for *_,edges in marked for n in edges)
         extra=[(n,from_marker[n]) for n,span,op,uses,edges in retained if
                n in from_marker and n in gotos and op=='Other' and not uses and
                len(edges)==1 and fanin[n]==1 and fanin[edges[0]]>1]
-        if len(extra)==1:
-            report("edge split by marker")
+        if splits>1:
+            # E.g. a Goto into the loop header may already have been
+            # present in the original with precisely this span.
+            extra=[(n,at) for n,at in extra if not any(
+                q[0]==[position(b)[1] for b in marked[n][0]] for q in original)]
+        if len(extra)==splits and len({at for n,at in extra})==splits:
+            # Several branches can each require their own jump. Demand
+            # independent proof of every split with one insertion alone
+            # before checking the joint copy against the original.
+            if splits>1:
+                text,options=source
+                for n,at in extra:
+                    copy,edits=mark(text,[at])
+                    rows=compile_copy('marked',copy,*options)
+                    [row]=[r for r in rows if r['body']==base['body'] and r['name']==base['name']]
+                    alone=base.copy()
+                    reasons=[]
+                    hits,error=align(alone,row,mapping(edits),lambda why,*_:reasons.append(why))
+                    if error or reasons.count('edge split by marker')!=1 or set(hits)!={at}:
+                        return {},['split not reproduced',at,error,reasons]
+                    separate[at]=(hits[at],alone['outcomes'][at])
+            for _ in extra:report('edge split by marker')
             cuts.update(extra)
             retained=[p for p in retained if p[0] not in cuts]
     if len(original)!=len(retained):return {},['different length' ,len(original),len(retained),len(cuts)]
     remap={}
     inverse={}
     def step(n):
+        left=len(cuts)
         while n in cuts:
+            if left==0:raise ValueError('cycle of marker instructions')
+            left-=1
             succ=marked[n][3]
             if len(succ)!=1:raise ValueError('no unique exit from marker')
             n=succ[0]
@@ -155,12 +180,15 @@ def align(base,added,position,report=lambda *_:None):
     def follow(n):return remap[step(n)]
     hit=defaultdict(set)
     entered=defaultdict(set)
+    outcomes=defaultdict(list)
     for n,u in cuts.items():hit[u].add(follow(n))
     for prev,q in [(-1,[None,None,None,[0]]),*kept.items()]:
-        for n in q[-1]:
+        for side,n in enumerate(q[-1]):
             to=follow(n)
             while n in cuts:
-                entered[cuts[n],to].add(-1 if prev==-1 else remap[prev])
+                p=-1 if prev==-1 else remap[prev]
+                entered[cuts[n],to].add(p)
+                outcomes[cuts[n]].append([p,side,to])
                 n=marked[n][-1][0]
     ins=defaultdict(set)
     ins[0].add(-1)
@@ -170,6 +198,11 @@ def align(base,added,position,report=lambda *_:None):
         assert parents and parents<=ins[n]
         if parents!=ins[n]:report('edge-specific marker',[base['name'],i,n,sorted(parents),sorted(ins[n])])
     base['entered']={u:sorted([p,t]for t in ids for p in entered[u,t]if p!=-1)for u,ids in hit.items()}
+    if splits:
+        base['outcomes']={u:sorted(steps) for u,steps in outcomes.items()}
+    for at,want in separate.items():
+        actual=(sorted(hit[at]),base['outcomes'][at])
+        if actual!=want:return {},['split changed by other insertions',at,want,actual]
     return {u:sorted(ids)for u,ids in hit.items()},None
 
 def compare(positions,hits,base,seen,not_compiled=None):
@@ -252,7 +285,7 @@ def one(k):
             altered=by_id.get(body['body'])
             if altered is None or altered['name']!=name:
                 seen('body changed',[name,altered and altered['name']]);continue
-            found,err=align(body,altered,lookup,seen)
+            found,err=align(body,altered,lookup,seen,(text,()))
             if err:
                 seen(err[0],[name,*err[1:]])
                 unstable.append([name,err])
@@ -275,7 +308,7 @@ def one(k):
             for body in testbase:
                 other=next(t for t in added if t['body']==body['body'])
                 assert body['name']==other['name']
-                found,err=align(body,other,lookup)
+                found,err=align(body,other,lookup,source=(text,('--test',)))
                 if err:raise ValueError(str(err))
                 for i,ps in found.items():testhits[i].append([body['name'],ps])
             def confirm(n,d=None):

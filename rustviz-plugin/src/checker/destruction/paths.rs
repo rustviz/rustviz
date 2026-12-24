@@ -10,18 +10,27 @@ use mir::{Operand,StatementKind as S,Rvalue as R,SwitchTargetValue as Choice};
 
 type Flags=BTreeMap<Local,bool>;
 
+/// Which discriminant tests this value can have passed, separately
+/// for each tag. A new write forgets those tests along with the tag.
+#[derive(Clone,Debug,Default,PartialEq,Eq)]
+struct Known {
+    flags:Flags,
+    tested:BTreeSet<BasicBlock>,
+}
+
 /// A missing tag is impossible. A missing bit is unknown.
 #[derive(Clone,Debug,Default,PartialEq,Eq)]
-struct Paths(BTreeMap<u128,Flags>);
+struct Paths(BTreeMap<u128,Known>);
 
 impl JoinSemiLattice for Paths {
     fn join(&mut self,other:&Self)->bool {
         let mut changed=false;
         for (&tag,bits) in &other.0 {
             if let Some(old)=self.0.get_mut(&tag) {
-                let n=old.len();
-                old.retain(|k,v|bits.get(k)==Some(v));
-                changed|=n!=old.len();
+                let size=(old.flags.len(),old.tested.len());
+                old.flags.retain(|k,v|bits.flags.get(k)==Some(v));
+                old.tested.extend(&bits.tested);
+                changed|=size!=(old.flags.len(),old.tested.len());
             } else {
                 self.0.insert(tag,bits.clone());
                 changed=true;
@@ -39,7 +48,7 @@ struct Dispatch<'a,'tcx> {
 }
 
 #[derive(Clone,Copy)]
-enum Test { Tag, Flag(Local) }
+enum Test { Tag(BasicBlock), Flag(Local) }
 
 fn subject(b:&Body<'_>,bb:BasicBlock)->Option<Local> {
     let Term::SwitchInt{discr,..}=&b[bb].terminator().kind else {return None};
@@ -54,12 +63,12 @@ impl Dispatch<'_, '_> {
         if l==self.local {
             // A new value can have any tag. Information about the
             // generated flags remains available across the write.
-            let mut iter=state.0.values();
+            let mut iter=state.0.values().map(|x|&x.flags);
             let Some(mut common)=iter.next().cloned() else {return};
             for facts in iter {common.retain(|k,v|facts.get(k)==Some(v));}
-            state.0=self.variants.iter().map(|&d|(d,common.clone())).collect();
+            state.0=self.variants.iter().map(|&d|(d,Known{flags:common.clone(),..Known::default()})).collect();
         } else if self.flags.contains(&l) {
-            for bits in state.0.values_mut() {bits.remove(&l);}
+            for bits in state.0.values_mut() {bits.flags.remove(&l);}
         }
     }
 }
@@ -67,11 +76,15 @@ impl Dispatch<'_, '_> {
 impl Test {
     fn on(self,state:&mut Paths,accept:impl Fn(u128)->bool) {
         match self {
-            Self::Tag=>state.0.retain(|&t,_|accept(t)),
+            Self::Tag(bb)=>state.0.retain(|&t,x| {
+                if !accept(t) {return false;}
+                x.tested.insert(bb);
+                true
+            }),
             Self::Flag(l)=>{
                 let (f,t)=(accept(0),accept(1));
                 if f && t {return;}
-                state.0.retain(|_,bits|f!=t && bits.insert(l,t).is_none_or(|v|v==t));
+                state.0.retain(|_,bits|f!=t && bits.flags.insert(l,t).is_none_or(|v|v==t));
             }
         }
     }
@@ -85,7 +98,7 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
     const NAME:&'static str="drop_variants";
     fn bottom_value(&self,_:&Body<'tcx>)->Paths {Paths::default()}
     fn initialize_start_block(&self,_:&Body<'tcx>,state:&mut Paths) {
-        state.0.extend(self.variants.iter().map(|&t|(t,Flags::new())));
+        state.0.extend(self.variants.iter().map(|&t|(t,Known::default())));
     }
     fn apply_primary_statement_effect(&self,state:&mut Paths,stmt:&mir::Statement<'tcx>,_:Location) {
         match &stmt.kind {
@@ -95,7 +108,7 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
                     _=>None,
                 };
                 if let Some(value)=value {
-                    for bits in state.0.values_mut() {bits.insert(l,value);}
+                    for bits in state.0.values_mut() {bits.flags.insert(l,value);}
                 } else {self.forget(state,l);}
             },
             S::SetDiscriminant {place,..}=>if let Some(l)=place.as_local() {self.forget(state,l);},
@@ -115,7 +128,7 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
         }
     }
     fn get_switch_int_data(&self,bb:BasicBlock,d:&Operand<'tcx>)->Option<Test> {
-        if subject(self.b,bb)==Some(self.local) {return Some(Test::Tag);}
+        if subject(self.b,bb)==Some(self.local) {return Some(Test::Tag(bb));}
         let l=d.place()?.as_local()?;
         self.flags.contains(&l).then_some(Test::Flag(l))
     }
@@ -151,7 +164,36 @@ fn stable(b:&Body<'_>,cases:&mut BTreeMap<Local,BTreeSet<Point>>) {
 /// A shared tail merges the discriminants, although its callers may
 /// know different ones. Query the very same test on the incoming edge
 /// *before* the merge. Only an untouched local can supply this proof.
-pub(super) type Tags=BTreeMap<(Point,Option<Point>),BTreeSet<usize>>;
+pub(super) type Tags=BTreeMap<(Point,Option<Point>),Selection>;
+
+#[derive(Default)]
+pub(super) struct Selection {
+    pub possible:BTreeSet<usize>,
+    tests:BTreeMap<BasicBlock,BTreeMap<usize,u128>>,
+}
+
+impl Selection {
+    fn include(&mut self,tags:&[(usize,u128)],paths:&Paths) {
+        for &(i,d) in tags {
+            let Some(path)=paths.0.get(&d) else {continue};
+            self.possible.insert(i);
+            for &bb in &path.tested {self.tests.entry(bb).or_default().insert(i,d);}
+        }
+    }
+
+    /// Both tags reached this cleanup through a test of the *same*
+    /// local. Its two different targets, free of imaginary edges,
+    /// explain why this payload exists on just one of those paths.
+    pub fn split(&self,b:&Body<'_>,source:&BodySource,i:usize)->Option<rustviz_words::Fork> {
+        self.tests.iter().find_map(|(&bb,tags)| {
+            let Term::SwitchInt{targets,..}=&b[bb].terminator().kind else {return None};
+            let yes=targets.target_for_value(*tags.get(&i)?);
+            let no=tags.values().map(|&d|targets.target_for_value(d)).find(|&t|t!=yes)?;
+            let path=|to:BasicBlock|[bb.index(),to.index()];
+            source.forks.between(&path(yes),&path(no))
+        })
+    }
+}
 
 pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,
                               vars:&[Variable],drops:&BTreeMap<Point,Destruction>)->Tags {
@@ -174,12 +216,13 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
         for n in sites {
             let Some(ways)=source.cleanup.get(&n) else {
                 walk.seek_before_primary_effect(g.at(n));
-                let possible:BTreeSet<_>=tags.iter().filter_map(|&(i,d)|walk.get().0.contains_key(&d).then_some(i)).collect();
-                if !possible.is_empty() {result.insert((n,None),possible);}
+                let mut entry=Selection::default();
+                entry.include(&tags,walk.get());
+                if !entry.possible.is_empty() {result.insert((n,None),entry);}
                 continue;
             };
             for (&jump,edges) in ways {
-                let mut possible=BTreeSet::new();
+                let mut entry=Selection::default();
                 for &at in edges {
                     let At::Along(e)=at else {unreachable!()};
                     let edge=g.edges[e];
@@ -197,9 +240,9 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
                             walk.analysis().apply_call_return_effect(&mut state,from.block,place);
                         }
                     }
-                    possible.extend(tags.iter().filter_map(|&(i,d)|state.0.contains_key(&d).then_some(i)));
+                    entry.include(&tags,&state);
                 }
-                if !possible.is_empty() {result.insert((n,jump),possible);}
+                if !entry.possible.is_empty() {result.insert((n,jump),entry);}
             }
         }
     }

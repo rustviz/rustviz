@@ -58,6 +58,7 @@ replay.stages = {
         "straight path through the entrance",
     ],
     "inside": ["previous", "state inside the expression"],
+    "selection": ["previous", "select the arm before entering its body"],
     "statement": ["previous", "events in one statement"],
     "word": ["previous", "written operation"],
 }[step]

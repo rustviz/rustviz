@@ -2716,3 +2716,69 @@ fn a_move_or_borrow_inside_an_expression_is_visible_without_a_caption() {
         });
     }
 }
+
+#[test]
+fn an_empty_transfer_enters_only_after_selection_and_binding() {
+    in_body("rare/body_selection","try_it",|t|{
+        let selected=t.source.insertions[&11];
+        assert_eq!(t.source.sites[selected].jump,Some(Jump::Continue));
+        // The two variants bind the same variable, at a different
+        // instruction on each way. Its destructor is the first operation
+        // the transfer performs after the two alternatives have joined.
+        let [text]=t.steps[selected].uses.iter().filter(|u|u.op==Operation::Drop)
+            .map(|u|u.slot).collect::<Vec<_>>()[..] else {panic!("missing destruction")};
+        assert!(t.flow.certainty(&t.graph,text,At::Before(selected)).whole());
+        assert!(t.state(text,At::Before(selected)).limits.is_empty());
+        assert_eq!(t.graph.nodes[selected].before.len(),2);
+        let common=t.source.insertions[&15];
+        let cut=t.source.ops.cuts.iter().find(|gap|gap.last==15).unwrap();
+        assert_eq!(cut.ways.len(),1);
+        assert!(cut.ways.len()<t.graph.nodes[common].before.len());
+        assert_eq!(t.graph.edges[*cut.ways.first().unwrap()].to,common);
+        assert_ne!(t.source.sites[common].jump,Some(Jump::Continue));
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+    in_body("rare/body_selection","nothing_bound",|t|{
+        let selected=t.source.insertions[&26];
+        let [via]=t.graph.nodes[selected].before[..] else {panic!("missing guard edge")};
+        assert_eq!(t.steps[t.graph.edges[via].from].form,Form::Check);
+        assert_eq!(t.source.sites[selected].jump,Some(Jump::Continue));
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+}
+
+#[test]
+fn one_variant_that_survives_a_guard() {
+    in_body("rare/body_selection","guarded_result",|t|{
+        let x=var(t,"x");
+        let [c]=t.cleanup.iter().filter(|c|c.subject().0==x && c.jump.is_none() && c.member)
+            .collect::<Vec<_>>()[..] else {panic!("expected one surviving payload")};
+        assert_eq!(c.frequency,Frequency::Sometimes);
+        assert_eq!(c.variants,Some(BTreeSet::from([0,1])));
+        assert!(c.guarded);
+        assert!(t.value_choice(c.place,&c.inputs).is_none());
+        let fork=c.choice(t,c.place).unwrap();
+        assert_eq!(fork.kind,rustviz_words::ForkKind::Match);
+        assert_ne!(fork.along[0],fork.along[1]);
+        for target in fork.along {assert!(t.source.forks.incoming[target].contains(&fork.at));}
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+}
+
+#[test]
+fn empty_arms_can_enter_the_same_cleanup() {
+    in_body("rare/body_selection","shared_target",|t|{
+        let at=t.source.insertions[&52];
+        assert_eq!(at,t.source.insertions[&54]);
+        let sides=[52,54].map(|n|&t.source.ops.cuts.iter().find(|gap|gap.last==n).unwrap().ways);
+        assert_eq!([sides[0].len(),sides[1].len()],[1,2]);
+        assert!(sides[0].is_subset(sides[1]));
+        assert_eq!(t.source.sites[at].jump,None);
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+    in_body("rare/body_selection","adjacent_closing_braces",|t|{
+        let at=t.source.insertions[&62];
+        assert!(t.graph.nodes[at].row>=63);
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+}

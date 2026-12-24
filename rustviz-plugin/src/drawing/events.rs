@@ -167,7 +167,7 @@ fn rate(t:&Table,c:&Cleanup,place:Slot,frequency:Frequency)->Option<Rate> {
     match frequency {
         Frequency::Never=>None,
         Frequency::Always=>Some(Rate::Always),
-        Frequency::Sometimes=>Some(Rate::Conditional(t.value_choice(place,&c.inputs).unwrap())),
+        Frequency::Sometimes=>Some(Rate::Conditional(c.choice(t,place).unwrap())),
     }
 }
 
@@ -190,7 +190,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,joint:bool) -> Entry {
             },
             Frequency::Sometimes=>{
                 let target=if joint {c.place} else {s};
-                ScopeDrop::IfPresent(t.value_choice(target,&c.inputs).unwrap())
+                ScopeDrop::IfPresent(c.choice(t,target).unwrap())
             }
             Frequency::Never=>{
                 let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};

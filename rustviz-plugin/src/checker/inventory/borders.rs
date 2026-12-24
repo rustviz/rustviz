@@ -111,8 +111,14 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
             let mut ways=q.after.iter().map(|&e|graph.edges[e].to).collect::<Vec<_>>();
             // Keep SwitchInt outcomes in value order. Inserting a marker
             // can change basic block numbers and the order of the walk.
-            if ways.len()>1 {
-                let term=body[q.at.block].terminator();
+            let term=body[q.at.block].terminator();
+            if q.at.statement_index==body[q.at.block].statements.len() &&
+                matches!(term.kind,mir::TerminatorKind::SwitchInt{..}) {
+                // Keep *both* outcomes when they reach the same block.
+                // A marker on one arm can split such an edge in two.
+                let by_target=ways.iter().map(|&p|(graph.at(p).block,p)).collect::<BTreeMap<_,_>>();
+                ways=term.successors().filter_map(|bb|by_target.get(&bb).copied()).collect();
+            } else if ways.len()>1 {
                 ways.sort_by_key(|&to|term.successors().position(|bb|bb==graph.at(to).block));
             }
             let mut record=json!([area(q.span),step.form,uses,ways]);

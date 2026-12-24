@@ -312,9 +312,15 @@ pub(crate) struct Cleanup {
     /// The drop is certain if this payload exists. It is the existence
     /// of the payload that is still conditional on a discriminant test.
     pub guarded: bool,
+    discriminant: Option<rustviz_words::Fork>,
 }
 
 impl Cleanup {
+    pub fn choice(&self,t:&Table,place:Slot)->Option<rustviz_words::Fork> {
+        if self.guarded && place==self.place {self.discriminant}
+        else {t.value_choice(place,&self.inputs)}
+    }
+
     pub fn subject(&self)->(Slot,Frequency) {
         self.owner.unwrap_or((self.place,self.frequency))
     }
@@ -344,7 +350,8 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
         let ways=origins.get(&n).unwrap_or(&single);
         let alternatives=alternatives(drop,vars);
         for (&jump,entries) in ways {
-            let variants=tags.get(&(n,jump));
+            let selection=tags.get(&(n,jump));
+            let variants=selection.map(|x|&x.possible);
             let incoming=|s|entries.iter().map(move |&at|flow.certainty(g,s,at));
             let start=effects.len();
             let mut record=|s:Slot,lowered:Frequency| {
@@ -371,6 +378,10 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                 let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
                     present && !missing && variants.is_some_and(|v|v.len()>1) &&
                     matches!(path.as_slice(),[Part::Downcast(_),Part::Field(_)]);
+                let discriminant=match (guarded,selection,path.first()) {
+                    (true,Some(x),Some(Part::Downcast(i)))=>x.split(b,source,*i),
+                    _=>None,
+                };
                 let mut lost=Vec::new();
                 if frequency==Frequency::Never && !drop.replaced && selected!=Frequency::Never &&
                     (incomplete || !present && entries.iter().all(|&at| !flow.can_skip_move(g,s,at))) {
@@ -381,7 +392,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                     }
                 }
                 effects.push(Cleanup {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
-                    variants:variants.cloned(),guarded,owner:None,member:false,in_parts:false});
+                    variants:variants.cloned(),guarded,discriminant,owner:None,member:false,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
             // A surviving owner has a drop of its own even when its
