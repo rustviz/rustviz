@@ -1,0 +1,56 @@
+{
+ "program": "rustviz-plugin/tests/no_crash/type_ever_larger.rs",
+ "lines": {
+  "5": {
+   "unreachable": false,
+   "closure": false,
+   "vars": {}
+  },
+  "6": {
+   "unreachable": false,
+   "closure": false,
+   "vars": {
+    "name": {
+     "read": [],
+     "mut": [
+      [
+       "E0596",
+       "here",
+       "cannot borrow `name` as mutable, as it is not declared as mutable",
+       [
+        6
+       ]
+      ]
+     ],
+     "move": [
+      [
+       "E0382",
+       6,
+       "borrow of moved value: `name`",
+       [
+        5,
+        6
+       ]
+      ]
+     ],
+     "assign": [
+      [
+       "E0384",
+       "here",
+       "cannot assign twice to immutable variable `name`",
+       [
+        5,
+        6
+       ]
+      ]
+     ]
+    }
+   }
+  }
+ },
+ "failures": {
+  "7": "Command '['/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/bin/rustc', '-', '--edition', '2024', '--crate-type', 'lib', '--crate-name', 'p', '--emit=metadata', '--error-fo",
+  "8": "Command '['/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/bin/rustc', '-', '--edition', '2024', '--crate-type', 'lib', '--crate-name', 'p', '--emit=metadata', '--error-fo",
+  "9": "Command '['/home/cyrus/rv/rustup/toolchains/nightly-2026-05-01-x86_64-unknown-linux-gnu/bin/rustc', '-', '--edition', '2024', '--crate-type', 'lib', '--crate-name', 'p', '--emit=metadata', '--error-fo"
+ }
+}

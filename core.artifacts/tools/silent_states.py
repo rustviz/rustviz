@@ -277,7 +277,7 @@ if __name__ == "__main__":
         "questions/programs",
         stats["questions"],
         "here",
-        stats["target diagnostic here"],
+        stats.get("target diagnostic here", [0, 0]),
         "bound",
         stats.get("where bound"),
     )

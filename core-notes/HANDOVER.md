@@ -5,7 +5,7 @@ Read `$RUNDIR/dirs/task/00-task.md` in full, then `inbox/design.md`, `wordings.m
 ## Current work
 
 <!-- now -->
-In work at written37. 4,706 drawn, 172 lib passed, three ignored. 6,578 raw, 2,335 repaired objections in 981 files, 1,694 undecided in 675, 403,191 confirmed. Combined compilation fails on type_names_itself. 631 of 744 missing borrow explanations fixed. Finish #59 inside closures (108 refusals on captured references, three through &self in a move closure) and reservation inside arguments (two). Check that a mutable capture still permits uses *within* the closure. Run a reverse check over all stated limits, ask about actual referent, distinguish a move and a copy, verify unchanged captures. Use round written38 with-states 38 37 … "…". RUNDIR/product-round now includes silent on each op. Then deadlines (RUNDIR/future37 and control37 are drafts) and absence of end marks, written names, hidden panel lines, other parts of 57 by size, 58 overrun holders. Snapshot RUNDIR/read57. Keep the seventh independent judge proof separate, draft RUNDIR/rule7. Notes 54–55 request every skip counted. No sample yet.
+In work at written37, 172 lib passed, three ignored, 4,706 drawn. 6,578 raw, 2,335 repaired objections in 981 files, 1,694 undecided in 675, 403,191 confirmed, one combined compilation type_names_itself fails. Independent reader 6,278. Reverse permissions 99,191 uses, no contradiction, 114 other replies. 113 of 744 missing borrow explanations left. Read notes 57–61. Implement 61 in checker/drawing, plus reserved line inside arguments from 59. Round written38 with-states 38 37 captures "…" includes silent, permissions and the reader now. Report both counts, unresolved and raw, all 37 names. RUNDIR/read57 and reader60 snapshots. Next 45–46 deadlines including lack of end marks (RUNDIR/future37 + control37 are drafts for the entrance case), calls, types, hidden panel references, then other 57 by size including 58 overrun holders. Seventh independent judge proof separate, draft RUNDIR/rule7. Notes 54–55 ask to count every skipped rule. No sample yet.
 <!-- end now -->
 
 ## Where the answers come from
@@ -138,3 +138,4 @@ First commit 75a76f07a8f72f939ae5fb5fb62357eeca510a09, design and baseline. Host
 2026-12-24T10:45:08Z written36b. Every one of 73 changed move states checked. Note 57 silent diagnostics next, 58 overrun holders.
 2026-12-24T10:46:16Z Baseline op36b under silent-before. 744 silent borrow refusals, all correctly prohibited in permission flags.
 2026-12-24T10:52:34Z written37. 113 missed restrictions still in 14 programs. Coordinator note 59 asks for both directions.
+2026-12-24T10:58:21Z op37 tested 99191 actual operations, 70 other refusals and 44 errors elsewhere. Reader snapshot and counts per note 60.

@@ -1,0 +1,26 @@
+{
+ "counts": {
+  "accepted": [
+   1,
+   1
+  ],
+  "elsewhere": [
+   1,
+   1
+  ],
+  "files": [
+   1,
+   1
+  ],
+  "other diagnostic here": [
+   2,
+   1
+  ],
+  "questions": [
+   4,
+   1
+  ]
+ },
+ "sites": {},
+ "examples": {}
+}

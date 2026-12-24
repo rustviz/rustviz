@@ -1,0 +1,3 @@
+# Independent reader
+
+`reader_check.py` is an unmodified copy of the first complete reader from j7729-g1, supplied in note 60. It reads the rendered pages independently of the compiler event dump. `rules.txt` preserves all 37 names from that report, including the rules with zero findings. [The counter](../tools/reader_round.py) compares the script byte for byte to that snapshot and measures both cases and programs for each rule. Each full round runs on its translated pages with `--rustc-sample 4000 --seed 42 --summary`. The samples are predictions of compiler behavior, separate from the deferred human review. A finding can be a page error, a rule error or a question requiring more evidence. See [the first comparison](../round4/container/reader.md).
