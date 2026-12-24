@@ -286,3 +286,69 @@ pages7 review [5910, 1869] 16 groups (cases/programs) release of a loan 994/342,
 Round 1 regressions by exact verdict then compiler point, key, row and column. Junction 541 -> 628, 535/290 same, 6/6 gone or changed, 70/52 NEW state on dot where end used to stand, 23/20 old same junction corrected subject. Holder 698 -> 748, 579/283 same, 119/77 gone or changed. NEW 80/56 now junction where end used to stand, 3/2 changed loan and 4/2 changed holders from grouping, old 78/41 same loan corrected subject and 4/4 unchanged state on changed span. Branch condition 13 -> 89, 13/10 same, all 76/47 additions existing joined destruction, now tested with prefix. Details core.artifacts/strict/changes.json.
 Temporary change trial tn1 45/45 invalid XML from & type label in group id; fixed by unique owner id, tn2 0/4706. 103/53 words without lifetime, tracing now.
 2026-12-24T02:43:53Z Challenge all ten strict exceptions with false claims and trace first-round regressions to marks
+2026-12-24T02:43:53Z 9021be30cc578bfdac9ad087e6489d9258618823 Challenge all ten strict exceptions with false claims and trace first-round regressions to marks
+2026-12-24T02:53:31Z tn3 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T02:53:37Z tn3 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 7330/2264, compiler end 26728/2747, end occurrences 26819/2750, exit 91/27, marks 22741/2750, reasonless 757/400
+2026-12-24T02:53:43Z tn3 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T02:53:49Z tn3 unnamed places 4706 files, 1 error groups. Cases/programs drop matched twice 1055/530, error name without lifetime 1/1, lifetime hidden 765/535, named place 1272/640, same type and row 36/33, sole keeper at boundary 234/123, visible place 1289/645
+2026-12-24T02:54:04Z Question for #34. tn3: 1936/1046 names and 1811/995 columns without lifetime -> 103/53 and 0 -> 1/1 name, 0 columns. Of 1289 shown, 1055 actual drops confirmed twice and 234 sole keepers. The one problem is an aggregate expression with no named successor or call at all, rustviz-plugin/tests/unused_arm_binding_move_1503.rs:
+```
+fn on_tuple(o: Option<String>, p: Option<String>) {
+    match (&o, &p) {
+        (Some(x), _) => {
+            drop(o);
+        }
+        _ => {}
+    }
+}
+```
+The loan on p lives from L39 until the edge after the test or the assignment of x on L40. x holds a borrow of o only. The tuple has no column or drop and crosses no statement. The dot can say "This line borrows p immutably." What fills the holder slot on p's line L39-40? I propose the exact written recipient from the span of its store, "p is borrowed immutably by (&o, &p)." Using this in the meantime. The same issue may arise for a sole raw address consumed directly in an expression like *(&raw mut *m) = &b (alias_d_slot_raw.rs L15); there {p} is "This line" as for borrows.
+2026-12-24T02:54:37Z anon5 {'calls.hidden': 23012, 'calls.signed': 33672, 'junctions': 15633, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T02:57:27Z tn4 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T02:57:31Z tn4 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 7330/2264, compiler end 26725/2746, end occurrences 26816/2749, exit 91/27, marks 22738/2749, reasonless 757/400
+2026-12-24T02:57:37Z tn4 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T02:57:42Z tn4 unnamed places 4706 files, 0 error groups. Cases/programs drop matched twice 1055/530, lifetime hidden 765/535, named place 1271/639, same type and row 36/33, sole keeper at boundary 234/123, visible place 1289/645
+2026-12-24T02:58:22Z clean1 {'calls.hidden': 23011, 'calls.signed': 33673, 'junctions': 15651, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T02:59:37Z #37 removed trial written expression. tn3 1/1 (p) comes back pending HIR piece rule. tn3 vs pages7 signs in final SVG by MIR point 34001 -> 33553 (119 below each structural count, checking). Losses: 283/80 Lend incl 253 left_val and 29 old temporary labels on projected places; 271/202 temporary results; generated lend 7/2 and result 2/2; temporary lend 1/1. Gains: temporary result 110/65, other result 2/2 and lend 4/4. Detailed data core.artifacts/structure/signs-temporary.json. This line below includes named recipients obscured by lowering still being traced.
+tn3 This line, marks/programs {'all': [403, 188], 'borrow Shared': [291, 152], 'borrow Mutable': [66, 34], 'reborrow Shared': [31, 22], 'reborrow Mutable': [14, 7], 'raw pointer': [1, 1]}
+all pointer_arguments_identical_invocations_have_distinct_positions.rs a@L2:dot:borrow+return 
+```rust
+fn compare(a:i32,b:i32) {
+    let _ = (std::ptr::eq(&a, &b), std::ptr::eq(&a, &b));
+}
+
+```
+borrow Mutable refs_vec_mut.rs x@L4:dot:borrow 
+```rust
+fn main() {
+    let mut x = 1;
+    let mut y = 2;
+    let slots = vec![&mut x, &mut y];
+    println!("{:?}", slots);
+    x += 1;
+    println!("{} {}", x, y);
+}
+
+```
+raw pointer alias_d_slot_raw.rs m@L15:dot:return+use 
+```rust
+fn store_second<'a>(_: &mut &'a i32, second: &mut &'a &'a i32, src: &'a &'a i32) {
+    *second = src;
+}
+
+fn main() {
+    let a = 1;
+    let b = 2;
+    let init = &a;
+    let q = &b;
+    let mut first = &a;
+    let mut second = &init;
+    let m = &mut first;
+    store_second(m, &mut second, &q);
+    unsafe {
+        *(&raw mut *m) = &b; }
+    assert!(std::ptr::eq(first, &a));
+    assert!(std::ptr::eq(second, &q));
+}
+
+2026-12-24T02:59:37Z Keep unnamed places for real drops and live origins, and follow compiler reads inside expansions

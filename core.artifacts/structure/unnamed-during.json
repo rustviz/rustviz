@@ -1,0 +1,190 @@
+{
+  "cases": {
+    "drop matched twice": [
+      1055,
+      530
+    ],
+    "error name without lifetime": [
+      1,
+      1
+    ],
+    "lifetime hidden": [
+      765,
+      535
+    ],
+    "named place": [
+      1272,
+      640
+    ],
+    "same type and row": [
+      36,
+      33
+    ],
+    "sole keeper at boundary": [
+      234,
+      123
+    ],
+    "visible place": [
+      1289,
+      645
+    ]
+  },
+  "examples": {
+    "lifetime hidden": [
+      "lifetime hidden",
+      "adapter_loops_on_mut_1066",
+      8,
+      "13",
+      [
+        "Generated",
+        8,
+        1,
+        0,
+        true
+      ],
+      {
+        "Keeper": {
+          "at": 66,
+          "chain": 31,
+          "loan": 0
+        }
+      },
+      "std::iter::Zip<std::slice::IterMut<'_, i32>, std::slice::Iter<'_, i32>>"
+    ],
+    "visible place": [
+      "visible place",
+      "aggregate_hold_end_1941",
+      13,
+      "6",
+      [
+        "Temporary",
+        61,
+        1,
+        0,
+        true
+      ],
+      "&std::string::String",
+      [
+        "a@b13_p4>the_temporary_&String@L61:arrow:static_borrow",
+        "a@b13_p4@L61:dot:borrow"
+      ],
+      [
+        35
+      ]
+    ],
+    "named place": [
+      "named place",
+      "aggregate_hold_end_1941",
+      13,
+      "6",
+      [
+        "Temporary",
+        61,
+        1,
+        0,
+        true
+      ],
+      "&std::string::String",
+      [
+        "a@b13_p4>the_temporary_&String@L61:arrow:static_borrow",
+        "a@b13_p4@L61:dot:borrow"
+      ],
+      [
+        35
+      ]
+    ],
+    "sole keeper at boundary": [
+      "sole keeper at boundary",
+      "aggregate_hold_end_1941",
+      13,
+      "6",
+      [
+        "Temporary",
+        61,
+        1,
+        0,
+        true
+      ],
+      "&std::string::String",
+      [
+        "a@b13_p4>the_temporary_&String@L61:arrow:static_borrow",
+        "a@b13_p4@L61:dot:borrow"
+      ],
+      [
+        35
+      ],
+      {
+        "Keeper": {
+          "at": 15,
+          "chain": 0,
+          "loan": 0
+        }
+      }
+    ],
+    "drop matched twice": [
+      "drop matched twice",
+      "approx_method_chain_687",
+      4,
+      "29",
+      [
+        "Temporary",
+        15,
+        1,
+        1,
+        false
+      ],
+      "std::cell::Ref<'_, std::vec::Vec<i32>>",
+      [
+        "borrow>the_temporary_Ref<'_,_Vec<i32>>@L15:arrow:move",
+        "borrow>the_temporary_Ref<'_,_Vec<i32>>@L15:fn:move"
+      ],
+      [
+        8
+      ],
+      [
+        true,
+        {
+          "blocks": [
+            18
+          ],
+          "destructor": false,
+          "frequency": "Always",
+          "parts": [
+            29
+          ],
+          "place": 29,
+          "replaced": false
+        }
+      ]
+    ],
+    "same type and row": [
+      "same type and row",
+      "assign_branch_mut_ref_arms_1393",
+      3,
+      9,
+      "&mut std::string::String",
+      [
+        "11",
+        "7"
+      ]
+    ],
+    "error name without lifetime": [
+      "error name without lifetime",
+      "unused_arm_binding_move_1503",
+      6,
+      "3",
+      [
+        "Temporary",
+        39,
+        2,
+        0,
+        false
+      ],
+      "(&std::option::Option<std::string::String>, &std::option::Option<std::string::String>)",
+      [
+        "p@L39-40:line:partial_privilege"
+      ],
+      []
+    ]
+  }
+}

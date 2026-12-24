@@ -1,0 +1,72 @@
+{
+  "cases": {
+    "all": [
+      403,
+      188
+    ],
+    "borrow Shared": [
+      291,
+      152
+    ],
+    "borrow Mutable": [
+      66,
+      34
+    ],
+    "reborrow Shared": [
+      31,
+      22
+    ],
+    "reborrow Mutable": [
+      14,
+      7
+    ],
+    "raw pointer": [
+      1,
+      1
+    ]
+  },
+  "examples": {
+    "all": [
+      "inline__pointer_arguments_identical_invocations_have_distinct_positions",
+      "a@L2:dot:borrow+return",
+      [
+        "borrow Shared"
+      ]
+    ],
+    "borrow Shared": [
+      "inline__pointer_arguments_identical_invocations_have_distinct_positions",
+      "a@L2:dot:borrow+return",
+      [
+        "borrow Shared"
+      ]
+    ],
+    "borrow Mutable": [
+      "refs_vec_mut",
+      "x@L4:dot:borrow",
+      [
+        "borrow Mutable"
+      ]
+    ],
+    "raw pointer": [
+      "alias_d_slot_raw",
+      "m@L15:dot:return+use",
+      [
+        "raw pointer"
+      ]
+    ],
+    "reborrow Mutable": [
+      "inline__crossings_a_new_local_holds_either_break_result",
+      "again@L4:dot:borrow",
+      [
+        "reborrow Mutable"
+      ]
+    ],
+    "reborrow Shared": [
+      "inline__return_paths_only_the_returned_capture_gets_a_receipt",
+      "left@b4_p1@L5:dot:borrow",
+      [
+        "reborrow Shared"
+      ]
+    ]
+  }
+}

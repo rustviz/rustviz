@@ -214,22 +214,10 @@ impl Hash for ResourceTy {
   }
 }
 
-/// Column label of the n-th (1-based) temporary in a fn that a `let`
-/// borrows and so keeps alive to the end of the block (#400):
-/// `(temporary)`, then `(temporary 2)`, … Not a Rust identifier, so it
-/// can't clash with a variable's name. "temporary" is the word rustc's
-/// own errors use ("temporary value dropped while borrowed").
-pub fn temporary_label(n: usize) -> String {
-    match n {
-        1 => "(temporary)".to_owned(),
-        n => format!("(temporary {})", n),
-    }
-}
-
 /// Column label of the by-value parameter at place `n` (1-based) of the
 /// signature whose pattern binds no name for its value (`_: String`,
 /// `ref s: String`, #691, D75.5): `(parameter 1)`, `(parameter 2)`, …
-/// Not a Rust identifier, like `temporary_label`.
+/// This is not a Rust identifier.
 pub fn parameter_label(n: usize) -> String {
     format!("(parameter {n})")
 }

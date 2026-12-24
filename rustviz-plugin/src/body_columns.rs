@@ -102,9 +102,6 @@ pub struct BodyColumnIndex {
     pub declarations: HashMap<HirId, Local>,
     /// Column hashes that are struct groups or struct members.
     pub struct_or_member: HashSet<u64>,
-    /// Number of `(temporary ...)` columns already registered in this body
-    /// (shared between `register_body` for `for`-loop iterators and `finish_body`).
-    pub temp_counter: usize,
 }
 
 impl BodyColumnIndex {
@@ -169,18 +166,15 @@ pub(crate) fn register(
         let parent=crate::drawing::family(t,s);
         let field=s!=parent;
         let member_of=field.then(||groups[&parent]);
-        let bind=t.source.bindings.get(&s).filter(|_|!field);
+        let bind=t.source.bindings.get(&s).filter(|_|!field && !v.temporary());
         let mut name=if let Some(group)=member_of {
             let prefix=&idx.hash_to_name[&group];
             let part=v.label.strip_prefix(&t.vars[parent].label).expect("field prefix");
             format!("{prefix}{part}")
         } else if let Some(b)=bind {
             bindings.binding_name(&tcx,b.id)
-        } else if v.temporary() {
-            idx.temp_counter+=1;
-            temporary_label(idx.temp_counter)
         } else { col.name.clone() };
-        if !names.insert(name.clone()) {
+        if !v.temporary() && !names.insert(name.clone()) {
             let mut n=2;
             while !names.insert(crate::expr_visitor_utils::numbered_name(&name,n)) { n+=1; }
             name=crate::expr_visitor_utils::numbered_name(&name,n);

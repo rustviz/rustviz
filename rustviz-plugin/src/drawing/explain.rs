@@ -5,6 +5,7 @@ use rustviz_words::{Rule,State as Status,NonEmpty,Declaration,How,Keeper,Loan,Na
 use std::collections::BTreeSet;
 
 pub(super) fn noun(v: &Variable) -> String {
+    if v.temporary() {return v.ty.spelling.clone()}
     v.ty.noun.clone().unwrap_or_else(||"value".into())
 }
 
@@ -65,7 +66,7 @@ fn carried(t:&Table,l:&Borrow) -> Name {
     }
 }
 
-fn keepers(t:&Table,n:Point,limits:&[&Limit]) -> Vec<Keeper> {
+fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
     let mut names = Vec::new();
     let mut push = |x:Name| {
         if !names.iter().any(|k:&Keeper| k.0.text == x.text) { names.push(Keeper(x)); }
@@ -74,11 +75,11 @@ fn keepers(t:&Table,n:Point,limits:&[&Limit]) -> Vec<Keeper> {
     let mut loop_used = false;
     let mut caller = false;
     for l in limits {
-        for &s in &l.by { keys.insert(s); }
-        for s in t.relations.holders(n,l.loan) {
+        for &s in &l.by {
             let v = &t.vars[s];
             if v.storage == Storage::Return { caller = true; }
-            if v.temporary() && Written::at(v.span)==Written::For { loop_used = true; }
+            else if v.temporary() && Written::at(v.span)==Written::For { loop_used = true; }
+            else { keys.insert(s); }
         }
     }
     for s in keys { push(name(t,s)); }
@@ -148,7 +149,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
                 }
             }
             Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable && state.direct_read_known => {
-                let by=NonEmpty::collect(keepers(t,at,&group)).expect("a loan has an origin");
+                let by=NonEmpty::collect(keepers(t,&group)).expect("a loan has an origin");
                 return Status::Lent { loan:lo(), by, may:interval.may, line:interval.until };
             }
             _=>{}

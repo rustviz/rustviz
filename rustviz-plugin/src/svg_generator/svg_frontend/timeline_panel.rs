@@ -576,8 +576,10 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
     // (clos1: inline closures' frames, beneath every mark.)
     let mut output_string = single::closure_inline::frames_svg(visualization_data, &ctx.bodies, width, &ctx.drawing);
     for (hash, (timelinepanel, member_timelinepanel)) in output {
+        // A label can repeat (shadowing, equal types) and contain Rust
+        // punctuation. The owner already has a unique key for this page.
         let struct_name = if hash == -1 { String::from("non-struct") } else {
-            visualization_data.get_name_from_hash(&(hash as u64)).unwrap_or_default()
+            format!("owner-{hash}")
         };
         let output_data = OutputStringData {
             struct_name,

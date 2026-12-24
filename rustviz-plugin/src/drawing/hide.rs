@@ -18,6 +18,14 @@ pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {
         if step.check() || matches!(t.operand(i).op,Operation::Mention|Operation::Check) {
             return Some(Check);
         }
+        if t.operand(i).op==Operation::Borrow && step.loan.is_some_and(|id|t.expansions.reads.contains_key(&id)) {
+            return Some(Temporary);
+        }
+    }
+    if let Key::End(i)=e.fact {
+        let r=&t.relations.ends[i];
+        if t.expansions.reads.contains_key(&r.loan) {return Some(Temporary);}
+        if t.expansions.terminal(r) {return Some(Desugared);}
     }
     if let Key::Saved(i) = e.fact {
         if t.saved[i].origin!=SavedOrigin::Local { return Some(Check); }
@@ -45,7 +53,7 @@ fn storage(t:&Table,place:Slot,n:Point) -> Option<Reason> {
             matches!(Written::at(t.vars[v.root()].span),Written::For|Written::Try|Written::Await) {
             return Some(Desugared);
         }
-        if t.single(place) { return Some(Temporary); }
+        if t.temporaries.hidden(v) { return Some(Temporary); }
     }
     None
 }

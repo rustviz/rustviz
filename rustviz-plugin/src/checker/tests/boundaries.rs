@@ -441,3 +441,72 @@ fn an_unnamed_place_needs_a_real_drop_or_a_restriction_across_statements() {
         assert!(!t.relations.chains[chain].via.is_empty());
     });
 }
+
+#[test]
+fn a_hidden_route_keeps_the_written_borrower_and_both_inputs_of_an_array() {
+    use crate::drawing::{project,End};
+    in_body("inline/scope_conditions_fields_after_matching_a_borrow_of_the_owner","held",|t| {
+        let o=var(t,"o");
+        let s=var(t,"s");
+        let picture=project(t).draw(t).unwrap();
+        let column=|tip| match tip {End::Dot(c,_)=>Some(picture.columns[c].slot),_=>None};
+        assert!(picture.arrows.iter().any(|a|column(a.from)==Some(o)&&column(a.to)==Some(s)));
+        assert!(picture.columns.iter().all(|c|!t.vars[c.slot].temporary()));
+    });
+    in_body("inline/temporary_intervals_array_is_borrowed_through_the_unsizing_coercion","run",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let array=picture.columns.iter().position(|c|t.vars[c.slot].temporary()).unwrap();
+        assert_eq!(t.vars[picture.columns[array].slot].name.text,"the temporary [String; 2]");
+        let inputs=picture.arrows.iter().filter_map(|a|match (a.from,a.to) {
+            (End::Dot(c,_),End::Dot(d,_)) if d==array=>Some(picture.columns[c].slot),
+            _=>None,
+        }).collect::<BTreeSet<_>>();
+        assert_eq!(inputs,BTreeSet::from([var(t,"a"),var(t,"b")]));
+    });
+}
+
+#[test]
+fn a_generated_comparison_reads_at_the_deref_and_keeps_the_normal_return() {
+    use rustviz_words::{Fact,Event};
+    use crate::drawing::{project,Key};
+    with("book/c15_03_ref_deref",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let x=var(t,"x");
+        let y=var(t,"y");
+        assert_eq!(picture.columns.iter().map(|c|c.slot).collect::<BTreeSet<_>>(),BTreeSet::from([x,y]));
+        let mut inspections=BTreeMap::new();
+        for c in &picture.columns {
+            for reason in c.dots.iter().flat_map(|d|&d.causes) {
+                if let Fact::Event {when,what}=&reason.data {
+                    assert!(when.is_none());
+                    if let Event::Inspect {what,..}=what {
+                        let Key::Issue(loan)=reason.fact else {panic!()};
+                        let read=t.expansions.reads[&loan];
+                        assert_eq!(read.at,reason.at);
+                        assert_eq!(t.operand(read).op,Operation::Copy);
+                        assert_eq!(what.place,Some(t.vars[t.borrows[loan].place].key.source()));
+                        inspections.insert(reason.row,what.text.clone());
+                    }
+                }
+            }
+        }
+        assert_eq!(inspections,BTreeMap::from([(4,"x".into()),(5,"what y points to".into())]));
+        let ends=picture.arrows.iter().flat_map(|a|&a.mark.causes)
+            .filter_map(|r|matches!(r.fact,Key::End(_)).then_some(r.row)).collect::<Vec<_>>();
+        assert_eq!(ends,vec![5]);
+    });
+}
+
+#[test]
+fn the_raw_address_follows_the_actual_recipient() {
+    use rustviz_words::{Fact,Event};
+    with("aggregate_raw_coercion_1657", |t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let addresses=picture.columns.iter().flat_map(|c|&c.dots)
+            .flat_map(|d|&d.causes).filter_map(|r|match &r.data {
+                Fact::Event{what:Event::Address {pointer,target},..}=>Some((&pointer.text,&target.text)),
+                _=>None,
+            }).collect::<Vec<_>>();
+        assert_eq!(addresses,vec![(&"ptr".to_owned(),&"what source points to".to_owned())]);
+    });
+}

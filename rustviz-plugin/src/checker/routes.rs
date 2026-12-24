@@ -66,6 +66,7 @@ impl Table {
 struct Index<'a> {
     vars: &'a [Variable],
     steps: &'a [Step],
+    temporaries: &'a Temporaries,
     uses: Vec<Uses>,
 }
 
@@ -103,7 +104,7 @@ impl Index<'_> {
 
     fn stored(&self,slot:Slot) -> Sink {
         let v=&self.vars[slot];
-        if v.temporary() && self.uses[v.root()].single() {
+        if self.temporaries.hidden(v) {
             // A discarded value, or a value consumed by an operation
             // with no addressable destination. It has no second column.
             Sink::Value(slot)
@@ -113,31 +114,36 @@ impl Index<'_> {
 
     fn channel(&self,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
         let v=&self.vars[slot];
-        if !v.temporary() || v.parent.is_some() {return None;}
+        if !self.temporaries.hidden(v) || v.parent.is_some() {return None;}
         let uses=&self.uses[slot];
-        if !uses.single() {return None;}
+        // Looking at a discriminant or a length does not consume a
+        // component. Follow its unique transfer, including a reborrow
+        // of a projection through an intermediate reference.
+        let mut take=None;
         for &input in &uses.inputs {
             let op=self.steps[input.at].uses[input.index];
             let read=&self.vars[op.slot].key.projection;
-            match op.op {
-                Operation::Copy|Operation::Move if path.starts_with(read) => {
-                    path.drain(..read.len());
-                    return Some(input);
-                }
-                Operation::Borrow if read.strip_prefix(&path[..])==Some(&[Part::Deref][..])
-                    || read==path && v.ty.reference.is_some() => {
-                    path.clear();
-                    return Some(input);
-                }
-                _=>{}
-            }
+            let (consumed,wrapped)=match op.op {
+                Operation::Copy|Operation::Move if path.starts_with(read)=>(read.len(),false),
+                Operation::Borrow if read.strip_prefix(&path[..]).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
+                // &r keeps a reference to the whole scratch value.
+                // Carry its component one dereference deeper. This is
+                // different from reborrowing the referent with &*r.
+                Operation::Borrow if path.starts_with(read) && self.vars[op.slot].ty.reference.is_some()=>(read.len(),true),
+                _=>continue,
+            };
+            if take.replace((input,consumed,wrapped)).is_some() {return None}
         }
-        None
+        let (input,consumed,wrapped)=take?;
+        path.drain(..consumed);
+        if wrapped {path.insert(0,Part::Deref);}
+        Some(input)
     }
 
 }
 
-pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>) -> Routes {
+pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
+                      temporaries:&Temporaries) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
     for (n, step) in steps.iter().enumerate() {
         if step.check() { continue; }
@@ -172,7 +178,7 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
             }
         });
     }
-    let idx = Index { vars, steps, uses };
+    let idx = Index { vars, steps, uses, temporaries };
     let mut paths = BTreeMap::new();
     for u in &idx.uses {
         for &input in &u.inputs {
@@ -196,7 +202,7 @@ pub(super) fn analyze(vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,
         let u = steps[input.at].uses[input.index];
         let v = &vars[u.slot];
         if !matches!(u.op, Operation::Move | Operation::Copy | Operation::Borrow)
-            || u.slot == 0 || v.temporary() && idx.uses[v.root()].single() { continue; }
+            || u.slot == 0 || temporaries.hidden(v) { continue; }
         forwarded.insert(path.via.last().unwrap().at);
     }
     for (n,step) in steps.iter().enumerate() {

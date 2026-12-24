@@ -31,6 +31,7 @@ mod history;
 pub(crate) use history::*;
 mod intervals;
 pub(crate) use intervals::Interval;
+mod expansions;
 mod limits;
 pub(crate) use limits::*;
 mod signature;
@@ -46,6 +47,7 @@ pub(crate) struct Table {
     pub def: DefId,
     pub name: String,
     pub source: BodySource,
+    pub expansions: expansions::Expansions,
     pub signature: Vec<Tie>,
     pub graph: Graph,
     pub vars: Vec<Variable>,
@@ -75,11 +77,13 @@ pub(crate) fn read(tcx: TyCtxt<'_>, def: LocalDefId) -> Table {
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let source = source::read(tcx,def,b,&graph,&p.vars,&steps);
     let temporaries = temporaries::analyze(&p.vars,&source,&destruction,&borrows,&flow,&relations);
-    let routes = routes::analyze(&p.vars,&steps,&destruction);
+    let routes = routes::analyze(&p.vars,&steps,&destruction,&temporaries);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations);
-    let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes);
+    let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries);
     let signature = signature::read(tcx,def.to_def_id());
-    Table { routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction }
+    let mut table=Table { expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    table.expansions=expansions::analyze(&table);
+    table
 }
 
 #[cfg(test)]

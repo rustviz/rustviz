@@ -28,6 +28,7 @@ pub(crate) enum Storage { Binding, Argument, Temporary, Generated, Static, Retur
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Type {
     pub noun: Option<String>,
+    pub spelling: String,
     pub copy: bool,
     pub assignment_type: Option<String>,
     pub reference: Option<How>,
@@ -129,7 +130,9 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
         _ => (false,false),
     };
     let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
+    let spelling=ty::print::with_forced_trimmed_paths!(t.to_string());
     Type {
+        spelling,
         pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(
@@ -181,7 +184,7 @@ impl<'tcx> Places<'tcx> {
                 (Storage::Temporary, format!("t₍{}₎", local.index()))
             };
             let unnamed = matches!(storage,Storage::Temporary|Storage::Generated);
-            let text = if unnamed { format!("the temporary on L{}",tcx.row_of(span.source_callsite()).0.max(1)) } else { label.clone() };
+            let text = if unnamed { format!("the temporary {}",ty.spelling) } else { label.clone() };
             let name = Name { text, var: (!unnamed).then(||label.clone()), place: Some(key.source()) };
             let id = p.add(Place::from(local), Variable {
                 key, storage, name, label, ty, field: false, captured:None,

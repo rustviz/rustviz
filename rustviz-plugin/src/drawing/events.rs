@@ -32,6 +32,8 @@ fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
         Sink::Caller => To::Place("the caller".into()),
         Sink::Call(f) => To::Into(call_name(t,f)),
         Sink::Place(s) => To::Place(name(t,s)),
+        Sink::Component {of,..} if t.vars[of].temporary() && !t.temporaries.hidden(&t.vars[of]) =>
+            To::Place(name(t,of)),
         Sink::Component {at,of:_} if t.steps[at].closure.is_some() => To::Into("the closure".into()),
         Sink::Component {of,..} => To::New {noun:t.vars[of].ty.noun.clone()},
         Sink::Read => unreachable!("an inspection has no destination"),
@@ -55,10 +57,11 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
             }
             by
         }
-        Sink::Place(s) if !t.vars[s].temporary() => By::Holder(Keeper(name(t,s))),
+        Sink::Caller|Sink::Component {of:0,..} => By::Holder(Keeper("the caller".into())),
+        Sink::Place(s) if !t.temporaries.hidden(&t.vars[s]) => By::Holder(Keeper(name(t,s))),
         Sink::Component {at,of} if t.steps[at].closure.is_some() =>
             if t.vars[of].temporary() {By::ThisLine} else {By::Closure(name(t,of))},
-        Sink::Component {of,..} if of!=0 && !t.vars[of].temporary() => By::Holder(Keeper(name(t,of))),
+        Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
     (by,Duration::Borrow {then,reborrow:t.vars[b.place].behind_ref.is_some()})
@@ -96,8 +99,16 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
             }
         }
         Operation::Address => {
-            let p=match r.to {Sink::Place(p)=>p,_=>step.dest().unwrap_or(s)};
-            e.event(t,Event::Address {pointer:name(t,p),target:what});
+            // A raw address can be passed or packed immediately. A
+            // scratch local only serves to carry it to that operation.
+            let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
+                Tip::Call(f)=>call_name(t,f).into(),
+                Tip::Caller=>"the caller".into(),
+                Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
+                Tip::Column(..)=>"this line".into(),
+                Tip::Expression=>unreachable!("expressions are sources"),
+            };
+            e.event(t,Event::Address {pointer,target:what});
         }
         Operation::Copy|Operation::Move if r.to!=Sink::Read => {
             let method=if operand.op==Operation::Copy {Method::Copy} else {Method::Move};
@@ -127,7 +138,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),
         };
         let arrival=match target {
-            Tip::Column(dest,_) if !t.vars[dest].temporary() => receipt(t,dest),
+            Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest),
             Tip::Caller => receipt(t,0),
             Tip::Expression => unreachable!("a return expression is a source"),
             Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
@@ -147,7 +158,8 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
         let address=t.reaching.get(&t.graph,At::Before(n)).target(&base.key);
-        let (what,through)=if let Some(target)=address.filter(|_|v.key.projection.len()==1) {
+        let (what,through)=if let Some(target)=address.filter(|&q|
+            v.key.projection.len()==1 && !t.temporaries.hidden(&t.vars[q])) {
             (name(t,target),Some(base.name.clone()))
         } else {(name(t,s),None)};
         e.event(t,Event::Change {what,through});
@@ -220,8 +232,8 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
         [l] if reason.unused_after && !reason.by_drop && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
         _ => None,
     };
-    let branch=!r.certain;
-    let edge=r.edge.filter(|_|branch);
+    let branch=!r.certain && !t.expansions.continues(&t.graph,r.at);
+    let edge=r.edge.filter(|_|!r.certain);
     let site=edge.map_or_else(||e.site(t),|w|Evidence::crossing(t,e.fact,w));
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
@@ -268,7 +280,12 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
         for (k,u) in d.step.uses.iter().enumerate() {entries.push(Entry::new(Key::OffGraph(i,k),0,u.slot));}
     }
     for b in &t.borrows {
-        entries.push(Entry::new(Key::Issue(b.id),t.graph.id(b.made).unwrap_or(0),b.place));
+        let mut e=Entry::new(Key::Issue(b.id),t.graph.id(b.made).unwrap_or(0),b.place);
+        if let Some(input)=t.expansions.reads.get(&b.id) {
+            e.at=input.at;
+            e.event(t,Event::Inspect{ what:name(t,b.place),discriminant:false });
+        }
+        entries.push(e);
     }
     for (i,r) in t.relations.ends.iter().enumerate() {entries.push(end(t,i,r));}
     for (i,f) in t.saved.iter().enumerate() {

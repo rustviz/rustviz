@@ -174,7 +174,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         // The successful arm of a refutable binding is the pattern
         // store. It has no block of its own. Its other arm diverges,
         // so the next statement is reached only through this store.
-        if let (Some(other), Some(init)) = (l.els, l.init) {
+        if let (Some(other), Some(init)) = (l.els.filter(|_|expansion(l.span).is_none()), l.init) {
             let decision = l.span.with_hi(init.span.hi());
             self.alternatives(decision, vec![
                 (other.span, Case::Arm("else".into())),
@@ -196,7 +196,10 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         match e.kind {
-            E::If(test, yes, no) => {
+            // The span of a test supplied by an expansion quotes the
+            // entire invocation. That is not a condition the user
+            // wrote. Still visit expressions passed to the expansion.
+            E::If(test, yes, no) if expansion(e.span).is_none() => {
                 let test = test.peel_drop_temps();
                 let code = self.code(test.span);
                 let mut options = vec![(yes.span, Case::When { test: code.clone(),yes:true })];
@@ -210,7 +213,8 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 self.alternatives(test.span,options);
                 self.boolean(test,[Some(id+1),Some(id)]);
             }
-            E::Binary(op, a, b) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) => {
+            E::Binary(op, a, b) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or)
+                && expansion(e.span).is_none() => {
                 let test = self.code(a.span);
                 let yes=op.node==hir::BinOpKind::And;
                 let id=self.arms.len();
@@ -219,7 +223,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 choices[usize::from(yes)]=Some(id);
                 self.boolean(a,choices);
             }
-            E::Match(test, arms, MatchSource::Normal | MatchSource::Postfix) => {
+            E::Match(test, arms, MatchSource::Normal | MatchSource::Postfix) if expansion(e.span).is_none() => {
                 let options = arms.iter().filter_map(|a| {
                     let span = a.guard.map_or(a.pat.span, |g| a.pat.span.to(g.span));
                     let name = self.code(span);

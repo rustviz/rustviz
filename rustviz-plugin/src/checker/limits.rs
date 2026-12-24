@@ -59,7 +59,8 @@ fn binder(v: &Variable) -> bool {
 }
 
 pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
-                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>, routes:&Routes) -> Limits {
+                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>, routes:&Routes,
+                      temporaries:&Temporaries) -> Limits {
     // Follow each origin along the MIR. Keep the binding at a handoff
     // through unnamed values, e.g. a formatting argument's reference.
     type Carriers = BTreeMap<usize,BTreeSet<Slot>>;
@@ -129,6 +130,30 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
             contained.insert(loan.id,n);
         }
     }
+    // A back arrow needs the last binding on the way *in*. A live
+    // restriction needs the actual carriers at the point. Through a
+    // scratch value, take the first identifiable holder at the other
+    // end of that same live-origin chain. Do not cross a kill or the
+    // next issue of this loan on another iteration.
+    let by = g.solve(Direction::Backward, Carriers::new(),
+        |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
+        |n, outward| {
+            let mut here=Carriers::new();
+            for k in &rel.kept[n] {
+                let v=&vars[k.by];
+                if binder(v) || v.storage==Storage::Return || v.temporary() &&
+                    (!temporaries.hidden(v) || Written::at(v.span)==Written::For) {
+                    here.entry(k.loan).or_default().insert(k.by);
+                }
+            }
+            for (&id,holders) in outward.iter() {
+                if !here.contains_key(&id) && steps[n].loan!=Some(id) &&
+                    flow.borrows[n].iter().any(|x|x.id==id) {
+                    here.insert(id,holders.clone());
+                }
+            }
+            if here!=**outward { *outward=Rc::new(here); }
+        });
     Limits { certain:intervals::certain(g,flow,steps), ends, future, by,read_during,contained }
 }
 
