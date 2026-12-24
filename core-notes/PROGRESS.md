@@ -3820,3 +3820,51 @@ predict_rustc_ref_not_mut: 0 -> 0
 2026-12-24T14:05:44Z Read the selected source once and compose linked syntax from byte ranges
 2026-12-24T14:05:44Z 3608b2ffe83936b78cac9389b03850414e5ce6a1 Read the selected source once and compose linked syntax from byte ranges
 2026-12-24T14:09:30Z Share plain mark evidence and graph geometry with the stable page package
+2026-12-24T14:09:30Z b686c87374d032f5214dbdf686f28e5e7ca46252 Share plain mark evidence and graph geometry with the stable page package
+29 {'ok': 29} 0.31
+{'header': 105, 'line': 313, 'bracket': 20, 'arrow': 149, 'dot': 285, 'call': 43, 'fn': 57, 'header.no-claim': 10, 'closure_frame': 11, 'closure_frame.no-claim': 11, 'line.no-claim': 46, '5.states': 46, 'branch_line': 7}
+written48 programs in the original cohort 4706 additional 29 total 4735
+{'base': 'rare47c-full', 'current': 'rare48-full', 'programs': 29, 'identical files': 29, 'equal panels and data': 29, 'differing parts': Counter(), 'added': []}
+{'base': 'written47c', 'current': 'written48', 'programs': 4706, 'identical files': 4706, 'equal panels and data': 4706, 'differing parts': Counter(), 'added': []}
+{'before': 'written44b', 'current': 'written48', 'identical': 4706, 'originals': 480625, 'translated': 494093, 'sha256': 'a687af405081c00e44c34e52cbaa10ec7fb311f32436dafec6aa1574e48303f0'}
+written48 Checked 4706 pages (+ 3989 rustc probes, 11 skipped) in 55.71s -> 6151 findings {'total': [6151, 2094], 'story_move_line_out_of_panel': [0, 0], 'story_move_line_mismatch': [67, 20], 'story_until_past_or_oob': [0, 0], 'story_until_no_end': [2, 2], 'story_end_without_borrow': [0, 0], 'story_after_move_still_alive': [0, 0], 'story_reappear_without_gets': [4, 4], 'story_certainty_flip': [44, 36], 'story_drop_contradicts_state': [29, 20], 'story_after_scope_end': [10, 4], 'story_borrow_not_reflected': [26, 20], 'agree_call_missing_dot': [0, 0], 'agree_call_dot_mismatch': [0, 0], 'agree_fn_missing_arrow': [0, 0], 'agree_fn_arrow_mismatch': [0, 0], 'agree_arrow_dot_mismatch': [0, 0], 'agree_drop_triangle': [450, 255], 'agree_line_style': [813, 203], 'agree_header_copy_move': [0, 0], 'agree_header_mut': [2, 1], 'agree_bracket_ref': [0, 0], 'agree_column_subject': [190, 127], 'hover_unparsed_wording': [0, 0], 'hover_line_multi_state': [0, 0], 'hover_duplicate_sentence': [345, 181], 'hover_contradict_drop': [24, 23], 'hover_dangling_if_it_does': [115, 86], 'hover_self_transfer': [14, 5], 'hover_subject_mismatch': [0, 0], 'hover_kept_by_drop_wrong_line': [4, 4], 'source_phantom_column': [44, 34], 'source_compiler_method_name': [3967, 1670], 'source_drop_unmarked': [0, 0], 'source_return_unmarked': [0, 0], 'source_assign_no_gets': [0, 0], 'predict_rustc_disagree': [1, 1], 'predict_rustc_ref_not_mut': [0, 0]}
+written48 reader written47c -> written48
+total: 6151 -> 6151
+story_move_line_out_of_panel: 0 -> 0
+story_move_line_mismatch: 67 -> 67 (still nonzero)
+story_until_past_or_oob: 0 -> 0
+story_until_no_end: 2 -> 2 (still nonzero)
+story_end_without_borrow: 0 -> 0
+story_after_move_still_alive: 0 -> 0
+story_reappear_without_gets: 4 -> 4 (still nonzero)
+story_certainty_flip: 44 -> 44 (still nonzero)
+story_drop_contradicts_state: 29 -> 29 (still nonzero)
+story_after_scope_end: 10 -> 10 (still nonzero)
+story_borrow_not_reflected: 26 -> 26 (still nonzero)
+agree_call_missing_dot: 0 -> 0
+agree_call_dot_mismatch: 0 -> 0
+agree_fn_missing_arrow: 0 -> 0
+agree_fn_arrow_mismatch: 0 -> 0
+agree_arrow_dot_mismatch: 0 -> 0
+agree_drop_triangle: 450 -> 450 (still nonzero)
+agree_line_style: 813 -> 813 (still nonzero)
+agree_header_copy_move: 0 -> 0
+agree_header_mut: 2 -> 2 (still nonzero)
+agree_bracket_ref: 0 -> 0
+agree_column_subject: 190 -> 190 (still nonzero)
+hover_unparsed_wording: 0 -> 0
+hover_line_multi_state: 0 -> 0
+hover_duplicate_sentence: 345 -> 345 (still nonzero)
+hover_contradict_drop: 24 -> 24 (still nonzero)
+hover_dangling_if_it_does: 115 -> 115 (still nonzero)
+hover_self_transfer: 14 -> 14 (still nonzero)
+hover_subject_mismatch: 0 -> 0
+hover_kept_by_drop_wrong_line: 4 -> 4 (still nonzero)
+source_phantom_column: 44 -> 44 (still nonzero)
+source_compiler_method_name: 3967 -> 3967 (still nonzero)
+source_drop_unmarked: 0 -> 0
+source_return_unmarked: 0 -> 0
+source_assign_no_gets: 0 -> 0
+predict_rustc_disagree: 1 -> 1 (still nonzero)
+predict_rustc_ref_not_mut: 0 -> 0
+2026-12-24T14:15:23Z Render a complete serializable figure on stable Rust with all 4735 pages identical

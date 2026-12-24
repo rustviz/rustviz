@@ -10,3 +10,7 @@ pub mod plan;
 pub mod rows;
 pub mod syntax;
 pub mod width;
+
+mod render;
+mod svg;
+pub use render::{Export, Figure, Panels};

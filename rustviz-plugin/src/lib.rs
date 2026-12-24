@@ -42,7 +42,6 @@ pub(crate) mod drawing;
 pub(crate) mod expr_visitor_utils;
 pub(crate) mod annotated_source_gen;
 pub(crate) mod rustviz_library;
-pub(crate) mod svg_generator;
 use checker::{budget::{self,TooLarge,WhyLeftOut},session};
 mod loan_flow;
 
@@ -581,7 +580,7 @@ mod body_failure_tests {
     for phase in ["facts", "model"] {
       let page = run(phase);
       assert_eq!(page.notes, ["RustViz couldn't draw this function: `Greet::greet`. Please report it at https://github.com/rustviz/rustviz/issues."]);
-      assert!(page.timeline_panel.contains("tooltip-trigger"), "{phase}: the other functions are drawn");
+      assert!(page.panels.timeline_panel.contains("tooltip-trigger"), "{phase}: the other functions are drawn");
     }
     assert_eq!(*tries.lock().unwrap(), ["facts", "facts", "model", "model"]);
   }
@@ -609,7 +608,7 @@ mod body_failure_tests {
           assert!(session::leave_out(tcx, d, WhyLeftOut::Failed));
         }
         let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
-        let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));
+        let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.panels.timeline_panel), rv.warnings.clone()));
         (names.into_iter().map(|(n, _)| n).collect::<Vec<_>>(), page)
       });
       let (names, Some((full, _))) = render(None) else { writeln!(out, "{path}\t-\tNO PAGE IN FULL").unwrap(); continue };

@@ -50,14 +50,11 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   }
 }
 
-/// Pure crate rendering into a `Rustviz` value using an explicit `RenderCtx`,
-/// without touching any process-global rendering state.
+/// Ask the checker for the page and hand it to the renderer.
 pub(crate) fn render_crate(
     tcx: TyCtxt,
     args: &RVPluginArgs,
 ) -> Option<(PathBuf,Rustviz)> {
-  let mut ctx = crate::svg_generator::svg_frontend::RenderCtx::new();
-
   // The visitor's `info!` trace goes to a file only when asked for:
   // `RUSTVIZ_DEBUG_LOG=1` writes `output.log` in the current directory,
   // and any other non-empty value is the path to write. (It used to be
@@ -108,7 +105,7 @@ pub(crate) fn render_crate(
   let bindings = crate::expr_visitor_utils::BindingNameCache::default();
   let mut rap_hash_num: usize = 1;
   use crate::{checker,drawing};
-  use crate::svg_generator::svg_frontend::{page_texts,timeline_panel::single::{self,SingleBody}};
+  use rustviz_page::plan::Body;
   crate::checker::inspect::dump(tcx, &in_target);
   let export=std::env::var_os("RV3_FACTS").filter(|v|!v.is_empty() && v!="0");
   let mut inventory=checker::inventory::Inventory::default();
@@ -288,7 +285,7 @@ pub(crate) fn render_crate(
       let closure_frame=t.source.frame.clone();
       crate::annotated_source_gen::annotate_body(tcx,hir_body,&file,&mut a_line_map,&owner_to_hash,
           &cols,&mut drawing_columns,&HashSet::new(),&bindings);
-      SingleBody { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
+      Body { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
     }));
     single_bodies.push(match working {
       Ok(body)=>body,
@@ -369,23 +366,27 @@ pub(crate) fn render_crate(
     data
   });
   drawing_columns.occurrences.apply(&file,&mut a_line_map,&drawing_columns);
-  let columns=drawing_columns.finish();
-  ctx.columns=columns.places;
-  ctx.column_ids=columns.aliases;
-  ctx.bodies=std::rc::Rc::new(single_bodies);
-  ctx.code=a_line_map;
-  let mut rv=Rustviz::draw(&file.tokens.syntax,columns.timelines,panel,&mut ctx);
-  rv.facts=facts;
-  rv.notes=reader_notes;
+  let observed=checking.then(||crate::checker::inspect::records(tcx,&in_target));
+  let figure=rustviz_page::Figure {
+      columns:drawing_columns.finish(),
+      bodies:single_bodies,
+      code:a_line_map,
+      syntax:file.tokens.syntax,
+      panel,
+  };
   if checking {
-    rv.checks=Some(serde_json::json!({"rows":ctx.rows.as_ref().map(|r|r.printed()),"witnesses":witnesses,"picture":single::inventory(&ctx.bodies),"strands":single::strands(&ctx.bodies), "marks":ctx.marks,"rustc":crate::checker::inspect::records(tcx,&in_target),"hidden":hidden}));
+      serde_json::to_writer(std::io::sink(),&figure).expect("plan");
   }
-  let texts=page_texts::Texts::from_marks(&ctx.marks);
-  if std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1") { rv.claims=Some(texts.claims(&ctx.marks)); }
-  // Conditions quote source too. XML character conversion must include
-  // those attributes, even when a string literal contains a control.
-  rv.timeline_panel=rustviz_page::code::xml_chars(page_texts::put(
-      &rv.timeline_panel,&ctx.marks,&texts));
+  let mut panels=figure.render(rustviz_page::Export {
+      checks:checking,
+      claims:std::env::var_os("RV_CLAIMS").is_some_and(|v|v=="1"),
+  });
+  if let Some(data)=&mut panels.checks {
+      data["rustc"]=serde_json::json!(observed);
+      data["witnesses"]=serde_json::json!(witnesses);
+      data["hidden"]=serde_json::json!(hidden);
+  }
+  let rv=Rustviz {panels, facts, warnings:Vec::new(),notes:reader_notes};
   if let (Some(path),Some(data))=(export.filter(|p|p!="1"),&rv.facts) {
     if let Err(e)=std::fs::write(&path,serde_json::to_vec(data).unwrap()) {
         eprintln!("Could not write the compiler table to {path:?}. {e}");

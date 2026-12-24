@@ -1929,6 +1929,7 @@ dependencies = [
 name = "rustviz-page"
 version = "0.1.0"
 dependencies = [
+ "handlebars",
  "rustviz-words",
  "serde",
  "serde_json",
@@ -1956,7 +1957,6 @@ version = "2.1.1"
 dependencies = [
  "anyhow",
  "clap",
- "handlebars",
  "log",
  "roxmltree",
  "rustc_plugin",

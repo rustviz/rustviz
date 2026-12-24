@@ -1,8 +1,7 @@
-extern crate handlebars;
-use rustviz_page::rows::{SvgRow, SvgRows};
-use crate::drawing::graph_lines::lines::Falls;
-use crate::svg_generator::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, VisualizationData, LINE_SPACE};
-use crate::svg_generator::svg_frontend::rv_attrs::{self, Identity, Rv, Stands};
+use crate::rows::{SvgRow, SvgRows};
+use crate::graph_lines::lines::Falls;
+use crate::data::{FIRST_ROW_Y, GivenArrow, ResourceAccessPoint, ResourceTy, State, StructsInfo, VisualizationData, LINE_SPACE};
+use crate::svg::rv_attrs::{self, Identity, Rv, Stands};
 use super::{names, RenderCtx};
 use super::layout::{
     self, Piece, BRANCH_WEIGHT,
@@ -688,7 +687,7 @@ fn compute_column_layout<'a>(
     let mut resource_owners_layout = BTreeMap::new();
     // One complete caller arrow for each expression or call result,
     // even for several functions or arms on the same source row.
-    use crate::drawing::End;
+    use crate::plan::End;
     let mut results = BTreeMap::new();
     for b in bodies {
         for a in &b.graph.arrows {
@@ -782,7 +781,7 @@ fn compute_column_layout<'a>(
             let timeline = &visualization_data.timelines[hash];
             let name = timeline.resource_access_point.name();
             // Sized by what's shown (`SCOPE_MARK`s aren't).
-            let shown = crate::expr_visitor_utils::display_text(name);
+            let shown = crate::code::display_text(name);
             let mut x_space = cmp::max(70, (&(shown.len() as i64) - 1) * 13);
             let (extent_left, extent_right) = *extent_map.get(hash).unwrap();
             let left_px = extent_left * BRANCH_WEIGHT;
@@ -1668,7 +1667,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
 /// `render_arrow` for a call's result handed to the caller (#783): the
 /// function's logo in the gutter and the L up to the caller.
 #[allow(clippy::too_many_arguments)]
-fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::svg_generator::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, dots: &mut DotLayer, ctx: &RenderCtx) {
+fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &crate::data::Function, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, dots: &mut DotLayer, ctx: &RenderCtx) {
         let row_y = get_y_axis_pos(*line_number) as f64;
         let id = arrow.id();
         let key = (id, *line_number);

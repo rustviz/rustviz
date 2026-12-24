@@ -31,7 +31,7 @@
 //!   with its state and title, and what painting them needs besides.
 //! * [`BracketInput`]: a reference's bracket over one span of rows.
 
-use crate::svg_generator::data::{FIRST_ROW_Y, LINE_SPACE};
+use crate::data::{FIRST_ROW_Y, LINE_SPACE};
 
 /// A straight piece of an arrow's shaft, or of a mark an arrow must keep
 /// clear of.

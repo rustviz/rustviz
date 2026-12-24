@@ -2,7 +2,7 @@
 //! from the dot it names to the dot it names, or to the ƒ of a call, or to the
 //! caller. Which arrows there are is said there alone.
 use super::*;
-use crate::drawing::{Arrow, End as Tip, What};
+use crate::plan::{Point,Arrow, End as Tip, What};
 
 /// Where a dot is on the page: its row, and its middle.
 pub(super) type Tips = BTreeMap<(BodyId, usize, usize), (usize, i64, i64)>;

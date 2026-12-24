@@ -10,5 +10,5 @@ rustviz-words = { path = "../words", version = "0.1.0" }
 serde = { version = "1", features = ["derive", "rc"] }
 unicode-width = "0.2.2"
 
-[dev-dependencies]
+handlebars = "3.0.1"
 serde_json = "1"

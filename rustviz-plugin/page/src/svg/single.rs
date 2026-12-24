@@ -1,8 +1,8 @@
 //! Position the explicit marks of each body on the shared page.
-use crate::checker::Point;
-use crate::drawing::{self,graph_lines::lines::Falls};
-use rustviz_page::data::{BodyId,Function,FunctionStart};
-use rustviz_page::rows::{ModelRow,SvgRow};
+pub(crate) use crate::plan::Body as SingleBody;
+use crate::{plan as drawing,graph_lines::lines::Falls};
+use crate::data::BodyId;
+use crate::rows::{ModelRow,SvgRow};
 use std::collections::{BTreeMap,BTreeSet};
 use super::*;
 use super::super::rv_attrs::Identity;
@@ -12,20 +12,11 @@ mod render;
 #[path = "closure_inline.rs"]
 pub(crate) mod closure_inline;
 
-pub(crate) struct SingleBody {
-    pub function:FunctionStart,
-    pub closing_line:usize,
-    pub graph:drawing::Picture,
-    pub closure_frame:Option<crate::checker::Frame>,
-    pub calls:BTreeMap<Point,Function>,
-    pub rows:Vec<usize>,
-}
-
 #[derive(Default)]
 struct ModelArrows {
     /// Each with its row; where its ends stand (by its id and the column); and
     /// their height, where that isn't the row's.
-    events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
+    events: Vec<(usize, crate::data::GivenArrow)>,
     ends: BTreeMap<(usize, u64), i64>,
     end_ys: BTreeMap<(usize, u64), i64>,
     /// What each stands for.
@@ -58,7 +49,7 @@ pub(super) fn placeless_columns(vd: &VisualizationData, bodies: &[SingleBody]) -
 /// used by `timeline_panel::plan_arrow_stack_rows` to compute exact blank-row
 /// insertions without running `untangle` or Handlebars rendering.
 pub(super) struct PlannedArrows {
-    pub(super) events: Vec<(usize, crate::svg_generator::data::GivenArrow)>,
+    pub(super) events: Vec<(usize, crate::data::GivenArrow)>,
     pub(super) ends: BTreeMap<(usize, u64), i64>,
     pub(super) end_ys: BTreeMap<(usize, u64), i64>,
     pub(super) dots: Vec<(u64, i64, i64, usize)>,
@@ -132,7 +123,7 @@ mod tests {
         let effect=|index:u32,name:&str| {
             let body=test_body(index,name);
             use rustviz_words::{Fact,Event,Passage,Method,Located,To};
-            let site=drawing::Evidence { fact:drawing::Key::Access(crate::checker::Input {at:0,index:0}),
+            let site=drawing::Evidence { fact:drawing::Key::Access(crate::plan::Input {at:0,index:0}),
                 at:0,way:None,arms:vec![],row:1,jump:None };
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:false,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),

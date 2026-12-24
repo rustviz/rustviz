@@ -276,7 +276,7 @@ pub fn max_hash_in(svg: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::svg_generator::data::{FIRST_ROW_Y, LINE_SPACE};
+    use crate::data::{FIRST_ROW_Y, LINE_SPACE};
 
     /// The dots of a lent line have the column's full colour, as its other lines.
     #[test]

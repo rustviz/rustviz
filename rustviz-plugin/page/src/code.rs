@@ -5,6 +5,15 @@ use crate::syntax::{escape, Syntax};
 use std::collections::BTreeMap;
 
 /// A name in the code that is colored, and lights up its column.
+/// A private-use character that a name can carry while the page is made:
+/// invisible in the output, which drops it.
+pub const SCOPE_MARK: char = '\u{E000}';
+
+/// `s` with the `SCOPE_MARK`s (see above) removed: what is shown.
+pub fn display_text(s: &str) -> String {
+    s.replace(SCOPE_MARK, "")
+}
+
 #[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Word {
     /// Where it is in its line, in bytes.

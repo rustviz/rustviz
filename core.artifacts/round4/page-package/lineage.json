@@ -1,0 +1,235 @@
+{
+  "start": "3608b2ff",
+  "totals": {
+    "before": 15286,
+    "same path": 8438,
+    "moved out": 6577,
+    "removed or rewritten": 271,
+    "moved in": 6577,
+    "added or rewritten": 360,
+    "after": 15375
+  },
+  "destinations": {
+    "src/checker/dataflow.rs": {
+      "page/src/svg/timeline_panel.rs": 4,
+      "page/src/plan.rs": 7
+    },
+    "src/checker/routes.rs": {
+      "page/src/plan.rs": 3,
+      "page/src/svg/timeline_panel.rs": 1
+    },
+    "src/checker/source.rs": {
+      "page/src/svg/timeline_panel.rs": 1,
+      "page/src/plan.rs": 5,
+      "page/src/svg/arrow_layout.rs": 1
+    },
+    "src/drawing/graph_lines/lines.rs": {
+      "page/src/graph_lines/lines.rs": 853,
+      "page/src/svg/timeline_panel.rs": 108,
+      "page/src/graph_lines/rows.rs": 1,
+      "page/src/svg/rv_attrs.rs": 2,
+      "page/src/svg/svg_generation.rs": 1,
+      "page/src/svg/single.rs": 1
+    },
+    "src/drawing/graph_lines/mod.rs": {
+      "page/src/graph_lines/mod.rs": 1
+    },
+    "src/drawing/graph_lines/rows.rs": {
+      "page/src/graph_lines/rows.rs": 185,
+      "page/src/graph_lines/strokes.rs": 1,
+      "page/src/graph_lines/lines.rs": 25,
+      "page/src/svg/rv_attrs.rs": 1,
+      "page/src/svg/timeline_panel.rs": 4,
+      "page/src/svg/names.rs": 1
+    },
+    "src/drawing/graph_lines/strokes.rs": {
+      "page/src/graph_lines/strokes.rs": 77,
+      "page/src/svg/rv_attrs.rs": 2,
+      "page/src/svg/timeline_panel.rs": 12
+    },
+    "src/drawing/graph_lines/svg.rs": {
+      "page/src/graph_lines/svg.rs": 59,
+      "page/src/svg/timeline_panel.rs": 1,
+      "page/src/svg/rv_attrs.rs": 6
+    },
+    "src/drawing/hide.rs": {
+      "page/src/svg/render_ctx.rs": 1,
+      "page/src/plan.rs": 5,
+      "page/src/svg/rv_attrs.rs": 3
+    },
+    "src/drawing/ledger.rs": {
+      "page/src/plan.rs": 17,
+      "page/src/svg/timeline_panel.rs": 7,
+      "page/src/svg/rv_attrs.rs": 2,
+      "page/src/render.rs": 1
+    },
+    "src/drawing/plan.rs": {
+      "page/src/plan.rs": 43,
+      "page/src/svg/rv_attrs.rs": 15,
+      "page/src/svg/timeline_panel.rs": 1,
+      "page/src/svg/arrow_cost.rs": 1
+    },
+    "src/drawing/strands.rs": {
+      "page/src/svg/rv_attrs.rs": 1,
+      "page/src/plan.rs": 4,
+      "page/src/svg/timeline_panel.rs": 1
+    },
+    "src/expr_visitor_utils.rs": {
+      "page/src/svg/timeline_panel.rs": 1,
+      "page/src/code.rs": 6
+    },
+    "src/plugin.rs": {
+      "page/src/render.rs": 1
+    },
+    "src/rustviz_library/rv.rs": {
+      "page/src/render.rs": 5,
+      "page/src/plan.rs": 1,
+      "page/src/graph_lines/lines.rs": 2
+    },
+    "src/svg_generator/svg_frontend/arrow_cost.rs": {
+      "page/src/svg/arrow_cost.rs": 36,
+      "page/src/svg/layout.rs": 1,
+      "page/src/svg/timeline_panel.rs": 7
+    },
+    "src/svg_generator/svg_frontend/arrow_layout.rs": {
+      "page/src/svg/arrow_layout.rs": 512,
+      "page/src/graph_lines/lines.rs": 59,
+      "page/src/svg/timeline_panel.rs": 4,
+      "page/src/svg/themes.rs": 1,
+      "page/src/svg/page_texts.rs": 1,
+      "page/src/svg/single.rs": 1
+    },
+    "src/svg_generator/svg_frontend/closure_inline.rs": {
+      "page/src/svg/closure_inline.rs": 34,
+      "page/src/svg/rv_attrs.rs": 5
+    },
+    "src/svg_generator/svg_frontend/code_panel.rs": {
+      "page/src/svg/code_panel.rs": 117,
+      "page/src/svg/svg_generation.rs": 4,
+      "page/src/svg/timeline_panel.rs": 11
+    },
+    "src/svg_generator/svg_frontend/layout.rs": {
+      "page/src/svg/layout.rs": 38,
+      "page/src/svg/themes.rs": 2,
+      "page/src/svg/rv_attrs.rs": 1
+    },
+    "src/svg_generator/svg_frontend/mod.rs": {
+      "page/src/svg/mod.rs": 13
+    },
+    "src/svg_generator/svg_frontend/names.rs": {
+      "page/src/svg/names.rs": 78,
+      "page/src/svg/rv_attrs.rs": 18,
+      "page/src/svg/timeline_panel.rs": 2,
+      "page/src/svg/svg_generation.rs": 1,
+      "page/src/graph_lines/rows.rs": 1,
+      "page/src/graph_lines/strokes.rs": 1,
+      "page/src/svg/page_texts.rs": 1,
+      "page/src/svg/arrow_layout.rs": 1,
+      "page/src/svg/themes.rs": 5
+    },
+    "src/svg_generator/svg_frontend/page_texts.rs": {
+      "page/src/svg/page_texts.rs": 111,
+      "page/src/svg/rv_attrs.rs": 3,
+      "page/src/svg/arrow_layout.rs": 17,
+      "page/src/graph_lines/rows.rs": 1,
+      "page/src/svg/timeline_panel.rs": 2,
+      "page/src/svg/names.rs": 4
+    },
+    "src/svg_generator/svg_frontend/render_ctx.rs": {
+      "page/src/svg/render_ctx.rs": 21,
+      "page/src/render.rs": 1,
+      "page/src/svg/timeline_panel.rs": 5
+    },
+    "src/svg_generator/svg_frontend/rv_attrs.rs": {
+      "page/src/svg/rv_attrs.rs": 462,
+      "page/src/svg/arrow_cost.rs": 1,
+      "page/src/plan.rs": 7,
+      "page/src/svg/timeline_panel.rs": 63,
+      "page/src/svg/arrow_layout.rs": 32,
+      "page/src/svg/page_texts.rs": 3,
+      "page/src/svg/names.rs": 1,
+      "page/src/graph_lines/rows.rs": 1
+    },
+    "src/svg_generator/svg_frontend/single.rs": {
+      "page/src/svg/single.rs": 121,
+      "page/src/plan.rs": 3,
+      "page/src/svg/rv_attrs.rs": 16,
+      "page/src/lib.rs": 1,
+      "page/src/svg/timeline_panel.rs": 7,
+      "page/src/svg/single/render.rs": 2,
+      "page/src/svg/names.rs": 2,
+      "page/src/graph_lines/lines.rs": 3
+    },
+    "src/svg_generator/svg_frontend/single/graph_page.rs": {
+      "page/src/svg/single/graph_page.rs": 160,
+      "page/src/svg/templates.rs": 22,
+      "page/src/graph_lines/lines.rs": 2,
+      "page/src/svg/page_texts.rs": 1,
+      "page/src/svg/timeline_panel.rs": 1,
+      "page/src/svg/arrow_layout.rs": 2
+    },
+    "src/svg_generator/svg_frontend/single/listed.rs": {
+      "page/src/svg/single/listed.rs": 57,
+      "page/src/plan.rs": 10
+    },
+    "src/svg_generator/svg_frontend/single/render.rs": {
+      "page/src/svg/single/render.rs": 113,
+      "page/src/svg/layout.rs": 1,
+      "page/src/svg/timeline_panel.rs": 5,
+      "page/src/svg/single.rs": 2,
+      "page/src/svg/single/graph_page.rs": 1,
+      "page/src/svg/themes.rs": 8
+    },
+    "src/svg_generator/svg_frontend/svg_generation.rs": {
+      "page/src/svg/svg_generation.rs": 253,
+      "page/src/render.rs": 1,
+      "page/src/svg/timeline_panel.rs": 13,
+      "page/src/graph_lines/rows.rs": 21,
+      "page/src/svg/themes.rs": 1,
+      "page/src/svg/code_panel.rs": 4,
+      "page/src/plan.rs": 1
+    },
+    "src/svg_generator/svg_frontend/templates.rs": {
+      "page/src/svg/templates.rs": 209,
+      "page/src/svg/rv_attrs.rs": 25,
+      "page/src/plan.rs": 9,
+      "page/src/svg/single.rs": 2
+    },
+    "src/svg_generator/svg_frontend/themes.rs": {
+      "page/src/svg/themes.rs": 321,
+      "page/src/svg/rv_attrs.rs": 1,
+      "page/src/svg/single/render.rs": 1,
+      "page/src/svg/single/graph_page.rs": 23,
+      "page/src/svg/svg_generation.rs": 5,
+      "page/src/svg/arrow_layout.rs": 1,
+      "page/src/svg/timeline_panel.rs": 9,
+      "page/src/svg/templates.rs": 2,
+      "page/src/svg/page_texts.rs": 1,
+      "page/src/svg/names.rs": 1
+    },
+    "src/svg_generator/svg_frontend/timeline_panel.rs": {
+      "page/src/svg/timeline_panel.rs": 1691,
+      "page/src/svg/rv_attrs.rs": 8,
+      "page/src/svg/themes.rs": 27,
+      "page/src/graph_lines/lines.rs": 16,
+      "page/src/graph_lines/rows.rs": 7,
+      "page/src/graph_lines/strokes.rs": 12,
+      "page/src/plan.rs": 19,
+      "page/src/render.rs": 11,
+      "page/src/svg/arrow_layout.rs": 12,
+      "page/src/svg/code_panel.rs": 11,
+      "page/src/svg/single.rs": 23,
+      "page/src/svg/single/graph_page.rs": 4,
+      "page/src/svg/names.rs": 21,
+      "page/src/svg/page_texts.rs": 20,
+      "page/src/svg/svg_generation.rs": 27,
+      "page/src/svg/templates.rs": 12,
+      "page/src/svg/single/listed.rs": 10,
+      "page/src/svg/single/render.rs": 14,
+      "page/src/graph_lines/svg.rs": 6,
+      "page/src/svg/arrow_cost.rs": 6,
+      "page/src/svg/closure_inline.rs": 4,
+      "page/src/svg/render_ctx.rs": 1
+    }
+  }
+}

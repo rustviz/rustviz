@@ -1,12 +1,12 @@
 //! Shade overlapping source ranges as one rectangle beneath the marks.
 //! A frame has no event and answers no pointer.
 
-use crate::checker::Frame;
+use crate::plan::Frame;
 use super::super::rv_attrs::{FRAME, Rv, Stands};
 
-pub(crate) fn frames_svg(vd: &crate::svg_generator::data::VisualizationData, bodies: &[super::SingleBody], width: i32, drawing: &super::super::rv_attrs::Drawing) -> String {
-    use rustviz_page::rows::{ModelRow, SvgRow};
-    use crate::svg_generator::data::LINE_SPACE;
+pub(crate) fn frames_svg(vd: &crate::data::VisualizationData, bodies: &[super::SingleBody], width: i32, drawing: &super::super::rv_attrs::Drawing) -> String {
+    use crate::rows::{ModelRow, SvgRow};
+    use crate::data::LINE_SPACE;
     use super::super::layout::get_y_axis_pos;
     let Some(rows) = vd.rows.as_ref() else { return String::new() };
     let first_rows = rows.first_svg_rows();

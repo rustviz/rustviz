@@ -110,7 +110,7 @@ fn unescape(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::svg_generator::svg_frontend::rv_attrs::Mark;
+    use crate::svg::rv_attrs::Mark;
 
     #[test]
     fn a_sign_lies_on_the_dot_under_it() {
@@ -125,8 +125,8 @@ mod tests {
     #[test]
     fn a_text_goes_on_its_own_element() {
         let mark = Mark::bare;
-        let column = crate::svg_generator::svg_frontend::rv_attrs::Column { hash: 1, body: None, places: vec![], label: "v".into() };
-        let header = Mark { on: Some(crate::svg_generator::svg_frontend::rv_attrs::End::Column(column)), ..mark(MarkKind::Header) };
+        let column = crate::svg::rv_attrs::Column { hash: 1, body: None, places: vec![], label: "v".into() };
+        let header = Mark { on: Some(crate::svg::rv_attrs::End::Column(column)), ..mark(MarkKind::Header) };
         let marks = Marks { list: vec![mark(MarkKind::Dot), mark(MarkKind::Arrow), header],
             elements: vec![("v@L1:dot".into(), 0), ("a>b@L2:arrow".into(), 1), ("hdr:v".into(), 2)] };
         let svg = "<g><circle data-rv-hover=\"\" data-rv-id=\"v@L1:dot\"/><g data-rv-hover=\"old\" data-rv-id=\"a&gt;b@L2:arrow\"/><text data-rv-hover=\"v, mutable\" data-rv-id=\"hdr:v\">v</text></g>";

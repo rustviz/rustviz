@@ -1,8 +1,7 @@
-extern crate handlebars;
 
-use crate::svg_generator::data::{FIRST_ROW_Y, LINE_SPACE};
-use crate::svg_generator::svg_frontend::rv_attrs;
-use rustviz_page::width::{display_width,expand_tabs};
+use crate::data::{FIRST_ROW_Y, LINE_SPACE};
+use crate::svg::rv_attrs;
+use crate::width::{display_width,expand_tabs};
 use handlebars::Handlebars;
 use std::{cmp::max, collections::{BTreeMap, HashMap, HashSet}};
 

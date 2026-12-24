@@ -398,3 +398,5 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 [Rows and columns](body-identities/README.md) start the separate page package in run 46c. A standalone build tests the coordinates, group endpoints and header inheritance on stable Rust. The full outputs and the retranslated strict inputs match 44b byte for byte.
 
 [Source selection and syntax](source-file/README.md) use one token stream in run 47c. The [call and closure evidence](written-callees/README.md) explains the 255 additional subject flags and 44 newly reported phantom names. Reader tables are saved with each run.
+
+[The whole renderer](page-package/README.md) builds on stable Rust in run 48. All 4,735 page files matched 47c. The 37-rule total is unchanged at 6,151. Clippy on the three libraries finished with 29 warnings in page and 13 in the plugin.

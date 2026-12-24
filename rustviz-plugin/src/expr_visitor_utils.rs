@@ -79,14 +79,7 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
 // A subscript cannot be part of a Rust identifier. Each binding
 // keeps its own number, including in disjoint arms or blocks.
 
-/// A private-use character that a name can carry while the page is made:
-/// invisible in the output, which drops it.
-pub const SCOPE_MARK: char = '\u{E000}';
-
-/// `s` with the `SCOPE_MARK`s (see above) removed: what is shown.
-pub fn display_text(s: &str) -> String {
-  s.replace(SCOPE_MARK, "")
-}
+pub(crate) use rustviz_page::code::{SCOPE_MARK,display_text};
 
 /// The identifier a binding's column name (`s`, `s₂`, `s` + marks) was
 /// written as.

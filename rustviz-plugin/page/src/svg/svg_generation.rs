@@ -1,10 +1,9 @@
-extern crate handlebars;
 
-use rustviz_page::rows::{ModelRow, PanelLine, SvgRows};
-use crate::svg_generator::data::{VisualizationData, FIRST_ROW_Y, LINE_SPACE, OLD_FIRST_ROW_Y};
-use crate::svg_generator::svg_frontend::templates::*;
-use crate::svg_generator::svg_frontend::themes::theme_css;
-use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
+use crate::rows::{ModelRow, PanelLine, SvgRows};
+use crate::data::{VisualizationData, FIRST_ROW_Y, LINE_SPACE, OLD_FIRST_ROW_Y};
+use crate::svg::templates::*;
+use crate::svg::themes::theme_css;
+use crate::svg::{code_panel, rv_attrs, timeline_panel};
 use handlebars::Handlebars;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -317,7 +316,7 @@ pub(crate) fn render_svg(
     // A column of a variable of the same name as another in a separate
     // scope is named with marks the output doesn't show (#598). Tooltips are
     // already XML-escaped.
-    use crate::expr_visitor_utils::display_text;
+    use crate::code::display_text;
     let timeline = display_text(&final_timeline_svg_content);
     (
         display_text(&final_code_svg_content),

@@ -18,7 +18,7 @@ use std::num::NonZeroUsize;
 
 /// The same selection numbers the code and every reference to it.
 /// File rows hidden by the author have no number on this panel.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Panel {
     hidden: std::sync::Arc<[NonZeroUsize]>,
 }

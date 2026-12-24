@@ -241,3 +241,14 @@ pub struct Picture {
     pub hidden: Counts,
     pub caller: BTreeMap<usize, Vec<l::Visit>>,
 }
+
+/// A complete body. Its points are keys into its own calls and source rows.
+#[derive(Serialize)]
+pub struct Body {
+    pub function: crate::data::FunctionStart,
+    pub closing_line: usize,
+    pub graph: Picture,
+    pub closure_frame: Option<Frame>,
+    pub calls: BTreeMap<Point, crate::data::Function>,
+    pub rows: Vec<usize>,
+}

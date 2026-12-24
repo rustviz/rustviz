@@ -89,3 +89,14 @@ One lexer in checker/file identifies markers, code and syntax. The page receives
 | svg_generator/svg_frontend/syntax.rs | 190 | 167 | Token classification and tests in checker, range composition and tests in page. |
 
 The three paths lost 800 nonblank lines, 348 moved and 452 removed or rewritten. Across all changed files including tests 445 moved, 609 were removed or rewritten and 584 were added or rewritten. Net change −25.
+
+## Update 48 on the page package
+
+The graph and the renderer are plain layout. Both are needed. They now live in the stable page package. A complete serializable figure is their only input apart from which exports to keep. The plugin sends no compiler references. The 259 references outside checker and 219 strings stayed level.
+
+| Retired directory | Moved | Removed or rewritten |
+|---|---:|---:|
+| src/drawing/graph_lines | 1,341 | 40 |
+| src/svg_generator | 5,096 | 73 |
+
+Across all changed files from 3608b2ff, 6,577 moved, 271 removed or rewritten and 360 added or rewritten. Net change +89. The checker and driver are still coupled to the source visitor.

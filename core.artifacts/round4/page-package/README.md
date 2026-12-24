@@ -1,0 +1,8 @@
+# A stable renderer
+
+One serializable `Figure` holds the original code, style intervals, panel numbering, columns, body plans, marks, causes and ordered routes. The checker supplies the plans. The page lays them out and asks words to caption them. The driver attaches the independently observed compiler events and writes the result. Every checked render serializes the entire input to a JSON writer before rendering.
+
+* [4,706 paired outputs](pages.json) and [all 29 additional programs](rare.json) matched run 47c byte for byte. This includes both SVGs and the exports. [494,093 translated statements](judge-inputs.json) still match 44b. The [reader table](reader-delta.md) tracks the open objections.
+* [Stable Rust](stable.txt) ran 33 page and 12 words tests. The pinned compiler ran 155 active plugin library tests with three ignored. All 26 tests of the renderer moved with it. Both stable packages forbid unsafe code. The normal dependency tree of neither package includes the plugin.
+* [The file ledger](lineage.tsv) starts before the graph move in b686c873. 6,437 of the old layout lines moved and 113 were removed or rewritten. Across all changed files, 6,577 moved, 271 were removed or rewritten, 360 were added or rewritten. The net change is +89.
+* The [boundary limits](boundaries.tsv) are unchanged at 259 compiler tokens outside checker and 219 string literals with spaces outside words. The [public signature count](surface.tsv) now includes all the SVG modules for the first time. In the order `String`, `&str`, `usize`, page rose from 12/5/29 to 60/51/181. Drawing fell from 18/12/111 to 4/4/11. Words stayed at 18/10/8.

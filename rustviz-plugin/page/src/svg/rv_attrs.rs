@@ -15,13 +15,13 @@
 //! ever read back from the SVG here. The code panel writes its attributes
 //! directly (`code_line_attrs`).
 
-use crate::expr_visitor_utils::display_text;
-use crate::drawing::{self,graph_lines::lines::Falls};
-use rustviz_page::data::BodyId;
+use crate::code::display_text;
+use crate::{plan as drawing,graph_lines::lines::Falls};
+use crate::data::BodyId;
 use rustviz_words::Place as PlaceId;
 use serde::Serialize;
-use crate::svg_generator::data::{LineState, ResourceAccessPoint, ResourceTy, State};
-use rustviz_page::rows::{ModelRow, SvgRow, SvgRows};
+use crate::data::{LineState, ResourceAccessPoint, ResourceTy, State};
+use crate::rows::{ModelRow, SvgRow, SvgRows};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
@@ -364,8 +364,8 @@ pub const MOVE: &str = "move";
 
 /// `data-rv-event` of an arrow, call icon or function logo: the
 /// `ExternalEvent` variant, in snake_case.
-pub fn given_arrow_event_name(e: &crate::svg_generator::data::GivenArrow) -> &'static str {
-    use crate::svg_generator::data::GivenArrow;
+pub fn given_arrow_event_name(e: &crate::data::GivenArrow) -> &'static str {
+    use crate::data::GivenArrow;
     match e {
         GivenArrow::InitParam { .. } => "init_ref_param",
         GivenArrow::Copy { .. } => "copy",
@@ -418,7 +418,7 @@ pub fn code_line_attrs(line: usize) -> String {
 fn code_line_id(line: usize) -> String { format!("code:L{line}") }
 
 /// The code panel's marks: its lines, and the words in them.
-pub(crate) fn code_marks(code: &rustviz_page::code::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
+pub(crate) fn code_marks(code: &crate::code::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
     let printed = rows.printed();
     for (&row, line) in &code.0 {
         let Some(number) = printed.get(&row) else { continue };
@@ -551,7 +551,7 @@ pub(crate) fn id_token(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustviz_page::rows::{ModelRow, PanelLine};
+    use crate::rows::{ModelRow, PanelLine};
 
     fn test_rows(lines: &[Option<usize>]) -> Option<SvgRows> {
         SvgRows::new(lines.iter().map(|l| l.map(|l| (ModelRow(l), PanelLine(l)))).collect())

@@ -2,10 +2,10 @@
 //! its dots, and what the arrows need to find the dots. Nothing here decides
 //! what is drawn; that is said by the pieces and dots alone.
 use super::*;
-use crate::drawing::Shown;
+use crate::plan::Shown;
 
-use crate::drawing::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
-use crate::svg_generator::data::LineState;
+use crate::graph_lines::strokes::{brackets, strokes, Brush, Stroke};
+use crate::data::LineState;
 
 type Xy = (f64, f64);
 
