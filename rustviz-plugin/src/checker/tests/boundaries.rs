@@ -888,3 +888,24 @@ fn an_empty_continue_starts_its_tail_at_the_jump() {
             Fact::Event {when:Some(Case::LastPass),..})));
     });
 }
+
+#[test]
+fn returning_from_the_initializer_never_enters_the_binding() {
+    in_body("arm_value_after_early_exit_1501","first",|t| {
+        let s=var(t,"t");
+        let mut closes=vec![];
+        for (n,step) in t.steps.iter().enumerate() {
+            if step.uses.iter().any(|u|u.slot==s && u.op==Operation::Close) {
+                let at=At::Before(n);
+                assert!(t.flow.value(&t.graph,s,at).stored);
+                closes.push(t.in_scope(s,at));
+            }
+        }
+        closes.sort();
+        assert_eq!(closes,[false,true]);
+        assert_eq!(dot_rows(t,"t","scope"),[15]);
+    });
+    in_body("inline/leaving_arms_value_skips_a_match_arm_that_returns","pick",|t| {
+        assert_eq!(dot_rows(t,"engine","scope"),[7,11]);
+    });
+}

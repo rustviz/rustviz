@@ -11,6 +11,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Move operands and paths](possible-moves/results.json) | 6435/2131 | 4393/1471 | 3572/1123 | 1822/681 | 8459/1536 |
 | [Receipts and exits, trial](places-trial/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1644/626 | 8182/1373 |
 | [Receipts and exits](places/results.json) | 6254/2103 | 4217/1427 | 3396/1069 | 1645/627 | 8182/1373 |
+| [Entry to the binding](binding/results.json) | 6200/2081 | 4163/1402 | 3342/1043 | 1591/598 | 8173/1372 |
 
 ## Which way did the pattern go?
 
@@ -51,3 +52,11 @@ The first trial listed each path as an operand. In `[front, _, rest @ ..]` on an
 There are 446 fewer dots, 1,098 fewer line pieces, 184 fewer brackets, 275 fewer branch lines and four more arrows than before this change. The main losses are pieces for destinations inside their own initializers. The count of probes matched to solid lines grew by 270 to 146,143. Two more state disagreements on those lines both conflict with the inserted move on the next trip around a loop. The seven word disagreements persist. The separate lifetime check still objects to 194 columns and 194 names.
 
 In the [new review](places/disputes.json.gz) there are 72 fewer destination disputes, 34 fewer about borrow endpoints and 11 fewer about changed reasons. Scope placement is worse by 14. In particular `arm_value_after_early_exit_1501` shows a scope ending for a binding that was never reached. The compiler opened the storage before evaluating the initializer. Check this difference next.
+
+### Entry to a binding
+
+A storage close counts as a scope end only if a name has entered scope. For a local with an initializer the table now uses rustc's bit for a past initialization since the last storage end. For `let engine: String;` the declaration itself is sufficient. The regression test compares both paths of each form.
+
+[Trace changed scope marks](../tools/scope_changes.py) independently back to a definition using the events and edges from the compiler dump. [243 removed events](binding/scope-changes.json.gz) in 209 programs include 238 with stores on other paths, two with no store in the function, and three in async cancellation. No store reaches the first 240. The last three have a path in `TerminatorKind::successors` through the extra cancellation successor of a `Drop`. The dump keeps these paths. The initialization analysis uses `TerminatorKind::edges` (rustc_middle/src/mir/terminator.rs, 743–751 on this nightly), which tracks only the normal and unwind successors. No definition reaches those three closes along those edges. Post-elaboration, the additional cancellation edge is absent. All 243 storage ends stay in the inventory.
+
+The visible difference is 238 fewer scope claims, three fewer dots and two fewer headers. The missing columns `wv` and `v` were never bound. Their initializers exited at a `return` inside `vec!`. The 250 receipts on changed marks retain their values. [Scope disputes](binding/disputes.json.gz) fell by 54, with one destination disagreement replaced by another. The raw counts lose 175 confirmed and nine undecided. The seven structural properties, insertion comparison and SVG audit show no new problems.

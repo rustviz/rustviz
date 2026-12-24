@@ -204,7 +204,7 @@ fn access(t:&Table,i:Input) -> Entry {
         // A reference's visible lifetime ends with its last use.
         // StorageDead still has its inventory entry, but neither
         // consumes a reference nor ends any of its active loans.
-        Operation::Close if v.ty.reference.is_none() && t.flow.value(&t.graph,s,At::Before(n)).stored =>
+        Operation::Close if v.ty.reference.is_none() && t.in_scope(s,At::Before(n)) =>
             e.event(t,Event::Leaves {what:name(t,s)}),
         Operation::Store => store(t,n,s,&mut e),
         Operation::Drop => e.includes.push(Key::Drop(n)),

@@ -1158,3 +1158,63 @@ release of a loan 380 -> 370 - 24 + 14
 state at insertion on line 157 -> 154 - 3 + 0
 target and holders of a loan 123 -> 122 - 1 + 0
 2026-12-24T06:48:37Z Locate receipts, departures and scope exits at their own written operations
+2026-12-24T06:48:37Z 8699d6ff2725f961de22eec87b00464d276e98b2 Locate receipts, departures and scope exits at their own written operations
+2026-12-24T06:48:52Z written10 A name is in scope only after its initializer has completed or its uninitialized declaration has been reached
+2026-12-24T06:49:52Z op10 {'calls.hidden': 23016, 'calls.signed': 33668, 'junctions': 15635, 'calls.no-transfer': 1443} structure on 4486 programs {} 1 to 7 0,0,0,0,0,0,0 cases/programs 
+2026-12-24T06:49:56Z op10 raw 3 groups (cases/programs) state 1805/393, unexplained-read 77/36, word 234/67
+op10 exact 2 groups (cases/programs) state 835/256, word 7/3
+op10 q 4 groups (cases/programs) matched 146143/4447, no solid line 27104/2603, other binding 380/103, unreachable 4517/849
+op10 point 3 groups (cases/programs) bound 146369/4447, different body 812/123, different declaration 630/118
+op10 state 4 groups (cases/programs) different body 464/73, different declaration 506/83, point also disagrees 38/17, probe met itself in loop 797/239
+op10 unexplained-read 2 groups (cases/programs) different body 58/25, different declaration 19/11
+op10 word 2 groups (cases/programs) different declaration 227/64, word disagrees with chosen instruction 7/3
+2026-12-24T06:49:57Z op9 to op10 disposition (cases/programs) state persists 835/256, word persists 7/3
+2026-12-24T06:50:01Z op10 questions on named part or referent 1664 (cases/programs) column itself 10462/1720, agree mut 700/233, agree read 700/233, part 505/170, other or unresolved binding 485/70, agree assign 230/91, referent 212/80, no source expression 201/75, other refusal Mutable mut E0501 17/9, other refusal Mutable read E0501 17/9, no comparison 1/1
+2026-12-24T06:50:04Z op10 limits at insertion probes pieces/programs shown 11825/1842, same body 11823/1841, file not asked 2/1
+2026-12-24T06:51:40Z written10 SVGs 4706 0 issue groups (cases/programs) 
+2026-12-24T06:51:44Z written10 end witnesses on 4706 files, 0 error groups. Cases/programs back arrows 6695/2068, compiler end 24091/2628, end occurrences 24091/2628, marks 20985/2628, reasonless 615/346
+2026-12-24T06:51:52Z written10 borrow places on 4706 programs 0 claim conflicts in 0 programs 0 groups (cases/programs) 
+2026-12-24T06:51:56Z written10 unnamed places 4706 files, 2 error groups. Cases/programs drop matched twice 1055/530, error column without lifetime 194/155, error name without lifetime 194/155, lifetime hidden 765/535, named place 1277/667, same type and row 28/27, sole keeper at boundary 47/36, visible place 1296/673
+2026-12-24T06:52:05Z written10 cleanup occurrences on 4706 programs 0 error groups. Cases/programs occurrences 17549/4106, confirmed by second compiler dump 13287/3934, exit Always 1433/656, field 672/264, exit Never 551/273, on parent 289/189, confirmed destructor call 219/119, exit Sometimes 132/70, Sometimes to Always 66/49, Sometimes to Never 66/55, confirmed through lowered pointer 40/28, confirmed through coroutine field 5/2, confirmed through captured field 2/2
+2026-12-24T06:52:14Z written10 interior checks cases/programs blank pieces 16769/2300, positive span 16769/2300, silent-over-statement trials 2300/2300, silent-state trials 2300/2300, silent-hover trials 2300/2300, silent-line trials 2298/2298 missed 0
+2026-12-24T06:52:36Z written10 rustc probes inside blank sections, rows/programs refused 6998/2259, accepted 416/125, accepted, unreachable 7/7
+2026-12-24T06:52:47Z written10 accepted insertion in MIR rows/programs another body 420/124, same function unreachable 1/1, same function 2/1
+2026-12-24T06:52:50Z written10 compiled insertions on 8759 rows with displayed limits, pieces/programs same body 12112/1930, probe failure 2/1
+written10 strand geometry 4706 programs, cases/programs sections 10129/2555, outlines 7296/2555, damaged 7296/2555, exact target 2923/988, overlap with target 4800/987, divided 1446/912, raw no hit 640/305, inside-expression 640/305
+4486 33549 33549 {}
+written10 written places 4706 programs, cases/programs additional analysis edge 2/2, exit to gap 77760/4185, exit to no gap 7433/1443, inside operation 92121/4635, multiple Arrow 629/335, multiple Call 22/21, multiple Dot 1350/382, multiple Function 214/124, needs two or more conditions 2215/382, operations 49794/4706, partial join 47/43, resumed operands 1885/417, statement state 158699/4677, through live operand 18/13, visible end 24091/2628
+written10 geometry mutations, one per eligible file and kind {'silent-dot': 4704, 'untyped-junction': 2833, 'wrong-junction': 2833, 'junction-state': 2833, 'silent-hover': 2833, 'silent-over-statement': 305, 'bracket-pointer': 305, 'missed': 0}
+written10 checks of possible same-body insertions {'unreachable call': 1, 'characters only': 2}
+written10 conditions marks/programs {'all': [2215, 382], 'same phrase': [450, 117], '1 distinct': [450, 117], 'different': [1765, 296], '2 distinct': [1610, 296], '3 distinct': [155, 29]}
+written10 raw lifetime flags 388 verified 388 unresolved 0 failures 0 marks/programs {'same named binding': [218, 171], 'detected missing dereference': [218, 171], 'detected missing binding': [218, 171], 'dereferenced name': [367, 171], 'temporary across a gap': [18, 17], 'keeper name': [151, 17]}
+2026-12-24T06:53:18Z #42 row 6 question for coordinator. In 40 (ref_reassigned_other_ref_dead_1439 L67) can indicate the surviving restriction by also giving kind 5 from the next gap with the unqualified kind 13 in that hover. In 66 likewise on the failure of the pattern. That would be a second sentence about a real gap, but on an end mark (tension with design 13.5). Alternative is to show the limit ending only when the last loan imposing it goes away, which would lose the first back arrow in 40. I propose keeping arrows, giving both existing wordings, and only when a restriction reaches a written gap. Please say if you see a better way.
+2026-12-24T06:53:53Z written10 truth-all {'confirmed': [398830, 4705], 'contradicted': [6200, 2081], 'undecided': [8173, 1372]} unread {'unread/': [133, 74]} 20 groups (cases/programs) act 1024/629, arrow 469/246, condition 108/40, dest 592/105, drop 79/60, ended 9/7, holder 137/58, how 59/18, kept 85/29, left out 11/5, mode 505/401, one end 719/393, part 258/136, paths 315/81, place 491/175, scope 70/40, state 373/240, stretch 156/41, type 388/55, until 352/100
+written10 kind 21 122 in 52 {'wrong owner': 16, 'matched': 95, 'different line': 11} planted 106
+written9 26686 written10 26443 events
+lost 243 in 209 Counter({(False, True, True): 238, (True, True, True): 3, (False, False, True): 2})
+new 0 in 0 Counter()
+2026-12-24T06:55:17Z written10 all [6200, 2081] 0 groups (cases/programs) 
+written10 measurement [2037, 923] 4 groups (cases/programs) read and write on one mark 849/540, kind 13 names no unused holder 586/330, no longer live at entry of arm 382/137, compiler raw pointer type 220/17
+written10 review [4163, 1402] 14 groups (cases/programs) destination of an operand 866/164, release of a loan 655/185, operand classified as read 630/495, passage endpoints 602/272, origin and destination of a borrow 428/191, destruction and remaining value 266/179, state at insertion on line 243/79, state when a parameter arrives 211/127, target and holders of a loan 122/55, placement of scope exit 59/43, branch condition 27/20, duration of a loan 25/10, move building 21/16, holder going 8/4
+2026-12-24T06:55:20Z Separate instruction proofs (original raw and matched counts also kept) written10 all [6200, 2081] 0 groups (cases/programs) 
+written10 measurement [2858, 1381] 8 groups (cases/programs) read and write on one mark 849/540, kind 13 names no unused holder 586/330, discriminant and move on one mark 502/398, no longer live at entry of arm 382/137, compiler raw pointer type 220/17, reference made for a guard 189/125, judge names predecessor 120/24, untracked reference instruction 10/3
+written10 review [3342, 1043] 14 groups (cases/programs) destination of an operand 866/164, passage endpoints 602/272, release of a loan 535/170, destruction and remaining value 266/179, state at insertion on line 243/79, origin and destination of a borrow 229/66, state when a parameter arrives 211/127, operand classified as read 128/101, target and holders of a loan 122/55, placement of scope exit 59/43, branch condition 27/20, duration of a loan 25/10, move building 21/16, holder going 8/4
+written10 review6 raw / matched / frozen / repaired [6200, 2081] [4163, 1402] [3342, 1043] [1591, 598]
+written10 confirmed by  temporary with a real drop 965/290, calls and closures 342/162, loan on one arm 165/56, Box destructor 140/95, function pointer 139/23
+written10 review  release of a loan 370/141, destination of an operand 334/90, state at insertion on line 154/58, passage endpoints 127/58, destruction and remaining value 126/98, target and holders of a loan 122/55, origin and destination of a borrow 103/35, operand classified as read 99/75, placement of scope exit 59/43, branch condition 27/20, duration of a loan 25/10, move building 21/16, state when a parameter arrives 16/10, holder going 8/4
+planted and caught 12078 {'calls and closures / wrong row': [342, 162], 'calls and closures / different binding': [342, 162], 'calls and closures / different name': [342, 162], 'calls and closures / wrong ownership': [147, 99], 'calls and closures / missing capture initializer': [147, 99], 'calls and closures / different type': [169, 103], 'loan on one arm / wrong row': [165, 56], 'loan on one arm / different loan mode': [165, 56], 'loan on one arm / wrong lender': [165, 56], 'loan on one arm / wrong holder': [165, 56], 'loan on one arm / wrong branch status': [165, 56], 'loan on one arm / absent test': [120, 43], 'loan on one arm / imaginary end': [165, 56], 'loan on one arm / overlapping loan survives': [165, 56], 'temporary with a real drop / no drop in runtime MIR': [965, 290], 'temporary with a real drop / wrong type': [965, 290], 'temporary with a real drop / replace by return place': [965, 290], 'temporary with a real drop / wrong line': [965, 290], 'temporary with a real drop / reversed arrow': [709, 290], 'temporary with a real drop / different source on arrow': [709, 290], 'temporary with a real drop / false result noun': [381, 215], 'calls and closures / reverse arrow': [40, 16], 'calls and closures / wrong endpoint': [40, 16], 'temporary with a real drop / other temporary of the same type': [290, 67], 'calls and closures / wrong operation': [29, 29], 'calls and closures / different call': [126, 32], 'calls and closures / wrong mode': [126, 32], 'calls and closures / different duration': [126, 32], 'calls and closures / only cleanup ends': [126, 32], 'temporary with a real drop / reverse mode': [38, 18], 'Box destructor / moved payload stated instead': [140, 95], 'Box destructor / wrong row': [140, 95], 'Box destructor / pointee as receiver': [140, 95], 'Box destructor / no destructor': [140, 95], 'Box destructor / normal path around drop': [140, 95], 'temporary with a real drop / wrong operand': [546, 87], 'loan on one arm / reverse arrow': [53, 41], 'loan on one arm / opposite outcome': [33, 11], 'loan on one arm / end only on sibling': [121, 36], 'function pointer / wrong row': [139, 23], 'function pointer / reference claimed': [139, 23], 'function pointer / raw pointer claimed': [139, 23], 'function pointer / different variable': [139, 23], 'function pointer / owns claimed': [89, 21], 'function pointer / function item': [139, 23], 'function pointer / reference to pointer': [139, 23], 'function pointer / wrapper around pointer': [139, 23], 'function pointer / closure': [139, 23], 'function pointer / move claimed': [48, 21], 'loan on one arm / another iteration': [12, 4]}
+Programs with changed claims 203 of 4706 {'new mark': [250, 200], 'claim out': [242, 203]}
+raw [6254, 2103] -> [6200, 2081]
+matched [4217, 1427] -> [4163, 1402]
+frozen [3396, 1069] -> [3342, 1043]
+repaired [1645, 627] -> [1591, 598]
+both [0, 0] -> [0, 0]
+controls 12078 -> 12078
+destination of an operand 334 -> 334 - 1 + 1
+placement of scope exit 113 -> 59 - 54 + 0
+written10 kind 21 122 in 52 {'wrong owner': 16, 'matched': 95, 'different line': 11} planted 106
+written9 26686 written10 26443 events
+lost 243 in 209 Counter({(False, True, True): 238, (True, True, True): 3, (False, False, True): 2})
+new 0 in 0 Counter()
+Reached on dataflow edges 0
+2026-12-24T06:56:34Z Require an entered binding for a source scope end

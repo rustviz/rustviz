@@ -160,6 +160,15 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
 }
 
 impl Table {
+    /// StorageLive precedes evaluation of an initializer. An early
+    /// exit may free that storage without ever entering the binding.
+    /// A declaration without an initializer creates its name at once.
+    pub fn in_scope(&self,s:Slot,at:At)->bool {
+        let root=self.vars[s].root();
+        let v=self.flow.value(&self.graph,root,at);
+        v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
+    }
+
     pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
         let n=at.point(&self.graph);
         self.flow.loans(at).iter().filter_map(move |force| {
