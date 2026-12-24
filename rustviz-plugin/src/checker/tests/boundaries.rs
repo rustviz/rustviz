@@ -1527,3 +1527,46 @@ fn one_receipt_for_two_writes_cannot_promise_a_drop_from_only_one() {
         assert_eq!(mark.text().words(),"s may get a String.");
     });
 }
+
+#[test]
+fn a_variant_without_the_payload_can_skip_each_of_two_moves() {
+    use rustviz_words::{Stretch,State};
+    in_body("inline/closing_gaps_early_return_from_either_alternative","size",|t|{
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let mut fields=BTreeSet::new();
+        for col in &picture.columns {
+            let v=&t.vars[col.slot];
+            if !v.field || v.root()!=var(t,"pair") {continue;}
+            for line in col.lines.iter().flatten() {
+                if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
+                    assert_eq!(lines.as_slice(),[3]);
+                    let state=t.state(col.slot,line.point());
+                    assert!(state.possible_move && *may);
+                    fields.insert(col.slot);
+                }
+            }
+        }
+        assert_eq!(fields.len(),2);
+    });
+}
+
+#[test]
+fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field() {
+    use rustviz_words::{Stretch,State};
+    in_body("box_payload_whole_move_898","main",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let mut count=0;
+        for col in &picture.columns {
+            let v=&t.vars[col.slot];
+            if !v.field || v.root()!=var(t,"b1") {continue;}
+            for line in col.lines.iter().flatten() {
+                if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
+                    if lines.as_slice()!=[12,13] {continue}
+                    assert!(!t.state(col.slot,line.point()).possible_move && !*may);
+                    count+=1;
+                }
+            }
+        }
+        assert!(count>0);
+    });
+}

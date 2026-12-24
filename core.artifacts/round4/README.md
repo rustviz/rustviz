@@ -298,3 +298,13 @@ The [coverage check](may/event-coverage.json) rejected all 37 reversed pairs and
 [An independent walk back from a line](../tools/after_events.py) checks what arrived on the ways after a possible event. The [first run](may-first/after-events.json) found 835 loans, 2,174 moved states and 49 absent values correctly qualified at joins. It could not check 125 loan questions in 99 programs by local loan index. Ten more moved states in six programs were definite despite a way avoiding the move.
 
 The [48 compiler probes](may-first/alternative-probes.json.gz) keep the two patterns together, reverse them and take them one at a time. A use of either field after the combined pattern gives E0382. With the alternatives separated, one field remains usable each time. The field of the missing variant may be uninitialized without a move. The absence of an initialized field cannot decide that it moved.
+
+### Was there a way around this move?
+
+The compiler dataflow now keeps the possibility that a path has not moved, independently of its drop flag. Entry and initialization admit that possibility. A move removes it on exactly the paths rustc marks absent, including fields when the operand is a whole tuple, box payload or struct. A join admits anything brought to it by any predecessor.
+
+The [first trial](skipped-move/results.json) changed 73 definite statements in 24 programs. [Extra reads](skipped-move/move-probes.json.gz) gave a matching E0382 in 50. Twenty-three lacked a usable diagnostic at the proposed insertion. One E0382 proves the risk of a move but cannot distinguish *may* from *always*. In particular, in `box_payload_whole_move_898`, L12 moves one field, L13 moves the parent. The field goes either way. The first trial unnecessarily qualified it.
+
+[Checking all 73 again](moved-fields/move-coverage.json.gz) by [walking the incoming raw MIR](../tools/check_skipped.py) found 35 fields in five programs moved on every path. These retained the definite form in the [second trial](moved-fields/results.json). The other 38 in 19 programs have an incoming path without a move. Every reversal of the conclusion failed the check. The ten discrepancies at or-pattern joins are gone. [On the page](moved-fields/written36-shots-joins.png) both alternatives transfer into the one `s`.
+
+The review, matched, frozen and raw counts stayed at 2,333, 4,577, 3,965 and 6,576 on both trials. Confirmed went from 402,872 to 402,889. Undecided went from 1,711 to 1,694, all 17 in the state group. The [counts by kind](outcomes.md) include every other undecided question. The first trial's 35 mistakes made no difference to these totals.

@@ -21,6 +21,7 @@ pub(crate) struct Limit {
 pub(crate) struct State {
     pub value: Value,
     pub lost: Vec<Taken>,
+    pub possible_move: bool,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
     /// Stored references whose original path has since been rebound.
@@ -295,7 +296,13 @@ impl Table {
         let assignable = value.stored && previous && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
-        State { value, lost, limits, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        let possible_move=lost.iter().any(|m| {
+            // A field can be moved directly on one way and as part of
+            // its owner on the other. In both cases test the field.
+            let part=if v.key.contains(&self.vars[m.place].key) {m.place} else {place};
+            self.flow.can_skip_move(&self.graph,part,at)
+        });
+        State { value, lost, possible_move, limits, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: history.target(&v.key), writable, readable, movable, assignable, direct_read_known }
     }
 }

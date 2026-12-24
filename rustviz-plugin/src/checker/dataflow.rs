@@ -20,7 +20,18 @@ pub(crate) struct Taken {
     pub row: usize,
 }
 
-type Origins = MixedBitSet<MoveOutIndex>;
+/// The value of a projection can be absent without ever moving.
+/// In particular a variant without that field can reach the join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Origins {
+    moved: MixedBitSet<MoveOutIndex>,
+    skipped: MixedBitSet<MovePathIndex>,
+}
+impl rustc_mir_dataflow::JoinSemiLattice for Origins {
+    fn join(&mut self, rhs:&Self) -> bool {
+        self.moved.join(&rhs.moved) | self.skipped.join(&rhs.skipped)
+    }
+}
 
 /// Keep the cause alongside MaybeUninitializedPlaces. Use the same
 /// effects and the same predecessors, including imaginary ones. A drop
@@ -30,20 +41,29 @@ struct MoveOrigins<'a, 'tcx> {
     moves: &'a MoveData<'tcx>,
 }
 
-impl rustc_mir_dataflow::fmt::DebugWithContext<MoveOrigins<'_, '_>> for MoveOutIndex {}
+impl rustc_mir_dataflow::fmt::DebugWithContext<MoveOrigins<'_, '_>> for Origins {}
 
 impl MoveOrigins<'_, '_> {
     fn clear(&self, state: &mut Origins, path: MovePathIndex) {
-        for &i in &self.moves.path_map[path] { state.remove(i); }
+        for &i in &self.moves.path_map[path] { state.moved.remove(i); }
+        state.skipped.insert(path);
     }
 
     fn apply(&self, state: &mut Origins, loc: Location, dead: bool) {
         // Moves of the operands precede the write, even in `x = x`.
         if !dead {
-            for &i in &self.moves.loc_map[loc] { state.insert(i); }
+            for &i in &self.moves.loc_map[loc] {
+                state.moved.insert(i);
+            }
         }
         drop_flag_effects_for_location(self.body, self.moves, loc, |path, effect| {
-            if dead || effect == DropFlagState::Present { self.clear(state, path); }
+            if dead || effect == DropFlagState::Present {
+                self.clear(state,path);
+            } else if !self.moves.loc_map[loc].is_empty() {
+                // Rustc reports the whole subtree for a move of its
+                // parent. A Drop also sets Absent but has no move.
+                state.skipped.remove(path);
+            }
         });
     }
 }
@@ -51,8 +71,11 @@ impl MoveOrigins<'_, '_> {
 impl<'tcx> Analysis<'tcx> for MoveOrigins<'_, 'tcx> {
     type Domain = Origins;
     const NAME: &'static str = "move_origins";
-    fn bottom_value(&self, _: &Body<'tcx>) -> Origins { Origins::new_empty(self.moves.moves.len()) }
-    fn initialize_start_block(&self, _: &Body<'tcx>, _: &mut Origins) {}
+    fn bottom_value(&self, _: &Body<'tcx>) -> Origins {
+        Origins {moved:MixedBitSet::new_empty(self.moves.moves.len()),
+                 skipped:MixedBitSet::new_empty(self.moves.move_paths.len())}
+    }
+    fn initialize_start_block(&self, _: &Body<'tcx>, state: &mut Origins) {state.skipped.insert_all();}
 
     fn apply_primary_statement_effect(&self, state: &mut Origins, stmt: &mir::Statement<'tcx>, loc: Location) {
         self.apply(state,loc,matches!(stmt.kind,mir::StatementKind::StorageDead(_)));
@@ -160,12 +183,15 @@ impl Flow {
         let partial = p.exact && present && p.parts.iter().any(|&bit| v.missing.contains(bit));
         Value { stored, ever, present, absent, partial }
     }
+    pub fn can_skip_move(&self,g:&Graph,slot:Slot,at:At)->bool {
+        self.paths[slot].as_ref().is_some_and(|p|self.values(g,at).taken.skipped.contains(p.bit))
+    }
     pub fn moves<'a>(&'a self, g: &Graph, vars: &'a [Variable], slot: Slot, at: At) -> impl Iterator<Item=Taken> + 'a {
         let taken = &self.values(g, at).taken;
         let key = &vars[slot].key;
         self.reasons[self.roots[slot].index()].iter().filter_map(move |&(i,m)| {
             let other = &vars[m.place].key;
-            (taken.contains(i) && (key.contains(other) || other.contains(key))).then_some(m)
+            (taken.moved.contains(i) && (key.contains(other) || other.contains(key))).then_some(m)
         })
     }
     pub fn live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }

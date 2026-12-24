@@ -109,7 +109,7 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
 
 pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
     let st=t.state(s,at);
-    if !st.value.whole() {return unavailable(t,s,&st,at,false);}
+    if !st.value.whole() {return unavailable(t,s,&st,false);}
     target(t,s,&st).unwrap_or_else(||held(t,s))
 }
 
@@ -126,7 +126,7 @@ pub(super) fn rows(lost:&[Taken]) -> Vec<usize> {
     lost.iter().map(|m| m.row).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
+fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool) -> Status {
     let value=state.value;
     if state.lost.is_empty() {
         return Status::Empty { what:name(t,s),may:value.present };
@@ -134,9 +134,7 @@ fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
     let v=&t.vars[s];
     let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
     let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
-    let may=if partial {
-        parts.iter().any(|&p| t.flow.value(&t.graph,p,place).present)
-    } else { value.present };
+    let may=state.possible_move;
     let what=if partial {
         let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
         NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
@@ -148,7 +146,7 @@ fn unavailable(t:&Table,s:Slot,state:&State,place:At,until_new:bool) -> Status {
 pub(super) fn edge(t:&Table,s:Slot,place:At,interval:&Interval) -> Status {
     let at=place.point(&t.graph);
     let state=&interval.state;
-    if !state.value.whole() {return unavailable(t,s,state,place,interval.until_new);}
+    if !state.value.whole() {return unavailable(t,s,state,interval.until_new);}
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
