@@ -1,0 +1,141 @@
+{
+  "elapsed_sec": 19.63,
+  "static_sec": 0.34,
+  "pages": 28,
+  "type_pairs_checked": 208,
+  "copy_claims_checked": 67,
+  "ref_target_cases_checked": 17,
+  "borrow_holder_cases_checked": 20,
+  "pred_total_eligible": 419,
+  "pred_eligible_by_place_kind": {
+    "straight": 385,
+    "closure": 34
+  },
+  "pred_tested": 419,
+  "pred_skipped": 0,
+  "by_place_kind": {
+    "closure": [
+      34,
+      0,
+      0
+    ],
+    "straight": [
+      385,
+      0,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      153,
+      0,
+      0
+    ],
+    "read": [
+      153,
+      0,
+      0
+    ],
+    "move": [
+      113,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      281,
+      0,
+      0
+    ],
+    "moved": [
+      42,
+      0,
+      0
+    ],
+    "lent_mut": [
+      80,
+      0,
+      0
+    ],
+    "lent_imm": [
+      16,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "closure:change": [
+      15,
+      0,
+      0
+    ],
+    "closure:read": [
+      15,
+      0,
+      0
+    ],
+    "straight:change": [
+      138,
+      0,
+      0
+    ],
+    "straight:read": [
+      138,
+      0,
+      0
+    ],
+    "straight:move": [
+      109,
+      0,
+      0
+    ],
+    "closure:move": [
+      4,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "closure:alive": [
+      31,
+      0,
+      0
+    ],
+    "straight:alive": [
+      250,
+      0,
+      0
+    ],
+    "closure:moved": [
+      3,
+      0,
+      0
+    ],
+    "straight:moved": [
+      39,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      80,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      16,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "source_compiler_method_name": 16,
+    "agree_column_subject": 7,
+    "source_phantom_column": 3,
+    "agree_line_style": 1,
+    "hover_duplicate_sentence": 2,
+    "hover_dangling_if_it_does": 2,
+    "ref_target_rustc_mismatch": 2,
+    "borrow_holder_rustc_mismatch": 2
+  }
+}

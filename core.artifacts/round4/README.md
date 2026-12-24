@@ -388,3 +388,5 @@ The [first attempt](frames/xml-trial.json.gz) made malformed XML on 541 of 4,706
 ## Closures and immutable bindings
 
 [Binding and receiver](closure-rights/README.md) covers written43b. It gives the compiler evidence for each new header warning and the source assignments behind kind 11. The raw counts include the extra flags the new words produced.
+
+[The independent recount](closure-rights/README.md) disagrees on seven of 40,178 probes. All seven edits change the capture or required closure trait. [The repeated-pattern run](group-arrows/README.md) retains all 66,832 repository transfer causes. The reader now accepts all types it checked, and the compiler name and holder flags remain visible.

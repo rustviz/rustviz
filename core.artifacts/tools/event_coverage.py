@@ -18,7 +18,8 @@ from event_sentences import check_sentence_set, event, replacements
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
 FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
        'ChangesThrough','BorrowMade','BorrowEnds','OutOfScope','ItsDropped','OldDropped'}
-MAY=re.compile(r'\bmay (?:get|move|be copied|read|change|borrow|reborrow|end|go out)\b|[Ii]f it does, (?:its |the old value of )')
+write="assign to" if os.environ.get("RV_READER_73") else "change"
+MAY=re.compile(rf'\bmay (?:get|move|be copied|read|{write}|borrow|reborrow|end|go out)\b|[Ii]f it does, (?:its |the old value of )')
 
 def identity(r,w):
     f=r['fact']

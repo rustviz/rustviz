@@ -1,0 +1,7 @@
+{
+  "here E0596 / explicit restriction": 101,
+  "capture shared to owned / probe changed capture": 30,
+  "here E0596 / same place, different subject": 8,
+  "here E0507 / explicit restriction": 25,
+  "capture shared to mutable / probe changed capture": 5
+}
