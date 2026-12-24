@@ -1,9 +1,8 @@
 
 use crate::row_space::RowOf;
 use std::collections::HashMap;
-use rustc_hir::Mutability;
 use crate::svg_generator::data::ShadowNote;
-use rustc_middle::ty::{Ty, TyCtxt, TypeckResults};
+use rustc_middle::ty::{Ty, TyCtxt};
 use rustc_span::Span;
 use rustc_hir::{Expr, ExprKind, Path, def::Res, Pat, PatKind, QPath, HirId};
 
@@ -79,14 +78,8 @@ pub fn hirid_to_var_name(id: HirId, tcx: &TyCtxt) -> Option<String> {
 // Within a function, its closures included, the first column of a name
 // keeps it (`s`); each further one has the next subscript (`s₂`, `s₃`, …),
 // in the order they are written: no two columns have the same head.
-// Bindings that shadow the same number of variables share a column: they
-// are never in scope together (sibling blocks, different arms of a
-// `match`, the two blocks of an `if`, the two `if let`s of an `else if
-// let` chain), so at most one of them exists at a time, unless they are
-// different kinds of value (see `ColumnKind` below, e.g. `(ref x, _) =>
-// …` in one `match` and `Ok(x) => …` in a later one, #598). A subscript
-// can't be part of a Rust identifier, so these names never clash with a
-// real variable. (#173)
+// A subscript cannot be part of a Rust identifier. Each binding
+// keeps its own number, including in disjoint arms or blocks.
 
 /// A private-use character that a name can carry while the page is made:
 /// invisible in the output, which drops it.
@@ -266,18 +259,13 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     span: Span,
     hir_id: HirId,
     ident: String,
-    // What kind of column it needs (if the fn's typeck results have it).
-    kind: Option<ColumnKind>,
     // Where the binding is in scope (`binding_scope`).
     scope: (u32, u32),
-    // Declared `mut` (its binding mode, as the RAP's `is_mut` is).
-    mutable: bool,
     // The body it is written in: the function's or a closure's.
     body: rustc_hir::def_id::LocalDefId,
   }
   struct Collector<'a, 'tcx> {
     tcx: &'a TyCtxt<'tcx>,
-    typeck: Option<&'tcx TypeckResults<'tcx>>,
     body_span: Span,
     body: rustc_hir::def_id::LocalDefId,
     out: Vec<Binding>,
@@ -295,15 +283,13 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
     }
     fn visit_pat(&mut self, p: &'v Pat<'v>) {
       match p.kind {
-        PatKind::Binding(mode, hir_id, ident, sub) => {
+        PatKind::Binding(_, hir_id, ident, sub) => {
           if crate::checker::written_identifier(*self.tcx,ident) {
             // A binding of a shape `binding_scope` doesn't know is
             // taken to stay in scope to the end of the fn.
             let scope = binding_scope(self.tcx, hir_id, self.body_span)
               .unwrap_or((ident.span.lo().0, self.body_span.hi().0));
-            let kind = self.typeck.and_then(|t| t.node_type_opt(hir_id))
-              .map(|ty| ColumnKind::of(*self.tcx, hir_id.owner, ty));
-            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), kind, scope, mutable: mode.1.is_mut(), body: self.body });
+            self.out.push(Binding { span: ident.span, hir_id, ident: ident.to_string(), scope, body: self.body });
           }
           if let Some(sp) = sub {
             self.visit_pat(sp);
@@ -323,170 +309,37 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
 
   let mut names = BindingNames::default();
   let Some(body) = tcx.hir_maybe_body_owned_by(owner) else { return names };
-  let typeck = tcx.has_typeck_results(owner).then(|| tcx.typeck(owner));
-  let mut c = Collector { tcx, typeck, body_span: body.value.span, body: owner, out: Vec::new() };
+  let mut c = Collector { tcx, body_span: body.value.span, body: owner, out: Vec::new() };
   c.visit_body(body);
   c.out.sort_by_key(|b| (b.span.lo(), b.span.hi()));
 
-  // First pass: how many variables of the same name each binding
-  // shadows (those still in scope where it's declared), which numbers
-  // its column. Bindings that shadow the same number share a column.
-  let n = c.out.len();
-  let mut shadowed: Vec<Option<usize>> = vec![None; n];
-  let mut depth = vec![0usize; n];
-  for i in 0..n {
-    let at = c.out[i].span.lo().0;
-    let in_scope: Vec<usize> = (0..i)
-      .filter(|&j| c.out[j].ident == c.out[i].ident && { let (lo, hi) = c.out[j].scope; lo <= at && at < hi })
-      .collect();
-    shadowed[i] = in_scope.last().copied();
-    depth[i] = in_scope.len();
-  }
-  // Bindings sharing a column share one RAP, which the first of them
-  // registers, so they must be the same kind of value: a reference `x`
-  // and a later `String` `x` sharing one drew the `String` as a
-  // reference, or panicked looking up its borrow (#598). Each kind of
-  // the bindings of one name and depth gets a column of its own: the
-  // first kind the plain (or numbered) name, the others that name with
-  // one, two, … `SCOPE_MARK`s, shown the same.
-  //
-  // A binding inside the initializer of a `let` of the same name (`let
-  // n = match o { Some(n) => n, .. };`) isn't in scope together with
-  // it, but its last row is the row the `let`'s variable starts on: on
-  // one column, the arm's `n` went out of scope where the outer `n` was
-  // initialized, which then had no line (#1201). It gets a column of its
-  // own, as a different kind would (shared by the other such bindings
-  // of that `let`, which are in separate arms).
-  let inside_init_of: Vec<Option<usize>> = (0..n).map(|i| {
-    let at = c.out[i].span.lo().0;
-    (0..i).rev().find(|&j| c.out[j].ident == c.out[i].ident && depth[j] == depth[i]
-      && c.out[j].span.hi().0 <= at && at < c.out[j].scope.0)
-  }).collect();
-  // A column draws one place per row, so two distinct variables can
-  // share one only if their scopes share no row: sibling blocks or arms
-  // written on one line (`{ let b = …; } { let b = …; }`) each get a
-  // column of their own, as a different kind would. Otherwise their
-  // marks on that row merged into one dot that described both as one
-  // variable (lfN, #41).
-  let sm = tcx.sess.source_map();
-  let rows = |b: &Binding| (sm.row_at(rustc_span::BytePos(b.scope.0.min(b.span.lo().0))).0,
-    sm.row_at(rustc_span::BytePos(b.scope.1)).0);
-  type Key<'a> = (&'a str, usize, rustc_hir::def_id::LocalDefId);
-  let key_of = |i: usize| -> Key<'_> { (c.out[i].ident.as_str(), depth[i], c.out[i].body) };
-  let mut kinds_seen: HashMap<Key<'_>, Vec<(&Option<ColumnKind>, Option<usize>)>> = HashMap::new();
-  let mut members: HashMap<(Key<'_>, usize), Vec<(usize, usize)>> = HashMap::new();
-  // Each column of one name has a number of its own in the whole function,
-  // its closures included, in the order they are written.
-  let mut numbers: HashMap<(Key<'_>, usize), usize> = HashMap::new();
-  let mut used: HashMap<&str, usize> = HashMap::new();
-  let mut col_names: Vec<String> = Vec::with_capacity(n);
-  for i in 0..n {
-    // (An async function's coroutine binds its arguments anew: one variable,
-    // written once.)
-    if let Some(j) = (0..i).find(|&j| c.out[j].span == c.out[i].span && c.out[j].ident == c.out[i].ident) {
-      let (outer,inner)=(&c.out[j],&c.out[i]);
-      if outer.body!=inner.body &&
-          matches!(tcx.hir_parent_iter(outer.hir_id).next(),Some((_,rustc_hir::Node::Param(_)))) {
-        names.forwarded.insert(outer.hir_id,inner.hir_id);
+  // Two introductions of one written argument are one name.
+  // All other declarations have their own compiler identity. The
+  // body-to-column table already gives each of them a separate column.
+  let mut used=HashMap::<&str,Vec<&Binding>>::new();
+  for binding in &c.out {
+    let ident=binding.ident.as_str();
+    let earlier=used.entry(ident).or_default();
+    if let Some(first)=earlier.iter().find(|x|x.span==binding.span) {
+      if first.body!=binding.body &&
+          matches!(tcx.hir_parent_iter(first.hir_id).next(),Some((_,rustc_hir::Node::Param(_)))) {
+        names.forwarded.insert(first.hir_id,binding.hir_id);
       }
-      let name = col_names[j].clone();
-      col_names.push(name);
+      names.by_hir.insert(binding.hir_id,names.by_hir[&first.hir_id].clone());
       continue;
     }
-    let ident = c.out[i].ident.as_str();
-    let seen = kinds_seen.entry(key_of(i)).or_default();
-    let key = (&c.out[i].kind, inside_init_of[i]);
-    let (lo, hi) = rows(&c.out[i]);
-    let apart = |k: usize| members.get(&(key_of(i), k)).is_none_or(|m| m.iter().all(|&(l, h)| h < lo || hi < l));
-    let k = match (0..seen.len()).find(|&k| seen[k] == key && apart(k)) {
-      Some(k) => k,
-      None => { seen.push(key); seen.len() - 1 }
-    };
-    members.entry((key_of(i), k)).or_default().push((lo, hi));
-    let number = *numbers.entry((key_of(i), k)).or_insert_with(|| { let u = used.entry(ident).or_default(); *u += 1; *u });
-    col_names.push(numbered_name(ident, number));
-  }
-  // Second pass: names and header notes.
-  let line_of = |i: usize| tcx.row_of(c.out[i].span).0;
-  // nfix1 (F2): a column whose declarations differ in mutability (`let
-  // label` in one arm, `let mut label` in another) can't be called one
-  // or the other in its header: its note names each declaration's.
-  let mut declared: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
-  for i in 0..n {
-    declared.entry(col_names[i].as_str()).or_default().push((line_of(i), c.out[i].mutable));
-  }
-  for i in 0..n {
-    let name = col_names[i].as_str();
-    let Some(decls) = declared.get(name).filter(|d| d.iter().any(|&(_, m)| m != d[0].1)) else { continue };
-    let note = names.notes.entry(name.to_owned())
-      .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new(), mutability: Vec::new() });
-    note.mutability = decls.clone();
-  }
-  for i in 0..n {
-    let name = col_names[i].clone();
-    let split = kinds_seen.get(&key_of(i)).is_some_and(|k| k.len() > 1);
-    if split_numbered_name(&name).is_some() || split {
-      let note = names.notes.entry(name.clone())
-        .or_insert_with(|| ShadowNote { shadows: shadowed[i].map(|j| col_names[j].clone()), lines: Vec::new(), apart_from: Vec::new(), mutability: Vec::new() });
-      note.lines.push(line_of(i));
-      // The same-named variables of the other columns.
-      if split {
-        for j in (0..n).filter(|&j| c.out[j].ident == c.out[i].ident && depth[j] == depth[i] && col_names[j] != name) {
-          if !note.apart_from.contains(&line_of(j)) {
-            note.apart_from.push(line_of(j));
-          }
-        }
-        note.apart_from.sort();
-      }
+    let label=numbered_name(ident,earlier.len()+1);
+    let at=binding.span.lo().0;
+    if let Some(previous)=earlier.iter().rev().find(|p|p.scope.0<=at && at<p.scope.1) {
+      names.notes.insert(label.clone(),ShadowNote {
+        shadows:Some(names.by_hir[&previous.hir_id].clone()),
+        lines:vec![tcx.row_of(binding.span).0],apart_from:vec![],mutability:vec![],
+      });
     }
-    names.by_hir.insert(c.out[i].hir_id, name);
+    names.by_hir.insert(binding.hir_id,label);
+    earlier.push(binding);
   }
   names
-}
-
-/// What kind of column a variable needs (#598): what its RAP is
-/// registered as, so variables of the same name in separate scopes can
-/// share a column only if this is the same.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ColumnKind {
-  /// A reference (`&` or `&mut`), and whether it points to a value
-  /// rather than a resource (`ref_pointee_is_copy`): its tooltips say
-  /// "the borrowed value" or "the borrowed resource" (#484), so a
-  /// `&i32` can't share a column with a `&Vec<i32>` (#917).
-  Ref(Mutability, bool),
-  /// A struct or tuple, which has a column per field: one per type.
-  Fields(String),
-  /// A `Copy` value.
-  Copy,
-  /// A non-`Copy` owner with nothing to drop (`ty_is_plain`): its
-  /// tooltips say "value", not "resource" (#484), so it can't share a
-  /// column with one that needs drop (#642).
-  Plain,
-  /// Any other owner.
-  Owner,
-}
-
-impl ColumnKind {
-  fn of<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId, ty: Ty<'tcx>) -> ColumnKind {
-    use rustc_middle::ty::TyKind;
-    if let Some(m) = ty.ref_mutability() {
-      return ColumnKind::Ref(m, ref_pointee_is_copy(tcx, ty, owner));
-    }
-    let fields = match ty.kind() {
-      TyKind::Adt(adt, _) => adt.is_struct() && !ty_is_special_owner(&ty) && adt.all_fields().next().is_some(),
-      TyKind::Tuple(elems) => !elems.is_empty(),
-      _ => false,
-    };
-    if fields {
-      ColumnKind::Fields(without_closure_paths(tcx, ty, ty.to_string()))
-    } else if tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), tcx.erase_and_anonymize_regions(ty)) {
-      ColumnKind::Copy
-    } else if ty_is_plain(tcx, ty, owner) {
-      ColumnKind::Plain
-    } else {
-      ColumnKind::Owner
-    }
-  }
 }
 
 pub fn static_of_path(p: &Path) -> Option<rustc_hir::def_id::DefId> {

@@ -1283,3 +1283,22 @@ fn a_parameter_keeps_one_column_across_an_implicit_transfer_to_an_inner_body() {
         assert!(t.destruction.values().any(|d| d.place==s && d.frequency==Frequency::Always));
     });
 }
+
+#[test]
+fn numbering_remains_consecutive_across_sibling_arms_and_disjoint_loops() {
+    for (program,body,stem,headings) in [
+        ("inline/geometry_routes_approach_after_two_guards","collect_long","s",vec!["s","s₂","s₃","s₄"]),
+        ("for_element_move_forms","main","w",vec!["w","w₂","w₃","w₄","w₅"]),
+    ] {
+        in_body(program,body,|t| {
+            let plan=crate::drawing::project(t);
+            let mut actual=plan.slots.iter().filter_map(|&s| {
+                let v=&t.vars[s];
+                (v.label==stem && t.source.bindings.contains_key(&s))
+                    .then_some((v.span.lo(),v.name.text.as_str()))
+            }).collect::<Vec<_>>();
+            actual.sort_unstable();
+            assert_eq!(actual.iter().map(|(_,label)|*label).collect::<Vec<_>>(),headings);
+        });
+    }
+}

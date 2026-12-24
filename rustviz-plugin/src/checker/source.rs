@@ -581,7 +581,7 @@ impl Surface<'_> {
     /// events or captions are made. Equal names in disjoint scopes
     /// may have the same HIR spelling but occupy different columns.
     pub(super) fn headings(&self,vars:&mut [Variable],cache:&crate::expr_visitor_utils::BindingNameCache) {
-        use crate::expr_visitor_utils::{display_text,numbered_name};
+        use crate::expr_visitor_utils::{display_text,numbered_name,written_name};
         let mut order:Vec<_>=vars.iter().enumerate().filter_map(|(s,v)| {
             let written=self.named.contains_key(&s) || v.static_def.is_some() || v.captured==Some(s);
             written.then_some((v.row,v.span.lo(),s))
@@ -598,7 +598,7 @@ impl Surface<'_> {
             let mut spelling=base.clone();
             while !used.insert(spelling.clone()) {
                 n+=1;
-                spelling=numbered_name(&base,n);
+                spelling=numbered_name(written_name(&base),n);
             }
             v.name.text=spelling;
         }

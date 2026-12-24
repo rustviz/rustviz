@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "bounded": 31195,
+    "ordered": 1003
+  },
+  "flags": {
+    "larger than declarations": 1
+  },
+  "review": {
+    "p4_declarations": [
+      [
+        "larger than declarations",
+        4,
+        2,
+        "value₂",
+        [
+          [
+            106,
+            111
+          ]
+        ]
+      ]
+    ]
+  }
+}

@@ -1,0 +1,60 @@
+[
+  {
+    "file": "p4_declarations",
+    "spans": [
+      [
+        106,
+        111
+      ]
+    ],
+    "locals": {
+      "1": "std::string::String",
+      "2": "usize"
+    },
+    "headers": {
+      "1": "value",
+      "2": "value₂"
+    }
+  },
+  {
+    "file": "inline__tooltip_competing_loan_ends_on_entry_to_a_second_test",
+    "old": [
+      null,
+      "Frame",
+      [
+        13,
+        13
+      ],
+      {
+        "Frame": "moved"
+      },
+      null,
+      []
+    ],
+    "new": [
+      null,
+      "Frame",
+      [
+        13,
+        13
+      ],
+      {
+        "Frame": "moved₂"
+      },
+      null,
+      []
+    ],
+    "locals": {
+      "moved": [
+        20,
+        "std::string::String",
+        11
+      ],
+      "moved₂": [
+        24,
+        "{closure@/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/inline/tooltip_competing_loan_ends_on_entry_to_a_second_test.rs:13:29: 13:31}",
+        13
+      ]
+    }
+  }
+]

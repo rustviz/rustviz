@@ -27,6 +27,7 @@ All product changes below use the same 4,706 inputs. Counts are statements / pro
 | [Written identifiers](identifiers/results.json) | 6280/2097 | 4201/1408 | 3380/1052 | 1636/612 | 5688/1130 |
 | [One label for header and caption](labels/results.json) | 6460/2123 | 4381/1438 | 3538/1088 | 1796/655 | 5700/1131 |
 | [Forwarded parameters](parameter/results.json) | 6426/2123 | 4370/1438 | 3527/1088 | 1785/654 | 5676/1129 |
+| [Number declarations in order](numbers/results.json) | 6348/2115 | 4292/1429 | 3467/1075 | 1726/639 | 5664/1127 |
 
 ## Which way did the pattern go?
 
@@ -193,3 +194,11 @@ The rendering of `approx_async_135` showed three columns for `s`. The outer func
 [Checking the two stores independently](../tools/forwarded.py) finds [nine of these parameters in six inputs](parameter/forwarded.json). On all nine, the operand number in the return aggregate matches the field read, and the assignment receives precisely that field. The byte span of the name matches at all three places. For `&self` the capture names the four-byte identifier, the two bindings include the leading `&`. Changing any of the three places failed on each of the nine paths. The [column count](parameter/columns.json.gz) reports eight fewer outer arguments under written spans and one under expansion. The inner bindings keep their columns. 18 headers and 18 arrows go away in all, with 142 claims out and 18 in. The explicit return arrow for creation of the future remains on the function line.
 
 The nine new endpoint disputes from the previous change and two other destination objections are gone. Eight destruction objections persist with changed IDs. Undecided questions fell from 5,700 to 5,676. All 1,501 raw lifetime flags have proofs, all 63,740 operation markers still agree, and neither structure nor SVG checks found a new fault.
+
+## Which subscript?
+
+The old HIR name cache shared one number between variables in separate scopes, then the column table could number that label again. In `geometry_routes_approach_after_two_guards`, `s`, `s₂`, `s₂₂` and `s₂₃` became `s`, `s₂`, `s₃` and `s₄`. The 47 changed pages include 563 claims that use a different number and 81 claims under a different mark ID. The same core now needs 128 fewer lines of product and test code. The test for `for_element_move_forms` covers all five declarations of `w`, including the last one, a reference.
+
+1. [By the compiler spans](../tools/subscripts.py), 50 labels were larger than the number of declarations in the file and five pairs were out of order. There is [one remaining flag](numbers/subscripts.json) and all 1,003 pairs are in order. In `p4_declarations` the macro `twice!(value)` writes two different locals from one token. Both have a real assignment. Rustc gives `value` type `String` and `value₂` type `usize`.
+2. [Checking 545,122 marks](numbers/labels.json) found one change beyond the subscript in the claim or column. The frame of the closure on L13 of `tooltip_competing_loan_ends_on_entry_to_a_second_test` has changed from `moved` to `moved₂`. The old label now names a String on L11. Rustc gives the closure to the second binding. The first test of this change stopped on the unexpected frame difference. I retained its raw output, then [checked both exceptions](../tools/check_subscripts.py) with [typed local and location evidence](numbers/subscript-proof.json).
+3. Review fell by 59, with operand destinations down 60 and states when a parameter arrives up one. 5,664 questions are undecided. Source markers, all three planted mistakes, all seven structure counts, name spans, SVG geometry and loan subjects agree.
