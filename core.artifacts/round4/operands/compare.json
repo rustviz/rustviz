@@ -1,0 +1,2394 @@
+{
+ "changed": {
+  "adjacent_captures": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "async_capture_name": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "await_sign": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "borrowed_opaque_callable": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "box_and_member_capture": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "c4__input_command": {
+   "claims": [
+    [
+     "steps@L17:dot:acquire",
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "i32",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 28,
+           "projection": []
+          },
+          "text": "steps",
+          "var": "steps"
+         }
+        }
+       },
+       "may": true,
+       "when": "When ? succeeds"
+      }
+     ],
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "i32",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 28,
+           "projection": []
+          },
+          "text": "steps",
+          "var": "steps"
+         }
+        }
+       },
+       "when": "When ? succeeds"
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "marks"
+   ]
+  },
+  "capture_through_box": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "captured_chain": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "captured_referent": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "closure_mutable_loan": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "exclusive_capture_fields": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "fn_once_owns_fixed": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "fn_owns_mut_binding": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "inline__guard_group_guarded_ast_variants": {
+   "claims": [
+    [
+     "b@L10:dot:acquire+owner_go_out_of_scope+test",
+     [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "the field 1 of the value inside Add",
+          "var": "node"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "the field 1 of the value inside Sub",
+          "var": "node"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 7,
+           "projection": [
+            "deref",
+            "deref"
+           ]
+          },
+          "text": "the value inside b",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": false,
+         "what": {
+          "place": {
+           "local": 7,
+           "projection": [
+            "deref",
+            "deref",
+            {
+             "downcast": 2
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Num",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "OutOfScope": {
+         "what": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "b",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "ItsDropped": {
+         "noun": "Box"
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "the field 1 of the value inside Add",
+          "var": "node"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Moves": {
+         "to": {
+          "Place": {
+           "place": {
+            "local": 6,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         },
+         "what": {
+          "place": {
+           "local": 1,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 1
+            }
+           ]
+          },
+          "text": "the field 1 of the value inside Sub",
+          "var": "node"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 7,
+           "projection": [
+            "deref",
+            "deref"
+           ]
+          },
+          "text": "the value inside b",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": false,
+         "what": {
+          "place": {
+           "local": 7,
+           "projection": [
+            "deref",
+            "deref",
+            {
+             "downcast": 2
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Num",
+          "var": "b"
+         }
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "OutOfScope": {
+         "what": {
+          "place": {
+           "local": 6,
+           "projection": []
+          },
+          "text": "b",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "ItsDropped": {
+         "noun": "Box"
+        }
+       }
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "witnesses",
+    "marks"
+   ]
+  },
+  "intact_drop_fields": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "learner__enums_matches_before_move": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "witnesses"
+   ]
+  },
+  "learner__enums_matches_filter": {
+   "claims": [
+    [
+     "r@L9:dot:acquire+owner_go_out_of_scope+test",
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "f64",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": false,
+         "what": {
+          "place": {
+           "local": 25,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "OutOfScope": {
+         "what": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "f64",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": false,
+         "what": {
+          "place": {
+           "local": 25,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "OutOfScope": {
+         "what": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ],
+    [
+     "shape>r@L9:arrow:copy",
+     [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ],
+    [
+     "shape@L9:dot:duplicate+test+use",
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 24,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 19,
+           "projection": [
+            {
+             "downcast": 0
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "witnesses",
+    "marks"
+   ]
+  },
+  "learner__enums_matches_in_condition": {
+   "claims": [
+    [
+     "shape>r@L10:arrow:static_borrow",
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 24,
+            "projection": []
+           },
+           "text": "r",
+           "var": "r"
+          }
+         },
+         "how": "Shared",
+         "reborrow": true,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref",
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 24,
+            "projection": []
+           },
+           "text": "r",
+           "var": "r"
+          }
+         },
+         "how": "Shared",
+         "reborrow": true,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref",
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ],
+    [
+     "shape@L10:dot:borrow+test+use",
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "what shape points to",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "what shape points to",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 24,
+            "projection": []
+           },
+           "text": "r",
+           "var": "r"
+          }
+         },
+         "how": "Shared",
+         "reborrow": true,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref",
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": []
+          },
+          "text": "shape",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "what shape points to",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref"
+           ]
+          },
+          "text": "what shape points to",
+          "var": "shape"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Holder": {
+           "place": {
+            "local": 24,
+            "projection": []
+           },
+           "text": "r",
+           "var": "r"
+          }
+         },
+         "how": "Shared",
+         "reborrow": true,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 18,
+           "projection": [
+            "deref",
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Circle",
+          "var": "shape"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "witnesses",
+    "marks"
+   ]
+  },
+  "learner__enums_matches_macro": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "witnesses"
+   ]
+  },
+  "learner__question_inside_argument": {
+   "claims": [
+    [
+     "title₂@L18:dot:acquire",
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 12,
+           "projection": []
+          },
+          "text": "title₂",
+          "var": "title"
+         }
+        }
+       },
+       "may": true,
+       "when": "When ? succeeds"
+      }
+     ],
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "String",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 12,
+           "projection": []
+          },
+          "text": "title₂",
+          "var": "title"
+         }
+        }
+       },
+       "when": "When ? succeeds"
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "marks"
+   ]
+  },
+  "match_arm_release": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "nested_local_type": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "operands_in_macros": {
+   "new": []
+  },
+  "owned_through_receiver": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "p4_owner_segments": {
+   "claims": [
+    [
+     "right@L24:call:pass_by_static_reference",
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Call": "ends_with"
+         },
+         "how": "Shared",
+         "loan": 4,
+         "then": "OnlyHere",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "right",
+          "var": "right"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Call": "ends_with"
+         },
+         "how": "Shared",
+         "loan": 4,
+         "then": "OnlyHere",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "right",
+          "var": "right"
+         }
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "right@L24:dot:borrow",
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Call": "ends_with"
+         },
+         "how": "Shared",
+         "loan": 4,
+         "then": "OnlyHere",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "right",
+          "var": "right"
+         }
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": {
+          "Call": "ends_with"
+         },
+         "how": "Shared",
+         "loan": 4,
+         "then": "OnlyHere",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "right",
+          "var": "right"
+         }
+        }
+       }
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "marks"
+   ]
+  },
+  "raw_fields": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "receiver_before_argument": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  },
+  "rv3_call_holder_review": {
+   "claims": [
+    [
+     "a@b33_p3@L54:dot:return",
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "b@b33_p2@L54:dot:borrow+return",
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": "ThisLine",
+         "how": "Shared",
+         "loan": 9,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "b",
+          "var": "b"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          9
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowMade": {
+         "by": "ThisLine",
+         "how": "Shared",
+         "loan": 9,
+         "then": "Made",
+         "what": {
+          "place": {
+           "local": 2,
+           "projection": []
+          },
+          "text": "b",
+          "var": "b"
+         }
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          9
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "definitely>a@b33_p3@L54:arrow:static_die",
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "definitely>b@b33_p2@L54:arrow:static_die",
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "definitely>r@L54:arrow:copy",
+     [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       },
+       "may": true
+      }
+     ]
+    ],
+    [
+     "definitely@L54:dot:duplicate+return+test+use",
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2,
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          },
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          2
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          }
+         ]
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": null,
+         "loans": [
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       },
+       "may": true
+      }
+     ],
+     [
+      {
+       "claim": {
+        "Guard": {
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "Reads": {
+         "discriminant": true,
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "CopiedTo": {
+         "into": false,
+         "to": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         },
+         "what": {
+          "place": {
+           "local": 8,
+           "projection": [
+            {
+             "downcast": 1
+            },
+            {
+             "field": 0
+            }
+           ]
+          },
+          "text": "the value inside Right",
+          "var": "definitely"
+         }
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": false,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2,
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          },
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "claim": {
+        "BorrowEnds": {
+         "branch": true,
+         "how": "Shared",
+         "last": {
+          "place": {
+           "local": 8,
+           "projection": []
+          },
+          "text": "definitely",
+          "var": "definitely"
+         },
+         "loans": [
+          2,
+          3
+         ],
+         "of": [
+          {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "a",
+           "var": "a"
+          },
+          {
+           "place": {
+            "local": 2,
+            "projection": []
+           },
+           "text": "b",
+           "var": "b"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    ],
+    [
+     "r@L54:dot:acquire+use",
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "immutable reference",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       }
+      },
+      {
+       "claim": {
+        "RawPointer": {
+         "to": {
+          "place": {
+           "local": 22,
+           "projection": [
+            "deref",
+            "deref"
+           ]
+          },
+          "text": "what r points to",
+          "var": "r"
+         },
+         "what": {
+          "text": "std::ptr::eq"
+         }
+        }
+       }
+      }
+     ],
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "immutable reference",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 21,
+           "projection": []
+          },
+          "text": "r",
+          "var": "r"
+         }
+        }
+       },
+       "may": true
+      },
+      {
+       "claim": {
+        "RawPointer": {
+         "to": {
+          "place": {
+           "local": 22,
+           "projection": [
+            "deref",
+            "deref"
+           ]
+          },
+          "text": "what r points to",
+          "var": "r"
+         },
+         "what": {
+          "text": "std::ptr::eq"
+         }
+        }
+       }
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "witnesses",
+    "marks"
+   ]
+  },
+  "try_beside_closure": {
+   "claims": [
+    [
+     "value₂@L9:dot:acquire",
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "u32",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 13,
+           "projection": []
+          },
+          "text": "value₂",
+          "var": "value"
+         }
+        }
+       },
+       "may": true,
+       "when": "When ? succeeds"
+      }
+     ],
+     [
+      {
+       "claim": {
+        "GetsNew": {
+         "noun": "u32",
+         "supply": "Value",
+         "what": {
+          "place": {
+           "local": 13,
+           "projection": []
+          },
+          "text": "value₂",
+          "var": "value"
+         }
+        }
+       },
+       "when": "When ? succeeds"
+      }
+     ]
+    ]
+   ],
+   "fields": [
+    "timeline_panel",
+    "claims",
+    "checks"
+   ],
+   "marks": [
+    "list"
+   ],
+   "proof": [
+    "marks"
+   ]
+  },
+  "vec_closure_cleanup_1779": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "witnesses"
+   ]
+  },
+  "written_adjustments": {
+   "claims": [],
+   "fields": [
+    "checks"
+   ],
+   "marks": [],
+   "proof": [
+    "rustc"
+   ]
+  }
+ },
+ "dot_causes": {
+  "after": 155559,
+  "before": 155559,
+  "changes": {
+   "claims": 8,
+   "drawing": 8
+  },
+  "extra": 0,
+  "missing": 0,
+  "pages": 4706
+ },
+ "normalized": {
+  "adjacent_captures": "compiler filename only",
+  "async_capture_name": "compiler filename only",
+  "await_sign": "compiler filename only",
+  "borrowed_opaque_callable": "compiler filename only",
+  "box_and_member_capture": "compiler filename only",
+  "capture_through_box": "compiler filename only",
+  "captured_chain": "compiler filename only",
+  "captured_referent": "compiler filename only",
+  "closure_mutable_loan": "compiler filename only",
+  "exclusive_capture_fields": "compiler filename only",
+  "fn_once_owns_fixed": "compiler filename only",
+  "fn_owns_mut_binding": "compiler filename only",
+  "intact_drop_fields": "compiler filename only",
+  "match_arm_release": "compiler filename only",
+  "nested_local_type": "compiler filename only",
+  "owned_through_receiver": "compiler filename only",
+  "raw_fields": "compiler filename only",
+  "receiver_before_argument": "compiler filename only",
+  "written_adjustments": "compiler filename only"
+ }
+}

@@ -8333,3 +8333,7 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:12:25Z 5e25741988f352801255763267a54323a96fc2d9 Repeat the whole loop condition across source lines
 2026-12-25T07:15:19Z 5e2574198 committed. Rerunning 460 cases of intact members, all 71 rare and 4706 main with the current source and the before and after field check.
 2026-12-25T07:17:16Z Check intact fields and their lowered payload drops together
+2026-12-25T07:17:16Z 817fccc796718d3c9c6afd417af2609828e94d80 Check intact fields and their lowered payload drops together
+2026-12-25T07:26:46Z 78a installs macro operand and guard fixes in worktree, 238 units clean. 8 main pages changed incl short-circuit and matches!, no loss on 4706, verifying independent controls.
+2026-12-25T07:30:11Z 78a confirmed in worktree 238 plugin tests, 8 main hover changes. Corrected arm IDs and hidden expansion decisions. All 2380 compiler calls and 160 assignment copies agreed, 12180 altered calls rejected.
+2026-12-25T07:30:11Z Separate written macro operands from the tests surrounding them

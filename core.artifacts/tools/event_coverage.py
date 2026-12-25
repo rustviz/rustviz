@@ -147,8 +147,8 @@ def proofs(w,raw,gaps,note,unplaced=False):
                             if q<len(w['locations']) and q!=a:note('error input source',[q,e,a])
                 at = p if j is None else j
                 if unplaced and at<len(w['decisions']):
-                    lane=evaluations.lane(w,at)
-                    if lane:lanes[lane].add(i)
+                    lane=evaluations.lane(w,at,audit)
+                    if lane is not None:lanes[lane].add(i)
                 elif at<len(w['decisions']):
                     for a in reversed(w['decisions'][at][1]):
                         arm=w['arms'][a]
@@ -162,8 +162,8 @@ def proofs(w,raw,gaps,note,unplaced=False):
                     if duty:note('release at a holder drop')
                     if 'Event' not in r['data']:continue
                     if 'UntilDrop' in r['data']['Event']['what']:continue
-                    when=evaluations.introduced(w,r,j) if unplaced else introduction(w,r,row,j)
-                    if when:lanes[when].add(i)
+                    when=evaluations.introduced(w,r,j,audit) if unplaced else introduction(w,r,row,j)
+                    if when is not None:lanes[when].add(i)
                     tag=identity(r,w),when
                     groups[tag].add(i)
                     effect=r['fact'].get('Cleanup')
@@ -211,6 +211,8 @@ def proofs(w,raw,gaps,note,unplaced=False):
             shared=[at for at,edges in gate.items() if not paths(nodes,chosen,set(),edges)]
             if len(shared)>1:note('error multiple joined gaps',[row,shared])
             reached=shared[0] if shared else None
+            if unplaced:
+                lanes={arm:evaluations.entries(nodes,seen) for arm,seen in lanes.items()}
             for tag,sites in groups.items():
                 _,lane=tag
                 got=paths(nodes,exits,sites)
@@ -221,8 +223,9 @@ def proofs(w,raw,gaps,note,unplaced=False):
                     changed=paths(nodes,exits,set())
                     if True in changed:note('error accepted fictitious end',[slot,row,tag])
                     else:note('rejected end on no path')
-                if lane:
-                    note('lane '+lane,[slot,row,tag])
+                label=w["arms"][lane]["lane"] if unplaced and lane is not None else lane
+                if lane is not None:
+                    note('lane '+(label or "written operand"),[slot,row,tag])
                     if False in got:note('lane limits domain',[slot,row,tag])
                     got=paths(nodes,exits,sites,domain=lanes[lane])
                     if True not in got:note('error missing on named lane',[slot,row,tag])
@@ -230,7 +233,7 @@ def proofs(w,raw,gaps,note,unplaced=False):
                 # A plain release on every continuing visit is certain,
                 # even if a failure path has no such release. An operand
                 # seen only on a failing path needs that actual witness.
-                domain=lanes[lane] if lane else None
+                domain=lanes[lane] if lane is not None else None
                 normal=paths(nodes,continuing,sites,domain=domain)
                 failure_only=bool(normal and True not in normal)
                 if failure_only:
@@ -246,9 +249,9 @@ def proofs(w,raw,gaps,note,unplaced=False):
                 possible=False in got
                 if len(sites)>1:note('several instructions '+str(possible),[slot,row,tag])
                 if possible:note('avoiding path',[slot,row,tag])
-                elif not lane:note('no avoiding path',[slot,row,tag])
+                elif lane is None:note('no avoiding path',[slot,row,tag])
                 for link in facts[tag]:
-                    out=(possible,lane,row,reached,failure_only)
+                    out=(possible,label,row,reached,failure_only)
                     if link in occ and occ[link]!=out:note('several meanings',[link,occ[link][:3],out[:3]])
                     occ[link]=out
     return occ

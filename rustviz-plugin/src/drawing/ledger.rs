@@ -100,7 +100,8 @@ pub(super) fn placed(mut r:Reason,t:&Table,jump:Option<Point>) -> Reason {
         r.site.piece=t.source.piece(t.source.sites[n].span,false);
     }
     if let Fact::Event {when,..}=&mut r.data {
-        *when=t.source.occurrence(&mut r.site.arms,r.site.at,jump);
+        *when=t.source.occurrence(&mut r.site.arms,r.site.at,jump)
+            .and_then(|id|t.source.arms[id].lane);
     }
     r
 }

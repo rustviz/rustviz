@@ -1,0 +1,203 @@
+{
+ "c4__input_command": {
+  "before": {
+   "steps@L17:dot:acquire": [
+    "steps may be assigned an i32."
+   ]
+  },
+  "after": {
+   "steps@L17:dot:acquire": [
+    "steps is assigned an i32."
+   ]
+  }
+ },
+ "inline__guard_group_guarded_ast_variants": {
+  "before": {
+   "b@L10:dot:acquire+owner_go_out_of_scope+test": [
+    "The field 1 of the value inside Add moves into b.",
+    "The field 1 of the value inside Sub moves into b.",
+    "The value inside b is read.",
+    "The value inside Num is read.",
+    "b goes out of scope. The Box it owns is dropped here."
+   ]
+  },
+  "after": {
+   "b@L10:dot:acquire+owner_go_out_of_scope+test": [
+    "The field 1 of the value inside Add moves into b.",
+    "The field 1 of the value inside Sub moves into b.",
+    "The value inside b is read.",
+    "The value inside Num may be read.",
+    "b goes out of scope. The Box it owns is dropped here."
+   ]
+  }
+ },
+ "learner__enums_matches_filter": {
+  "before": {
+   "shape>r@L9:arrow:copy": [
+    "The value inside Circle is copied into r."
+   ],
+   "shape@L9:dot:duplicate+test+use": [
+    "Until the guard is done, shape can’t be reassigned or borrowed mutably.",
+    "shape is read.",
+    "The value inside Circle is copied into r."
+   ],
+   "r@L9:dot:acquire+owner_go_out_of_scope+test": [
+    "r is assigned an f64.",
+    "r is read.",
+    "r goes out of scope."
+   ]
+  },
+  "after": {
+   "shape>r@L9:arrow:copy": [
+    "The value inside Circle may be copied into r."
+   ],
+   "shape@L9:dot:duplicate+test+use": [
+    "Until the guard is done, shape can’t be reassigned or borrowed mutably.",
+    "shape is read.",
+    "The value inside Circle may be copied into r."
+   ],
+   "r@L9:dot:acquire+owner_go_out_of_scope+test": [
+    "r may be assigned an f64.",
+    "r is read.",
+    "r may go out of scope here."
+   ]
+  }
+ },
+ "learner__enums_matches_in_condition": {
+  "before": {
+   "shape>r@L10:arrow:static_borrow": [
+    "r reborrows the value inside Circle immutably."
+   ],
+   "shape@L10:dot:borrow+test+use": [
+    "Until the guard is done, shape can’t be reassigned or borrowed mutably.",
+    "Until the guard is done, what shape points to can’t be reassigned or borrowed mutably.",
+    "What shape points to is read.",
+    "r reborrows the value inside Circle immutably."
+   ]
+  },
+  "after": {
+   "shape>r@L10:arrow:static_borrow": [
+    "r may reborrow the value inside Circle immutably."
+   ],
+   "shape@L10:dot:borrow+test+use": [
+    "Until the guard is done, shape can’t be reassigned or borrowed mutably.",
+    "Until the guard is done, what shape points to can’t be reassigned or borrowed mutably.",
+    "What shape points to is read.",
+    "r may reborrow the value inside Circle immutably."
+   ]
+  }
+ },
+ "learner__question_inside_argument": {
+  "before": {
+   "title₂@L18:dot:acquire": [
+    "title₂ may be assigned a String."
+   ]
+  },
+  "after": {
+   "title₂@L18:dot:acquire": [
+    "title₂ is assigned a String."
+   ]
+  }
+ },
+ "p4_owner_segments": {
+  "before": {
+   "right@L24:dot:borrow": [
+    "ends_with may borrow right immutably until it returns."
+   ],
+   "right@L24:call:pass_by_static_reference": [
+    "ends_with"
+   ]
+  },
+  "after": {
+   "right@L24:dot:borrow": [
+    "ends_with borrows right immutably until it returns."
+   ],
+   "right@L24:call:pass_by_static_reference": [
+    "ends_with"
+   ]
+  }
+ },
+ "rv3_call_holder_review": {
+  "before": {
+   "definitely>r@L54:arrow:copy": [
+    "The value inside Right is copied into r."
+   ],
+   "definitely>a@b33_p3@L54:arrow:static_die": [
+    "definitely isn’t used after this, so the immutable borrow of a ends here.",
+    "The immutable borrow of a may end here."
+   ],
+   "definitely>b@b33_p2@L54:arrow:static_die": [
+    "definitely isn’t used after this, so the immutable borrow of b ends here.",
+    "The immutable borrow of b may end here."
+   ],
+   "a@b33_p3@L54:dot:return": [
+    "definitely isn’t used after this, so the immutable borrow of a ends here.",
+    "The immutable borrow of a may end here."
+   ],
+   "b@b33_p2@L54:dot:borrow+return": [
+    "definitely isn’t used after this, so the immutable borrow of b ends here.",
+    "b is borrowed immutably.",
+    "The immutable borrow of b ends here.",
+    "The immutable borrow of b may end here."
+   ],
+   "definitely@L54:dot:duplicate+return+test+use": [
+    "Until the guard is done, definitely can’t be reassigned or borrowed mutably.",
+    "definitely is read.",
+    "The value inside Right is copied into r.",
+    "definitely isn’t used after this, so the immutable borrow of a and b ends here.",
+    "The immutable borrow of a may end here.",
+    "The immutable borrow of b may end here."
+   ],
+   "r@L54:dot:acquire+use": [
+    "r is assigned an immutable reference.",
+    "std::ptr::eq is assigned a raw pointer to what r points to. what r points to isn’t borrowed by it."
+   ]
+  },
+  "after": {
+   "definitely>r@L54:arrow:copy": [
+    "The value inside Right may be copied into r."
+   ],
+   "definitely>a@b33_p3@L54:arrow:static_die": [
+    "definitely isn’t used after this, so the immutable borrow of a ends here.",
+    "definitely isn’t used on this branch, so the immutable borrow of a ends here."
+   ],
+   "definitely>b@b33_p2@L54:arrow:static_die": [
+    "definitely isn’t used after this, so the immutable borrow of b ends here.",
+    "definitely isn’t used on this branch, so the immutable borrow of b ends here."
+   ],
+   "a@b33_p3@L54:dot:return": [
+    "definitely isn’t used after this, so the immutable borrow of a ends here.",
+    "definitely isn’t used on this branch, so the immutable borrow of a ends here."
+   ],
+   "b@b33_p2@L54:dot:borrow+return": [
+    "definitely isn’t used after this, so the immutable borrow of b ends here.",
+    "b may be borrowed immutably.",
+    "The immutable borrow of b may end here.",
+    "definitely isn’t used on this branch, so the immutable borrow of b ends here."
+   ],
+   "definitely@L54:dot:duplicate+return+test+use": [
+    "Until the guard is done, definitely can’t be reassigned or borrowed mutably.",
+    "definitely is read.",
+    "The value inside Right may be copied into r.",
+    "definitely isn’t used after this, so the immutable borrow of a and b ends here.",
+    "definitely isn’t used on this branch, so the immutable borrow of a and b ends here."
+   ],
+   "r@L54:dot:acquire+use": [
+    "r may be assigned an immutable reference.",
+    "std::ptr::eq is assigned a raw pointer to what r points to. what r points to isn’t borrowed by it."
+   ]
+  }
+ },
+ "try_beside_closure": {
+  "before": {
+   "value₂@L9:dot:acquire": [
+    "value₂ may be assigned a u32."
+   ]
+  },
+  "after": {
+   "value₂@L9:dot:acquire": [
+    "value₂ is assigned a u32."
+   ]
+  }
+ }
+}

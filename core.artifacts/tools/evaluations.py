@@ -16,28 +16,111 @@ def inside(big, small):
     return small != [0, 0] and big[0] <= small[0] and small[1] <= big[1]
 
 
-def lane(w, point, arms=None):
+def outer_macros(w, raw, succ, back):
+    """Recover each enclosing invocation and the points a hidden test covers.
+
+    Follow the two successors of the branch in the compiler dump. Stop
+    when execution leaves its source span. Another argument of the same
+    call can come after a nested test without being conditional on it.
+    """
+    choices = w["forks"]["choices"]
+    spans = {}
+    for block, choice in choices.items():
+        span = choice["source"]
+        if choice["kind"] == "Macro":
+            spans[int(block)] = span
+        elif choice["kind"] == "Guard":
+            # A match supplied by a library macro tests the pattern
+            # before reaching a guard supplied by the caller.
+            bb, step = raw["blocks"][int(block)]["end"]
+            site = raw["sites"].get(f"bb{bb}[{step}]")
+            if site and site["macros"] and site["callsite"] != span and inside(site["callsite"], span):
+                spans[int(block)] = site["callsite"]
+    calls, gated = {}, set()
+    if not spans:
+        return calls, gated
+    boxes = sorted(spans.values(), key=lambda t: t[0]-t[1])
+    prev = defaultdict(list)
+    for e, (a, b) in enumerate(w["edges"]):
+        prev[b].append((e,a))
+    for i, (pos, stmt, kind, jump, original) in enumerate(w["places"]):
+        left = i
+        # Contract a compiler-only chain between two operands before
+        # looking up the surrounding invocation.
+        while pos[0] == pos[1] and kind == "Silent" and len(prev[left]) == 1:
+            edge, left = prev[left][0]
+            p, s, k, _, _ = w["places"][left]
+            if s != stmt or edge in back:
+                break
+            pos, kind = p, k
+        if pos[0] != pos[1]:
+            for box in boxes:
+                if inside(box, pos):
+                    calls[i] = box
+                    break
+    for i, (bb, index) in enumerate(w["locations"]):
+        if bb not in spans or len(succ[i]) < 2:
+            continue
+        box = spans[bb]
+        todo = [i]
+        seen = set()
+        while todo:
+            n = todo.pop()
+            if n in seen or n not in calls:
+                continue
+            seen.add(n)
+            start, end = w["places"][n][0]
+            if start != end and not inside(box, [start, end]):
+                continue
+            gated.add(n)
+            todo.extend(w["edges"][e][1] for e in succ[n] if e not in back)
+    return calls, gated
+
+
+def entries(nodes, selected):
+    """Discard repeated sightings reachable from an earlier choice."""
+    if len(selected) == 1:
+        return selected
+    first = set()
+    for n in selected:
+        todo = [n]
+        seen = set()
+        while todo:
+            here = todo.pop()
+            if here != n and here in selected:
+                break
+            if here in seen:
+                continue
+            seen.add(here)
+            todo.extend(a for a, _, _ in nodes[here][2] if a is not None)
+        else:
+            first.add(n)
+    return first
+
+
+def lane(w, point, audit, arms=None):
     local, stmt, kind, jump, raw = w["places"][point]
     if arms is None:
         arms = w["decisions"][point][1]
     for i in reversed(arms):
-        value = w["arms"][i]["lane"]
-        if not value:
-            a, b = w["tests"][i][1]
-            if b > a:
-                return None
-            continue
-        tested = w["tests"][i][0]
+        tested, body, pattern = w["tests"][i]
+        if w["arms"][i]["lane"] is None:
+            if body[0] == body[1]:
+                continue
+            call = audit.expansions.get(point)
+            if call and point not in audit.hidden and inside(call, tested):
+                return i
+            return None
         if inside(local, tested) or (
-            inside(w["ranges"][stmt], tested) if stmt != None else inside(tested, local)
+            inside(w["ranges"][stmt], tested) if stmt is not None else inside(tested, local)
         ):
-            return value
+            return i
 
 
-def introduced(w, r, jump):
-    if jump != None:
-        return lane(w, jump)
-    return lane(w, r["at"], r["arms"])
+def introduced(w, r, jump, audit):
+    if jump is not None:
+        return lane(w, jump, audit)
+    return lane(w, r["at"], audit, r["arms"])
 
 
 def region(w, n, expansions):
@@ -48,10 +131,8 @@ def region(w, n, expansions):
         return {"Closing": pos[1]}
     if s is None:
         return {"Outside": pos}
-    if pos[0] < pos[1]:
-        for call in expansions:
-            if inside(call, pos):
-                return {"Expansion": call}
+    if n in expansions:
+        return {"Expansion": expansions[n]}
     arm = None
     for id in w["decisions"][n][1]:
         if w["arms"][id]["lane"]:
@@ -69,19 +150,12 @@ def region(w, n, expansions):
 
 class Audit:
     def __init__(self, w, note, raw):
-        expansions = sorted(
-            (
-                c["source"]
-                for c in w["forks"]["choices"].values()
-                if c["kind"] == "Macro"
-            ),
-            key=lambda q: q[0] - q[1],
-        )
         self.stopped = {tuple(b["end"]) for b in raw["blocks"] if b["diverges"]}
         self.back = set(w["occurrences"]["backs"])
         self.paths = defaultdict(list)
         for i, (a, b) in enumerate(w["edges"]):
             self.paths[a].append(i)
+        self.expansions, self.hidden = outer_macros(w, raw, self.paths, self.back)
         self.continues = {}
         self.whole = {}
         self.nested = [set() for _ in w["locations"]]
@@ -150,7 +224,7 @@ class Audit:
         for e, (a, b) in enumerate(edges):
             outputs[a].append((e, b))
         for n in range(count):
-            suffix = region(w, n, expansions)
+            suffix = region(w, n, self.expansions)
             if suffix != w["regions"][n]:
                 note("error source region", [n, suffix, w["regions"][n]])
             groups[n, None] = suffix

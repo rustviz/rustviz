@@ -1,0 +1,4645 @@
+{
+ "main": {
+  "checked": {
+   "alternative return can be skipped or repeated": [
+    14,
+    14
+   ],
+   "avoiding path": [
+    7005,
+    1696
+   ],
+   "avoiding path on named lane": [
+    120,
+    55
+   ],
+   "certain sign on companion": [
+    40617,
+    4587
+   ],
+   "change of join False to True": [
+    986,
+    378
+   ],
+   "change of join True to False": [
+    66452,
+    4479
+   ],
+   "change of join True to True": [
+    71,
+    34
+   ],
+   "change of lane After the last pass to None": [
+    7,
+    2
+   ],
+   "change of lane None to After the last pass": [
+    28,
+    13
+   ],
+   "change of lane None to On each pass": [
+    15,
+    8
+   ],
+   "change of lane None to When ? returns early": [
+    10,
+    2
+   ],
+   "change of lane None to When ? succeeds": [
+    111,
+    44
+   ],
+   "change of lane On each pass to After the last pass": [
+    90,
+    44
+   ],
+   "change of lane On each pass to None": [
+    205,
+    75
+   ],
+   "change of lane On each pass to When ? returns early": [
+    2,
+    1
+   ],
+   "change of lane On each pass to When ? succeeds": [
+    32,
+    19
+   ],
+   "change of lane When ? returns early to None": [
+    6,
+    1
+   ],
+   "change of lane When ? succeeds to None": [
+    133,
+    50
+   ],
+   "evaluation avoiding path": [
+    779,
+    466
+   ],
+   "evaluation avoiding path on named lane": [
+    2,
+    2
+   ],
+   "evaluation bindings checked before projection": [
+    39790,
+    4706
+   ],
+   "evaluation failure cannot weaken continuation": [
+    9,
+    7
+   ],
+   "evaluation lane After the last pass": [
+    538,
+    323
+   ],
+   "evaluation lane On each pass": [
+    2013,
+    822
+   ],
+   "evaluation lane When ? returns early": [
+    2224,
+    361
+   ],
+   "evaluation lane When ? succeeds": [
+    688,
+    260
+   ],
+   "evaluation lane limits domain": [
+    765,
+    488
+   ],
+   "evaluation lane written operand": [
+    9,
+    2
+   ],
+   "evaluation no avoiding path": [
+    123522,
+    4706
+   ],
+   "evaluation only on a failing path": [
+    8,
+    8
+   ],
+   "evaluation operation with joined inputs": [
+    2142,
+    980
+   ],
+   "evaluation rejected end on no path": [
+    9179,
+    2438
+   ],
+   "evaluation release at a holder drop": [
+    121,
+    66
+   ],
+   "evaluation several instructions False": [
+    18704,
+    4108
+   ],
+   "evaluation several instructions True": [
+    4,
+    4
+   ],
+   "evaluation variable outlives variant test": [
+    48,
+    41
+   ],
+   "evaluation visits checked against the compiler": [
+    132267,
+    4706
+   ],
+   "expression result, row possible False": [
+    150,
+    61
+   ],
+   "expression result, row possible True": [
+    3,
+    2
+   ],
+   "failure cannot weaken continuation": [
+    42,
+    27
+   ],
+   "from row False to operation True": [
+    222,
+    131
+   ],
+   "from row True to operation False": [
+    7181,
+    1560
+   ],
+   "lane After the last pass": [
+    462,
+    292
+   ],
+   "lane On each pass": [
+    2221,
+    826
+   ],
+   "lane When ? returns early": [
+    1947,
+    360
+   ],
+   "lane When ? succeeds": [
+    696,
+    287
+   ],
+   "lane limits domain": [
+    2394,
+    381
+   ],
+   "member destruction": [
+    73,
+    41
+   ],
+   "no avoiding path": [
+    115255,
+    4706
+   ],
+   "one return on every exit": [
+    62,
+    61
+   ],
+   "only on a failing path": [
+    18,
+    11
+   ],
+   "plain different place": [
+    14,
+    6
+   ],
+   "plain limit": [
+    309,
+    75
+   ],
+   "plain no common way": [
+    4,
+    2
+   ],
+   "plain no lending": [
+    20880,
+    2425
+   ],
+   "plain same loan on other way": [
+    64,
+    20
+   ],
+   "plain ways differ": [
+    56,
+    18
+   ],
+   "possible after join": [
+    8,
+    2
+   ],
+   "possible no limit behind join": [
+    44,
+    16
+   ],
+   "possible no same-row join": [
+    2131,
+    677
+   ],
+   "possible on signed event": [
+    11,
+    7
+   ],
+   "possible sign on companion": [
+    11,
+    7
+   ],
+   "rejected added may": [
+    235264,
+    4706
+   ],
+   "rejected definite end on some paths": [
+    1982,
+    688
+   ],
+   "rejected end on no path": [
+    8772,
+    2438
+   ],
+   "rejected lost may": [
+    2037,
+    712
+   ],
+   "rejected missing and repeated result": [
+    153,
+    61
+   ],
+   "release at a holder drop": [
+    121,
+    66
+   ],
+   "release seen from fork": [
+    834,
+    419
+   ],
+   "several instructions False": [
+    19388,
+    4197
+   ],
+   "several instructions True": [
+    651,
+    308
+   ],
+   "unprojected scope": [
+    49824,
+    4610
+   ],
+   "variable outlives variant test": [
+    48,
+    41
+   ]
+  },
+  "hover-language": {
+   "hovers": [
+    326750,
+    4706
+   ],
+   "parsed with caption": [
+    326750,
+    4706
+   ],
+   "rejected extra prose": [
+    326750,
+    4706
+   ],
+   "sentences": [
+    360117,
+    4706
+   ],
+   "sign names": [
+    40503,
+    4587
+   ]
+  },
+  "paint": {
+   "counts": {
+    "caught omitted arrow": [
+     4673,
+     4673
+    ],
+    "caught omitted bracket": [
+     2554,
+     2554
+    ],
+    "caught omitted branch_line": [
+     2362,
+     2362
+    ],
+    "caught omitted call": [
+     4178,
+     4178
+    ],
+    "caught omitted closure_frame": [
+     531,
+     531
+    ],
+    "caught omitted code_line": [
+     4706,
+     4706
+    ],
+    "caught omitted dot": [
+     4704,
+     4704
+    ],
+    "caught omitted fn": [
+     4205,
+     4205
+    ],
+    "caught omitted header": [
+     4704,
+     4704
+    ],
+    "caught omitted line": [
+     4681,
+     4681
+    ],
+    "detected hidden arrow-group": [
+     4673,
+     4673
+    ],
+    "detected hidden arrow-head": [
+     4673,
+     4673
+    ],
+    "detected hidden arrow-shaft": [
+     4673,
+     4673
+    ],
+    "listed arrow": [
+     48142,
+     4673
+    ],
+    "listed bracket": [
+     10926,
+     2554
+    ],
+    "listed branch_line": [
+     11913,
+     2362
+    ],
+    "listed call": [
+     20914,
+     4178
+    ],
+    "listed closure_frame": [
+     844,
+     531
+    ],
+    "listed code_line": [
+     99260,
+     4706
+    ],
+    "listed dot": [
+     111691,
+     4704
+    ],
+    "listed fn": [
+     19149,
+     4205
+    ],
+    "listed header": [
+     36971,
+     4704
+    ],
+    "listed line": [
+     85178,
+     4681
+    ],
+    "pages": [
+     4706,
+     4706
+    ],
+    "painted arrow": [
+     48142,
+     4673
+    ],
+    "painted bracket": [
+     10926,
+     2554
+    ],
+    "painted branch_line": [
+     11913,
+     2362
+    ],
+    "painted call": [
+     20914,
+     4178
+    ],
+    "painted closure_frame": [
+     844,
+     531
+    ],
+    "painted code_line": [
+     99260,
+     4706
+    ],
+    "painted dot": [
+     111691,
+     4704
+    ],
+    "painted fn": [
+     19149,
+     4205
+    ],
+    "painted header": [
+     36971,
+     4704
+    ],
+    "painted line": [
+     85178,
+     4681
+    ],
+    "source tokens": [
+     138120,
+     4706
+    ]
+   },
+   "examples": [],
+   "rejected": 0
+  },
+  "previous_reader": {
+   "counts": {
+    "error accepted flipped flag": [
+     5,
+     4
+    ],
+    "error wrong certainty": [
+     13,
+     5
+    ],
+    "error wrong wire event": [
+     9,
+     5
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "{\"Access\":{\"at\":147,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, steps is assigned an i32.",
+       17
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "{\"Access\":{\"at\":79,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, title₂ is assigned a String.",
+       18
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "{\"Access\":{\"at\":59,\"index\":1}}",
+        null
+       ],
+       "ends_with borrows right immutably until it returns.",
+       24
+      ]
+     ],
+     [
+      "rv3_call_holder_review",
+      [
+       "alpha@b36_p0@L75:dot:borrow+return",
+       [
+        "{\"Access\":{\"at\":86,\"index\":1}}",
+        null
+       ],
+       "right isn’t used after this, so the immutable borrow of alpha ends here. alpha is borrowed immutably. The immutable borrow of alpha ends here.",
+       75
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        "{\"Access\":{\"at\":94,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, value₂ is assigned a u32.",
+       9
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "rv3_call_holder_review",
+      [
+       "alpha@b36_p0@L75:dot:borrow+return",
+       [
+        [
+         "BorrowEnds",
+         "{\"branch\":false,\"how\":\"Shared\",\"last\":null,\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"alpha\",\"var\":\"alpha\"}}",
+         null,
+         true
+        ],
+        [
+         "BorrowMade",
+         "{\"by\":\"ThisLine\",\"how\":\"Shared\",\"loan\":11,\"then\":\"Made\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"alpha\",\"var\":\"alpha\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowEnds",
+         "{\"branch\":false,\"how\":\"Shared\",\"last\":null,\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"alpha\",\"var\":\"alpha\"}}",
+         null,
+         false
+        ],
+        [
+         "BorrowMade",
+         "{\"by\":\"ThisLine\",\"how\":\"Shared\",\"loan\":11,\"then\":\"Made\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"alpha\",\"var\":\"alpha\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "prior_build": {
+   "counts": {
+    "error accepted flipped flag": [
+     5,
+     4
+    ],
+    "error incomplete operation": [
+     25,
+     3
+    ],
+    "error source region": [
+     100,
+     3
+    ],
+    "error wrong certainty": [
+     5,
+     4
+    ],
+    "error wrong wire event": [
+     5,
+     4
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+        "When ? succeeds",
+        false
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+        "When ? succeeds",
+        false
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+        null,
+        false
+       ]
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+        "When ? succeeds",
+        false
+       ]
+      ]
+     ]
+    ],
+    "error incomplete operation": [
+     [
+      "learner__enums_matches_filter",
+      [
+       19,
+       19,
+       [
+        [
+         71,
+         null
+        ],
+        [
+         94,
+         null
+        ],
+        [
+         73,
+         null
+        ]
+       ],
+       []
+      ]
+     ],
+     [
+      "learner__enums_matches_in_condition",
+      [
+       18,
+       16,
+       [
+        [
+         83,
+         null
+        ],
+        [
+         116,
+         null
+        ],
+        [
+         85,
+         null
+        ]
+       ],
+       []
+      ]
+     ],
+     [
+      "rv3_call_holder_review",
+      [
+       1,
+       26,
+       [
+        [
+         61,
+         null
+        ],
+        [
+         94,
+         null
+        ],
+        [
+         105,
+         null
+        ]
+       ],
+       []
+      ]
+     ]
+    ],
+    "error source region": [
+     [
+      "learner__enums_matches_filter",
+      [
+       52,
+       {
+        "Expansion": [
+         211,
+         255
+        ]
+       },
+       {
+        "Operation": [
+         4,
+         null,
+         [
+          211,
+          255
+         ]
+        ]
+       }
+      ]
+     ],
+     [
+      "learner__enums_matches_in_condition",
+      [
+       46,
+       {
+        "Expansion": [
+         171,
+         216
+        ]
+       },
+       {
+        "Operation": [
+         4,
+         null,
+         [
+          171,
+          216
+         ]
+        ]
+       }
+      ]
+     ],
+     [
+      "rv3_call_holder_review",
+      [
+       53,
+       {
+        "Expansion": [
+         1312,
+         1373
+        ]
+       },
+       {
+        "Operation": [
+         5,
+         null,
+         [
+          1312,
+          1373
+         ]
+        ]
+       }
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "{\"Access\":{\"at\":147,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, steps may be assigned an i32.",
+       17
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "{\"Access\":{\"at\":79,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, title₂ may be assigned a String.",
+       18
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "{\"Access\":{\"at\":59,\"index\":1}}",
+        null
+       ],
+       "ends_with may borrow right immutably until it returns.",
+       24
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        "{\"Access\":{\"at\":94,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, value₂ may be assigned a u32.",
+       9
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         false
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         true
+        ]
+       ]
+      ]
+     ],
+     [
+      "try_beside_closure",
+      [
+       "value₂@L9:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"u32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":13,\"projection\":[]},\"text\":\"value\\u2082\",\"var\":\"value\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "render": {
+   "counts": {
+    "5.states": 16720,
+    "arrow": 48142,
+    "bracket": 10926,
+    "bracket.no-claim": 898,
+    "branch_line": 11913,
+    "branch_line.no-claim": 1611,
+    "call": 20914,
+    "closure_frame": 844,
+    "dot": 111691,
+    "fn": 19149,
+    "header": 36971,
+    "header.no-claim": 1360,
+    "line": 85178,
+    "line.no-claim": 15109
+   },
+   "problems": {},
+   "programs": 4706,
+   "statuses": {
+    "ok": 4706
+   }
+  }
+ },
+ "rare": {
+  "checked": {
+   "additional exclusive projection": [
+    5,
+    1
+   ],
+   "alternative return can be skipped or repeated": [
+    7,
+    2
+   ],
+   "avoiding path": [
+    240,
+    25
+   ],
+   "avoiding path on named lane": [
+    2,
+    1
+   ],
+   "certain sign on companion": [
+    494,
+    69
+   ],
+   "change of join False to True": [
+    33,
+    7
+   ],
+   "change of join True to False": [
+    903,
+    69
+   ],
+   "change of join True to True": [
+    6,
+    2
+   ],
+   "change of lane None to When ? succeeds": [
+    3,
+    2
+   ],
+   "change of lane On each pass to None": [
+    5,
+    1
+   ],
+   "change of lane When ? succeeds to None": [
+    3,
+    1
+   ],
+   "confirmed intact member": [
+    5,
+    1
+   ],
+   "evaluation avoiding path": [
+    19,
+    6
+   ],
+   "evaluation avoiding path on named lane": [
+    1,
+    1
+   ],
+   "evaluation bindings checked before projection": [
+    653,
+    72
+   ],
+   "evaluation failure cannot weaken continuation": [
+    1,
+    1
+   ],
+   "evaluation lane After the last pass": [
+    1,
+    1
+   ],
+   "evaluation lane On each pass": [
+    6,
+    2
+   ],
+   "evaluation lane When ? returns early": [
+    47,
+    8
+   ],
+   "evaluation lane When ? succeeds": [
+    13,
+    8
+   ],
+   "evaluation lane limits domain": [
+    18,
+    8
+   ],
+   "evaluation lane written operand": [
+    9,
+    1
+   ],
+   "evaluation no avoiding path": [
+    2100,
+    72
+   ],
+   "evaluation only on a failing path": [
+    4,
+    2
+   ],
+   "evaluation operation with joined inputs": [
+    99,
+    14
+   ],
+   "evaluation rejected end on no path": [
+    118,
+    39
+   ],
+   "evaluation release at a holder drop": [
+    2,
+    1
+   ],
+   "evaluation several instructions False": [
+    365,
+    62
+   ],
+   "evaluation variable outlives variant test": [
+    17,
+    5
+   ],
+   "evaluation visits checked against the compiler": [
+    2309,
+    72
+   ],
+   "expression result, row possible False": [
+    11,
+    2
+   ],
+   "failure cannot weaken continuation": [
+    3,
+    2
+   ],
+   "from row False to operation True": [
+    1,
+    1
+   ],
+   "from row True to operation False": [
+    285,
+    24
+   ],
+   "lane After the last pass": [
+    1,
+    1
+   ],
+   "lane On each pass": [
+    8,
+    2
+   ],
+   "lane When ? returns early": [
+    44,
+    8
+   ],
+   "lane When ? succeeds": [
+    13,
+    8
+   ],
+   "lane limits domain": [
+    51,
+    8
+   ],
+   "member destruction": [
+    17,
+    2
+   ],
+   "no avoiding path": [
+    1813,
+    72
+   ],
+   "one return on every exit": [
+    5,
+    2
+   ],
+   "only on a failing path": [
+    5,
+    2
+   ],
+   "plain no lending": [
+    303,
+    39
+   ],
+   "possible no same-row join": [
+    13,
+    7
+   ],
+   "possible on signed event": [
+    10,
+    2
+   ],
+   "possible sign on companion": [
+    10,
+    2
+   ],
+   "rejected added may": [
+    3833,
+    72
+   ],
+   "rejected definite end on some paths": [
+    13,
+    7
+   ],
+   "rejected end on no path": [
+    116,
+    39
+   ],
+   "rejected lost may": [
+    42,
+    12
+   ],
+   "rejected missing and repeated result": [
+    11,
+    2
+   ],
+   "release at a holder drop": [
+    2,
+    1
+   ],
+   "release seen from fork": [
+    11,
+    7
+   ],
+   "several instructions False": [
+    357,
+    63
+   ],
+   "several instructions True": [
+    40,
+    9
+   ],
+   "unprojected scope": [
+    962,
+    72
+   ],
+   "variable outlives variant test": [
+    17,
+    5
+   ]
+  },
+  "hover-language": {
+   "hovers": [
+    5120,
+    72
+   ],
+   "parsed with caption": [
+    5120,
+    72
+   ],
+   "rejected extra prose": [
+    5120,
+    72
+   ],
+   "sentences": [
+    5913,
+    72
+   ],
+   "sign names": [
+    494,
+    69
+   ]
+  },
+  "paint": {
+   "counts": {
+    "caught omitted arrow": [
+     72,
+     72
+    ],
+    "caught omitted bracket": [
+     31,
+     31
+    ],
+    "caught omitted branch_line": [
+     23,
+     23
+    ],
+    "caught omitted call": [
+     50,
+     50
+    ],
+    "caught omitted closure_frame": [
+     17,
+     17
+    ],
+    "caught omitted code_line": [
+     72,
+     72
+    ],
+    "caught omitted dot": [
+     72,
+     72
+    ],
+    "caught omitted fn": [
+     66,
+     66
+    ],
+    "caught omitted header": [
+     72,
+     72
+    ],
+    "caught omitted line": [
+     72,
+     72
+    ],
+    "detected hidden arrow-group": [
+     72,
+     72
+    ],
+    "detected hidden arrow-head": [
+     72,
+     72
+    ],
+    "detected hidden arrow-shaft": [
+     72,
+     72
+    ],
+    "listed arrow": [
+     892,
+     72
+    ],
+    "listed bracket": [
+     111,
+     31
+    ],
+    "listed branch_line": [
+     179,
+     23
+    ],
+    "listed call": [
+     204,
+     50
+    ],
+    "listed closure_frame": [
+     30,
+     17
+    ],
+    "listed code_line": [
+     1409,
+     72
+    ],
+    "listed dot": [
+     1798,
+     72
+    ],
+    "listed fn": [
+     287,
+     66
+    ],
+    "listed header": [
+     600,
+     72
+    ],
+    "listed line": [
+     1467,
+     72
+    ],
+    "pages": [
+     72,
+     72
+    ],
+    "painted arrow": [
+     892,
+     72
+    ],
+    "painted bracket": [
+     111,
+     31
+    ],
+    "painted branch_line": [
+     179,
+     23
+    ],
+    "painted call": [
+     204,
+     50
+    ],
+    "painted closure_frame": [
+     30,
+     17
+    ],
+    "painted code_line": [
+     1409,
+     72
+    ],
+    "painted dot": [
+     1798,
+     72
+    ],
+    "painted fn": [
+     287,
+     66
+    ],
+    "painted header": [
+     600,
+     72
+    ],
+    "painted line": [
+     1467,
+     72
+    ],
+    "source tokens": [
+     1846,
+     72
+    ]
+   },
+   "examples": [],
+   "rejected": 0
+  },
+  "previous_reader": {
+   "counts": {
+    "error accepted flipped flag": [
+     10,
+     1
+    ],
+    "error wrong certainty": [
+     11,
+     1
+    ],
+    "error wrong wire event": [
+     11,
+     1
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       4
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "prior_build": {
+   "counts": {},
+   "examples": {}
+  },
+  "render": {
+   "counts": {
+    "5.states": 406,
+    "arrow": 892,
+    "bracket": 111,
+    "bracket.no-claim": 13,
+    "branch_line": 179,
+    "branch_line.no-claim": 55,
+    "call": 204,
+    "closure_frame": 30,
+    "dot": 1798,
+    "fn": 287,
+    "header": 600,
+    "header.no-claim": 29,
+    "line": 1467,
+    "line.no-claim": 351
+   },
+   "problems": {},
+   "programs": 72,
+   "statuses": {
+    "ok": 72
+   }
+  }
+ },
+ "samples1": {
+  "checked": {
+   "avoiding path": [
+    951,
+    598
+   ],
+   "certain sign on companion": [
+    376,
+    376
+   ],
+   "change of join False to True": [
+    191,
+    86
+   ],
+   "change of join True to False": [
+    1094,
+    406
+   ],
+   "change of join True to True": [
+    148,
+    87
+   ],
+   "evaluation avoiding path": [
+    932,
+    458
+   ],
+   "evaluation bindings checked before projection": [
+    2356,
+    770
+   ],
+   "evaluation failure cannot weaken continuation": [
+    36,
+    36
+   ],
+   "evaluation lane limits domain": [
+    208,
+    150
+   ],
+   "evaluation lane written operand": [
+    208,
+    150
+   ],
+   "evaluation no avoiding path": [
+    5778,
+    770
+   ],
+   "evaluation only on a failing path": [
+    262,
+    140
+   ],
+   "evaluation operation with joined inputs": [
+    3626,
+    656
+   ],
+   "evaluation rejected end on no path": [
+    46,
+    46
+   ],
+   "evaluation several instructions False": [
+    948,
+    770
+   ],
+   "evaluation several instructions True": [
+    132,
+    132
+   ],
+   "evaluation visits checked against the compiler": [
+    6714,
+    770
+   ],
+   "failure cannot weaken continuation": [
+    43,
+    43
+   ],
+   "from row False to operation True": [
+    322,
+    223
+   ],
+   "from row True to operation False": [
+    282,
+    228
+   ],
+   "no avoiding path": [
+    5972,
+    770
+   ],
+   "only on a failing path": [
+    131,
+    70
+   ],
+   "plain no lending": [
+    46,
+    46
+   ],
+   "possible on signed event": [
+    440,
+    420
+   ],
+   "possible sign on companion": [
+    440,
+    420
+   ],
+   "rejected added may": [
+    9470,
+    770
+   ],
+   "rejected end on no path": [
+    46,
+    46
+   ],
+   "rejected lost may": [
+    1454,
+    458
+   ],
+   "several instructions False": [
+    1006,
+    770
+   ],
+   "several instructions True": [
+    73,
+    73
+   ],
+   "unprojected scope": [
+    3080,
+    770
+   ]
+  },
+  "previous_reader": {
+   "counts": {
+    "error accepted flipped flag": [
+     304,
+     138
+    ],
+    "error incomplete operation": [
+     150,
+     58
+    ],
+    "error source region": [
+     86,
+     58
+    ],
+    "error wrong certainty": [
+     306,
+     138
+    ],
+    "error wrong wire event": [
+     306,
+     138
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "macro_operand_0072",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0073",
+      [
+       "x@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0076",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0077",
+      [
+       "x@L3:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0078",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0079",
+      [
+       "x@L3:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0082",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0083",
+      [
+       "x@L5:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0084",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0085",
+      [
+       "x@L5:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ]
+    ],
+    "error incomplete operation": [
+     [
+      "macro_operand_0074",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         9,
+         null
+        ],
+        [
+         19,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0075",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         9,
+         null
+        ],
+        [
+         19,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0124",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         25,
+         null
+        ],
+        [
+         26,
+         null
+        ],
+        [
+         32,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0125",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         25,
+         null
+        ],
+        [
+         26,
+         null
+        ],
+        [
+         32,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0130",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         9,
+         null
+        ],
+        [
+         19,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0131",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         9,
+         null
+        ],
+        [
+         19,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0134",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         23,
+         null
+        ],
+        [
+         7,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0135",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         23,
+         null
+        ],
+        [
+         7,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0136",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         26,
+         null
+        ],
+        [
+         9,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0137",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         26,
+         null
+        ],
+        [
+         9,
+         null
+        ],
+        [
+         8,
+         null
+        ]
+       ]
+      ]
+     ]
+    ],
+    "error source region": [
+     [
+      "macro_operand_0074",
+      [
+       19,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         84
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0075",
+      [
+       19,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         98
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0124",
+      [
+       32,
+       {
+        "Operation": [
+         0,
+         [
+          1,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         110
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0125",
+      [
+       32,
+       {
+        "Operation": [
+         0,
+         [
+          1,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         126
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0130",
+      [
+       19,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         84
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0131",
+      [
+       19,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         98
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0134",
+      [
+       23,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         92
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0135",
+      [
+       23,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         108
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0136",
+      [
+       26,
+       {
+        "Operation": [
+         0,
+         [
+          2,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         111
+        ]
+       }
+      ]
+     ],
+     [
+      "macro_operand_0137",
+      [
+       26,
+       {
+        "Operation": [
+         0,
+         [
+          2,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         125
+        ]
+       }
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "macro_operand_0072",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "macro_operand_0073",
+      [
+       "x@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       4
+      ]
+     ],
+     [
+      "macro_operand_0076",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "macro_operand_0077",
+      [
+       "x@L3:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       3
+      ]
+     ],
+     [
+      "macro_operand_0078",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":9,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "macro_operand_0079",
+      [
+       "x@L3:dot:borrow",
+       [
+        "{\"Access\":{\"at\":9,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       3
+      ]
+     ],
+     [
+      "macro_operand_0082",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":27,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "macro_operand_0083",
+      [
+       "x@L5:dot:borrow",
+       [
+        "{\"Access\":{\"at\":27,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       5
+      ]
+     ],
+     [
+      "macro_operand_0084",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":25,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "macro_operand_0085",
+      [
+       "x@L5:dot:borrow",
+       [
+        "{\"Access\":{\"at\":25,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       5
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "macro_operand_0072",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0073",
+      [
+       "x@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0076",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0077",
+      [
+       "x@L3:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0078",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0079",
+      [
+       "x@L3:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0082",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0083",
+      [
+       "x@L5:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0084",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_operand_0085",
+      [
+       "x@L5:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":0,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "render": {
+   "counts": {
+    "5.states": 3533,
+    "arrow": 2402,
+    "bracket": 70,
+    "bracket.no-claim": 53,
+    "branch_line": 718,
+    "branch_line.no-claim": 258,
+    "call": 770,
+    "dot": 6725,
+    "fn": 46,
+    "header": 2356,
+    "line": 7008,
+    "line.no-claim": 3275
+   },
+   "problems": {},
+   "programs": 770,
+   "statuses": {
+    "ok": 770
+   }
+  },
+  "verified": {
+   "diff": [],
+   "problems": [],
+   "rejected": {
+    "borrow": 770,
+    "callee": 770,
+    "loan": 770,
+    "receiver": 770,
+    "reference": 770
+   },
+   "total": {
+    "calls": 770,
+    "distinct dots": 770,
+    "labels": 770,
+    "numbered loan": 770,
+    "pages": 770,
+    "repeated calls": 0,
+    "repeated labels": 0
+   }
+  }
+ },
+ "samples2": {
+  "checked": {
+   "avoiding path": [
+    2192,
+    1273
+   ],
+   "certain sign on companion": [
+    770,
+    770
+   ],
+   "change of join False to True": [
+    798,
+    308
+   ],
+   "change of join True to False": [
+    2609,
+    946
+   ],
+   "change of join True to True": [
+    385,
+    198
+   ],
+   "evaluation avoiding path": [
+    1970,
+    834
+   ],
+   "evaluation avoiding path on named lane": [
+    66,
+    66
+   ],
+   "evaluation bindings checked before projection": [
+    5076,
+    1540
+   ],
+   "evaluation failure cannot weaken continuation": [
+    94,
+    94
+   ],
+   "evaluation lane limits domain": [
+    1136,
+    554
+   ],
+   "evaluation lane written operand": [
+    1136,
+    554
+   ],
+   "evaluation no avoiding path": [
+    11774,
+    1540
+   ],
+   "evaluation only on a failing path": [
+    110,
+    70
+   ],
+   "evaluation operation with joined inputs": [
+    9764,
+    1424
+   ],
+   "evaluation rejected end on no path": [
+    316,
+    140
+   ],
+   "evaluation several instructions False": [
+    1800,
+    1540
+   ],
+   "evaluation several instructions True": [
+    522,
+    454
+   ],
+   "evaluation visits checked against the compiler": [
+    14774,
+    1540
+   ],
+   "failure cannot weaken continuation": [
+    75,
+    74
+   ],
+   "from row False to operation True": [
+    762,
+    436
+   ],
+   "from row True to operation False": [
+    735,
+    498
+   ],
+   "no avoiding path": [
+    12605,
+    1540
+   ],
+   "only on a failing path": [
+    55,
+    35
+   ],
+   "plain no lending": [
+    948,
+    140
+   ],
+   "possible on signed event": [
+    805,
+    770
+   ],
+   "possible sign on companion": [
+    840,
+    770
+   ],
+   "rejected added may": [
+    20546,
+    1540
+   ],
+   "rejected end on no path": [
+    316,
+    140
+   ],
+   "rejected lost may": [
+    3121,
+    834
+   ],
+   "several instructions False": [
+    2059,
+    1540
+   ],
+   "several instructions True": [
+    334,
+    295
+   ],
+   "unprojected scope": [
+    6300,
+    1540
+   ]
+  },
+  "previous_reader": {
+   "counts": {
+    "error accepted flipped flag": [
+     1289,
+     524
+    ],
+    "error incomplete operation": [
+     618,
+     250
+    ],
+    "error source region": [
+     5252,
+     250
+    ],
+    "error wrong certainty": [
+     1350,
+     524
+    ],
+    "error wrong wire event": [
+     1310,
+     524
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "nested_operand_0008",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0009",
+      [
+       "x@L3:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0018",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0019",
+      [
+       "x@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0028",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0029",
+      [
+       "x@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0038",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0039",
+      [
+       "x@L3:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0048",
+      [
+       "x@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0049",
+      [
+       "x@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+        null,
+        true
+       ]
+      ]
+     ]
+    ],
+    "error incomplete operation": [
+     [
+      "nested_operand_0140",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         24,
+         null
+        ],
+        [
+         23,
+         null
+        ],
+        [
+         21,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0141",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         24,
+         null
+        ],
+        [
+         23,
+         null
+        ],
+        [
+         21,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0142",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         33,
+         null
+        ],
+        [
+         34,
+         null
+        ],
+        [
+         32,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0143",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         33,
+         null
+        ],
+        [
+         34,
+         null
+        ],
+        [
+         32,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0144",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         15,
+         null
+        ],
+        [
+         27,
+         null
+        ],
+        [
+         14,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0145",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         15,
+         null
+        ],
+        [
+         27,
+         null
+        ],
+        [
+         14,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0146",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         31,
+         null
+        ],
+        [
+         29,
+         null
+        ],
+        [
+         30,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0147",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         31,
+         null
+        ],
+        [
+         29,
+         null
+        ],
+        [
+         30,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0190",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         39,
+         null
+        ],
+        [
+         40,
+         null
+        ],
+        [
+         41,
+         null
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0191",
+      [
+       1,
+       1,
+       [],
+       [
+        [
+         39,
+         null
+        ],
+        [
+         40,
+         null
+        ],
+        [
+         41,
+         null
+        ]
+       ]
+      ]
+     ]
+    ],
+    "error source region": [
+     [
+      "nested_operand_0140",
+      [
+       21,
+       {
+        "Operation": [
+         0,
+         null,
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         90
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0141",
+      [
+       21,
+       {
+        "Operation": [
+         0,
+         null,
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         104
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0142",
+      [
+       32,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         99
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0143",
+      [
+       32,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         115
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0144",
+      [
+       27,
+       {
+        "Operation": [
+         0,
+         [
+          1,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         98
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0145",
+      [
+       27,
+       {
+        "Operation": [
+         0,
+         [
+          1,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         114
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0146",
+      [
+       29,
+       {
+        "Operation": [
+         0,
+         [
+          2,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         117
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0147",
+      [
+       29,
+       {
+        "Operation": [
+         0,
+         [
+          2,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         131
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0190",
+      [
+       39,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         116
+        ]
+       }
+      ]
+     ],
+     [
+      "nested_operand_0191",
+      [
+       39,
+       {
+        "Operation": [
+         0,
+         [
+          0,
+          "Body"
+         ],
+         [
+          0,
+          0
+         ]
+        ]
+       },
+       {
+        "Expansion": [
+         55,
+         132
+        ]
+       }
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "nested_operand_0008",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":11,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "nested_operand_0009",
+      [
+       "x@L3:dot:borrow",
+       [
+        "{\"Access\":{\"at\":11,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       3
+      ]
+     ],
+     [
+      "nested_operand_0018",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":30,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "nested_operand_0019",
+      [
+       "x@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":30,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       4
+      ]
+     ],
+     [
+      "nested_operand_0028",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":20,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "nested_operand_0029",
+      [
+       "x@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":20,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       4
+      ]
+     ],
+     [
+      "nested_operand_0038",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":22,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "nested_operand_0039",
+      [
+       "x@L3:dot:borrow",
+       [
+        "{\"Access\":{\"at\":22,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       3
+      ]
+     ],
+     [
+      "nested_operand_0048",
+      [
+       "x@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":22,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "nested_operand_0049",
+      [
+       "x@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":22,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows x immutably until it returns.",
+       4
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "nested_operand_0008",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0009",
+      [
+       "x@L3:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0018",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0019",
+      [
+       "x@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0028",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0029",
+      [
+       "x@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0038",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0039",
+      [
+       "x@L3:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0048",
+      [
+       "x@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "nested_operand_0049",
+      [
+       "x@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":1,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"x\",\"var\":\"x\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "render": {
+   "counts": {
+    "5.states": 7918,
+    "arrow": 5252,
+    "branch_line": 1107,
+    "branch_line.no-claim": 253,
+    "call": 1575,
+    "closure_frame": 140,
+    "dot": 14534,
+    "header": 5076,
+    "line": 15355,
+    "line.no-claim": 7665
+   },
+   "problems": {},
+   "programs": 1540,
+   "statuses": {
+    "ok": 1540
+   }
+  },
+  "verified": {
+   "diff": [],
+   "problems": [],
+   "rejected": {
+    "borrow": 1610,
+    "callee": 1610,
+    "capture": 140,
+    "loan": 1470,
+    "name": 140,
+    "receiver": 1610,
+    "reference": 1610,
+    "shared reference": 140
+   },
+   "total": {
+    "calls": 1610,
+    "distinct dots": 1575,
+    "labels": 1575,
+    "no loan number": 140,
+    "numbered loan": 1470,
+    "pages": 1540,
+    "repeated calls": 70,
+    "repeated labels": 35
+   }
+  }
+ },
+ "selected": {
+  "checked": {
+   "alternative return can be skipped or repeated": [
+    11,
+    6
+   ],
+   "avoiding path": [
+    1776,
+    336
+   ],
+   "avoiding path on named lane": [
+    77,
+    24
+   ],
+   "certain sign on companion": [
+    4858,
+    600
+   ],
+   "change of join False to True": [
+    192,
+    78
+   ],
+   "change of join True to False": [
+    7190,
+    544
+   ],
+   "change of join True to True": [
+    12,
+    5
+   ],
+   "change of lane None to After the last pass": [
+    2,
+    1
+   ],
+   "change of lane None to When ? returns early": [
+    2,
+    1
+   ],
+   "change of lane None to When ? succeeds": [
+    41,
+    18
+   ],
+   "change of lane On each pass to After the last pass": [
+    25,
+    9
+   ],
+   "change of lane On each pass to None": [
+    40,
+    15
+   ],
+   "change of lane On each pass to When ? succeeds": [
+    24,
+    13
+   ],
+   "change of lane When ? succeeds to None": [
+    70,
+    18
+   ],
+   "evaluation avoiding path": [
+    229,
+    96
+   ],
+   "evaluation avoiding path on named lane": [
+    4,
+    4
+   ],
+   "evaluation bindings checked before projection": [
+    5117,
+    610
+   ],
+   "evaluation failure cannot weaken continuation": [
+    8,
+    6
+   ],
+   "evaluation lane After the last pass": [
+    38,
+    26
+   ],
+   "evaluation lane On each pass": [
+    180,
+    85
+   ],
+   "evaluation lane When ? returns early": [
+    968,
+    155
+   ],
+   "evaluation lane When ? succeeds": [
+    309,
+    120
+   ],
+   "evaluation lane limits domain": [
+    195,
+    107
+   ],
+   "evaluation lane written operand": [
+    31,
+    8
+   ],
+   "evaluation no avoiding path": [
+    16356,
+    610
+   ],
+   "evaluation only on a failing path": [
+    22,
+    15
+   ],
+   "evaluation operation with joined inputs": [
+    655,
+    213
+   ],
+   "evaluation rejected end on no path": [
+    1282,
+    277
+   ],
+   "evaluation release at a holder drop": [
+    24,
+    12
+   ],
+   "evaluation several instructions False": [
+    2698,
+    556
+   ],
+   "evaluation several instructions True": [
+    2,
+    2
+   ],
+   "evaluation variable outlives variant test": [
+    19,
+    10
+   ],
+   "evaluation visits checked against the compiler": [
+    18462,
+    610
+   ],
+   "expression result, row possible False": [
+    37,
+    13
+   ],
+   "failure cannot weaken continuation": [
+    13,
+    8
+   ],
+   "from row False to operation True": [
+    73,
+    25
+   ],
+   "from row True to operation False": [
+    1877,
+    307
+   ],
+   "lane After the last pass": [
+    20,
+    18
+   ],
+   "lane On each pass": [
+    229,
+    86
+   ],
+   "lane When ? returns early": [
+    774,
+    154
+   ],
+   "lane When ? succeeds": [
+    318,
+    128
+   ],
+   "lane limits domain": [
+    970,
+    155
+   ],
+   "member destruction": [
+    5,
+    3
+   ],
+   "no avoiding path": [
+    14488,
+    610
+   ],
+   "one return on every exit": [
+    13,
+    13
+   ],
+   "only on a failing path": [
+    22,
+    13
+   ],
+   "plain different place": [
+    1,
+    1
+   ],
+   "plain limit": [
+    32,
+    7
+   ],
+   "plain no lending": [
+    2702,
+    275
+   ],
+   "plain same loan on other way": [
+    24,
+    5
+   ],
+   "plain ways differ": [
+    25,
+    6
+   ],
+   "possible after join": [
+    6,
+    1
+   ],
+   "possible no limit behind join": [
+    7,
+    4
+   ],
+   "possible no same-row join": [
+    401,
+    108
+   ],
+   "possible on signed event": [
+    48,
+    15
+   ],
+   "possible sign on companion": [
+    49,
+    15
+   ],
+   "rejected added may": [
+    31072,
+    610
+   ],
+   "rejected definite end on some paths": [
+    295,
+    112
+   ],
+   "rejected end on no path": [
+    1182,
+    277
+   ],
+   "rejected lost may": [
+    440,
+    144
+   ],
+   "rejected missing and repeated result": [
+    37,
+    13
+   ],
+   "release at a holder drop": [
+    24,
+    12
+   ],
+   "release seen from fork": [
+    146,
+    81
+   ],
+   "several instructions False": [
+    2746,
+    571
+   ],
+   "several instructions True": [
+    219,
+    100
+   ],
+   "unprojected scope": [
+    7467,
+    604
+   ],
+   "variable outlives variant test": [
+    19,
+    10
+   ]
+  },
+  "previous_reader": {
+   "counts": {
+    "error accepted flipped flag": [
+     55,
+     12
+    ],
+    "error wrong certainty": [
+     58,
+     12
+    ],
+    "error wrong wire event": [
+     57,
+     12
+    ]
+   },
+   "examples": {
+    "error accepted flipped flag": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ],
+     [
+      "event_on_condition",
+      [
+       "a@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "later_argument",
+      [
+       "z@L3:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ],
+     [
+      "macro_gate",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "scope_hidden",
+      [
+       "second@L2:dot:acquire",
+       [
+        "GetsNew",
+        "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"second\",\"var\":\"second\"}}",
+        "When ? succeeds",
+        true
+       ]
+      ]
+     ],
+     [
+      "scope_of_test",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":3,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ],
+     [
+      "scope_of_test_next",
+      [
+       "a@b3_p0@L5:dot:borrow",
+       [
+        "BorrowMade",
+        "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":6,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+        null,
+        true
+       ]
+      ]
+     ]
+    ],
+    "error wrong certainty": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        "{\"Access\":{\"at\":147,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, steps is assigned an i32.",
+       17
+      ]
+     ],
+     [
+      "event_on_condition",
+      [
+       "a@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":17,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "later_argument",
+      [
+       "z@L3:dot:borrow",
+       [
+        "{\"Access\":{\"at\":80,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows z immutably until it returns.",
+       3
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        "{\"Access\":{\"at\":79,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, title₂ is assigned a String.",
+       18
+      ]
+     ],
+     [
+      "macro_gate",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       4
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        "{\"Access\":{\"at\":59,\"index\":1}}",
+        null
+       ],
+       "ends_with borrows right immutably until it returns.",
+       24
+      ]
+     ],
+     [
+      "scope_hidden",
+      [
+       "second@L2:dot:acquire",
+       [
+        "{\"Access\":{\"at\":67,\"index\":0}}",
+        null
+       ],
+       "When ? succeeds, second is assigned a String.",
+       2
+      ]
+     ],
+     [
+      "scope_of_test",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        "{\"Access\":{\"at\":6,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       2
+      ]
+     ],
+     [
+      "scope_of_test_next",
+      [
+       "a@b3_p0@L5:dot:borrow",
+       [
+        "{\"Access\":{\"at\":68,\"index\":1}}",
+        null
+       ],
+       "is_empty borrows a immutably until it returns.",
+       5
+      ]
+     ]
+    ],
+    "error wrong wire event": [
+     [
+      "c4__input_command",
+      [
+       "steps@L17:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":28,\"projection\":[]},\"text\":\"steps\",\"var\":\"steps\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "event_on_condition",
+      [
+       "a@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "later_argument",
+      [
+       "z@L3:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"z\",\"var\":\"z\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "learner__question_inside_argument",
+      [
+       "title₂@L18:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":12,\"projection\":[]},\"text\":\"title\\u2082\",\"var\":\"title\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "macro_gate",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "operands_in_macros",
+      [
+       "a@b3_p0@L4:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":5,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "p4_owner_segments",
+      [
+       "right@L24:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"ends_with\"},\"how\":\"Shared\",\"loan\":4,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"right\",\"var\":\"right\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "scope_hidden",
+      [
+       "second@L2:dot:acquire",
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"second\",\"var\":\"second\"}}",
+         "When ? succeeds",
+         true
+        ]
+       ],
+       [
+        [
+         "GetsNew",
+         "{\"noun\":\"String\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":4,\"projection\":[]},\"text\":\"second\",\"var\":\"second\"}}",
+         "When ? succeeds",
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "scope_of_test",
+      [
+       "a@b3_p0@L2:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":3,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":3,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ],
+     [
+      "scope_of_test_next",
+      [
+       "a@b3_p0@L5:dot:borrow",
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":6,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         true
+        ]
+       ],
+       [
+        [
+         "BorrowMade",
+         "{\"by\":{\"Call\":\"is_empty\"},\"how\":\"Shared\",\"loan\":6,\"then\":\"OnlyHere\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}}",
+         null,
+         false
+        ]
+       ]
+      ]
+     ]
+    ]
+   }
+  },
+  "render": {
+   "counts": {
+    "5.states": 3456,
+    "arrow": 6572,
+    "bracket": 1245,
+    "bracket.no-claim": 154,
+    "branch_line": 1954,
+    "branch_line.no-claim": 368,
+    "call": 2493,
+    "closure_frame": 101,
+    "dot": 14156,
+    "fn": 2300,
+    "header": 4643,
+    "header.no-claim": 201,
+    "line": 11475,
+    "line.no-claim": 3088
+   },
+   "problems": {},
+   "programs": 610,
+   "statuses": {
+    "ok": 610
+   }
+  }
+ }
+}

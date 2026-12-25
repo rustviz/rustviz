@@ -1,0 +1,628 @@
+{
+ "joint": {
+  "missed": [],
+  "rejected": {
+   "missing exit": 100,
+   "missing incoming edge": 100,
+   "missing pin": 100,
+   "missing predecessor at join": 100,
+   "missing step": 100,
+   "predecessor after use": 100,
+   "unearned exit": 100,
+   "unintended duplicate": 100,
+   "unreachable repeat": 100,
+   "wrong jump": 100,
+   "wrong storage": 100
+  },
+  "witnesses": {
+   "missing exit": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "missing incoming edge": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing pin": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "pins changed before layout",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "missing predecessor at join": [
+    "rare_argument_of_failing_operation.json.gz",
+    6,
+    0,
+    1,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing step": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "predecessor after use": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "unearned exit": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "unintended duplicate": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "pins changed before layout",
+    [
+     "pins changed before layout"
+    ]
+   ],
+   "unreachable repeat": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "repeated or empty operation",
+    [
+     "repeated or empty operation"
+    ]
+   ],
+   "wrong jump": [
+    "rare_body_selection.json.gz",
+    12,
+    2,
+    68,
+    "unknown visit",
+    [
+     "unknown visit"
+    ]
+   ],
+   "wrong storage": [
+    "rare_adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ]
+  }
+ },
+ "rare": {
+  "missed": [],
+  "rejected": {
+   "missing exit": 100,
+   "missing incoming edge": 100,
+   "missing pin": 100,
+   "missing predecessor at join": 28,
+   "missing step": 100,
+   "predecessor after use": 100,
+   "unearned exit": 100,
+   "unintended duplicate": 100,
+   "unreachable repeat": 100,
+   "wrong jump": 100,
+   "wrong storage": 100
+  },
+  "witnesses": {
+   "missing exit": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "missing incoming edge": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing pin": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "pins changed before layout",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "missing predecessor at join": [
+    "argument_of_failing_operation.json.gz",
+    6,
+    0,
+    1,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing step": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "predecessor after use": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "unearned exit": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "unintended duplicate": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "pins changed before layout",
+    [
+     "pins changed before layout"
+    ]
+   ],
+   "unreachable repeat": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    8,
+    "repeated or empty operation",
+    [
+     "repeated or empty operation"
+    ]
+   ],
+   "wrong jump": [
+    "body_selection.json.gz",
+    12,
+    2,
+    68,
+    "unknown visit",
+    [
+     "unknown visit"
+    ]
+   ],
+   "wrong storage": [
+    "adjacent_captures.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ]
+  }
+ },
+ "samples1": {
+  "missed": [],
+  "rejected": {
+   "missing exit": 100,
+   "missing incoming edge": 100,
+   "missing pin": 100,
+   "missing predecessor at join": 100,
+   "missing step": 100,
+   "predecessor after use": 100,
+   "unearned exit": 100,
+   "unintended duplicate": 100,
+   "unreachable repeat": 100,
+   "wrong storage": 100
+  },
+  "witnesses": {
+   "missing exit": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "missing incoming edge": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing pin": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "missing predecessor at join": [
+    "macro_operand_0010.json.gz",
+    3,
+    1,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing step": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "predecessor after use": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "unearned exit": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "unintended duplicate": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout"
+    ]
+   ],
+   "unreachable repeat": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "repeated or empty operation",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "wrong storage": [
+    "macro_operand_0000.json.gz",
+    3,
+    0,
+    2,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ]
+  }
+ },
+ "samples2": {
+  "missed": [],
+  "rejected": {
+   "missing exit": 100,
+   "missing incoming edge": 100,
+   "missing pin": 100,
+   "missing predecessor at join": 100,
+   "missing step": 100,
+   "predecessor after use": 100,
+   "unearned exit": 100,
+   "unintended duplicate": 100,
+   "unreachable repeat": 100,
+   "wrong storage": 100
+  },
+  "witnesses": {
+   "missing exit": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "missing incoming edge": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing pin": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "missing predecessor at join": [
+    "nested_operand_0008.json.gz",
+    3,
+    0,
+    1,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing step": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "predecessor after use": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "unearned exit": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "unintended duplicate": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout"
+    ]
+   ],
+   "unreachable repeat": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "repeated or empty operation",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "wrong storage": [
+    "nested_operand_0000.json.gz",
+    3,
+    0,
+    3,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ]
+  }
+ },
+ "selected": {
+  "missed": [],
+  "rejected": {
+   "missing exit": 100,
+   "missing incoming edge": 100,
+   "missing pin": 100,
+   "missing predecessor at join": 100,
+   "missing step": 100,
+   "predecessor after use": 100,
+   "unearned exit": 100,
+   "unintended duplicate": 100,
+   "unreachable repeat": 100,
+   "wrong jump": 100,
+   "wrong storage": 100
+  },
+  "witnesses": {
+   "missing exit": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    0,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "missing incoming edge": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing pin": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "missing predecessor at join": [
+    "argument_of_failing_operation.json.gz",
+    6,
+    0,
+    1,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "missing step": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "predecessor after use": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ],
+   "unearned exit": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "operation exit",
+    [
+     "operation exit"
+    ]
+   ],
+   "unintended duplicate": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    0,
+    "pins changed before layout",
+    [
+     "pins changed before layout"
+    ]
+   ],
+   "unreachable repeat": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "repeated or empty operation",
+    [
+     "pins changed before layout",
+     "repeated or empty operation"
+    ]
+   ],
+   "wrong jump": [
+    "aggregate_operand_loans_1657.json.gz",
+    26,
+    1,
+    14,
+    "unknown visit",
+    [
+     "unknown visit"
+    ]
+   ],
+   "wrong storage": [
+    "aggregate_operand_loans_1657.json.gz",
+    17,
+    0,
+    8,
+    "operation input",
+    [
+     "operation input"
+    ]
+   ]
+  }
+ }
+}

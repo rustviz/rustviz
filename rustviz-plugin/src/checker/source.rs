@@ -296,7 +296,7 @@ impl BodySource {
         let Some(id)=s.statement else {return Region::Outside([s.span.lo().0,s.span.hi().0])};
         // An invisible choice made by a library macro belongs to
         // its invocation. There is no arm a reader can point to.
-        if let Some(pos)=self.forks.expansion(s.span) {return Region::Expansion(pos)}
+        if let Some(pos)=self.forks.expansion(n) {return Region::Expansion(pos)}
         let arm=self.arm_phase(s);
         // Each operand is evaluated on its own piece of written
         // source. A result following a nested poll or a guard starts
@@ -309,16 +309,24 @@ impl BodySource {
     /// Inside a written arm its own source identifies the path.
     /// Only an implicit alternative needs a separate introduction.
     pub fn lane(&self,arms:&[usize],at:Point)->Option<Case> {
+        self.lane_arm(arms,at).and_then(|id|self.arms[id].lane)
+    }
+
+    /// Different decisions can have the same heading. In f(g(x)?)?,
+    /// the inner success still allows the outer call to return early.
+    pub fn lane_arm(&self,arms:&[usize],at:Point)->Option<usize> {
         let site=self.sites.get(at)?;
         for &i in arms.iter().rev() {
             let a=&self.arms[i];
-            let Some(lane)=a.lane else {
-                if !a.span.is_empty() {return None;}
-                continue
-            };
+            if a.lane.is_none() {
+                if a.span.is_empty() {continue;}
+                // An arm written inside a macro argument identifies
+                // the way to this operand, but introduces no heading.
+                return self.forks.argument(at,a.decision).then_some(i);
+            }
             let direct=contains(site.span,a.decision) || site.statement.is_none() && contains(a.decision,site.span);
             let same=site.statement.is_some_and(|id|contains(self.ops.written[id.0].span,a.decision));
-            if direct || same {return Some(lane)}
+            if direct || same {return Some(i)}
         }
         None
     }
@@ -387,9 +395,9 @@ impl BodySource {
             if !arms.iter().any(|&i|self.arms[i].group==self.arms[id].group) {arms.push(id);}
         }
     }
-    pub fn occurrence(&self,arms:&mut Vec<usize>,at:Point,jump:Option<Point>)->Option<Case> {
+    pub fn occurrence(&self,arms:&mut Vec<usize>,at:Point,jump:Option<Point>)->Option<usize> {
         if let Some(n)=jump {*arms=self.sites[n].arms.clone();}
-        self.lane(arms,jump.unwrap_or(at))
+        self.lane_arm(arms,jump.unwrap_or(at))
     }
     pub fn following(&self,e:Way) -> &BTreeSet<At> {&self.next[e]}
     pub fn visible(&self,e:Way) -> bool {!self.following(e).is_empty()}
@@ -1026,7 +1034,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

@@ -86,24 +86,46 @@ impl Choices {
         let &(scope,_,kind)=self.0.iter().filter(|(scope,_,kind)|
             matches!(kind,ForkKind::For|ForkKind::While|ForkKind::Loop) && contains(*scope,at))
             .min_by_key(|(scope,_,_)|size(*scope))?;
-        Some(WrittenFork{kind,source:[scope.lo().0,scope.hi().0]})
+        Some(WrittenFork{kind,source:[scope.lo().0,scope.hi().0],implicit:None})
     }
 
     fn at(&self,span:Span)->Option<WrittenFork> {
         let at=original(span);
-        let &(scope,_,kind)=self.0.iter()
+        let &(scope,test,kind)=self.0.iter()
             .filter(|(scope,test,_)|contains(*scope,at) || contains(*test,at) ||
                 !at.is_empty() && contains(at,*test))
             .min_by_key(|(scope,test,kind)| {
                 let direct=contains(*test,at) || contains(at,*test);
-                (!direct, *kind==ForkKind::Macro, size(*test).abs_diff(size(at)),size(*scope),*kind)
+                // A macro can wrap a written choice in a test of
+                // its own. Match the actual operand before deciding
+                // between two tests on the same tokens.
+                (!direct, size(*test).abs_diff(size(at)), *kind==ForkKind::Macro, size(*scope),*kind)
             })?;
-        Some(WrittenFork {kind,source:[scope.lo().0,scope.hi().0]})
+        let source=[scope.lo().0,scope.hi().0];
+        // A macro may test an argument before reaching the guard
+        // written by its caller. The test covers the invocation,
+        // while the witness for the choice is the guard itself.
+        let implicit=match kind {
+            ForkKind::Macro=>Some(source),
+            ForkKind::Guard if scope!=test && contains(test,scope)=>Some([test.lo().0,test.hi().0]),
+            _=>None,
+        };
+        Some(WrittenFork {kind,source,implicit})
     }
 }
 
 #[derive(Clone,Copy,Debug,Serialize)]
-struct WrittenFork {kind:ForkKind,source:[u32;2]}
+struct WrittenFork {
+    kind:ForkKind,source:[u32;2],
+    #[serde(skip)]
+    implicit:Option<[u32;2]>,
+}
+
+#[derive(Clone,Copy,Debug)]
+struct Invocation {
+    span:[u32;2],
+    enclosing:Option<[u32;2]>,
+}
 
 /// One way of reaching each block, shared by all queries. When
 /// comparing two paths ending at a join, extend each of their
@@ -117,11 +139,11 @@ pub(crate) struct Forks {
     #[serde(skip)]
     from:Vec<Option<usize>>,
     #[serde(skip)]
-    invocations:BTreeMap<u32,u32>,
+    in_macro:BTreeMap<Point,Invocation>,
 }
 
 impl Forks {
-    pub(super) fn new(body:&Body<'_>,written:&Choices)->Self {
+    pub(super) fn new(body:&Body<'_>,written:&Choices,g:&Graph,sites:&[Site])->Self {
         let size=body.basic_blocks.len();
         let mut incoming=vec![vec![];size];
         let mut from=vec![None;size];
@@ -148,8 +170,7 @@ impl Forks {
             }
         }
         let mut invocations=BTreeMap::<u32,u32>::new();
-        for test in choices.values().filter(|t|t.kind==ForkKind::Macro) {
-            let [lo,hi]=test.source;
+        for [lo,hi] in choices.values().filter_map(|t|t.implicit) {
             let end=invocations.entry(lo).or_default();
             *end=hi.max(*end);
         }
@@ -161,12 +182,55 @@ impl Forks {
             high=*end;
             true
         });
-        Self {incoming,from,choices,loops,invocations}
+        // Only the choice and its successors belong to the implicit
+        // alternatives. Operands evaluated before that choice still
+        // have their own source, including an arm written in an
+        // argument. A choice around the whole argument can skip it.
+        let mut in_macro=BTreeMap::<Point,Invocation>::new();
+        if !invocations.is_empty() {
+            for &n in &g.order {
+                let at=sites[n].span;
+                let node=&g.nodes[n];
+                if at.is_empty() {
+                    // A compiler jump between two operands can have
+                    // no source. It is still on the incoming way.
+                    if let [e]=node.before[..] {
+                        let edge=g.edges[e];
+                        if !edge.again && sites[n].position==Position::Silent &&
+                            sites[n].statement==sites[edge.from].statement {
+                            if let Some(inv)=in_macro.get(&edge.from).copied() {
+                                in_macro.insert(n,inv);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let Some((&lo,&hi))=invocations.range(..=at.lo().0).next_back() else {continue};
+                if at.hi().0>hi {continue;}
+                // Keep the largest gate which still encloses this
+                // operand. A choice inside an earlier argument
+                // cannot condition the next one.
+                let here=choices.get(&node.at.block.index())
+                    .filter(|_|node.after.len()>1).and_then(|t|t.implicit);
+                let enclosing=node.before.iter().filter_map(|&e|{
+                    let edge=g.edges[e];
+                    if edge.again {return None}
+                    in_macro.get(&edge.from)?.enclosing
+                }).chain(here).filter(|&[a,b]|a<=at.lo().0 && at.hi().0<=b)
+                    .max_by_key(|[a,b]|b-a);
+                in_macro.insert(n,Invocation {span:[lo,hi],enclosing});
+            }
+        }
+        Self {incoming,from,choices,loops,in_macro}
     }
 
-    pub(super) fn expansion(&self,at:Span)->Option<[u32;2]> {
-        let (&lo,&hi)=self.invocations.range(..=at.lo().0).next_back()?;
-        (!at.is_empty() && at.hi().0<=hi).then_some([lo,hi])
+    pub(super) fn expansion(&self,n:Point)->Option<[u32;2]> {
+        Some(self.in_macro.get(&n)?.span)
+    }
+
+    pub(super) fn argument(&self,n:Point,decision:Span)->bool {
+        self.in_macro.get(&n).is_some_and(|&Invocation{span:[lo,hi],enclosing}|
+            enclosing.is_none() && lo<=decision.lo().0 && decision.hi().0<=hi)
     }
 
     /// A definite input may itself be a join. Choose the nearest

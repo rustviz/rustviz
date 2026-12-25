@@ -38,6 +38,8 @@ The repeated loop condition now follows the compiler’s span. All 29 previously
 
 The [member check](core.artifacts/round4/member-check/README.md) now proves the intact field and its variant payload separately. This resolves the ten nested-member flags above. Both event and drop checks report zero errors on the same 4,706 main, 71 rare and 460 selected pages. The event reader rejected all 13 deliberate changes.
 
+[Macro operands and repeated questions](core.artifacts/round4/operands/README.md) changed 18 mark records on eight main pages. All 2,380 compiler calls across 1,155 layout pairs agreed with the expected certainty, including 140 closure reborrows without loan numbers. All 160 assignment checks agreed. The generated sets alone lacked a written jump for the eleventh damage test. The combined set caught all 1,100 changes.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
