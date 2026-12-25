@@ -82,6 +82,8 @@ pub struct Graph {
     /// target may also be reached over other edges. Each such mark
     /// gets a point on the edge before equal rows are contracted.
     pub cuts: BTreeMap<usize,usize>,
+    /// Instructions belonging to the same loop condition.
+    pub tests: BTreeMap<usize,usize>,
     /// Per edge: no path runs it, only the borrow checker goes through.
     pub dead: Vec<bool>,
     pub start: usize,
@@ -974,6 +976,7 @@ impl Graph {
     pub fn to_text(&self) -> String {
         let mut out = format!("B\t{}\t{}\t{}\n", self.start, self.name, self.body);
         for (r, n, s) in &self.source { let _ = writeln!(out, "S\t{r}\t{n}\t{}", s.trim_end_matches('\n')); }
+        for (n,id) in &self.tests {let _=writeln!(out, "H\t{n}\t{id}");}
         for n in &self.nodes { let _ = writeln!(out, "N\t{}\t{}\t{:?}\t{}", n.row, n.loop_end, n.kind, n.label); }
         for ((a, b, back), dead) in self.edges.iter().zip(&self.dead) { let _ = writeln!(out, "E\t{a}\t{b}\t{}\t{}", u8::from(*back), u8::from(*dead)); }
         for (e,n) in &self.cuts { let _ = writeln!(out, "K\t{e}\t{n}"); }
@@ -995,6 +998,7 @@ impl Graph {
             let n = |i: usize| f.get(i).and_then(|x| x.parse::<usize>().ok());
             match f[0] {
                 "B" => { g.start = n(1)?; g.name = f[2].to_owned(); g.body = n(3)?; }
+                "H" => {g.tests.insert(n(1)?,n(2)?);}
                 "K" => {g.cuts.insert(n(1)?,n(2)?);}
                 "S" => g.source.push((n(1)?, n(2)?, f[3..].join("\t"))),
                 "N" => g.nodes.push(Node { row: n(1)?, loop_end: n(2)?, label: f[4].to_owned(),

@@ -8328,3 +8328,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:00:08Z 60ccc4f10823b897156e8028c57c5fc9fcedf251 Keep the surviving loan when either arm borrows the same owner
 2026-12-25T07:02:17Z 74g on 60ccc4f10 fixed 28 of the 29 and kept both alternatives on their shared dot. 232 tests pass including stronger certainty. Full 2399 controls running.
 2026-12-25T07:05:30Z Separate the entrance of an arm from the choice of its result
+2026-12-25T07:05:30Z 12584f9465309e1d07a3451ffb6561ef93806ce7 Separate the entrance of an arm from the choice of its result
+2026-12-25T07:12:25Z Repeat the whole loop condition across source lines

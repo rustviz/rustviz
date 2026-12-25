@@ -1239,6 +1239,36 @@ fn the_flag_for_the_whole_and_the_discriminant_are_tested_together() {
 }
 
 #[test]
+fn a_repeated_test_keeps_the_pattern_above_its_call() {
+    use crate::drawing::{graph_lines::lines::{Graph,Falls},Key};
+    for (name,close,moves) in [("take",7,true),("borrow",16,false)] {
+        in_body("rare/loop_test_span",name,move |t| {
+            let plan=crate::drawing::project(t);
+            let g=&plan.graph;
+            assert_eq!(Graph::from_text(&g.to_text()).unwrap().tests,g.tests);
+            let rows=g.tests.keys().map(|&n|g.nodes[n].row).collect::<BTreeSet<_>>();
+            assert!(rows.contains(&(close-5)) && rows.contains(&(close-4)));
+            assert!(!rows.contains(&(close-2)));
+            let p=plan.draw(t).unwrap();
+            let col=p.columns.iter().find(|c|serde_json::to_value(&t.vars[c.slot].ty.noun).unwrap()=="Result").unwrap();
+            let dot=|row|col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap().1;
+            let mut causes=dot(close).causes.iter().filter_map(|r|match r.fact {
+                Key::Cleanup(i)=>Some(t.cleanup[i].frequency),
+                _=>None,
+            }).collect::<Vec<_>>();
+            causes.sort();
+            // On failure the temporary owns the error. On success
+            // only a move takes the string out of the temporary.
+            let success=if moves {Frequency::Never} else {Frequency::Always};
+            assert_eq!(causes,[success,Frequency::Always]);
+            assert_eq!(dot(close).drops(false).0,if moves {Falls::Sometimes} else {Falls::Always});
+            assert_eq!(dot(close-2).drops(false).0,if moves {Falls::Never} else {Falls::Always});
+            assert_eq!(dot(close-4).drops(false).0,Falls::Never);
+        });
+    }
+}
+
+#[test]
 fn each_result_keeps_only_the_drop_before_the_unsuccessful_arm() {
     in_body("edition2024/temporary_let_chain_partly_moved","main",|t| {
         let mut by_slot=BTreeMap::new();

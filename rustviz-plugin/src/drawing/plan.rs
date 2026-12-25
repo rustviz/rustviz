@@ -136,6 +136,7 @@ fn graph(t:&Table) -> l::Graph {
             Position::Silent => Kind::Silent,
         };
         g.nodes.push(l::Node { row,loop_end,kind,label:format!("{:?}",t.graph.at(n)) });
+        if let Some(scope)=t.source.sites[n].test_of {g.tests.insert(n,scope);}
         if jumps { g.jumps.push(n); }
     }
     g.source = (t.source.first.max(1)..=t.source.last.max(1)).map(|r|(r,r,String::new())).collect();

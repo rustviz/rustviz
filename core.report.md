@@ -32,7 +32,9 @@ The [intact field check](core.artifacts/round4/intact/README.md) restored a page
 
 The shared end of two alternative loans now keeps the restriction that survives either choice. Two of 2,399 pages changed. All 460 compiler checks agreed, including separate writes in each arm. The [comparison and controls](core.artifacts/round4/alternatives/README.md) explain the change to the shared dot test.
 
-A release on entry to a written arm now keeps its own certainty. Of 29 known pairs, 28 no longer change certainty when respaced or reordered. One `while let` drop still does. The [check of both versions](core.artifacts/round4/entrances/README.md) also records ten existing flags on nested members.
+A release on entry to a written arm now keeps its own certainty. Of 29 known pairs, 28 no longer change certainty when respaced or reordered. The remaining `while let` drop is covered below. The [check of both versions](core.artifacts/round4/entrances/README.md) also records ten existing flags on nested members.
+
+The repeated loop condition now follows the compiler’s span. All 29 previously reported pairs agree. In a further 48 programs each drawn four ways, 104 differences became zero. [Loop evidence](core.artifacts/round4/loop-test/README.md) includes both drawings and the check against compiler move data at all 528 cleanup sites.
 
 ## How to follow one mark
 

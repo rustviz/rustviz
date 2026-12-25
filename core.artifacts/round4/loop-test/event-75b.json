@@ -1,0 +1,278 @@
+{
+  "additional exclusive projection": [
+    5,
+    1
+  ],
+  "alternative return can be skipped or repeated": [
+    13,
+    8
+  ],
+  "avoiding path": [
+    2469,
+    532
+  ],
+  "avoiding path on named lane": [
+    24,
+    11
+  ],
+  "certain sign on companion": [
+    11387,
+    1148
+  ],
+  "change of join False to True": [
+    377,
+    130
+  ],
+  "change of join True to False": [
+    18931,
+    1127
+  ],
+  "change of join True to True": [
+    17,
+    8
+  ],
+  "change of lane None to After the last pass": [
+    20,
+    10
+  ],
+  "change of lane None to On each pass": [
+    3,
+    2
+  ],
+  "change of lane None to When ? succeeds": [
+    25,
+    10
+  ],
+  "change of lane On each pass to After the last pass": [
+    58,
+    28
+  ],
+  "change of lane On each pass to None": [
+    178,
+    59
+  ],
+  "change of lane On each pass to When ? succeeds": [
+    17,
+    10
+  ],
+  "change of lane When ? succeeds to None": [
+    23,
+    8
+  ],
+  "error member is not on its parent": [
+    5,
+    1
+  ],
+  "error member with wrong place or condition": [
+    5,
+    1
+  ],
+  "evaluation avoiding path": [
+    269,
+    138
+  ],
+  "evaluation avoiding path on named lane": [
+    1,
+    1
+  ],
+  "evaluation bindings checked before projection": [
+    11556,
+    1175
+  ],
+  "evaluation failure cannot weaken continuation": [
+    5,
+    3
+  ],
+  "evaluation lane After the last pass": [
+    292,
+    151
+  ],
+  "evaluation lane On each pass": [
+    1026,
+    370
+  ],
+  "evaluation lane When ? returns early": [
+    421,
+    69
+  ],
+  "evaluation lane When ? succeeds": [
+    153,
+    59
+  ],
+  "evaluation lane limits domain": [
+    302,
+    169
+  ],
+  "evaluation no avoiding path": [
+    36785,
+    1175
+  ],
+  "evaluation only on a failing path": [
+    5,
+    5
+  ],
+  "evaluation operation with joined inputs": [
+    1013,
+    428
+  ],
+  "evaluation rejected end on no path": [
+    2679,
+    597
+  ],
+  "evaluation release at a holder drop": [
+    52,
+    26
+  ],
+  "evaluation several instructions False": [
+    5683,
+    1063
+  ],
+  "evaluation several instructions True": [
+    1,
+    1
+  ],
+  "evaluation variable outlives variant test": [
+    30,
+    18
+  ],
+  "evaluation visits checked against the compiler": [
+    39530,
+    1175
+  ],
+  "expression result, row possible False": [
+    59,
+    21
+  ],
+  "expression result, row possible True": [
+    2,
+    1
+  ],
+  "failure cannot weaken continuation": [
+    10,
+    6
+  ],
+  "from row False to operation True": [
+    86,
+    60
+  ],
+  "from row True to operation False": [
+    2615,
+    498
+  ],
+  "lane After the last pass": [
+    239,
+    130
+  ],
+  "lane On each pass": [
+    1178,
+    373
+  ],
+  "lane When ? returns early": [
+    392,
+    69
+  ],
+  "lane When ? succeeds": [
+    144,
+    60
+  ],
+  "lane limits domain": [
+    493,
+    83
+  ],
+  "member destruction": [
+    46,
+    19
+  ],
+  "no avoiding path": [
+    33924,
+    1175
+  ],
+  "one return on every exit": [
+    24,
+    21
+  ],
+  "only on a failing path": [
+    8,
+    5
+  ],
+  "plain different place": [
+    4,
+    2
+  ],
+  "plain limit": [
+    90,
+    19
+  ],
+  "plain no lending": [
+    6028,
+    587
+  ],
+  "plain same loan on other way": [
+    13,
+    9
+  ],
+  "plain ways differ": [
+    31,
+    7
+  ],
+  "possible no limit behind join": [
+    25,
+    5
+  ],
+  "possible no same-row join": [
+    637,
+    190
+  ],
+  "possible on signed event": [
+    6,
+    5
+  ],
+  "possible sign on companion": [
+    6,
+    5
+  ],
+  "rejected added may": [
+    69790,
+    1175
+  ],
+  "rejected definite end on some paths": [
+    632,
+    191
+  ],
+  "rejected end on no path": [
+    2616,
+    597
+  ],
+  "rejected lost may": [
+    659,
+    204
+  ],
+  "rejected missing and repeated result": [
+    61,
+    21
+  ],
+  "release at a holder drop": [
+    52,
+    26
+  ],
+  "release seen from fork": [
+    256,
+    133
+  ],
+  "several instructions False": [
+    5690,
+    1085
+  ],
+  "several instructions True": [
+    280,
+    130
+  ],
+  "unprojected scope": [
+    15151,
+    1153
+  ],
+  "variable outlives variant test": [
+    30,
+    18
+  ]
+}

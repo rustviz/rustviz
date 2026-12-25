@@ -108,6 +108,7 @@ pub(crate) struct Site {
     pub position: Position,
     pub generated: Written,
     pub loop_end: usize,
+    #[serde(skip)] pub test_of:Option<usize>,
     pub jump: Option<Jump>,
     /// A local exit leaves only the scopes nested in this target.
     /// Function exits have no enclosing limit within this body.
@@ -448,7 +449,7 @@ pub(super) struct Surface<'tcx> {
     ops: Operations,
     arms: Vec<Arm>,
     jumps: Vec<(Span,Jump,Option<Span>)>,
-    loops: Vec<Span>,
+    loops: Vec<(Span,Option<Span>)>,
     /// Which arm is established by each outcome of a *leaf* test.
     /// Negation may be lowered by exchanging destinations, and a
     /// short-circuit operand sometimes establishes no arm yet.
@@ -586,7 +587,10 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
             E::Match(test, arms, MatchSource::ForLoopDesugar) if arms.len() == 2 => {
                 self.alternatives(test.span,vec![(arms[0].span,Some(Case::LastPass)),(arms[1].body.span,Some(Case::EachPass))]);
             }
-            E::Loop(..) => self.loops.push(e.span.source_callsite()),
+            E::Loop(_,_,kind,test) => {
+                let head=matches!(kind,hir::LoopSource::While|hir::LoopSource::ForLoop).then_some(test);
+                self.loops.push((e.span.source_callsite(),head));
+            }
             E::Ret(..) => self.jumps.push((e.span.source_callsite(),
                 if Written::at(e.span) == Written::Try { Jump::Residual } else { Jump::Return },None)),
             E::Break(dest,_) | E::Continue(dest) if !e.span.from_expansion() => {
@@ -625,8 +629,13 @@ impl Surface<'_> {
             position == Position::Code && size(a.span)>0 && size(at)>0 && contains(a.span,at) && a.lane.is_none()
         ).map(|(id,_)| id).collect();
         arms.sort_by_key(|&i| std::cmp::Reverse(size(self.arms[i].span)));
-        let loop_end = self.loops.iter().filter(|&&s| contains(s,at)).min_by_key(|&&s| size(s))
-            .map_or(0,|&s| self.end(s));
+        // The compiler records the whole test, including the
+        // pattern. Its last instruction can name a token before
+        // the call whose result it examines.
+        let scope=self.loops.iter().enumerate().filter(|&(_, &(s,_))|contains(s,at))
+            .min_by_key(|(_, (s,_))|size(*s));
+        let loop_end=scope.map_or(0,|(_, &(s,_))|self.end(s));
+        let test_of=scope.and_then(|(id,&(_,test))|contains(test?,at).then_some(id));
         let exit = self.jumps.iter().filter(|&&(s,kind,_)| kind != Jump::Residual && contains(s,at) &&
             q.after.iter().any(|&e| {
                 let dest = g.edges[e].to;
@@ -638,7 +647,7 @@ impl Surface<'_> {
         let generated=Written::at(q.span);
         let invocation=if generated==Written::Macro {Some(at)} else {None};
         Site { span:exit.map_or(at,|j|j.0), statement:None, invocation, row: q.row, position: if jump.is_some() { Position::Code } else { position },
-               generated, loop_end, jump, target, arms }
+               generated, loop_end, test_of, jump, target, arms }
     }
 
     fn outcome(&self,at:Span,yes:bool)->Option<usize> {

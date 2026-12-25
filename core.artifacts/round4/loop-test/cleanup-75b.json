@@ -1,0 +1,12 @@
+{
+  "events": {
+    "Always": 296,
+    "Never": 168,
+    "Sometimes": 64
+  },
+  "dots": {
+    "Sometimes": 96,
+    "Never": 72,
+    "Always": 168
+  }
+}
