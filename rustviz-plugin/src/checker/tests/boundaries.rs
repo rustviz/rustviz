@@ -3839,6 +3839,7 @@ fn forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer() {
         let arrow = p.arrows.iter().find(|a| a.from == End::Call(made)).unwrap();
         let End::Dot(i, j) = arrow.to else { panic!("lost assignment") };
         assert_eq!(p.columns[i].slot, of);
+        assert_eq!(arrow.mark.text().words(), "String::from moves a String into the new Option.");
         assert_eq!(p.columns[i].dots[j].text().words(), "The Option that what a.borrow_mut() points to owned is dropped here. What a.borrow_mut() points to is assigned an Option.");
     });
 }
@@ -4325,4 +4326,32 @@ fn renamed_guard_binding_explains_scrutinee_restriction_with_guard_wording() {
             );
         });
     }
+}
+
+#[test]
+fn call_supplying_part_of_a_new_value_names_itself_on_the_arrow_while_destination_dot_keeps_its_type() {
+    use crate::drawing::{project, End};
+    with("array_of_strings_drop", |t| {
+        let names = var(t, "names");
+        let pic = project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == names).unwrap();
+        assert!(col.dots.iter().any(|d| d.text().words() == "names is assigned an array."));
+        assert!(col.dots.iter().all(|d| !d.text().words().contains("into the new array")));
+        let arrows: Vec<_> = pic.arrows.iter()
+            .filter(|a| matches!(a.from, End::Call(_)) && matches!(a.to, End::Dot(i, _) if pic.columns[i].slot == names))
+            .map(|a| a.mark.text().words())
+            .collect();
+        assert!(!arrows.is_empty());
+        assert!(arrows.iter().all(|w| w == "String::from moves a String into the new array."), "{arrows:?}");
+    });
+    in_body("chain_wording_other_fn_1002", "st", |t| {
+        let p = var(t, "p");
+        let pic = project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == p).unwrap();
+        assert!(col.dots.iter().any(|d| d.text().words().contains("p is assigned a P.")));
+        assert!(col.dots.iter().all(|d| !d.text().words().contains("into the new P")));
+        assert!(pic.arrows.iter().any(|a|
+            matches!(a.from, End::Call(_)) && a.mark.text().words() == "String::from moves a String into the new P."
+        ));
+    });
 }

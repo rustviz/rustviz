@@ -150,6 +150,7 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
                     if !names.contains(loan.what()) {names.push(loan.what().clone());}
                 }
                 if let Some(lenders)=NonEmpty::collect(names) {assignment=Assignment::Reference {how,lenders};}
+                else if let Some(f)=producer {assignment=Assignment::Produced(f);}
             }
             Supplier::Operand(_)|Supplier::InPlace=>{}
         }
@@ -191,14 +192,26 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         };
         // The call supplies a component rather than the whole
         // aggregate when the field has no column of its own.
-        let supply=if matches!(t.routes.result[n],Some(Sink::Component{..})) {
-            Supplier::InPlace
-        } else {Supplier::Call(n)};
-        let arrival=match target {
-            Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
-            Tip::Caller => receipt(t,0,supply),
-            Tip::Expression => unreachable!("a return expression is a source"),
-            Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
+        let arrival=match t.routes.result[n] {
+            Some(Sink::Component { at, of }) if !v.ty.copy => Receipt::Into {
+                what:t.steps[at].closure.map_or_else(
+                    || rustviz_words::Name::new_value(&t.vars[of].ty.noun),
+                    rustviz_words::Environment::name,
+                ),
+                noun:noun(v),
+                supply:Assignment::Produced(call_name(t,n)),
+            },
+            sink => {
+                let supply=if matches!(sink,Some(Sink::Component{..})) {
+                    Supplier::InPlace
+                } else {Supplier::Call(n)};
+                match target {
+                    Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
+                    Tip::Caller => receipt(t,0,supply),
+                    Tip::Expression => unreachable!("a return expression is a source"),
+                    Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
+                }
+            }
         };
         let method=if v.ty.copy {Method::Copy} else {Method::Move};
         e.event(t,Event::Transfer(Passage::Result {from:Tip::Call(n),to:Located::new(target,arrival),method}));

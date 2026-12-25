@@ -33,6 +33,10 @@ impl Name {
     pub fn slice_of(&self) -> Self {
         Self { text: format!("a slice of {}", self.text), ..self.clone() }
     }
+
+    pub fn new_value(noun: &Option<TypeName>) -> Self {
+        Self::from(new(noun))
+    }
 }
 impl From<String> for Name { fn from(text: String) -> Self { Self { text, place: None, var: None } } }
 impl From<&str> for Name { fn from(s: &str) -> Self { s.to_owned().into() } }

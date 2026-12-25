@@ -416,6 +416,11 @@ mod tests {
         check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves into t.");
         check(Passage::Parameter {from:7,passing:Passing::Move,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller moves a String into s.");
         check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),supply:Assignment::Value,noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s is assigned a String.");
+        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {
+            what:Name::new_value(&Some(crate::TypeName::of(crate::TypeForm::Array))),
+            noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())),
+            supply:Assignment::Produced(Callee::written("String::from",0..12).unwrap()),
+        }),method:Method::Move},"String::from moves a String into the new array.");
     }
     #[test]
     fn two_loans_of_one_place_have_two_identities_and_one_subject() {
