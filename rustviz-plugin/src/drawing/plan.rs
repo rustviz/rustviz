@@ -117,8 +117,11 @@ fn graph(t:&Table) -> l::Graph {
     g
 }
 
-pub(crate) fn project(t:&Table) -> Plan {
-    let (ledger,hidden) = events::collect(t).check(t).split(t);
+#[cfg(test)]
+pub(crate) fn project(t:&Table)->Plan { plan(t).unwrap() }
+
+pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
+    let (ledger,hidden) = events::collect(t).map_err(Incomplete::Drop)?.check(t).split(t);
     let mut slots = BTreeSet::new();
     for p in ledger.pins() {
         let s = owner(t,p.slot);
@@ -214,13 +217,14 @@ pub(crate) fn project(t:&Table) -> Plan {
             pins[c].push(p.why.clone());
         }
     }
-    Plan { graph:g,slots,ledger,hidden,pins,departures,intervals,column,gaps:Default::default() }
+    Ok(Plan { graph:g,slots,ledger,hidden,pins,departures,intervals,column,gaps:Default::default() })
 }
 
 #[derive(Debug,Serialize)]
 pub(crate) enum Incomplete {
     Endpoint {key:Key,tip:Tip},
     ScopeChoice([Point;2]),
+    Drop(UnprovedDrop),
 }
 
 impl Plan {

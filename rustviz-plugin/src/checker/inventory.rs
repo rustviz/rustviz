@@ -238,6 +238,9 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         };
         (s,(l,proof))
     }).collect::<BTreeMap<_,_>>();
+    let discriminants=t.cleanup.iter().enumerate().filter(|(_,c)|!c.tested.is_empty())
+        .map(|(i,c)|(i,c.tested.iter().map(|(s,v,set)|(t.vars[*s].key.source(),v,set)).collect::<Vec<_>>()))
+        .collect::<BTreeMap<_,_>>();
     let cleanup=t.cleanup.iter().map(|c| {
         let d=&t.destruction[&c.at];
         let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
@@ -280,6 +283,6 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let decisions=t.source.sites.iter().map(|s|(s.row,&s.arms)).collect::<Vec<_>>();
     json!({"body":t.def.index.as_u32(),"decisions":decisions,"locations":locations,"releases":releases,"arriving":arriving,"ties":ties,"active":active,
         "arms":t.source.arms,"cuts":cuts,"checked_inputs":checked_inputs,"edges":edges,"operations":operations,"expression_ends":expression_ends,"regions":regions,"edge_arms":t.source.edges,"tests":tests,"places":places,"ranges":ranges,"routes":routes,"pending":pending,
-        "cleanup":cleanup,"gaps":t.source.gaps,"insertions":t.source.insertions,
+        "cleanup":cleanup,"discriminants":discriminants,"gaps":t.source.gaps,"insertions":t.source.insertions,
         "forks":t.source.forks,"temporaries":temporaries,"lifetimes":lifetimes})
 }

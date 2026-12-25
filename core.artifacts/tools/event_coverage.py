@@ -69,6 +69,37 @@ def paths(nodes,exits,sites,without=frozenset(),domain=None):
             elif e not in without:todo.append((src,on or live,hit,within))
     return results
 
+def switches(raw):
+    # A discriminant read is only evidence of a branch when the
+    # temporary actually supplies a switch with distinct targets.
+    for event in raw['events']:
+        if event.get('op')!='Discriminant':continue
+        bb,k=event['at']
+        block=raw['blocks'][bb]
+        if block['tested']==event['place'] and block['end']==[bb,k+1] and len({*map(tuple,block['targets'])})>1:
+            yield event['input']
+
+def payload(w,raw,index,c):
+    slot=c['place']
+    path=slot['projection']
+    if 'discriminants' not in w and 'tested' not in c:
+        # Previously recorded artifacts had only the local's tag.
+        return (len(path)==2 and 'field' in path[1] and path[0].get('downcast') in set(c['variants'])
+                and len(c['variants'])>1)
+    tests=w.get('discriminants',{}).get(str(index),c.get('tested',[]))
+    tag=False
+    projected=[]
+    for k,part in enumerate(path):
+        if 'field' in part:continue
+        if 'downcast' not in part or k+1==len(path) or 'field' not in path[k+1]:return False
+        enum={'local':slot['local'],'projection':path[:k]}
+        choices=[set(tags) for place,i,tags in tests if place==enum and i==part['downcast']]
+        if len(choices)!=1 or part['downcast'] not in choices[0]:return False
+        if k==0 and choices[0]!=set(c['variants']):return False
+        projected.append(enum)
+        if len(choices[0])>1 and enum in switches(raw):tag=True
+    return tag and len(projected)==len(tests)
+
 def proofs(w,raw,gaps,note,unplaced=False):
     stopped={tuple(b['end']) for b in raw['blocks'] if b['diverges']}
     def returns(n):
@@ -140,10 +171,7 @@ def proofs(w,raw,gaps,note,unplaced=False):
                     # discriminant, the exact projection and a set flag on
                     # every input before allowing this independent bypass.
                     if c and c.get('guarded'):
-                        path=c['place']['projection']
-                        tags=set(c['variants'])
-                        if not (len(path)==2 and 'field' in path[1] and path[0].get('downcast') in tags
-                                and len(tags)>1 and c['original']==c['frequency']=='Sometimes'
+                        if not (payload(w,raw,effect,c) and c['original']==c['frequency']=='Sometimes'
                                 and not c['replaced'] and c['inputs'] and c['blocks']
                                 and all(v['present'] and not v['absent'] and not v['partial'] for _,v in c['inputs'])):
                             note('error invalid guarded payload',[p,c])

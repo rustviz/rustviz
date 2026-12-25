@@ -7531,3 +7531,7 @@ planted and caught 27396 {'written call destination / wrong row': [2718, 491], '
 2026-12-24T23:40:24Z 8dada2beb2a1f06ed8611b8a7f5a5eda0b8815d5 Rebuild every changed page and check 656 later-use reports on the MIR
 2026-12-25T00:04:24Z 60m isolated 38/4706 pages changed at shared scope ends. All 72 shared and separate groups checked. 202 tests, 3 ignored, 82 probes including 27 refusals. 316/318 extra controls, working on both #114 failures.
 2026-12-25T00:04:24Z Combine outcomes of one scope end across operations and keep separate visits distinct
+2026-12-25T00:04:24Z 570c15bb1c010c86f841473c13f18f42a423e1f0 Combine outcomes of one scope end across operations and keep separate visits distinct
+2026-12-25T00:12:21Z 570c15bb baseline pushed. Resumed nested enum tests 62c. All 333 of the first controls drew with 62b. Running expanded tests.
+2026-12-25T00:26:41Z 62e nested enums. 204 active tests pass, 3 ignored, 333/333 focused, 4706/4706 main. Three comparison flags, each on a tuple field, five payloads with both variants reaching the end. 62d 4510/4510 generated, 14 matching compiler errors. 62e repeat after restoring distinction between dropping owner and payload on early return.
+2026-12-25T00:28:55Z Carry a drop's choice from rustc through nested variant tests

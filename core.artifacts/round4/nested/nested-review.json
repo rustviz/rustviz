@@ -1,0 +1,64 @@
+{
+  "edition2024__progen_1906_1127_01_copied_parameter": {
+    "block": [
+      48,
+      11
+    ],
+    "case": "both tags recorded, flag already uncertain",
+    "switch": 48
+  },
+  "edition2024__rv3_1955_07": {
+    "block": [
+      17,
+      8
+    ],
+    "case": "new tag test after mutable loan",
+    "switch": 17
+  },
+  "geometry_1907__rv3_1907_1127_09_arrow_along_leg": {
+    "block": [
+      3,
+      4
+    ],
+    "case": "both tags recorded, flag already uncertain",
+    "switch": 3
+  },
+  "geometry_1907__rv3_1907_1127_21_arrow_along_leg": {
+    "block": [
+      8,
+      3
+    ],
+    "case": "both tags recorded, flag already uncertain",
+    "switch": 8
+  },
+  "geometry_1907__rv3_1907_2711_17_arrow_along_leg": {
+    "block": [
+      3,
+      3
+    ],
+    "case": "both tags recorded, flag already uncertain",
+    "switch": 3
+  },
+  "geometry_1907__rv3_1907_2711_20_arrow_along_leg": {
+    "block": [
+      9,
+      4
+    ],
+    "case": "both tags recorded, flag already uncertain",
+    "switch": 9
+  },
+  "inline__tooltip_a_remaining_field_prevents_a_pair_claim": {
+    "block": [
+      0,
+      2
+    ],
+    "case": "actual split instead of imaginary pattern edge",
+    "mark_changes": 2,
+    "path_changes": 1,
+    "switch": 0,
+    "targets": [
+      1,
+      6
+    ]
+  }
+}

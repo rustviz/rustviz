@@ -2792,7 +2792,8 @@ fn one_variant_that_survives_a_guard() {
         assert_eq!(c.variants,Some(BTreeSet::from([0,1])));
         assert!(c.guarded);
         assert!(t.value_choice(c.place,&c.inputs).is_none());
-        let fork=c.choice(t,c.place).unwrap();
+        let Outcome::InParts(Some(rustviz_words::Frequency::Conditional(fork)))=c.outcome.unwrap()
+            else {panic!("surviving payload has a conditional destructor")};
         assert_eq!(fork.kind,rustviz_words::ForkKind::Match);
         assert_ne!(fork.along[0],fork.along[1]);
         for target in fork.along {assert!(t.source.forks.incoming[target].contains(&fork.at));}
@@ -3014,6 +3015,53 @@ fn a_return_keeps_its_own_outcome_when_it_shares_the_cleanup() {
             assert!(moved.contains(&None));
             assert_eq!(moved.len(),if name=="residual"{2}else{1});
             assert!(dropped.is_disjoint(&moved));
+        });
+    }
+}
+
+#[test]
+fn each_nested_variant_has_its_own_discriminant() {
+    use rustviz_words::Frequency as Rate;
+    for name in ["nested","overwrite","guarded","carrying","assigned"] {
+        in_body("rare/nested_drop_choices",name,move|t|{
+            let [end]=t.cleanup.iter().filter(|c|c.tested.len()==2)
+                .collect::<Vec<_>>()[..] else {panic!("{name} {:?}",t.cleanup)};
+            let replace=matches!(name,"overwrite"|"guarded"|"assigned");
+            assert_eq!(t.destruction[&end.at].replaced,replace);
+            assert_eq!(end.frequency,Frequency::Always);
+            for (s,i,possible) in &end.tested {
+                assert_eq!(*i,1);
+                assert_eq!(*possible,BTreeSet::from([1]));
+                assert!(t.vars[*s].key.contains(&t.vars[end.place].key));
+            }
+            assert_ne!(end.tested[0].0,end.tested[1].0);
+            match end.outcome.unwrap() {
+                Outcome::Whole(Some(Rate::Always))=>assert!(replace),
+                Outcome::InParts(Some(Rate::Always))=>assert!(!replace),
+                answer=>panic!("{name} {answer:?}"),
+            }
+            crate::drawing::project(t).draw(t).unwrap();
+        });
+    }
+}
+
+#[test]
+fn the_surviving_part_carries_its_choice_out_of_the_checker() {
+    use rustviz_words::Frequency as Rate;
+    for name in ["shared","named","generic","fallible","inner_only","coded","field","alias"] {
+        in_body("rare/nested_drop_choices",name,move|t|{
+            let depth=if name=="field" {1} else {2};
+            let [c]=t.cleanup.iter().filter(|c|c.tested.len()==depth && c.guarded)
+                .collect::<Vec<_>>()[..] else {panic!("{name} {:?}",t.cleanup)};
+            for (s,i,possible) in &c.tested {
+                assert!(possible.len()>1 && possible.contains(i));
+                assert!(t.vars[*s].key.contains(&t.vars[c.place].key));
+            }
+            let Outcome::InParts(Some(Rate::Conditional(fork)))=c.outcome.unwrap()
+                else {panic!("{name} {c:?}")};
+            assert_ne!(fork.along[0],fork.along[1]);
+            for to in fork.along {assert!(t.source.forks.incoming[to].contains(&fork.at));}
+            crate::drawing::project(t).draw(t).unwrap();
         });
     }
 }

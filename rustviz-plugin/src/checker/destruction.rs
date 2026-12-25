@@ -294,7 +294,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
 /// elaborated instruction names what is dropped. The incoming values
 /// tell which of its flags can still be set on this way out.
 #[derive(Debug,Clone,Serialize)]
-pub(crate) struct Cleanup {
+pub(crate) struct DropSite {
     pub at: Point,
     pub place: Slot,
     pub jump: Option<Point>,
@@ -313,12 +313,57 @@ pub(crate) struct Cleanup {
     /// of the payload that is still conditional on a discriminant test.
     pub guarded: bool,
     discriminant: Option<rustviz_words::Fork>,
+    /// Each tested prefix of this place, its required variant and
+    /// every tag arriving on the way into this cleanup.
+    pub tested:Vec<(Slot,usize,BTreeSet<usize>)>,
 }
 
-impl Cleanup {
-    pub fn choice(&self,t:&Table,place:Slot)->Option<rustviz_words::Fork> {
-        if self.guarded && place==self.place {self.discriminant}
-        else {t.value_choice(place,&self.inputs)}
+/// The raw ladder can contain more than one variant and an entire
+/// family of fields. The public result always carries the decision
+/// behind a conditional destruction of the owner or a surviving part.
+#[derive(Clone,Copy,Debug,Serialize)]
+pub(crate) enum Outcome {
+    Whole(Option<rustviz_words::Frequency>),
+    InParts(Option<rustviz_words::Frequency>),
+}
+
+#[derive(Clone,Copy,Debug,Serialize)]
+pub(crate) struct UnprovedDrop {
+    point:Point,
+    jump:Option<Point>,
+    place:Slot,
+}
+
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct Cleanup {
+    #[serde(flatten)]
+    raw:DropSite,
+    pub outcome:Result<Outcome,UnprovedDrop>,
+}
+
+impl std::ops::Deref for Cleanup {
+    type Target=DropSite;
+    fn deref(&self)->&DropSite {&self.raw}
+}
+
+impl DropSite {
+    fn outcome(&self,t:&Table)->Result<Outcome,UnprovedDrop> {
+        use rustviz_words::Frequency as F;
+        let (place,frequency)=if self.in_parts {
+            if !self.member {return Ok(Outcome::InParts(None));}
+            (self.place,self.frequency)
+        } else {self.subject()};
+        let rate=match frequency {
+            Frequency::Never=>None,
+            Frequency::Always=>Some(F::Always),
+            Frequency::Sometimes=>{
+                let fork=if self.guarded && place==self.place {self.discriminant}
+                    else {t.value_choice(place,&self.inputs)};
+                let proof=fork.ok_or(UnprovedDrop {point:self.at,jump:self.jump,place})?;
+                Some(F::Conditional(proof))
+            }
+        };
+        Ok(if self.in_parts {Outcome::InParts(rate)} else {Outcome::Whole(rate)})
     }
 
     pub fn subject(&self)->(Slot,Frequency) {
@@ -340,9 +385,9 @@ fn alternatives(d:&Destruction,vars:&[Variable])->bool {
     })
 }
 
-pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,vars:&[Variable],flow:&Flow,
-                          drops:&BTreeMap<Point,Destruction>) -> Vec<Cleanup> {
-    let tags=paths::incoming(tcx,b,g,source,vars,drops);
+pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table) -> Vec<Cleanup> {
+    let (g,source,vars,flow,drops)=(&t.graph,&t.source,&t.vars,&t.flow,&t.destruction);
+    let tags=paths::incoming(tcx,b,g,source,vars,raw,drops);
     let origins=&source.cleanup;
     let mut effects=vec![];
     for (&n,drop) in drops {
@@ -350,7 +395,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
         let ways=origins.get(&n).unwrap_or(&single);
         let alternatives=alternatives(drop,vars);
         for (&jump,entries) in ways {
-            let selection=tags.get(&(n,jump));
+            let selection=tags.get(&(n,jump,vars[drop.place].root()));
             let variants=selection.map(|x|&x.possible);
             let incoming=|s|entries.iter().map(move |&at|flow.certainty(g,s,at));
             let start=effects.len();
@@ -359,15 +404,25 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                 let destructor=drop.destructors.contains_key(&s);
                 let missing=incoming(s).any(|v|v.absent || v.partial && !destructor);
                 let incomplete=!destructor && entries.iter().all(|&at|flow.incomplete(g,s,at));
-                let path=&vars[s].key.projection;
-                let selected=match (path.first(),variants) {
-                    (Some(Part::Downcast(i)),Some(tags)) if !tags.contains(i)=>Frequency::Never,
-                    (Some(Part::Downcast(_)),Some(tags)) if tags.len()==1 &&
-                        !path[1..].iter().any(|p|matches!(p,Part::Downcast(_)))=>Frequency::Always,
-                    _ if alternatives=>Frequency::Sometimes,
-                    (Some(Part::Downcast(_)),Some(_))=>Frequency::Sometimes,
-                    _=>Frequency::Always,
-                };
+                let mut selected=Frequency::Always;
+                let mut tested=vec![];
+                let mut discriminant=None;
+                let mut q=s;
+                while let Some(parent)=vars[q].parent {
+                    if let Some(Part::Downcast(i))=vars[q].key.projection.last() {
+                        if let Some(test)=tags.get(&(n,jump,parent)) {
+                            tested.push((parent,*i,test.possible.clone()));
+                            if !test.possible.contains(i) {
+                                selected=Frequency::Never;
+                            } else if test.possible.len()>1 && selected!=Frequency::Never {
+                                selected=Frequency::Sometimes;
+                                discriminant=test.split(b,source,*i).or(discriminant);
+                            }
+                        }
+                    }
+                    q=parent;
+                }
+                if alternatives && tested.is_empty() {selected=Frequency::Sometimes;}
                 // Lowering answers whether this destructor exists.
                 // Only the checked inputs at this exit can establish
                 // that it always has a value to act on.
@@ -376,12 +431,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                 } else if missing || selected==Frequency::Sometimes {Frequency::Sometimes}
                 else {Frequency::Always};
                 let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
-                    present && !missing && variants.is_some_and(|v|v.len()>1) &&
-                    matches!(path.as_slice(),[Part::Downcast(_),Part::Field(_)]);
-                let discriminant=match (guarded,selection,path.first()) {
-                    (true,Some(x),Some(Part::Downcast(i)))=>x.split(b,source,*i),
-                    _=>None,
-                };
+                    present && !missing && selected==Frequency::Sometimes;
                 let mut lost=Vec::new();
                 if frequency==Frequency::Never && !drop.replaced && selected!=Frequency::Never &&
                     (incomplete || !present && entries.iter().all(|&at| !flow.can_skip_move(g,s,at))) {
@@ -391,8 +441,8 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
                         }
                     }
                 }
-                effects.push(Cleanup {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
-                    variants:variants.cloned(),guarded,discriminant,owner:None,member:false,in_parts:false});
+                effects.push(DropSite {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
+                    variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
             // A surviving owner has a drop of its own even when its
@@ -440,7 +490,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
             }
         }
     }
-    effects
+    effects.into_iter().map(|raw|Cleanup {outcome:raw.outcome(t),raw}).collect()
 }
 
 /// Distinct compiler outcomes of a single written scope boundary.

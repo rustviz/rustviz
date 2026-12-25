@@ -269,12 +269,12 @@ pub(crate) fn render_crate(
         inventory.add(&t,&session::facts(tcx,def_id).body,true);
       }
       crate::maybe_fail("model",&func);
-      let mut plan=drawing::project(&t);
+      let mut plan=drawing::plan(&t)?;
       let calls=checker::columns::register(&file,&mut a_line_map,&t,&mut plan,start,&mut rap_hash_num,&mut drawing_columns);
       let mut visits=Vec::new();
       let graph=plan.observed(&t,|steps| {
         if checking {visits.push(plan.evaluated(steps));}
-      }).unwrap_or_else(|e|panic!("incomplete graph in {func}: {e:?}"));
+      })?;
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
         witness["gap_table"]=plan.inspected_gaps(&t);
@@ -292,10 +292,11 @@ pub(crate) fn render_crate(
       }
       let rows=t.source.sites.iter().map(|q|q.row).collect();
       let closure_frame=t.source.frame.clone();
-      Body { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows }
+      Ok::<_,drawing::Incomplete>(Body { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows })
     }));
     single_bodies.push(match working {
-      Ok(body)=>body,
+      Ok(Ok(body))=>body,
+      Ok(Err(reason))=>crate::BodyFailure::incomplete(&func,&reason).fail(),
       Err(e) if e.is::<crate::TooLarge>()=>std::panic::resume_unwind(e),
       Err(e)=>crate::BodyFailure::caught(&func,&*e).fail(),
     });

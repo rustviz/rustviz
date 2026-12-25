@@ -163,40 +163,36 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else {e.event(t,Event::Store(receipt(t,s)));}
 }
 
-fn rate(t:&Table,c:&Cleanup,place:Slot,frequency:Frequency)->Option<Rate> {
-    match frequency {
-        Frequency::Never=>None,
-        Frequency::Always=>Some(Rate::Always),
-        Frequency::Sometimes=>Some(Rate::Conditional(c.choice(t,place).unwrap())),
-    }
-}
-
-fn destruction(t:&Table,id:usize,c:&Cleanup,joint:bool) -> Entry {
-    let (s,frequency)=c.subject();
+fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry {
+    let s=c.subject().0;
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
     let v=&t.vars[s];
-    let frequency=if joint {
-        e.includes.push(Key::Member(id));
-        c.frequency
-    } else { frequency };
+    let frequency=match answer {
+        Outcome::Whole(rate)=>rate,
+        Outcome::InParts(rate) if joint=>{
+            e.includes.push(Key::Member(id));
+            rate
+        }
+        Outcome::InParts(_)=> {
+            e.event(t,Event::Leaves {what:t.scope_name(s).unwrap(),then:ScopeDrop::None});
+            return e
+        }
+    };
     let event=if d.replaced {
-        let Some(frequency)=rate(t,c,s,frequency) else {return e};
+        let Some(frequency)=frequency else {return e};
         Event::Destruction(Disposal::Old {of:name(t,s),frequency})
     } else {
-        let then=if c.in_parts && !joint {ScopeDrop::None} else {match frequency {
-            Frequency::Always=>ScopeDrop::Dropped {
+        let then=match frequency {
+            Some(Rate::Always)=>ScopeDrop::Dropped {
                 noun:if joint {t.vars[c.place].ty.spelling.clone()} else {noun(v)},
             },
-            Frequency::Sometimes=>{
-                let target=if joint {c.place} else {s};
-                ScopeDrop::IfPresent(c.choice(t,target).unwrap())
-            }
-            Frequency::Never=>{
+            Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
+            None=>{
                 let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
                 ScopeDrop::Moved {lines}
             }
-        }};
+        };
         Event::Leaves {what:t.scope_name(s).unwrap(),then}
     };
     e.event(t,event);
@@ -262,7 +258,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     e
 }
 
-pub(super) fn collect(t:&Table) -> Ledger<Complete> {
+pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     let mut entries=vec![];
     let mut arguments=BTreeSet::new();
     for (s,v) in t.vars.iter().enumerate() {
@@ -303,12 +299,13 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
     let shared=t.common_fate(&members);
     for (id,c) in t.cleanup.iter().enumerate() {
         let joint=shared.contains(&id);
-        entries.push(destruction(t,id,c,joint));
-        if c.member && !joint {
+        let outcome=c.outcome?;
+        entries.push(destruction(t,id,c,outcome,joint));
+        if joint {continue;}
+        if let Outcome::InParts(Some(frequency))=outcome {
             let s=c.place;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
             let mut e=Entry::new(Key::Member(id),c.at,column);
-            let frequency=rate(t,c,s,c.frequency).unwrap();
             let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};
             e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency}));
             entries.push(e);
@@ -329,5 +326,5 @@ pub(super) fn collect(t:&Table) -> Ledger<Complete> {
     for (i,f) in t.saved.iter().enumerate() {
         entries.push(Entry::new(Key::Saved(i), f.at.unwrap_or(0),f.place.unwrap_or(0)));
     }
-    Ledger::new(entries)
+    Ok(Ledger::new(entries))
 }

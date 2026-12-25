@@ -1,0 +1,1402 @@
+{
+  "changes": {
+    "edition2024__progen_1906_1127_01_copied_parameter": [
+      {
+        "body": "run",
+        "change": {
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 3,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              48
+            ]
+          }
+        ],
+        "drops": [
+          [
+            79,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 3,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 3,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 374,
+        "verified": false
+      }
+    ],
+    "edition2024__rv3_1955_07": [
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ],
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              17
+            ]
+          }
+        ],
+        "drops": [
+          [
+            29,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 106,
+        "verified": false
+      }
+    ],
+    "geometry_1907__rv3_1907_1127_09_arrow_along_leg": [
+      {
+        "body": "run",
+        "change": {
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              3
+            ]
+          }
+        ],
+        "drops": [
+          [
+            12,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 20,
+        "verified": false
+      }
+    ],
+    "geometry_1907__rv3_1907_1127_21_arrow_along_leg": [
+      {
+        "body": "run",
+        "change": {
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 4,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              8
+            ]
+          }
+        ],
+        "drops": [
+          [
+            23,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 4,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 45,
+        "verified": false
+      }
+    ],
+    "geometry_1907__rv3_1907_2711_17_arrow_along_leg": [
+      {
+        "body": "run",
+        "change": {
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              3
+            ]
+          }
+        ],
+        "drops": [
+          [
+            18,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 48,
+        "verified": false
+      }
+    ],
+    "geometry_1907__rv3_1907_2711_20_arrow_along_leg": [
+      {
+        "body": "run",
+        "change": {
+          "variants": [
+            null,
+            [
+              0,
+              1
+            ]
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 2,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              9
+            ]
+          }
+        ],
+        "drops": [
+          [
+            25,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 2,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 2,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 82,
+        "verified": false
+      }
+    ],
+    "iflet_tuple_pattern": [
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 6,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              6
+            ]
+          }
+        ],
+        "drops": [
+          [
+            44,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 6,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 6,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 30,
+        "verified": true
+      },
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 6,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              7
+            ]
+          }
+        ],
+        "drops": [
+          [
+            41,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 6,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 6,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 30,
+        "verified": true
+      },
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 33,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              26
+            ]
+          }
+        ],
+        "drops": [
+          [
+            52,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 33,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 33,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 125,
+        "verified": true
+      }
+    ],
+    "inline__brief_conditions_two_empty_options_skip_both_payload_drops": [
+      {
+        "body": "g",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              0
+            ]
+          }
+        ],
+        "drops": [
+          [
+            16,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 8,
+        "verified": true
+      },
+      {
+        "body": "g",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              2,
+              4
+            ]
+          }
+        ],
+        "drops": [
+          [
+            13,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 8,
+        "verified": true
+      }
+    ],
+    "inline__brief_conditions_two_errs_bypass_both_set_payload_flags": [
+      {
+        "body": "unwrap_either",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 0,
+            "tests": [
+              0
+            ]
+          }
+        ],
+        "drops": [
+          [
+            20,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 0
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 53,
+        "verified": true
+      },
+      {
+        "body": "unwrap_either",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 0,
+            "tests": [
+              6,
+              8
+            ]
+          }
+        ],
+        "drops": [
+          [
+            17,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 0
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 53,
+        "verified": true
+      }
+    ],
+    "inline__tooltip_a_remaining_field_prevents_a_pair_claim": [
+      {
+        "body": "run",
+        "change": {
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 1,
+              "projection": []
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              0
+            ]
+          }
+        ],
+        "drops": [
+          [
+            9,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "part": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            },
+            {
+              "field": 2
+            }
+          ]
+        },
+        "point": 18,
+        "verified": false
+      }
+    ],
+    "learner__results_match_two_errors": [
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 7,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              4
+            ]
+          }
+        ],
+        "drops": [
+          [
+            23,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 7,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 7,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 33,
+        "verified": true
+      },
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 7,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              5
+            ]
+          }
+        ],
+        "drops": [
+          [
+            20,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 7,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 7,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 33,
+        "verified": true
+      }
+    ],
+    "rv3_issues__1674_tuple_scrutinee_moves_whole": [
+      {
+        "body": "f",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 2,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              1
+            ]
+          }
+        ],
+        "drops": [
+          [
+            12,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 2,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 2,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 10,
+        "verified": true
+      }
+    ],
+    "tuple_scrutinee_drops": [
+      {
+        "body": "early_if",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 4,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              3
+            ]
+          }
+        ],
+        "drops": [
+          [
+            16,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 4,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 16,
+        "verified": true
+      }
+    ],
+    "tuple_scrutinee_exit_drops": [
+      {
+        "body": "iflet_nested",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 5,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              3
+            ]
+          }
+        ],
+        "drops": [
+          [
+            20,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 5,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 5,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 16,
+        "verified": true
+      }
+    ],
+    "tuple_scrutinee_ref": [
+      {
+        "body": "main",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 28,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              23
+            ]
+          }
+        ],
+        "drops": [
+          [
+            32,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 28,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 28,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 109,
+        "verified": true
+      }
+    ],
+    "tuple_scrutinee_ref_1363": [
+      {
+        "body": "if_let_ref_mut",
+        "change": {
+          "frequency": [
+            "Always",
+            "Sometimes"
+          ],
+          "guarded": [
+            false,
+            true
+          ]
+        },
+        "checks": [
+          {
+            "available": [
+              0,
+              1
+            ],
+            "enum": {
+              "local": 5,
+              "projection": [
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "reaches": [
+              0,
+              1
+            ],
+            "tag": 1,
+            "tests": [
+              7
+            ]
+          }
+        ],
+        "drops": [
+          [
+            20,
+            0
+          ]
+        ],
+        "owner": [
+          {
+            "local": 5,
+            "projection": []
+          },
+          "Always"
+        ],
+        "part": {
+          "local": 5,
+          "projection": [
+            {
+              "field": 1
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "point": 29,
+        "verified": true
+      }
+    ]
+  },
+  "errors": {
+    "edition2024__progen_1906_1127_01_copied_parameter": [
+      "unaccounted change"
+    ],
+    "edition2024__rv3_1955_07": [
+      "unaccounted change"
+    ],
+    "geometry_1907__rv3_1907_1127_09_arrow_along_leg": [
+      "unaccounted change"
+    ],
+    "geometry_1907__rv3_1907_1127_21_arrow_along_leg": [
+      "unaccounted change"
+    ],
+    "geometry_1907__rv3_1907_2711_17_arrow_along_leg": [
+      "unaccounted change"
+    ],
+    "geometry_1907__rv3_1907_2711_20_arrow_along_leg": [
+      "unaccounted change"
+    ],
+    "inline__tooltip_a_remaining_field_prevents_a_pair_claim": [
+      "checks marks",
+      "witness paths",
+      "unaccounted change"
+    ]
+  },
+  "pages": 4706
+}

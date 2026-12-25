@@ -42,7 +42,7 @@ impl JoinSemiLattice for Paths {
 
 struct Dispatch<'a,'tcx> {
     b:&'a Body<'tcx>,
-    local:Local,
+    place:Place<'tcx>,
     variants:Vec<u128>,
     flags:BTreeSet<Local>,
 }
@@ -50,24 +50,28 @@ struct Dispatch<'a,'tcx> {
 #[derive(Clone,Copy)]
 enum Test { Tag(BasicBlock), Flag(Local) }
 
-fn subject(b:&Body<'_>,bb:BasicBlock)->Option<Local> {
+fn subject<'tcx>(b:&Body<'tcx>,bb:BasicBlock)->Option<Place<'tcx>> {
     let Term::SwitchInt{discr,..}=&b[bb].terminator().kind else {return None};
     let S::Assign(pair)=&b[bb].statements.last()?.kind else {return None};
     if Some(pair.0)!=discr.place() {return None}
     let R::Discriminant(p)=pair.1 else {return None};
-    p.as_local()
+    Some(p)
 }
 
-impl Dispatch<'_, '_> {
-    fn forget(&self,state:&mut Paths,l:Local) {
-        if l==self.local {
+fn includes<'tcx>(prefix:Place<'tcx>,place:Place<'tcx>)->bool {
+    prefix.local==place.local && place.projection.starts_with(prefix.projection)
+}
+
+impl<'tcx> Dispatch<'_, 'tcx> {
+    fn forget(&self,state:&mut Paths,write:Place<'tcx>) {
+        if includes(write,self.place) {
             // A new value can have any tag. Information about the
             // generated flags remains available across the write.
             let mut iter=state.0.values().map(|x|&x.flags);
             let Some(mut common)=iter.next().cloned() else {return};
             for facts in iter {common.retain(|k,v|facts.get(k)==Some(v));}
             state.0=self.variants.iter().map(|&d|(d,Known{flags:common.clone(),..Known::default()})).collect();
-        } else if self.flags.contains(&l) {
+        } else if let Some(l)=write.as_local().filter(|l|self.flags.contains(l)) {
             for bits in state.0.values_mut() {bits.flags.remove(&l);}
         }
     }
@@ -101,23 +105,30 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
         state.0.extend(self.variants.iter().map(|&t|(t,Known::default())));
     }
     fn apply_primary_statement_effect(&self,state:&mut Paths,stmt:&mir::Statement<'tcx>,_:Location) {
+        // A fresh exclusive loan can write the selected enum, or
+        // any of its ancestors, through a reference. Invalidate the
+        // previous test here. A subsequent test of the place itself
+        // can establish its tag again after that loan has ended.
+        if let S::Assign(write)=&stmt.kind {
+            if let R::Ref(_,mir::BorrowKind::Mut{..},p)=write.1 {self.forget(state,p);}
+        }
         match &stmt.kind {
-            S::Assign(write)=>if let Some(l)=write.0.as_local() {
+            S::Assign(write)=>if let Some(l)=write.0.as_local().filter(|l|self.flags.contains(l)) {
                 let value=match &write.1 {
-                    R::Use(Operand::Constant(c)) if self.flags.contains(&l)=>c.const_.try_to_bool(),
+                    R::Use(Operand::Constant(c))=>c.const_.try_to_bool(),
                     _=>None,
                 };
                 if let Some(value)=value {
                     for bits in state.0.values_mut() {bits.flags.insert(l,value);}
-                } else {self.forget(state,l);}
-            },
-            S::SetDiscriminant {place,..}=>if let Some(l)=place.as_local() {self.forget(state,l);},
-            S::StorageDead(l)|S::StorageLive(l)=>self.forget(state,*l),
+                } else {self.forget(state,write.0);}
+            } else {self.forget(state,write.0);},
+            S::SetDiscriminant {place,..}=>self.forget(state,**place),
+            S::StorageDead(l)|S::StorageLive(l)=>self.forget(state,Place::from(*l)),
             _=>{}
         }
     }
     fn apply_call_return_effect(&self,state:&mut Paths,_:BasicBlock,dest:mir::CallReturnPlaces<'_, 'tcx>) {
-        dest.for_each(|p|if let Some(l)=p.as_local() {self.forget(state,l);});
+        dest.for_each(|p|self.forget(state,p));
     }
     fn apply_primary_terminator_effect<'mir>(&self,_:&mut Paths,term:&'mir mir::Terminator<'tcx>,_:Location)->mir::TerminatorEdges<'mir,'tcx> {
         // Imaginary predecessors affect borrow checking but cannot select
@@ -128,7 +139,7 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
         }
     }
     fn get_switch_int_data(&self,bb:BasicBlock,d:&Operand<'tcx>)->Option<Test> {
-        if subject(self.b,bb)==Some(self.local) {return Some(Test::Tag(bb));}
+        if subject(self.b,bb)==Some(self.place) {return Some(Test::Tag(bb));}
         let l=d.place()?.as_local()?;
         self.flags.contains(&l).then_some(Test::Flag(l))
     }
@@ -146,25 +157,35 @@ pub(super) struct Impossible {
     pub edges:BTreeSet<(BasicBlock,BasicBlock)>,
 }
 
-fn stable(b:&Body<'_>,cases:&mut BTreeMap<Local,BTreeSet<Point>>) {
-    // A write through a pointer can change the tag at any time.
-    // Borrowing a field cannot change the tag of its enclosing value.
+fn stable<'tcx,K:Ord+Copy>(b:&Body<'tcx>,cases:&mut BTreeMap<K,BTreeSet<Point>>,
+    place:impl Fn(K)->Place<'tcx>,lowered:bool) {
+    // Writes through a pointer may replace the selected enum or
+    // any enclosing value. A borrow of a field cannot change the
+    // discriminant of its parent, only that of the field itself.
+    let mut borrowed=BTreeMap::<Local,Vec<_>>::new();
     for data in b.basic_blocks.iter() {
         for stmt in &data.statements {
             let S::Assign(write)=&stmt.kind else {continue};
-            if let R::Ref(_,mir::BorrowKind::Mut{..},p)|R::RawPtr(_,p)=write.1 {
-                if !p.projection.iter().any(|e|matches!(e,mir::ProjectionElem::Field(..))) {
-                    cases.remove(&p.local);
-                }
-            }
+            // Lowering can erase the borrow constraints. On the
+            // original body only a raw pointer can outlive them.
+            let p=match write.1 {
+                R::Ref(_,mir::BorrowKind::Mut{..},p) if lowered=>p,
+                R::RawPtr(_,p)=>p,
+                _=>continue,
+            };
+            borrowed.entry(p.local).or_default().push(p);
         }
     }
+    cases.retain(|&k,_| {
+        let at=place(k);
+        !borrowed.get(&at.local).is_some_and(|xs|xs.iter().any(|&p|includes(p,at)))
+    });
 }
 
 /// A shared tail merges the discriminants, although its callers may
 /// know different ones. Query the very same test on the incoming edge
-/// *before* the merge. Only an untouched local can supply this proof.
-pub(super) type Tags=BTreeMap<(Point,Option<Point>),Selection>;
+/// *before* the merge. A new write or mutable loan invalidates the test.
+pub(super) type Tags=BTreeMap<(Point,Option<Point>,Slot),Selection>;
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -196,29 +217,38 @@ impl Selection {
 }
 
 pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,
-                              vars:&[Variable],drops:&BTreeMap<Point,Destruction>)->Tags {
-    let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
+                              vars:&[Variable],raw:&[Place<'tcx>],drops:&BTreeMap<Point,Destruction>)->Tags {
+    let mut cases=BTreeMap::<Slot,BTreeSet<Point>>::new();
     for (&n,d) in drops {
-        if vars[d.place].key.projection.is_empty() &&
-            d.parts.keys().any(|&s|matches!(vars[s].key.projection.first(),Some(Part::Downcast(_)))) {
-            cases.entry(vars[d.place].key.local).or_default().insert(n);
+        // Open drop glue can test discriminants in several nested
+        // places. Each test describes just the enum at that prefix.
+        for &part in d.parts.keys() {
+            let mut q=part;
+            while let Some(parent)=vars[q].parent {
+                if matches!(vars[q].key.projection.last(),Some(Part::Downcast(_))) &&
+                   vars[parent].key.projection.iter().all(|p|matches!(p,Part::Field(_)|Part::Downcast(_))) {
+                    cases.entry(parent).or_default().insert(n);
+                }
+                q=parent;
+            }
         }
     }
     let mut result=Tags::new();
     if cases.is_empty() {return result;}
-    stable(b,&mut cases);
-    for (local,sites) in cases {
-        let ty::Adt(adt,_)=*b.local_decls[local].ty.kind() else {continue};
+    stable(b,&mut cases,|s|raw[s],false);
+    for (slot,sites) in cases {
+        let place=raw[slot];
+        let ty::Adt(adt,_)=*place.ty(b,tcx).ty.kind() else {continue};
         if !adt.is_enum() {continue;}
         let tags=adt.discriminants(tcx).map(|(i,d)|(i.index(),d.val)).collect::<Vec<_>>();
         let variants=tags.iter().map(|t|t.1).collect();
-        let mut walk=Dispatch{b,local,variants,flags:BTreeSet::new()}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
+        let mut walk=Dispatch{b,place,variants,flags:BTreeSet::new()}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
         for n in sites {
             let Some(ways)=source.cleanup.get(&n) else {
                 walk.seek_before_primary_effect(g.at(n));
                 let mut entry=Selection::default();
                 entry.include(&tags,walk.get());
-                if !entry.possible.is_empty() {result.insert((n,None),entry);}
+                if !entry.possible.is_empty() {result.insert((n,None,slot),entry);}
                 continue;
             };
             for (&jump,edges) in ways {
@@ -242,7 +272,7 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
                     }
                     entry.include(&tags,&state);
                 }
-                if !entry.possible.is_empty() {result.insert((n,jump),entry);}
+                if !entry.possible.is_empty() {result.insert((n,jump,slot),entry);}
             }
         }
     }
@@ -257,11 +287,11 @@ pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
     let mut cases=BTreeMap::<Local,BTreeSet<Point>>::new();
     for (&n,region) in levels {
         for &bb in region {
-            if let Some(l)=subject(b,bb) {cases.entry(l).or_default().insert(n);}
+            if let Some(l)=subject(b,bb).and_then(|p|p.as_local()) {cases.entry(l).or_default().insert(n);}
         }
     }
     if cases.is_empty() {return result;}
-    stable(b,&mut cases);
+    stable(b,&mut cases,Place::from,true);
     for (local,sites) in cases {
         let ty::Adt(adt,_)=*b.local_decls[local].ty.kind() else {continue};
         if !adt.is_enum() {continue}
@@ -272,7 +302,7 @@ pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
             (l.index()>=first_new && b.local_decls[l].ty.is_bool()).then_some(l)
         }).collect();
         let variants=adt.discriminants(tcx).map(|(_,d)|d.val).collect();
-        let mut walk=Dispatch{b,local,variants,flags}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
+        let mut walk=Dispatch{b,place:Place::from(local),variants,flags}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
         for &bb in region {
             walk.seek_before_primary_effect(b.terminator_loc(bb));
             if walk.get().0.is_empty() {result.blocks.insert(bb);continue;}

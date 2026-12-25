@@ -282,6 +282,10 @@ impl From<BodyFailure> for String {
 }
 
 impl BodyFailure {
+  pub(crate) fn incomplete(func:&str,reason:&drawing::Incomplete)->Self {
+    Self {func:func.to_owned(),detail:format!("{reason:?}"),def:budget::current(),compile_error:false}
+  }
+
   /// After a caught panic in `func`'s body: the panic the hook recorded.
   pub fn caught(func: &str, payload: &(dyn std::any::Any + Send)) -> Self {
     let recorded = LAST_PANIC.take();

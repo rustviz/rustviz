@@ -18,7 +18,13 @@ impl Inspection {
     pub fn body(&mut self, t:&checker::Table, anchors:Option<Anchors<'_>>) {
         let Self { audit, counts, unknown, bodies, missing } = self;
         let full = anchors.is_some();
-        let mut p=project(t);
+        let mut p=match plan(t) {
+            Ok(p)=>p,
+            Err(cause)=>{
+                unknown.push((t.name.clone(),format!("{cause:?}")));
+                return;
+            }
+        };
         for a in &t.steps {
             if let Some(cause) = a.unlisted { *missing.entry(format!("{cause:?}")).or_default()+=1; }
         }

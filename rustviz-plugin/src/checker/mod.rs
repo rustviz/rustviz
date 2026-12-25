@@ -115,10 +115,10 @@ pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&names::BindingNam
     let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);
     let routes = routes::analyze(&graph,&source.ops,&flow,&p.vars,&steps,&destruction,&temporaries);
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations,&source.ops);
-    let cleanup=destruction::occurrences(tcx,b,&graph,&source,&p.vars,&flow,&destruction);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
-    let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup, expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup:vec![], expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    table.cleanup=destruction::occurrences(tcx,b,&p.raw,&table);
     table.expansions=expansions::analyze(&table);
     table
 }
