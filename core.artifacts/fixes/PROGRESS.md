@@ -30,3 +30,7 @@ P2 on the base (3dcd654dd, `merged/main`): 189 findings in 99 programs (61 line 
 - Causes 1 and 5: commit 2046df63f. Cause 4: no change to the product, see fixes.md.
 - Went as planned, with two differences: the answer has a file of its own (`drawing/ends.rs`), and the fork is optional evidence, so a page can't crash for want of one.
 - Point 4, what could not go: nothing on the list is still called.
+
+## 2026-12-25, the coordinator's four leftovers
+- 1 arm 5240724b1, 2 loop 1d4a4fe0f, 3 order 3f28648f9; 4 is a table in fixes.md, no change.
+- 3 was first a sort with a rotation behind it. It is one pass now, as asked, with a planted fault.
