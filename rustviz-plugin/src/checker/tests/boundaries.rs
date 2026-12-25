@@ -4262,3 +4262,37 @@ fn region_invalidation_ends_borrow_holding_containers_until_reassigned() {
         assert_eq!(t.interval(other,At::Before(at_end),&on).tenure,Tenure::Spent);
     });
 }
+
+#[test]
+fn interior_stretches_use_the_called_instructions_state() {
+    use rustviz_page::graph_lines::lines::{Ink,State as Stroke};
+    for (fixture,body,receiver,row_above,expected) in [
+        ("learner/vecs_retain_small","main","prices",4,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure","main","stock",5,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2","Shelf::tidy","self",8,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_3","main","nums",3,"own+mut"),
+        // Ordinary arguments (including MIR-less literals after a read of the
+        // receiver) run before the call activates its two-phase reservation.
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",3,"own+shared"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",4,"own+shared"),
+        ("crfix2_twophase_multirow","main","v",6,"own+shared"),
+        // Shadowed unreachable arm must not pollute an interior stretch across a block boundary.
+        ("rv3_issues/1804_arm_shadowed_by_wildcard","f","s",4,"own"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,receiver);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let mut found=false;
+            for (lines,inks) in col.lines.iter().zip(&col.drawn.ink) {
+                for (line,&ink) in lines.iter().zip(inks) {
+                    if matches!(line.stretch,rustviz_words::Stretch::Inside{above,..} if above==row_above) {
+                        assert_eq!(ink,Ink::Here(Stroke::of(expected)),"{fixture} {receiver} L{row_above}");
+                        found=true;
+                    }
+                }
+            }
+            assert!(found,"{fixture} {receiver} had no Stretch::Inside starting at L{row_above}");
+        });
+    }
+}

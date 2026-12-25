@@ -274,15 +274,30 @@ pub(crate) enum Incomplete {
 }
 
 impl Plan {
-    /// In the interior of an expression the geometric piece carries
-    /// its own edge. A piece representing every entrance to a join
-    /// carries the state at that point instead.
-    fn on_piece(t:&Table,p:&l::Piece,e:Way) -> At {
+    /// In the interior of an expression, a stretch carries the state at
+    /// the point where the code beside it runs: at a join when the piece
+    /// carries every entrance, at a call when the rows beside the stretch
+    /// lie inside a closure passed to that call (so two-phase activations
+    /// in force during the call are reflected directly), and otherwise
+    /// along the entering edge `e` (before the call activates).
+    fn on_piece(t:&Table,p:&l::Piece,e:Way,above:usize,below:usize) -> At {
         let Some(q)=t.graph.edges.get(e) else { return At::Before(0); };
         let inputs=&t.graph.nodes[q.to].before;
         if inputs.len()>1 && inputs.iter().all(|k|p.edges.contains(k)) {
-            At::Before(q.to)
-        } else {At::Along(e)}
+            return At::Before(q.to);
+        }
+        if t.steps[q.to].call.is_some()
+            && t.graph.at(q.from).block==t.graph.at(q.to).block
+            && t.steps.iter().enumerate().any(|(made,step)| {
+                step.closure.is_some()
+                    && t.routes.result[made]==Some(Sink::Call(q.to))
+                    && t.source.span_rows(t.graph.nodes[made].span)
+                        .is_some_and(|(first,last)| first<below && above<last)
+            })
+        {
+            return At::Before(q.to);
+        }
+        At::Along(e)
     }
 
     /// An instruction can own both the first shared gap before it
@@ -450,7 +465,7 @@ impl Plan {
         for (i,p) in d.pieces.iter().enumerate() {
             let mut parts=Vec::new();
             for (a,b) in stretches(d,p) {
-                let own=Self::on_piece(t,p,d.leaves.entering(p,a,b));
+                let own=Self::on_piece(t,p,d.leaves.entering(p,a,b),a,b);
                 let wait=l::waits(d,p.from,a,b);
                 let mut gaps=Vec::new();
                 for r in a+1..=b {

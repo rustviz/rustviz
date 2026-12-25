@@ -365,6 +365,17 @@ impl BodySource {
         Some(rustviz_page::plan::Piece(lo,hi))
     }
 
+    /// Inclusive 1-based source line span of `span` in this body's file.
+    pub fn span_rows(&self,span:Span)->Option<(usize,usize)> {
+        let span=span.source_callsite();
+        if span.is_dummy() || !self.file.contains(span.lo()) || !self.file.contains(span.hi()) {
+            return None;
+        }
+        let first=self.file.lookup_line(self.file.relative_position(span.lo()))?+1;
+        let last=self.file.lookup_line(self.file.relative_position(span.hi()))?+1;
+        Some((first,last))
+    }
+
     pub fn component(&self,n:Point,index:usize)->Option<Span> {
         let site=self.sites[n].span;
         self.fields.get(&(site.lo(),site.hi(),index)).copied()
