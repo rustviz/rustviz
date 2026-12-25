@@ -94,15 +94,15 @@ pub(crate) fn typed_blocks(tcx:TyCtxt<'_>)->Json {
 
 pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
     let mut out=vec![];
+    let sources=Sources::default();
     for d in owners(tcx) {
         if session::left_out(tcx,d).is_some(){continue;}
         let raw=session::facts(tcx,d);
         let body=&raw.body;
         let graph=Graph::new(tcx,body);
         let mut surface=source::surface(tcx,d);
-        let names=Default::default();
-        let mut p=Places::new(tcx,body,&mut surface,&names);
-        let (steps,_,_)=events::read(tcx,raw,&graph,&mut p,&surface.calls);
+        let mut p=Places::new(tcx,body,&mut surface,&sources);
+        let (steps,_,_)=events::read(tcx,raw,&graph,&mut p,&surface.calls,&sources.writes);
         let points=graph.nodes.iter().enumerate().map(|(n,q)| {
             let step=&steps[n];
             let info=body.source_info(q.at);
@@ -144,7 +144,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         }).map(|(n,_)|n).collect();
         let mut evidence=Json::Null;
         let written=table.then(|| {
-            let src=source::read(surface,d,body,&graph,&p.vars,&steps,&names);
+            let src=source::read(surface,d,body,&graph,&p.vars,&steps,&sources.names);
             let region=|i:source::StatementId|area(src.ops.written[i.0].span);
             let statements=src.ops.written.iter().map(|s| {
                 let exits=s.exits.iter().map(|&e| {

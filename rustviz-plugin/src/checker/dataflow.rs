@@ -221,7 +221,9 @@ impl Flow {
             (taken.moved.contains(i) && (key.contains(other) || other.contains(key))).then_some(m)
         })
     }
-    pub fn live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
+    /// MaybeLiveLocals describes a local including its cleanup.
+    /// Table::live also accounts for which lifetimes that needs.
+    pub fn local_live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
     pub fn loans(&self, at: At) -> &[InForce] {
         match at { At::Before(n) => &self.borrows[n], At::Along(e) => &self.along[e], At::Entering(id,_)=>&self.joined[&id].1 }
     }
@@ -404,12 +406,29 @@ pub(super) fn analyze<'tcx>(
     Flow { permanent, reasons, paths, roots, joined, before, after: exits, live, borrows: entering, along, conflicts }
 }
 
+/// A selected input or an earlier edge of the same path.
+#[derive(Clone,Copy)]
+pub(super) enum Sample {
+    Input(At),
+    Edge(usize,usize),
+}
+
 impl Table {
+    fn witness(&self,inputs:&[At],test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
+        self.witness_by(inputs,|sample|match sample {
+            Sample::Input(at)=>test(self.flow.values(&self.graph,at),None),
+            Sample::Edge(bb,_)=>{
+                let out=&self.flow.after[&bb];
+                test(&out.values,Some(out))
+            }
+        })
+    }
+
     /// At a mixed input, follow only the still mixed predecessors.
     /// A pair of opposite, single-valued inputs is the evidence for
     /// uncertainty here. Keep the path from each input to this exact
     /// point. A cut can select just a subset of the incoming ways.
-    fn witness(&self,inputs:&[At],test:impl Fn(&Values,Option<&Output>)->(bool,bool))->Option<rustviz_words::Fork> {
+    pub(super) fn witness_by(&self,inputs:&[At],mut test:impl FnMut(Sample)->(bool,bool))->Option<rustviz_words::Fork> {
         let flow=&self.flow;
         let g=&self.graph;
         let forks=&self.source.forks;
@@ -437,22 +456,22 @@ impl Table {
                 links.push((bb,None));
                 for loc in prev {
                     let i=loc.block.index();
-                    if let Some(out)=flow.after.get(&i) {
-                        enter(i,Some(last),test(&out.values,Some(out)),&mut links,&mut queue,&mut ends);
+                    if flow.after.contains_key(&i) {
+                        enter(i,Some(last),test(Sample::Edge(i,bb)),&mut links,&mut queue,&mut ends);
                     }
                 }
             } else {
                 let start=if let At::Along(e)=at {g.at(g.edges[e].from).block.index()} else {bb};
                 let next=(start!=bb).then(||{links.push((bb,None));links.len()-1});
-                enter(start,next,test(flow.values(g,at),None),&mut links,&mut queue,&mut ends);
+                enter(start,next,test(Sample::Input(at)),&mut links,&mut queue,&mut ends);
             }
         }
         while let Some(i)=queue.pop_front() {
             if ends.iter().all(Option::is_some) {break;}
             budget::Work::Graph.charge(1);
             for &prev in &forks.incoming[links[i].0] {
-                let output=&flow.after[&prev];
-                enter(prev,Some(i),test(&output.values,Some(output)),&mut links,&mut queue,&mut ends);
+                let answer=test(Sample::Edge(prev,links[i].0));
+                enter(prev,Some(i),answer,&mut links,&mut queue,&mut ends);
             }
         }
         let trace=|mut end:Option<usize>| {

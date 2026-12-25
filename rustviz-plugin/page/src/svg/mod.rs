@@ -12,3 +12,4 @@ pub(crate) mod render_ctx;
 pub(crate) use render_ctx::RenderCtx;
 
 pub(crate) mod page_texts;
+pub(crate) mod pieces;

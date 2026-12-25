@@ -629,6 +629,7 @@ fn using_a_place_reads_its_index_without_transferring_it() {
 }
 
 mod boundaries;
+mod operands;
 
 #[test]
 fn a_pattern_test_can_release_a_loan_on_one_way_only() {

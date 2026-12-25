@@ -40,7 +40,15 @@ pub(crate) struct Step {
     pub components: Vec<Vec<Part>>,
     /// A reference written by a constant (no MIR Borrow operand).
     pub constant: Option<usize>,
+    /// rustc represented this &str as slice data in the operand.
+    pub literal: bool,
+    pub literals: Vec<Vec<Part>>,
     pub unlisted: Option<Outside>,
+}
+fn string_literal(op:&mir::Operand<'_>)->bool {
+    matches!(op,mir::Operand::Constant(value) if matches!(value.const_,
+        mir::Const::Val(mir::ConstValue::Slice{..},t)
+        if matches!(t.kind(),ty::Ref(_,inner,m) if !m.is_mut() && matches!(inner.kind(),ty::Str))))
 }
 pub(super) fn environment(kind:Option<rustc_hir::CoroutineKind>)->rustviz_words::Environment {
     use rustc_hir::{CoroutineKind,CoroutineDesugaring,CoroutineSource};
@@ -211,42 +219,60 @@ pub(crate) struct Detached {
 /// the local in an Index projection. Rustc calls the latter a Copy too,
 /// but the index is only read. It does not travel with the operand.
 #[derive(Default)]
-struct Accesses<'tcx>(Vec<(Place<'tcx>,Context)>);
+struct Accesses<'tcx>(Vec<(Place<'tcx>,Context,Location)>);
 impl<'tcx> Visitor<'tcx> for Accesses<'tcx> {
     fn visit_place(&mut self,p:&Place<'tcx>,ctxt:Context,at:Location) {
-        self.0.push((*p,ctxt));
+        self.0.push((*p,ctxt,at));
         self.visit_projection(p.as_ref(),ctxt,at);
     }
-    fn visit_local(&mut self,local:Local,ctxt:Context,_:Location) {
+    fn visit_local(&mut self,local:Local,ctxt:Context,at:Location) {
         let role=if ctxt==Context::NonMutatingUse(Read::Copy) {
             Context::NonMutatingUse(Read::Projection)
         } else {ctxt};
-        self.0.push((Place::from(local),role));
+        self.0.push((Place::from(local),role,at));
     }
 }
 
-/// Read the exclusive uses of each closure field from the child body.
+/// Both the enclosing loan and the closure border explain the same
+/// writes. Cache the projection once, with the child's source span.
+/// Only the suffix after the environment field belongs on the loan.
+pub(super) struct Through<'tcx> {
+    pub field:usize,
+    pub place:Place<'tcx>,
+    pub span:Span,
+    suffix:usize,
+}
+
+#[derive(Default)]
+pub(super) struct Writes<'tcx>(std::cell::RefCell<std::collections::HashMap<LocalDefId,Rc<Vec<Through<'tcx>>>>>);
+
+impl<'tcx> Writes<'tcx> {
+    pub fn of(&self,tcx:TyCtxt<'tcx>,def:LocalDefId)->Rc<Vec<Through<'tcx>>> {
+        if let Some(found)=self.0.borrow().get(&def) {return found.clone()}
+        let uses=Rc::new(writes_through(tcx,&session::facts(tcx,def).body));
+        self.0.borrow_mut().insert(def,uses.clone());
+        uses
+    }
+}
+
 /// The first dereference of a captured reference reaches the parent's
 /// captured place. Subsequent projections are written inside the body.
 /// A shared use of the whole parent can force rustc to capture more
 /// than any of the mutable reborrows alone would have required.
-fn reborrows<'tcx>(tcx:TyCtxt<'tcx>,def:DefId,body:&Body<'tcx>,p:&mut Places<'tcx>,fields:&BTreeMap<usize,usize>,
-                    loans:&mut [Borrow]) {
+fn writes_through<'tcx>(tcx:TyCtxt<'tcx>,body:&Body<'tcx>)->Vec<Through<'tcx>> {
     use mir::ProjectionElem::{Deref,Field};
-    let Some(def)=def.as_local() else {return};
-    if !session::captured(def) {return}
-    let child=&session::facts(tcx,def).body;
     let mut visitor=Accesses::default();
-    visitor.visit_body(child);
-    for (use_of,context) in visitor.0 {
+    visitor.visit_body(body);
+    let mut out=Vec::new();
+    let mut seen=std::collections::HashSet::new();
+    for (use_of,context,at) in visitor.0 {
         if use_of.local.index()!=1 || !matches!(context,Context::MutatingUse(
             Write::Store|Write::Call|Write::Borrow|Write::SetDiscriminant|Write::AsmOutput|Write::Yield)) {continue}
         let path=use_of.projection.as_slice();
         let path=path.strip_prefix(&[Deref]).unwrap_or(path);
         let [Field(field,_),Deref,rest @ ..]=path else {continue};
-        let Some(&id)=fields.get(&field.index()) else {continue};
-        let loan=&mut loans[id];
-        let mut place=p.raw[loan.place];
+        let suffix=use_of.projection.len()-rest.len();
+        let mut place=Place::from(use_of.local).project_deeper(&use_of.projection[..suffix],tcx);
         let mut address=None;
         // Stop at opaque or indexed storage. An index local belongs
         // to the closure, not to the enclosing body's MIR.
@@ -262,14 +288,17 @@ fn reborrows<'tcx>(tcx:TyCtxt<'tcx>,def:DefId,body:&Body<'tcx>,p:&mut Places<'tc
             }
         }
         if let Some(address)=address {
-            let s=p.intern(address);
-            if !loan.through.contains(&s) {loan.through.push(s);}
+            if seen.insert(address) {
+                out.push(Through {field:field.index(),place:address,suffix,span:body.source_info(at).span});
+            }
         }
     }
+    out
 }
 
 pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tcx>, g: &Graph,
-                          p: &mut Places<'tcx>,calls:&calls::Calls) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
+                          p: &mut Places<'tcx>,calls:&calls::Calls,
+                          writes:&Writes<'tcx>) -> (Vec<Step>, Vec<Borrow>, Vec<Detached>) {
     let b = &raw.body;
     let set = raw.borrow_set.location_map();
     let mut loans = Vec::new();
@@ -319,7 +348,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                             }
                         }
                     }
-                    Rvalue::Use(mir::Operand::Constant(_)) => {
+                    Rvalue::Use(mir::Operand::Constant(value)) => {
+                        step.literal=string_literal(&mir::Operand::Constant(value.clone()));
                         step.form = Form::Assign;
                         let dst = p.intern(a.0);
                         step.constant = label(&mut loans, dst, &p.vars[dst], Source::Constant, at);
@@ -330,17 +360,26 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                             mir::AggregateKind::Coroutine(def,_)=**kind {
                             let fields=ops.iter_enumerated().filter_map(|(i,o)|
                                 Some((i.index(),*exclusive.get(&o.place()?)?))).collect::<BTreeMap<_,_>>();
-                            if !fields.is_empty() {reborrows(tcx,def,b,p,&fields,&mut loans);}
+                            if let Some(d)=def.as_local().filter(|&d| !fields.is_empty() && session::captured(d)) {
+                                for use_of in writes.of(tcx,d).iter() {
+                                    let Some(&id)=fields.get(&use_of.field) else {continue};
+                                    let loan=&mut loans[id];
+                                    let rest=&use_of.place.projection[use_of.suffix..];
+                                    let s=p.intern(p.raw[loan.place].project_deeper(rest,tcx));
+                                    if !loan.through.contains(&s) {loan.through.push(s);}
+                                }
+                            }
                         }
                         for (i, op) in ops.iter_enumerated() {
-                            if op.place().is_none() { continue; }
-                            step.components.push(match **kind {
+                            let path=match **kind {
                                 mir::AggregateKind::Adt(def, v, _, _, _) if tcx.adt_def(def).is_enum() =>
                                     vec![Part::Downcast(v.index()), Part::Field(i.index())],
                                 mir::AggregateKind::Array(_) =>
                                     vec![Part::ConstantIndex { offset: i.index() as u64, min_length: ops.len() as u64, from_end: false }],
                                 _ => vec![Part::Field(i.index())],
-                            });
+                            };
+                            if op.place().is_some() {step.components.push(path);}
+                            else if string_literal(op) {step.literals.push(path);}
                         }
                         step.form = Form::Aggregate;
                         step.closure=match **kind {
@@ -383,7 +422,7 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                 Term::InlineAsm { .. } => { step.unlisted = Some(Outside::Assembly); Form::Other }
             };
         }
-        for (place, context) in visitor.0 {
+        for (place, context, _) in visitor.0 {
             let slot = p.intern(place);
             let op = match context {
                 Context::NonUse(Marker::StorageLive) => Operation::Begin,

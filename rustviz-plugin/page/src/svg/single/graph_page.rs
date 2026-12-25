@@ -12,7 +12,7 @@ type Xy = (f64, f64);
 /// How far from its middle each side of a hollow line lies.
 const SIDE: f64 = 1.75;
 
-fn points(p: &[Xy]) -> String { p.iter().map(|(x, y)| format!("{x},{y}")).collect::<Vec<_>>().join(" ") }
+fn points<'a>(p:impl IntoIterator<Item=&'a Xy>) -> String { p.into_iter().map(|(x, y)| format!("{x},{y}")).collect::<Vec<_>>().join(" ") }
 
 /// The same line, `by` to its left (seen along it), its corners joined.
 fn beside(p: &[Xy], by: f64) -> Vec<Xy> {
@@ -73,7 +73,7 @@ fn state(stroke:&Stroke) -> State {
     }
 }
 
-fn paint(s: &Stroke, hash: u64, rv: &str, interactive:bool) -> String {
+fn paint_run(s:&Stroke, hash:u64, ink:&mut String) {
     let dash = |d: &str| if d.is_empty() { String::new() } else { format!(" stroke-dasharray: {d};") };
     let waits = if s.waits { "9 5" } else { "" };
     let line = |class: &str, p: &[Xy], dash: String| format!("<polyline data-hash=\"{hash}\" class=\"{class}\" points=\"{}\" style=\"fill: none; stroke-linejoin: round;{dash}\"/>", points(p));
@@ -86,14 +86,41 @@ fn paint(s: &Stroke, hash: u64, rv: &str, interactive:bool) -> String {
         Brush::Lent => line("lent", p, dash(waits)),
         Brush::Part => line("part", p, dash(waits)),
     };
-    let mut ink=String::new();
     for leg in &s.inlets {ink.push_str(&draw(leg));}
     ink.push_str(&draw(&s.points));
+}
+
+/// A leg enters the main stroke just below a join. Visit it in
+/// both directions so one continuous pointer path covers the whole
+/// drawing, including when several legs meet at the same height.
+fn pointer_path(runs:&[Stroke])->Vec<Xy> {
+    let mut path=vec![runs[0].points[0]];
+    for run in runs {
+        let mut legs=run.inlets.iter().peekable();
+        for &end in &run.points[1..] {
+            while let Some(&[arm,join])=legs.next_if(|leg|leg[1].1<=end.1) {
+                if path.last()!=Some(&join) {path.push(join);}
+                path.extend([arm,join]);
+            }
+            if path.last()!=Some(&end) {path.push(end);}
+        }
+        debug_assert!(legs.next().is_none());
+    }
+    path
+}
+
+/// The waiting path keeps its own ink on either side of a dot.
+/// One pointer target follows all of it, including a change of pen.
+fn paint(runs:&[Stroke], hash:u64, rv:&str, interactive:bool)->String {
+    let s=&runs[0];
+    let mut ink=String::new();
+    for run in runs { paint_run(run,hash,&mut ink); }
     if !interactive {
         return format!("        <g data-rv-hover=\"\"{rv}>{ink}</g>\n");
     }
+    let path=pointer_path(runs);
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
-    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&s.points))
+    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&path))
 }
 
 /// A dot's events by the names the page uses.
@@ -112,6 +139,153 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
         "never" => "no_drop",
         _ => return None,
     })).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+/// In a waiting lane both unavailable and read-only values have
+/// the same pair of long dashes. The stroke still carries its own
+/// state at each gap, including which way actually has the value.
+fn pen(s:&Stroke)->Brush {
+    match s.brush {
+        Brush::Unusable if s.waits=>Brush::Hollow,
+        other=>other,
+    }
+}
+
+/// Follow a single claim through dots. A branch may move sideways
+/// to make room for another branch. Where a lane splits or joins,
+/// only an unambiguous continuation belongs to the same stroke.
+fn stretches(c:&Shown, mut strokes:Vec<Stroke>)->Vec<(Vec<Stroke>,drawing::Mark)> {
+    let line=|s:&Stroke|&c.lines[s.of.0][s.of.1];
+    let d=&c.drawn;
+    let follows=|a:&Stroke,b:&Stroke| {
+        a.rows.1==b.rows.0 && a.points.last()==b.points.first() &&
+            a.waits==b.waits && a.dim==b.dim && (a.waits || a.brush==b.brush) &&
+            line(a).stretch.same_claim(&line(b).stretch)
+    };
+    strokes.sort_by_key(|s|s.rows.0);
+    let mut nodes=BTreeMap::<(usize,bool),(Vec<&Stroke>,Vec<&Stroke>)>::new();
+    for s in &strokes {
+        let p=&d.pieces[s.of.0];
+        // The main column and its side lanes have distinct marks.
+        if s.rows.0==d.rows[&p.from] {
+            nodes.entry((p.from,p.lane!=0)).or_default().1.push(s);
+        }
+        if s.rows.1==d.rows[&p.to] {
+            nodes.entry((p.to,p.lane!=0)).or_default().0.push(s);
+        }
+    }
+    let mut prior=BTreeMap::new();
+    for (ends,starts) in nodes.values() {
+        for b in starts {
+            let mut matches=ends.iter().filter(|a|follows(a,b));
+            let Some(a)=matches.next() else {continue};
+            if matches.next().is_none() && starts.iter().filter(|s|follows(a,s)).nth(1).is_none() {
+                prior.insert(b.of,a.of);
+            }
+        }
+    }
+    let mut sections=Vec::<(Vec<Stroke>,drawing::Mark)>::new();
+    let mut tails=BTreeMap::new();
+    for s in strokes {
+        let (piece,k)=s.of;
+        let prev=if k>0 {Some((piece,k-1))}else{prior.get(&s.of).copied()};
+        let mut mark=line(&s).mark();
+        for cause in &mut mark.causes {
+            cause.site.interval=Some((ModelRow(s.rows.0),ModelRow(s.rows.1)));
+        }
+        if let Some(i)=prev.and_then(|p|tails.remove(&p)) {
+            let (runs,why):&mut (Vec<Stroke>,drawing::Mark)=&mut sections[i];
+            let above=runs.last_mut().unwrap();
+            if follows(above,&s) {
+                tails.insert(s.of,i);
+                if pen(above)==pen(&s) {
+                    above.points.extend(s.points.into_iter().skip(1));
+                    above.inlets.extend(s.inlets);
+                    above.rows.1=s.rows.1;
+                } else {
+                    runs.push(s);
+                }
+                why.causes.append(&mut mark.causes);
+                continue;
+            }
+        }
+        tails.insert(s.of,sections.len());
+        sections.push((vec![s],mark));
+    }
+    sections
+}
+
+#[cfg(test)]
+mod line_targets {
+    use super::*;
+    use crate::graph_lines::lines::{Drawn, Piece, State as Value};
+    use crate::plan::{At, Evidence, Key, Line};
+    use rustviz_words::Stretch;
+
+    // Deliberately give the same screen coordinates to different nodes.
+    fn example(paths:&[(usize,usize,usize,usize,usize,Brush)]) -> Vec<(Vec<Stroke>,drawing::Mark)> {
+        let mut c=Shown {slot:0, drawn:Drawn::default(), header:Default::default(),
+            lines:vec![], strand:vec![], dots:vec![]};
+        let mut parts=vec![];
+        for (i,&(from,to,top,bottom,lane,brush)) in paths.iter().enumerate() {
+            c.drawn.rows.insert(from,top);
+            c.drawn.rows.insert(to,bottom);
+            c.drawn.pieces.push(Piece {from,to,lane,state:Value::NOTHING, rows:Default::default(),
+                edges:Default::default(), approaches:Default::default(), passes:Default::default()});
+            c.lines.push(vec![Line {stretch:Stretch::Elsewhere,site:Evidence {
+                piece:None, entering:false, interval:None, sign:None, fact:Key::Line(0,At::Before(i)),
+                at:i, way:None, arms:vec![],row:top,jump:None,
+            }}]);
+            parts.push(Stroke {of:(i,0), rows:(top,bottom), brush, waits:true, dim:false,
+                points:vec![(5.,top as f64),(5.,bottom as f64)], inlets:vec![]});
+        }
+        stretches(&c,parts)
+    }
+
+    #[test]
+    fn one_pointer_path_reaches_every_incoming_leg() {
+        let mut lines=example(&[(5,7,1,31,2,Brush::Hollow),(7,8,31,61,1,Brush::Part)]);
+        let runs=&mut lines[0].0;
+        runs[0].inlets=vec![
+            [(30.,1.),(5.,11.)],[(55.,1.),(5.,11.)],
+        ];
+        runs[1].inlets=vec![[(30.,31.),(5.,41.)]];
+        assert_eq!(pointer_path(runs),[
+            (5.,1.),(5.,11.),(30.,1.),(5.,11.),(55.,1.),(5.,11.),
+            (5.,31.),(5.,41.),(30.,31.),(5.,41.),(5.,61.),
+        ]);
+        let visible=paint(runs,1,"",true);
+        assert_eq!(visible.matches("pointer-events: stroke").count(),1);
+        assert_eq!(visible.matches("tooltip-trigger").count(),1);
+        let silent=paint(runs,1,"",false);
+        assert!(!silent.contains("transparent"));
+        assert!(!silent.contains("tooltip-trigger"));
+    }
+
+    #[test]
+    fn a_waiting_arm_can_move_sideways_and_change_ink() {
+        let lines=example(&[(7,8,2,3,1,Brush::Part),(5,7,1,2,2,Brush::Hollow)]);
+        let [(runs,why)]=lines.as_slice() else {panic!("one target expected")};
+        let svg=paint(runs,1,"",true);
+        assert_eq!(svg.matches("tooltip-trigger").count(),1);
+        assert_eq!(svg.matches("class=\"hollow\"").count(),2);
+        assert_eq!(svg.matches("class=\"part\"").count(),1);
+        assert!(svg.contains("points=\"5,1 5,2 5,3\""));
+        assert_eq!(why.causes.len(),2);
+        assert_eq!(why.causes[0].site.interval,Some((ModelRow(1), ModelRow(2))));
+        assert_eq!(why.causes[1].site.interval,Some((ModelRow(2), ModelRow(3))));
+        assert_eq!(why.text().bullets()[0].inputs,[0,1]);
+    }
+
+    #[test]
+    fn a_meeting_on_screen_needs_one_continuation_in_the_graph() {
+        let before=(1,2,1,2,1,Brush::Solid);
+        let after=(2,4,2,3,1,Brush::Solid);
+        assert_eq!(example(&[before,after]).len(),1);
+        assert_eq!(example(&[before,(3,4,2,3,1,Brush::Solid)]).len(),2);
+        assert_eq!(example(&[before,after,(3,2,1,2,2,Brush::Solid)]).len(),3);
+        assert_eq!(example(&[before,after,(2,5,2,3,2,Brush::Solid)]).len(),3);
+    }
 }
 
 /// Draws the columns of every body and says where their dots are.
@@ -136,19 +310,26 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
 
     let name = &d.name;
     let mut ink = String::new();
-    for s in strokes(d, &x, &y) {
-        let line=&c.lines[s.of.0][s.of.1];
-        let interactive=!matches!(line.stretch,rustviz_words::Stretch::Inside{..});
-        let mark=line.mark();
-        let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
-        let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
-        ink.push_str(&paint(&s, hash, &rv,interactive));
+    let strokes=strokes(d,&x,&y);
+    // Arrow layout uses exactly the unjoined segments, in their
+    // original order, including the inlets at a meeting of paths.
+    for s in &strokes {
         rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
         rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
+    }
+    for (runs,mark) in stretches(c,strokes) {
+        let s=&runs[0];
+        let end=runs.last().unwrap().rows.1;
+        let line=&c.lines[s.of.0][s.of.1];
+        let interactive=!matches!(line.stretch,rustviz_words::Stretch::Inside{..});
+        let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
+        let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(end)).standing_for(Some(mark)));
+        ink.push_str(&paint(&runs, hash, &rv,interactive));
     }
     let mut rails = String::new();
     for b in brackets(d, &x, &y) {
         let [p,q,r,s]=b.points;
+        rs.brackets.extend([(p, q), (q, r), (r, s)]);
         let (class,dash)=if b.dashed {("staticref"," stroke-dasharray=\"3\"")} else {("mutref","")};
         // One visible path preserves both the outline and the phase of
         // the dashes. Its wider hit target is divided at changes of fact.

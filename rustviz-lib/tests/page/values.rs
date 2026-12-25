@@ -157,7 +157,12 @@ fn leaves_without(track: &Track, l: At) -> bool {
 }
 
 fn goes_unsaid(p: &Program) -> Vec<Found> {
-    let mut out = Vec::new();
+    // A conditional exit can leave the line intact on the other
+    // path. The fate on the jump still needs its own tick.
+    let mut out: Vec<_> = p.page.dots.iter().filter(|d|
+        p.mark(&d.said.id).is_some_and(|m| m.exit_drop)
+        && !p.page.ticks.iter().any(|t| t.hash == d.said.hash && super::shape::near(d.at,t.from)))
+        .map(|d| found(&d.said.id, "exit drop with no tick")).collect();
     for (hash, c, body) in p.columns().filter(|(_, c, b)| owns(c, b)) {
         let track = Track::of(p, c, body);
         let lines = p.lines(hash);

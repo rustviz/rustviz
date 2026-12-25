@@ -18,6 +18,7 @@ page/src/svg/layout.rs	0	0
 page/src/svg/mod.rs	0	0
 page/src/svg/names.rs	0	0
 page/src/svg/page_texts.rs	0	1
+page/src/svg/pieces.rs	0	0
 page/src/svg/render_ctx.rs	0	0
 page/src/svg/rv_attrs.rs	0	10
 page/src/svg/single.rs	0	0

@@ -24,6 +24,29 @@ fn pos(at: Location) -> [u32; 2] {
     [at.block.as_u32(), at.statement_index as u32]
 }
 
+/// Preserve the compiler's indices on both sides of each transfer.
+/// An operand can account for more than one path (a pattern like
+/// `tail @ ..`). StorageDead also gets a MoveOut, without an operand.
+fn move_data(b:&Body<'_>, data:&MoveData<'_>) -> Value {
+    use rustc_mir_dataflow::move_paths::InitLocation;
+    let paths:Vec<_>=data.move_paths.iter().map(|p|
+        (p.parent.map(|i|i.index()),slot(p.place))).collect();
+    let moves:Vec<_>=data.moves.iter().map(|m|{
+        let at=m.source;
+        let dead=b[at.block].statements.get(at.statement_index)
+            .is_some_and(|stmt|matches!(stmt.kind,StatementKind::StorageDead(_)));
+        (pos(at),m.path.index(),dead)
+    }).collect();
+    let inits:Vec<_>=data.inits.iter().map(|init| {
+        let at=match init.location {
+            InitLocation::Argument(local)=>json!(local.index()),
+            InitLocation::Statement(at)=>json!(pos(at)),
+        };
+        (at,init.path.index(),format!("{:?}",init.kind))
+    }).collect();
+    json!({"paths":paths,"moves":moves,"inits":inits})
+}
+
 fn slot(p: Place<'_>) -> Value {
     let projection:Vec<_>=p.projection.iter().map(|e|match e{
         ProjectionElem::Deref=>json!("deref"),
@@ -316,6 +339,7 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
         json!({"plain":plain(tcx,b,t,24),"glue":t.needs_drop(tcx,b.typing_env(tcx))})
     };
     let mut events = Vec::new();
+    let mut distinct_types = Vec::new();
     // Keep the source receiver available to raw-inventory consumers.
     // A bare receiver and an explicit &*r have different HIR nodes.
     struct Receivers<'v>(Vec<(Span,Span)>,Vec<Span>,TyCtxt<'v>,Vec<(Span,ty::Ty<'v>)>,Option<&'v ty::TypeckResults<'v>>,Vec<Value>);
@@ -1199,6 +1223,13 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
                     .iter()
                     .filter_map(|&index| {
                         let q = moves.move_paths[moves.moves[index].path].place;
+                        // Field projections can carry distinct inferred regions.
+                        // Preserve literal equality below and record the compiler's
+                        // canonical path separately where the two tests disagree.
+                        if q!=p && matches!(operand,Operand::Move(_))
+                            && matches!(moves.rev_lookup.find(p.as_ref()),LookupResult::Exact(i) if i==moves.moves[index].path) {
+                            distinct_types.push((events.len(),index.index(),q.ty(b,tcx).ty.to_string()));
+                        }
                         (q == p).then_some(index.index())
                     })
                     .collect();
@@ -1581,6 +1612,10 @@ fn scan<'tcx>(tcx: TyCtxt<'tcx>, raw: &BodyWithBorrowckFacts<'tcx>) -> Value {
     expirations.sort_unstable();
     let mut record = json!({"runtime_graph":runtime_graph,"region_exits":expirations,"hidden_owner":hidden_owner,"cleanup_keeps":cleanup_keeps,"inferred":inferred,"indexed":indexed,"body":id.index.as_u32(),"name":tcx.def_path_str(id),"kind":format!("{:?}",tcx.def_kind(id)),
         "source":source(tcx,tcx.def_span(id)),"vars":vars,"sites":sites,"blocks":blocks,"loans":loans,"events":events,"runtime":lowered});
+    record["move_data"]=move_data(b,&moves);
+    if !distinct_types.is_empty() {
+        record["move_data"]["canonical"]=json!(distinct_types);
+    }
     if !resume_points.is_empty() {
         record["resume_points"] = json!(resume_points);
     }

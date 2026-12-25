@@ -37,6 +37,18 @@ impl Uses {
     pub fn single(&self) -> bool { self.split || self.inputs.len()+self.drops.len() <= 1 }
 }
 
+/// The operation supplying one whole place or a named part. Distinct
+/// ways can write the same scratch variable before a single aggregate
+/// construction. The last instruction in MIR order has no special role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Supplier {
+    Call(Point),
+    Reference(Point),
+    Literal(Point),
+    Operand(Input),
+    InPlace,
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Routes {
     pub uses: Vec<Uses>,
@@ -53,8 +65,19 @@ pub(crate) struct Routes {
     /// A scratch borrow can hold the address of a reference variable.
     /// Which loan of its referent reaches the actual recipient?
     pub reborrowed:BTreeMap<usize,usize>,
+    /// Named descendants initialized by writing this entire place.
+    fields:BTreeMap<Slot,Vec<Slot>>,
+    supplied:BTreeMap<(Point,Slot),Vec<Supplier>>,
 }
 
+impl Routes {
+    pub fn suppliers(&self,at:Point,slot:Slot)->&[Supplier] {
+        self.supplied.get(&(at,slot)).map_or(&[Supplier::InPlace],Vec::as_slice)
+    }
+    pub fn fields(&self,slot:Slot)->&[Slot] {
+        self.fields.get(&slot).map_or(&[],Vec::as_slice)
+    }
+}
 impl Table {
     pub fn operand(&self, input: Input) -> Use { self.steps[input.at].uses[input.index] }
     pub fn single(&self, s: Slot) -> bool {
@@ -72,6 +95,7 @@ struct Index<'a> {
     /// stopping at destruction or reassignment. One slot may have several
     /// definitions on different ways through the same operation.
     readers:Vec<Vec<Input>>,
+    fields:BTreeMap<PlaceId,Slot>,
 }
 
 /// Follow the definition, including subplaces split out of aggregates.
@@ -91,7 +115,7 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
             g.through([n],Direction::Forward,|e| {
                 if !ops.separates(e) {return true;}
                 let value=flow.certainty(g,s,At::Along(e));
-                if !value.stored || !value.whole() || !flow.live(s,g.edges[e].to) {return false;}
+                if !value.stored || !value.whole() || !flow.local_live(s,g.edges[e].to) {return false;}
                 pending.entry(n).or_default().push(e);
                 true
             },|q| {
@@ -117,6 +141,16 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
 }
 
 impl Index<'_> {
+    /// A value routed into a struct can still have a terminal
+    /// place of its own. The MIR component indexes survive nested
+    /// aggregates and forwarding through a temporary.
+    fn component(&self,dst:Slot,path:&[Part])->Option<Sink> {
+        if path.is_empty() {return None;}
+        let mut key=self.vars[dst].key.clone();
+        key.projection.extend_from_slice(path);
+        self.fields.get(&key).copied().map(Sink::Place)
+    }
+
     fn consume(&self, via:&mut Vec<Input>,start:Input) -> Sink {
         let mut input=start;
         // The part of the current value that holds the original
@@ -138,11 +172,11 @@ impl Index<'_> {
                         if !via.contains(&next) {input=next;continue;}
                     }
                 }
-                return Sink::Component {at:n,of:dst};
+                return self.component(dst,&path).unwrap_or(Sink::Component {at:n,of:dst});
             }
             if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
             if dst==0 {return Sink::Caller;}
-            let Some(next)=self.channel(n,dst,&mut path) else {return self.stored(dst)};
+            let Some(next)=self.channel(n,dst,&mut path) else {return self.component(dst,&path).unwrap_or_else(||self.stored(dst))};
             if via.contains(&next) {return Sink::Place(dst);}
             input=next;
         }
@@ -247,7 +281,20 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         });
     }
     let (readers,pending)=readers(g,ops,flow,vars,steps,temporaries,&uses);
-    let idx = Index { vars, steps, uses, temporaries, readers };
+    let mut fields=BTreeMap::new();
+    for u in steps.iter().flat_map(|s|&s.uses) {
+        if !matches!(u.op,Operation::Store|Operation::Move|Operation::Copy|Operation::Read|Operation::Borrow|Operation::Inspect) {continue}
+        let mut field=u.slot;
+        while let Some(up)=vars[field].parent {
+            let v=&vars[field];
+            if v.field && matches!(v.storage,Storage::Binding|Storage::Argument) &&
+                v.written.is_none() && v.behind_ref.is_none() {
+                fields.insert(v.key.clone(),field);
+            }
+            field=up;
+        }
+    }
+    let idx = Index { vars, steps, uses, temporaries, readers, fields };
     let mut paths = BTreeMap::new();
     let mut reborrowed=BTreeMap::new();
     for u in &idx.uses {
@@ -270,10 +317,21 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         Some(idx.through(n,dst).map_or_else(||idx.stored(dst),|i| paths[&i].to))
     }).collect();
     let mut forwarded = BTreeSet::new();
+    let mut supplied=BTreeMap::<(Point,Slot),Vec<Supplier>>::new();
     for (input,path) in &paths {
-        if path.to != Sink::Caller { continue; }
         let u = steps[input.at].uses[input.index];
         let v = &vars[u.slot];
+        if let Sink::Place(s)=path.to {
+            // A reborrow creates a new reference. A chain of copies
+            // and moves passes on this operand itself.
+            if !v.temporary() && path.via.iter().all(|i|
+                matches!(steps[i.at].uses[i.index].op,Operation::Move|Operation::Copy))
+            {
+                let at=path.via.last().unwrap().at;
+                supplied.entry((at,s)).or_default().push(Supplier::Operand(*input));
+            }
+        }
+        if path.to != Sink::Caller { continue; }
         if !matches!(u.op, Operation::Move | Operation::Copy | Operation::Borrow)
             || u.slot == 0 || temporaries.hidden(v) { continue; }
         forwarded.insert(path.via.last().unwrap().at);
@@ -283,5 +341,27 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             forwarded.insert(destination[n].unwrap());
         }
     }
-    Routes { uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed }
+    let mut fields=BTreeMap::<Slot,Vec<Slot>>::new();
+    for &part in idx.fields.values() {
+        let mut ancestor=vars[part].parent;
+        while let Some(s)=ancestor {
+            fields.entry(s).or_default().push(part);
+            ancestor=vars[s].parent;
+        }
+    }
+    for (n,step) in steps.iter().enumerate() {
+        let (Some(at),Some(Sink::Place(s)))=(destination[n],result[n]) else {continue};
+        let item=if step.invocation().is_some() {Some(Supplier::Call(n))}
+            else if step.literal {Some(Supplier::Literal(n))}
+            else if step.loan.is_some() && step.inputs().any(|u|u.op==Operation::Borrow && !vars[u.slot].temporary()) {
+                Some(Supplier::Reference(n))
+            } else {None};
+        if let Some(item)=item {supplied.entry((at,s)).or_default().push(item);}
+        for path in &step.literals {
+            if let Some(Sink::Place(field))=idx.component(s,path) {
+                supplied.entry((at,field)).or_default().push(Supplier::Literal(n));
+            }
+        }
+    }
+    Routes { uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

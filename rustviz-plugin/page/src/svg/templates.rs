@@ -223,6 +223,13 @@ pub static CSS_TEMPLATE: &'static str =
         filter: url(#glow);
     }
 
+    .tooltip-trigger:hover > .closure-frame {
+        stroke: var(--rv-code);
+        stroke-width: 1.5;
+        stroke-opacity: 1;
+        stroke-dasharray: none;
+    }
+
     /* When the cursor is anywhere inside a branch column,
        glow every element grouped under .branch-group: one dashed or
        solid stretch of the arm, not the whole arm (#626).

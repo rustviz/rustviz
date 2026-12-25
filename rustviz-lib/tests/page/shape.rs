@@ -1,7 +1,7 @@
 //! The lines, dots, ticks and brackets as shapes: do they meet, does one hide
 //! another, can the pointer find them? Nothing here asks what they mean.
 
-use super::read::{far, gap, off_line, pieces, Dot, Page, Stroke, Xy};
+use super::read::{far, gap, off, off_line, pieces, Dot, Page, Stroke, Xy};
 use super::{found, Found, Program, Rule};
 use std::collections::BTreeMap;
 
@@ -48,6 +48,11 @@ fn line_loose(p: &Program) -> Vec<Found> {
     for s in &page.strokes {
         // A line goes on in the next stretch of itself.
         let goes_on = |at: Xy, end: fn(&Stroke) -> Xy| page.strokes.iter().any(|o| o.said.hash == s.said.hash && near(end(o), at));
+        for &(start, _) in &s.inlets {
+            if !goes_on(start, Stroke::last) && dot_at(page, s.said.hash, start).is_none() {
+                out.push(found(&s.said.id, format!("inlet starts at {start:?}")));
+            }
+        }
         for (at, which, on) in [(s.first(), "starts", goes_on(s.first(), Stroke::last)), (s.last(), "ends", goes_on(s.last(), Stroke::first))] {
             if !on && dot_at(page, s.said.hash, at).is_none() && !(which == "ends" && ends_with_whole(p, s.said.hash, at)) { out.push(found(&s.said.id, format!("{which} at {at:?}"))); }
         }
@@ -83,7 +88,7 @@ fn lines_on_one_another(p: &Program) -> Vec<Found> {
         for b in &s[i + 1..] {
             if a.last().1 < b.first().1 || b.last().1 < a.first().1 { continue }
             let own = a.said.hash == b.said.hash;
-            let on = pieces(&a.points).flat_map(|x| pieces(&b.points).map(move |y| (x, y)))
+            let on = a.segments().flat_map(|x| b.segments().map(move |y| (x, y)))
                 .any(|(x, y)| if own { together(x, y) > 3.0 } else { gap(x, y) < 1.0 });
             if on { out.push(found(&a.said.id, format!("runs on {}", b.said.id))); }
         }
@@ -102,8 +107,8 @@ fn dots_on_one_spot(p: &Program) -> Vec<Found> {
 pub fn something_shows(page: &Page, d: &Dot) -> bool {
     let own = || page.strokes.iter().filter(|s| s.said.hash == d.said.hash);
     let (into, out): (Vec<_>, Vec<_>) = (own().filter(|s| near(s.last(), d.at)).collect(), own().filter(|s| near(s.first(), d.at)).collect());
-    let look = |s: &&Stroke| (s.brush, s.waits, s.said.pale);
-    let changes = match (into.as_slice(), out.as_slice()) { ([], []) => false, ([a], [b]) => look(a) != look(b), _ => true };
+    let look = |s: &&Stroke, start: bool| (if start { s.brushes[0] } else { *s.brushes.last().unwrap() }, s.waits, s.said.pale);
+    let changes = match (into.as_slice(), out.as_slice()) { ([], []) => false, ([a], [b]) => look(a, false) != look(b, true), _ => true };
     changes || page.ticks.iter().any(|t| t.hash == d.said.hash && near(t.from, d.at))
         || page.arrows.iter().any(|a| a.tips.iter().chain([&a.tail()]).any(|e| far(*e, d.at) < 9.0))
 }
@@ -123,7 +128,7 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
         // Its upright part, beside all of its column's lanes.
         let upright = pieces(&b.points).filter(|(p, q)| (p.0 - q.0).abs() < NEAR && (p.1 - q.1).abs() > DOT);
         for u in upright {
-            if let Some(s) = page.strokes.iter().find(|s| pieces(&s.points).any(|q| gap(u, q) < 2.0)) {
+            if let Some(s) = page.strokes.iter().find(|s| s.segments().any(|q| gap(u, q) < 2.0)) {
                 out.push(found(&b.said.id, format!("runs over {}", s.said.id)));
             }
         }
@@ -131,9 +136,39 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
     out
 }
 
+/// Test both endpoints and the whole length between them. A pointer
+/// path could take a shortcut between two bends on the right line.
+fn strays((a, b): (Xy, Xy), misses: impl Fn(Xy) -> bool) -> bool {
+    let n = (far(a, b).ceil() as usize).max(1);
+    (0..=n).any(|i| {
+        let fraction = i as f64 / n as f64;
+        misses((a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction))
+    })
+}
+
 fn pointer_misses(p: &Program) -> Vec<Found> {
-    p.page.strokes.iter().filter(|s| s.touch.len() < 2 || s.touch.iter().any(|q| off_line(*q, &s.points) > 1.5) || s.points.iter().any(|q| off_line(*q, &s.touch) > 1.5))
-        .map(|s| found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points))).collect()
+    let mut out = Vec::new();
+    let mut missing: std::collections::BTreeSet<_> = p.list.of.iter()
+        .filter(|(_, &i)| p.list.marks[i].kind == super::list::Kind::Line)
+        .map(|(id, _)| id).collect();
+    for s in &p.page.strokes {
+        missing.remove(&s.said.id);
+        let misses = |q| off_line(q, &s.touch) > 1.5;
+        for &leg in &s.inlets {
+            if strays(leg, misses) {
+                out.push(found(&s.said.id, format!("inlet from {:?} to {:?} outside the pointer path", leg.0, leg.1)));
+            }
+        }
+        let outside = |q| !s.segments().any(|seg| off(q, seg) <= 1.5);
+        if s.touch.len() < 2 || s.touch.windows(2).any(|p| strays((p[0], p[1]), outside))
+            || s.points.windows(2).any(|p| strays((p[0], p[1]), misses)) {
+            out.push(found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points)));
+        }
+    }
+    // Losing the only polyline leaves a group with the right ID but
+    // neither a stroke nor a target. The reader cannot make a Stroke.
+    out.extend(missing.into_iter().map(|id| found(id, "no drawn line for this target")));
+    out
 }
 
 fn off_the_page(p: &Program) -> Vec<Found> {
@@ -141,6 +176,7 @@ fn off_the_page(p: &Program) -> Vec<Found> {
     let out = |q: Xy| !(0.0..=page.width).contains(&q.0) || !(0.0..=page.height).contains(&q.1);
     let corners = |a: &super::read::Area| vec![(a.left, a.top), (a.right, a.bottom)];
     let all = page.strokes.iter().map(|s| (&s.said, s.points.clone()))
+        .chain(page.strokes.iter().flat_map(|s| s.inlets.iter().map(move |(p, q)| (&s.said, vec![*p, *q]))))
         .chain(page.dots.iter().map(|d| (&d.said, vec![(d.at.0 - DOT, d.at.1 - DOT), (d.at.0 + DOT, d.at.1 + DOT)])))
         .chain(page.arrows.iter().map(|a| (&a.said, a.shaft.iter().flat_map(|s| [s.0, s.1]).chain(a.tips.iter().copied()).collect())))
         .chain(page.brackets.iter().map(|b| (&b.said, b.points.clone())))

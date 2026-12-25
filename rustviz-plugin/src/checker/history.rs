@@ -14,6 +14,9 @@ pub(crate) struct Stored {
     /// The issued reference (or the whole result of an opaque call).
     /// Additional region constraints are not competing addresses.
     pub definition: bool,
+    /// A single opaque result can carry several input lifetimes.
+    /// Joining two stores is different, even with the same type.
+    pub call: Option<Point>,
     /// A use here would extend the lifetime past this invalidation.
     pub invalidated: Option<Point>,
     /// After this point, accesses to the lender's old MIR path cannot
@@ -188,7 +191,7 @@ impl Transfers<'_> {
             if l.how.is_some() {
                 let points_to = (l.source == Source::Reference)
                     .then(|| self.slots.get(&self.address(h, l.place)).copied()).flatten();
-                result.push(Stored { in_place: dst.clone(), loan: id, definition:true, points_to, invalidated: None, detached: false, current:true });
+                result.push(Stored { in_place: dst.clone(), loan: id, call:None, definition:true, points_to, invalidated: None, detached: false, current:true });
             }
         } else if matches!(step.form, Form::Assign | Form::Aggregate) {
             for (i, u) in step.inputs().enumerate() {
@@ -204,7 +207,7 @@ impl Transfers<'_> {
         if step.call.is_some() || step.loan.is_some() || result.is_empty() {
             for &id in &self.rel.assigned[n] {
                 if !result.iter().any(|s| s.loan == id) {
-                    result.push(Stored { in_place: dst.clone(), loan: id, definition:step.loan.is_none(), points_to: None,
+                    result.push(Stored { in_place: dst.clone(), loan: id, call:step.call.as_ref().map(|_|n), definition:step.loan.is_none(), points_to: None,
                         invalidated: None, detached: false, current:self.named(h,id) });
                 }
             }
@@ -271,7 +274,7 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Bor
     let mut start = History::default();
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
         start.references.write(vars[l.into].key.local).insert(Stored {
-            in_place: vars[l.into].key.clone(), loan: l.id, definition:true, points_to: None, invalidated: None, detached: false, current:true,
+            in_place: vars[l.into].key.clone(), loan: l.id, call:None, definition:true, points_to: None, invalidated: None, detached: false, current:true,
         });
     }
     let left = g.solve(Direction::Forward, start, History::join, |n, state| {

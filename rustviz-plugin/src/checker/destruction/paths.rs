@@ -105,6 +105,13 @@ impl<'tcx> Analysis<'tcx> for Dispatch<'_, 'tcx> {
         state.0.extend(self.variants.iter().map(|&t|(t,Known::default())));
     }
     fn apply_primary_statement_effect(&self,state:&mut Paths,stmt:&mir::Statement<'tcx>,_:Location) {
+        // A fresh exclusive loan can write the selected enum, or
+        // any of its ancestors, through a reference. Invalidate the
+        // previous test here. A subsequent test of the place itself
+        // can establish its tag again after that loan has ended.
+        if let S::Assign(write)=&stmt.kind {
+            if let R::Ref(_,mir::BorrowKind::Mut{..},p)=write.1 {self.forget(state,p);}
+        }
         match &stmt.kind {
             S::Assign(write)=>if let Some(l)=write.0.as_local().filter(|l|self.flags.contains(l)) {
                 let value=match &write.1 {
@@ -150,7 +157,8 @@ pub(super) struct Impossible {
     pub edges:BTreeSet<(BasicBlock,BasicBlock)>,
 }
 
-fn stable<'tcx,K:Ord+Copy>(b:&Body<'tcx>,cases:&mut BTreeMap<K,BTreeSet<Point>>,place:impl Fn(K)->Place<'tcx>) {
+fn stable<'tcx,K:Ord+Copy>(b:&Body<'tcx>,cases:&mut BTreeMap<K,BTreeSet<Point>>,
+    place:impl Fn(K)->Place<'tcx>,lowered:bool) {
     // Writes through a pointer may replace the selected enum or
     // any enclosing value. A borrow of a field cannot change the
     // discriminant of its parent, only that of the field itself.
@@ -158,9 +166,14 @@ fn stable<'tcx,K:Ord+Copy>(b:&Body<'tcx>,cases:&mut BTreeMap<K,BTreeSet<Point>>,
     for data in b.basic_blocks.iter() {
         for stmt in &data.statements {
             let S::Assign(write)=&stmt.kind else {continue};
-            if let R::Ref(_,mir::BorrowKind::Mut{..},p)|R::RawPtr(_,p)=write.1 {
-                borrowed.entry(p.local).or_default().push(p);
-            }
+            // Lowering can erase the borrow constraints. On the
+            // original body only a raw pointer can outlive them.
+            let p=match write.1 {
+                R::Ref(_,mir::BorrowKind::Mut{..},p) if lowered=>p,
+                R::RawPtr(_,p)=>p,
+                _=>continue,
+            };
+            borrowed.entry(p.local).or_default().push(p);
         }
     }
     cases.retain(|&k,_| {
@@ -171,13 +184,14 @@ fn stable<'tcx,K:Ord+Copy>(b:&Body<'tcx>,cases:&mut BTreeMap<K,BTreeSet<Point>>,
 
 /// A shared tail merges the discriminants, although its callers may
 /// know different ones. Query the very same test on the incoming edge
-/// *before* the merge. Only an untouched local can supply this proof.
+/// *before* the merge. A new write or mutable loan invalidates the test.
 pub(super) type Tags=BTreeMap<(Point,Option<Point>,Slot),Selection>;
 
 #[derive(Default)]
 pub(super) struct Selection {
     pub possible:BTreeSet<usize>,
     tests:BTreeMap<BasicBlock,BTreeMap<usize,u128>>,
+    pub choices:BTreeMap<usize,rustviz_words::Fork>,
 }
 
 impl Selection {
@@ -192,7 +206,7 @@ impl Selection {
     /// Both tags reached this cleanup through a test of the *same*
     /// local. Its two different targets, free of imaginary edges,
     /// explain why this payload exists on just one of those paths.
-    pub fn split(&self,b:&Body<'_>,source:&BodySource,i:usize)->Option<rustviz_words::Fork> {
+    fn split(&self,b:&Body<'_>,source:&BodySource,i:usize)->Option<rustviz_words::Fork> {
         self.tests.iter().find_map(|(&bb,tags)| {
             let Term::SwitchInt{targets,..}=&b[bb].terminator().kind else {return None};
             let yes=targets.target_for_value(*tags.get(&i)?);
@@ -203,8 +217,8 @@ impl Selection {
     }
 }
 
-pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&BodySource,
-                              vars:&[Variable],raw:&[Place<'tcx>],drops:&BTreeMap<Point,Destruction>)->Tags {
+pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table)->Tags {
+    let (g,source,vars,drops)=(&t.graph,&t.source,&t.vars,&t.destruction);
     let mut cases=BTreeMap::<Slot,BTreeSet<Point>>::new();
     for (&n,d) in drops {
         // Open drop glue can test discriminants in several nested
@@ -222,7 +236,7 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
     }
     let mut result=Tags::new();
     if cases.is_empty() {return result;}
-    stable(b,&mut cases,|s|raw[s]);
+    stable(b,&mut cases,|s|raw[s],false);
     for (slot,sites) in cases {
         let place=raw[slot];
         let ty::Adt(adt,_)=*place.ty(b,tcx).ty.kind() else {continue};
@@ -230,36 +244,58 @@ pub(super) fn incoming<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&Bod
         let tags=adt.discriminants(tcx).map(|(i,d)|(i.index(),d.val)).collect::<Vec<_>>();
         let variants=tags.iter().map(|t|t.1).collect();
         let mut walk=Dispatch{b,place,variants,flags:BTreeSet::new()}.iterate_to_fixpoint(tcx,b,None).into_results_cursor(b);
-        for n in sites {
-            let Some(ways)=source.cleanup.get(&n) else {
-                walk.seek_before_primary_effect(g.at(n));
-                let mut entry=Selection::default();
-                entry.include(&tags,walk.get());
-                if !entry.possible.is_empty() {result.insert((n,None,slot),entry);}
-                continue;
-            };
-            for (&jump,edges) in ways {
-                let mut entry=Selection::default();
-                for &at in edges {
-                    let At::Along(e)=at else {unreachable!()};
-                    let edge=g.edges[e];
-                    let from=g.at(edge.from);
-                    walk.seek_after_primary_effect(from);
-                    let mut state=walk.get().clone();
-                    if from==b.terminator_loc(from.block) {
-                        let term=b[from.block].terminator();
-                        if let Term::SwitchInt {ref discr,ref targets}=term.kind {
-                            if let Some(test)=walk.analysis().get_switch_int_data(from.block,discr) {
-                                test.on(&mut state,|v|targets.target_for_value(v)==g.at(edge.to).block);
-                            }
-                        }
-                        if let mir::TerminatorEdges::AssignOnReturn {place,..}=term.edges() {
-                            walk.analysis().apply_call_return_effect(&mut state,from.block,place);
-                        }
-                    }
-                    entry.include(&tags,&state);
+        // All questions about this place share rustc's fixed point.
+        let mut sample=|point| {
+            let (from,to)=match point {
+                Sample::Input(At::Before(n))=>{
+                    walk.seek_before_primary_effect(g.at(n));
+                    return walk.get().clone()
                 }
-                if !entry.possible.is_empty() {result.insert((n,jump,slot),entry);}
+                Sample::Input(At::Along(e))=>{
+                    let edge=g.edges[e];
+                    (g.at(edge.from),g.at(edge.to).block)
+                }
+                Sample::Input(At::Entering(..))=>unreachable!(),
+                Sample::Edge(a,z)=>(b.terminator_loc(BasicBlock::from_usize(a)),BasicBlock::from_usize(z)),
+            };
+            walk.seek_after_primary_effect(from);
+            let mut state=walk.get().clone();
+            if from==b.terminator_loc(from.block) {
+                let term=b[from.block].terminator();
+                if let Term::SwitchInt {ref discr,ref targets}=term.kind {
+                    if let Some(test)=walk.analysis().get_switch_int_data(from.block,discr) {
+                        test.on(&mut state,|v|targets.target_for_value(v)==to);
+                    }
+                }
+                if let mir::TerminatorEdges::AssignOnReturn {place,..}=term.edges() {
+                    walk.analysis().apply_call_return_effect(&mut state,from.block,place);
+                }
+            }
+            state
+        };
+        for n in sites {
+            let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
+            for (&jump,edges) in source.cleanup.get(&n).unwrap_or(&single) {
+                let mut entry=Selection::default();
+                for &at in edges {entry.include(&tags,&sample(Sample::Input(at)));}
+                if entry.possible.is_empty() {continue}
+                if entry.possible.len()>1 {
+                    let inputs=edges.iter().copied().collect::<Vec<_>>();
+                    for &(i,tag) in &tags {
+                        if !entry.tests.values().any(|t|t.contains_key(&i)) {continue}
+                        // A rewrite on one arm can admit other variants
+                        // without a second test. Find the written fork
+                        // between an input proving the original tag and
+                        // one allowing another tag without that proof.
+                        let choice=entry.split(b,source,i).or_else(||t.witness_by(&inputs,|point|{
+                            let paths=sample(point);
+                            let tested=paths.0.get(&tag).is_some_and(|k|!k.tested.is_empty());
+                            (tested,paths.0.keys().any(|&v|v!=tag))
+                        }));
+                        if let Some(f)=choice {entry.choices.insert(i,f);}
+                    }
+                }
+                result.insert((n,jump,slot),entry);
             }
         }
     }
@@ -278,7 +314,7 @@ pub(super) fn excluded<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,first_new:usize,
         }
     }
     if cases.is_empty() {return result;}
-    stable(b,&mut cases,Place::from);
+    stable(b,&mut cases,Place::from,true);
     for (local,sites) in cases {
         let ty::Adt(adt,_)=*b.local_decls[local].ty.kind() else {continue};
         if !adt.is_enum() {continue}

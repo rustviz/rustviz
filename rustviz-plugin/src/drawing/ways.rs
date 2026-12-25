@@ -4,7 +4,7 @@
 use super::{graph_lines::lines::Visit, ledger::*};
 use crate::checker::*;
 use rustviz_page::rows::ModelRow;
-use rustviz_words::{By,Case,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,ScopeDrop,To};
+use rustviz_words::{By,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,ScopeDrop,To};
 use std::collections::{BTreeMap,BTreeSet};
 
 /// A receipt is independent of the instruction that supplied its
@@ -123,7 +123,7 @@ impl Paths {
 #[derive(Clone,Default)]
 struct Visits {
     any: Paths,
-    within: BTreeMap<Case, Paths>,
+    within: BTreeMap<usize, Paths>,
 }
 impl Visits {
     fn include(&mut self, other:&Self) {
@@ -138,9 +138,12 @@ impl Visits {
         for within in self.within.values_mut() {within.along(paths,e);}
     }
 
-    fn lane(&mut self, lane:Option<Case>) {
+    fn lane(&mut self, lane:Option<usize>) {
         if let Some(lane)=lane {
-            self.within.insert(lane,self.any.clone());
+            // This path may already have selected the arm before
+            // its result was tested. A later occurrence in cleanup
+            // cannot admit paths that bypassed its first operand.
+            self.within.entry(lane).or_insert_with(||self.any.clone());
         }
     }
 
@@ -158,7 +161,7 @@ impl Visits {
         }
     }
 
-    fn paths(&self, lane:Option<Case>)->Option<&Observed> {
+    fn paths(&self, lane:Option<usize>)->Option<&Observed> {
         match lane { Some(k)=>self.within.get(&k)?, None=>&self.any }.seen.as_ref()
     }
 }
@@ -172,11 +175,11 @@ struct Outgoing {
     failed:Visits,
 }
 impl Outgoing {
-    fn continuing(&self,lane:Option<Case>)->Option<&Observed> {
+    fn continuing(&self,lane:Option<usize>)->Option<&Observed> {
         self.normal.paths(lane).or_else(||self.failed.paths(lane))
     }
 
-    fn possible(&self,id:usize,lane:Option<Case>,routes:&Trails<'_>)->Option<rustviz_words::Fork> {
+    fn possible(&self,id:usize,lane:Option<usize>,routes:&Trails<'_>)->Option<rustviz_words::Fork> {
         let paths=self.continuing(lane).unwrap();
         if paths.common.contains(&Encounter::Event(id)) {return None;}
         if let Some(&(yes,no))=paths.different.get(&id) {
@@ -223,15 +226,16 @@ struct Boundary {
     owner:Slot,
     jump:Option<Point>,
     end:u32,
-    case:Option<Case>,
+    case:Option<usize>,
 }
 
 impl Boundary {
-    fn of(t:&Table,r:&Reason,jump:Option<Point>,case:Option<Case>)->Self {
+    fn of(t:&Table,r:&Reason,jump:Option<Point>,case:Option<usize>)->Self {
         let owner=match r.fact {
             Key::Scope(_,s)=>s,
             Key::Access(i)=>t.operand(i).slot,
             Key::Cleanup(i)=>t.cleanup[i].subject().0,
+            Key::FieldEnd(i)=>t.field_ends[i].slot,
             _=>unreachable!(),
         };
         // A zero-length StorageDead may follow a Drop whose span
@@ -361,7 +365,7 @@ impl Occurrences {
     fn operation(&mut self,t:&Table,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>,
                  routes:&mut Trails<'_>,exits:&mut BTreeMap<Boundary,Closing>) {
         let op=steps.iter().find_map(|s|t.source.sites.get(s.jump.unwrap_or(s.point))?.statement);
-        let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
+        let mut classes:Vec<(Meaning<'_>,Option<usize>)>=vec![];
         let mut occurrences=vec![];
         let mut at:Vec<Visits>=Vec::with_capacity(steps.len());
         let mut exits_by_kind=Outgoing::default();
@@ -380,7 +384,7 @@ impl Occurrences {
             }
             if step.inputs.is_empty() {here.any.absent=Some(Trail::default());}
             if let Some(site)=t.source.sites.get(step.jump.unwrap_or(step.point)) {
-                here.lane(t.source.lane(&site.arms,step.jump.unwrap_or(step.point)));
+                here.lane(t.source.lane_arm(&site.arms,step.jump.unwrap_or(step.point)));
             }
             if !step.pins.is_empty() {here.present();}
             // Several projected drops at this instruction can supply
@@ -404,7 +408,7 @@ impl Occurrences {
                 // The normal successor of a replacing Drop is the
                 // assignment. Match the instruction, never its caption.
                 match &classes[id].0 {
-                    Meaning::Receipt(Receipt::Into{..})|Meaning::Other(Event::Change{..})=>{
+                    Meaning::Receipt(Receipt::Into{..}|Receipt::Moved{..})|Meaning::Other(Event::Change{..})=>{
                         writes.insert((step.point,step.jump),id);
                     }
                     Meaning::Other(Event::Destruction(Destruction::Old{..}))=>{

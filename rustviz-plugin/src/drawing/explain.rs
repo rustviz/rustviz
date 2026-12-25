@@ -124,14 +124,14 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
 pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
     let st=t.state(s,at);
     if !st.value.whole() {return unavailable(t,s,&st,false,at);}
-    target(t,s,&st).unwrap_or_else(||held(t,s))
+    resource(t,s,&st,t.graph.point(at))
 }
 
 fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     let v = &t.vars[s];
     if let Some(status)=target(t,s,state) {return status;}
     if let Some(borrows)=NonEmpty::collect(t.lenders(s,n,state)) {
-        return Status::Carrier {what:Keeper(name(t,s)),noun:noun(v),borrows};
+        return Status::Carrier {what:Keeper(name(t,s)),owns:v.ty.needs_drop,noun:noun(v),borrows};
     }
     held(t,s)
 }
@@ -142,24 +142,21 @@ pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<rustviz_words::Row> {
 
 fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At) -> Status {
     let value=state.value;
-    if state.lost.is_empty() {
+    let Some(moved)=t.movement(s,position,&state.lost) else {
         let may=if value.present {
             rustviz_words::Certainty::Possible(t.value_choice(s,&[position]).unwrap())
         } else {rustviz_words::Certainty::Certain};
         return Status::Empty {what:name(t,s),may};
-    }
-    let v=&t.vars[s];
-    let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
-    let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
-    let may=if state.possible_move {
+    };
+    let may=if moved.possible {
         rustviz_words::Certainty::Possible(t.move_choice(s,&[position],&state.lost).unwrap())
     } else {rustviz_words::Certainty::Certain};
-    let what=if partial {
-        let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
-        NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
-    } else { NonEmpty::one(name(t,s)) };
-    return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
-        until_new:until_new && !partial };
+    let mut groups=moved.by_lines.into_iter().map(|(rows,parts)|rustviz_words::MovedParts {
+        what:NonEmpty::collect(parts.into_iter().map(|p|name(t,p))).unwrap(),
+        lines:NonEmpty::collect(rows.into_iter().map(|r|t.printed(r).unwrap())).unwrap(),
+    });
+    Status::Moved {first:groups.next().unwrap(),also:groups.collect(),may,
+        whole:moved.partial.then(||name(t,s)),until_new:until_new && !moved.partial}
 }
 
 pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {

@@ -104,7 +104,7 @@ pub(crate) fn render_crate(
   let mut hidden_source_lines: HashSet<usize> = HashSet::new();
   let mut a_line_map = rustviz_page::code::CodeLines::new(a_map);
   let mut drawing_columns = checker::columns::DrawingColumns::default();
-  let bindings = crate::checker::names::BindingNameCache::default();
+  let sources = crate::checker::Sources::default();
   let mut rap_hash_num: usize = 1;
   use crate::{checker,drawing};
   use rustviz_page::plan::Body;
@@ -264,7 +264,7 @@ pub(crate) fn render_crate(
     let func=tcx.def_path_str(def_id.to_def_id());
     let working=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       crate::maybe_fail("facts",&func);
-      let t=checker::read_named(tcx,def_id,&bindings,&panel);
+      let t=checker::read_named(tcx,def_id,&sources,&panel);
       if export.is_some() {
         inventory.add(&t,&session::facts(tcx,def_id).body,true);
       }
@@ -291,7 +291,7 @@ pub(crate) fn render_crate(
         }
       }
       let rows=t.source.sites.iter().map(|q|q.row).collect();
-      let closure_frame=t.source.frame.clone();
+      let closure_frame=drawing::closure_frame(&t)?;
       Ok::<_,drawing::Incomplete>(Body { function:start,closing_line:t.source.last,graph,closure_frame,calls,rows })
     }));
     single_bodies.push(match working {

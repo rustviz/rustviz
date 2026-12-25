@@ -3,7 +3,7 @@
 //! the jump, if any, by which its shared cleanup was reached.
 use super::graph_lines::{lines::{self,Visit},rows};
 use crate::checker::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Work {
@@ -29,7 +29,7 @@ impl Builder {
         if let Some(to)=to {self.nodes[to].incoming.push((from,way));}
     }
 
-    fn new(t:&Table,g:&lines::Graph,p:&rows::Pass)->Self {
+    fn new(t:&Table,g:&lines::Graph,p:&rows::Pass,shared:&BTreeSet<Way>)->Self {
         let region=|&(n,jump):&(usize,Option<Point>)| if n==g.start { Region::Entry }
             else {t.source.region(n,jump)};
         let mut b=Self {
@@ -47,7 +47,8 @@ impl Builder {
                 let at=*cut.entry((e,to)).or_insert_with(|| {
                     let n=b.nodes.len();
                     b.steps.push((point,to.and_then(|i|p.nodes[i].1)));
-                    b.regions.push(t.source.selected(&t.graph,e).unwrap_or(b.regions[from]));
+                    let selected=t.source.selected(&t.graph,e).filter(|_|!shared.contains(&e));
+                    b.regions.push(selected.unwrap_or(b.regions[from]));
                     b.nodes.push(Node::default());
                     b.edge(n,to,e);
                     n
@@ -98,8 +99,8 @@ impl Builder {
 }
 
 impl Work {
-    pub fn new(t:&Table,g:&lines::Graph,p:&rows::Pass)->Self {
-        Builder::new(t,g,p).group(g)
+    pub fn new(t:&Table,g:&lines::Graph,p:&rows::Pass,shared:&BTreeSet<Way>)->Self {
+        Builder::new(t,g,p,shared).group(g)
     }
 
     pub fn visits(&self,pins:impl Iterator<Item=(usize,lines::Occurs)>,

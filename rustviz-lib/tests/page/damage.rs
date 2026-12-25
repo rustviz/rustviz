@@ -6,7 +6,7 @@
 
 use super::arrows::{held, variable, AT_DOT};
 use super::list::{Kind, Shows};
-use super::read::{far, Arrow, Dot, Stroke, Triangle, Xy};
+use super::read::{far, Arrow, Brush, Dot, Stroke, Triangle, Xy};
 use super::rustc::Act;
 use super::shape::near;
 use super::values::{loop_reads, owns, soon, ways, Has, Track};
@@ -35,6 +35,9 @@ pub const PROGRAMS: &[&str] = &[
     "let_else_nested_exit_1500", "let_else_nested_part_899", "literal_elem_binding_1281", "one_line_diverging_arm_1295", "or_pattern_different_places",
     "or_pattern_let_reassign_holds", "rtfix1_rt33_early_return_inside_loop_partial_move", "rv3_1935_return_before_join", "rv3_segment_qualifiers",
     "self_field_reassign_1411", "struct_update_ref_field_1126", "try_partial_move_1184", "tuple_scrutinee_nested", "txfix4_unwind_drops",
+    "break_loop_keeps_loan", "rv3_value_origins", "if_exit_borrow_end",
+    "scope_drop_review", "box_payload_whole_move_898", "p4_arm_review",
+    "arrow_tracks_1300", "break_join_boundaries_1966", "iflet_tuple_pattern", "fnonce_call_value_tail_1526",
 ];
 
 /// (More places than this on one page tell nothing new.)
@@ -110,6 +113,22 @@ fn written(points: &[Xy]) -> String { points.iter().map(|p| format!("{},{}", p.0
 
 fn shift(svg: &mut String, id: &str, by: Xy) { edit(svg, id, |e| moved(e, by)); }
 
+/// Shift both the `<g data-rv-kind="bracket">` and its preceding visible `<path class="mutref|staticref">`.
+fn shift_bracket(svg: &mut String, id: &str, by: Xy) {
+    let ranges = {
+        let doc = roxmltree::Document::parse(svg).expect("read before");
+        let n = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap_or_else(|| panic!("no element {id}"));
+        let prev = n.prev_sibling_element().filter(|p| p.has_tag_name("path") && matches!(p.attribute("class"), Some("mutref" | "staticref"))).map(|p| p.range());
+        (prev, n.range())
+    };
+    let g_new = moved(&svg[ranges.1.clone()], by);
+    svg.replace_range(ranges.1, &g_new);
+    if let Some(pr) = ranges.0 {
+        let p_new = moved(&svg[pr.clone()], by);
+        svg.replace_range(pr, &p_new);
+    }
+}
+
 /// A second one of the element, moved, with a name of its own.
 fn copy(svg: &mut String, id: &str, by: Xy) { edit(svg, id, |e| format!("{e}{}", moved(e, by).replacen(&format!("data-rv-id=\"{}\"", escaped(id)), &format!("data-rv-id=\"{}#9\"", escaped(id)), 1))); }
 
@@ -120,6 +139,22 @@ fn mark<'a>(r: &'a mut Render, id: &str) -> &'a mut Value {
     let marks = &mut r.marks;
     let i = marks["elements"].as_array().unwrap().iter().find(|e| e[0] == id).unwrap()[1].as_u64().unwrap() as usize;
     &mut marks["list"][i]
+}
+
+/// Claim a drop at the same instruction, leaving the MIR alone.
+fn invent_drop(m: &mut Value) {
+    if m.get("reason").is_none() {
+        m["events"][0]["role"] = json!("Drop");
+        return;
+    }
+    let column = &m["on"]["Column"];
+    let of = json!({"text": column["label"], "place": column["places"][0]});
+    let first = m["reason"]["parts"].as_array_mut().unwrap().iter_mut()
+        .flat_map(|part| part[1]["causes"].as_array_mut().unwrap())
+        .find_map(|c| c["data"].get_mut("Event")).expect("the dot's event");
+    first["what"] = json!({"Destruction": {"Old": {
+        "frequency": "Always", "noun": "String", "of": of
+    }}});
 }
 
 /// The line looks otherwise, on the page and in the list.
@@ -189,8 +224,29 @@ fn unsay<'a>(p: &'a Program, events: &[&str]) -> Vec<Hurt<'a>> {
     })
 }
 
-/// The last element of a line's drawing is where the pointer finds it.
-fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String { let at = e.rfind("<polyline").expect("a line"); format!("{}{}", &e[..at], how(&e[at..])) }
+/// Interactive lines have the hit target last. An expression interior
+/// can have only an ink polyline. Exercise both, and the targets alone.
+fn last_polyline(e: &str, how: impl Fn(&str) -> String) -> String { let at = e.rfind("<polyline").expect("a line"); format!("{}{}", &e[..at], how(&e[at..])) }
+
+fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String {
+    last_polyline(e, |last| {
+        assert!(last.contains("stroke: transparent"));
+        how(last)
+    })
+}
+
+fn hollow(s: &Stroke) -> bool { matches!(s.brushes[0], Brush::Hollow | Brush::Unusable) }
+
+/// Edit just one visible rail. Leave the pointer target and the other
+/// side of a hollow stroke intact.
+fn rail(e: &str, first: bool, change: impl Fn(&str) -> String) -> String {
+    let doc = roxmltree::Document::parse(e).unwrap();
+    let mut rails = doc.descendants().filter(|n| n.has_tag_name("polyline") && n.has_attribute("data-hash"));
+    let range = if first { rails.next() } else { rails.last() }.unwrap().range();
+    let mut out = e.to_owned();
+    out.replace_range(range.clone(), &change(&e[range]));
+    out
+}
 
 fn blank(e: &str) -> String { attribute(e, "data-tooltip-text", |_| String::new()) }
 
@@ -204,10 +260,21 @@ pub const DAMAGES: &[Damage] = &[
     // The page as a whole.
     Damage { rule: "same-head", what: "a column has another's name", hurt: |p| {
         let of: Vec<_> = p.columns().collect();
-        of.windows(2).filter(|w| w[0].2.id == w[1].2.id).map(|w| { let (h, l) = (w[0].0, w[1].1.label.clone()); hurt(move |r| call(&mut r.marks, h, &l)) }).collect()
+        of.windows(2).filter(|w| w[0].2.id == w[1].2.id).map(|w| {
+            let [(a, x, _), (b, y, _)] = *w else { unreachable!() };
+            if x.label != y.label {
+                return hurt(move |r| call(&mut r.marks, a, &y.label));
+            }
+            // Repeated headings already fail this rule. Copying one to
+            // the other would leave the page unchanged. Give the pair
+            // a fresh common name so it must cause a new finding too.
+            let mut label = x.label.clone();
+            while of.iter().any(|(_, c, _)| c.label == label) { label.push('′'); }
+            hurt(move |r| { call(&mut r.marks, a, &label); call(&mut r.marks, b, &label); })
+        }).collect()
     } },
     Damage { rule: "id-wrong", what: "two marks of one id", hurt: |p| p.page.dots.windows(2).map(|d| hurt(move |r| edit(&mut r.timeline, &d[0].said.id, |e| attribute(e, "data-rv-id", |_| escaped(&d[1].said.id))))).collect() },
-    Damage { rule: "id-wrong", what: "a dot that tells something doesn't name its event", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty()),
+    Damage { rule: "id-wrong", what: "a dot that tells something doesn't name its event", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.has_events),
         |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace(" data-rv-event=", " data-rv-events="))) },
     Damage { rule: "colour-missing", what: "a column has a number without a colour", hurt: |p| p.page.headers.iter().map(|h| hurt(move |r| edit(&mut r.timeline, &h.said.id, |e| attribute(e, "data-hash", |_| "999".into())))).collect() },
     Damage { rule: "colour-fixed", what: "a dot is always red", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replacen(" data-hash=", " fill=\"#ff0000\" data-hash=", 1))) },
@@ -216,6 +283,8 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "inner-name", what: "a text says `Anonymous resource`", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| attribute(e, "data-tooltip-text", |t| format!("{t} Anonymous resource")))) },
     Damage { rule: "mark-unlisted", what: "a dot, a line or an arrow is drawn that no list has", hurt: |p| p.page.dots.iter().take(1).map(|d| &d.said).chain(p.page.strokes.iter().take(1).map(|s| &s.said)).chain(p.page.arrows.iter().take(1).map(|a| &a.said))
         .map(|s| hurt(move |r| copy(&mut r.timeline, &s.id, (0.0, 0.0)))).collect() },
+    Damage { rule: "mark-omitted", what: "an arrow is omitted from the painted timeline", hurt: |p| p.page.arrows.iter().map(|a| hurt(move |r| cut(&mut r.timeline, &a.said.id))).collect() },
+    Damage { rule: "mark-omitted", what: "a function call sign is omitted from the painted timeline", hurt: |p| p.page.signs.iter().filter(|s| s.beside).map(|s| hurt(move |r| cut(&mut r.timeline, &s.said.id))).collect() },
     Damage { rule: "state-misdrawn", what: "a line of a value that is there is dashed as if it couldn't be used", hurt: |p| lines(p, |s| p.mark(&s.said.id).is_some_and(|m| m.shows == Some(Shows::Held)),
         |r, s| { let mut other = r.clone(); drawn_as(&mut other, s, "NoValue"); r.timeline = other.timeline; }) },
     Damage { rule: "state-misdrawn", what: "a line of a value that is gone looks alive", hurt: |p| lines(p, |s| p.mark(&s.said.id).is_some_and(|m| m.shows == Some(Shows::Nothing)),
@@ -227,6 +296,14 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "arrow-elsewhere", what: "an arrow is drawn the wrong way round", hurt: |p| arrows(p, |a| p.mark(&a.said.id).is_some_and(|m| m.on.is_some() && m.to.is_some() && m.on != m.to && !caller(a)), |r, a| {
         let m = mark(r, &a.said.id); let on = m["on"].take(); m["on"] = m["to"].take(); m["to"] = on; }) },
     // Shapes.
+    Damage { rule: "unknown-shape", what: "a hollow stroke loses a rail", hurt: |p| lines(p, hollow,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |_| String::new()))) },
+    Damage { rule: "unknown-shape", what: "the sides of a hollow stroke lie too far apart", hurt: |p| lines(p, hollow,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |v| moved(v, (9., 0.))))) },
+    Damage { rule: "unknown-shape", what: "an incoming leg belongs to another variable", hurt: |p| lines(p, |s| !s.inlets.is_empty(),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |v| attribute(v, "data-hash", |_| (s.said.hash + 1).to_string())))) },
+    Damage { rule: "unknown-shape", what: "the last pen on a waiting line loses its dashes", hurt: |p| lines(p, |s| s.brushes.len() > 1,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, false, |v| v.replace("stroke-dasharray: 9 5;", "")))) },
     Damage { rule: "unknown-shape", what: "a line in a style of its own", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| attribute(e, "class", |c| if c == "tooltip-trigger" { c.into() } else { "dotted".into() }))) },
     Damage { rule: "unknown-shape", what: "a dot is a square", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace("<circle", "<rect"))) },
     Damage { rule: "unknown-shape", what: "a dot is moved by a transform", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replacen(" data-hash=", " transform=\"translate(9)\" data-hash=", 1))) },
@@ -240,9 +317,16 @@ pub const DAMAGES: &[Damage] = &[
     } },
     Damage { rule: "dots-on-one-spot", what: "a dot is drawn twice", hurt: |p| dots(p, |_| true, |r, d| copy(&mut r.timeline, &d.said.id, (0.0, 0.0))) },
     Damage { rule: "tick-loose", what: "a tick is half a row too low", hurt: |p| (0..p.page.ticks.len()).map(|i| hurt(move |r| edit_tick(&mut r.timeline, i, false, |e| moved(e, (0.0, 15.0))))).collect() },
-    Damage { rule: "bracket-loose", what: "a bracket ends between two rows", hurt: |p| p.page.brackets.iter().map(|b| hurt(move |r| shift(&mut r.timeline, &b.said.id, (0.0, 15.0)))).collect() },
-    Damage { rule: "pointer-misses", what: "the pointer finds a line beside where it is", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| moved(t, (6.0, 0.0))))) },
-    Damage { rule: "pointer-misses", what: "the pointer finds nothing", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |_| "</g>".into()))) },
+    Damage { rule: "bracket-loose", what: "a bracket ends between two rows", hurt: |p| p.page.brackets.iter().map(|b| hurt(move |r| shift_bracket(&mut r.timeline, &b.said.id, (0.0, 15.0)))).collect() },
+    Damage { rule: "pointer-misses", what: "a pointer path leaves out a leg at a join", hurt: |p| lines(p, |s| !s.inlets.is_empty() && !s.touch.is_empty(),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| attribute(t, "points", |_| written(&s.points))))) },
+    Damage { rule: "pointer-misses", what: "a pointer path cuts a corner", hurt: |p| lines(p, |s| !s.touch.is_empty()
+        && s.points.iter().any(|&q| super::read::off(q, (s.first(), s.last())) > 2.0),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| attribute(t, "points", |_| written(&[s.first(), s.last()]))))) },
+    Damage { rule: "pointer-misses", what: "the last polyline is displaced", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |t| moved(t, (6.0, 0.0))))) },
+    Damage { rule: "pointer-misses", what: "the last polyline is lost", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |_| "</g>".into()))) },
+    Damage { rule: "pointer-misses", what: "the pointer finds a line beside where it is", hurt: |p| lines(p, |s| !s.touch.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| moved(t, (6.0, 0.0))))) },
+    Damage { rule: "pointer-misses", what: "the pointer finds nothing", hurt: |p| lines(p, |s| !s.touch.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |_| "</g>".into()))) },
     Damage { rule: "off-the-page", what: "the figure is too narrow", hurt: |p| p.page.dots.iter().map(|d| d.at.0).max_by(f64::total_cmp).into_iter()
         .map(|x| hurt(move |r| r.timeline = r.timeline.replacen(&format!("width=\"{}px\"", p.page.width), &format!("width=\"{x}px\""), 1))).collect() },
     // Arrows, call signs, names, ticks.
@@ -254,6 +338,112 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "arrow-along-line", what: "an arrow is laid along a line", hurt: |p| {
         let to: Vec<&Stroke> = p.page.strokes.iter().filter(|s| lane(s)).collect();
         p.page.arrows.iter().filter(|a| a.arches.is_empty()).zip(to).map(|(a, s)| hurt(move |r| edit(&mut r.timeline, &a.said.id, |e| via(e, &s.points)))).collect()
+    } },
+    Damage { rule: "arrow-steep-at-dot", what: "an arrow leaves its dot at 10° along its own column line", hurt: |p| {
+        p.page.arrows.iter().filter(|a| a.arches.is_empty() && !caller(a)).filter_map(|a| {
+            let tail = a.tail();
+            let d = p.page.dots.iter().find(|d| far(d.at, tail) <= AT_DOT)?;
+            let s = p.page.strokes.iter().find(|s| lane(s) && s.points.iter().any(|&q| far(q, d.at) < 4.0) && (s.last().1 - d.at.1).abs() >= 25.0)?;
+            let dir = if s.last().1 > d.at.1 + 20.0 { 1.0 } else { -1.0 };
+            let tip = *a.tips.first()?;
+            Some(hurt(move |r| edit(&mut r.timeline, &a.said.id, |e| via(e, &[tail, (tail.0 + 4.0, tail.1 + dir * 24.0), tip]))))
+        }).collect()
+    } },
+    Damage { rule: "arrows-too-close", what: "two parallel shafts run 7 px apart (less than one shaft width of background)", hurt: |p| {
+        arrows(p, |a| long_piece(a).is_some(), |r, a| {
+            let s = a.shaft.iter().max_by(|x, y| far(x.0, x.1).total_cmp(&far(y.0, y.1))).unwrap();
+            let shift = if (s.0.1 - s.1.1).abs() < (s.0.0 - s.1.0).abs() { (0.0, 7.0) } else { (7.0, 0.0) };
+            copy(&mut r.timeline, &a.said.id, shift);
+        })
+    } },
+    Damage { rule: "arrow-heads-overlap", what: "two arrowheads pile onto one dot from nearly the same direction", hurt: |p| {
+        arrows(p, |a| !a.heads.is_empty(), |r, a| copy(&mut r.timeline, &a.said.id, (0.0, 1.5)))
+    } },
+    Damage { rule: "arrow-too-close-to-mark", what: "a call sign stands only 3.5 px from an arrow shaft", hurt: |p| {
+        p.page.arrows.iter().filter_map(|a| {
+            let m = long_piece(a)?;
+            let s = p.page.signs.iter().find(|s| s.beside && ends(a).iter().all(|e| far(*e, s.area.middle()) > 20.0))?;
+            let dy = (s.area.bottom - s.area.top) / 2.0 + 3.5;
+            Some(hurt(move |r| shift(&mut r.timeline, &s.said.id, (m.0 - s.area.middle().0, m.1 + dy - s.area.middle().1))))
+        }).collect()
+    } },
+    Damage { rule: "arrow-too-close-to-mark", what: "a column header stands only 3.5 px from an arrow shaft", hurt: |p| {
+        p.page.arrows.iter().filter_map(|a| {
+            let m = long_piece(a)?;
+            let h = p.page.headers.last()?;
+            let dy = (h.area.bottom - h.area.top) / 2.0 + 3.5;
+            Some(hurt(move |r| shift(&mut r.timeline, &h.said.id, (m.0 - h.area.middle().0, m.1 - dy - h.area.middle().1))))
+        }).collect()
+    } },
+    Damage { rule: "arrow-bend-on-shaft", what: "an arrow bends right on another arrow's shaft", hurt: |p| {
+        p.page.arrows.iter().filter_map(|a| {
+            let m = long_piece(a)?;
+            let b = p.page.arrows.iter().find(|b| b.said.id != a.said.id && b.arches.is_empty() && !b.tips.is_empty())?;
+            let tail = b.tail();
+            Some(hurt(move |r| edit(&mut r.timeline, &b.said.id, |e| via(e, &[tail, m]))))
+        }).collect()
+    } },
+    Damage { rule: "arrow-bend-on-shaft", what: "an arrow crosses another shaft at a shallow 10° angle", hurt: |p| {
+        p.page.arrows.iter().filter_map(|a| {
+            let s = a.shaft.iter().copied().find(|&(p0, p1)| far(p0, p1) > 40.0 && (p0.1 - p1.1).abs() < 1.0)?;
+            let mid = ((s.0.0 + s.1.0) / 2.0, (s.0.1 + s.1.1) / 2.0);
+            let b = p.page.arrows.iter().find(|b| b.said.id != a.said.id && b.arches.is_empty() && !b.tips.is_empty())?;
+            let (p0, p1) = ((mid.0 - 25.0, mid.1 - 4.4), (mid.0 + 25.0, mid.1 + 4.4));
+            Some(hurt(move |r| edit(&mut r.timeline, &b.said.id, |e| via(e, &[p0, p1]))))
+        }).collect()
+    } },
+    Damage { rule: "arrow-over-head", what: "an arrow's shaft runs straight across another arrow's head", hurt: |p| {
+        p.page.arrows.iter().filter_map(|a| {
+            let h = *a.heads.first()?;
+            let hc = ((h[0].0 + h[1].0 + h[2].0) / 3.0, (h[0].1 + h[1].1 + h[2].1) / 3.0);
+            let b = p.page.arrows.iter().find(|b| b.said.id != a.said.id && b.arches.is_empty() && !b.tips.is_empty())?;
+            Some(hurt(move |r| edit(&mut r.timeline, &b.said.id, |e| via(e, &[(hc.0, hc.1 - 20.0), (hc.0, hc.1 + 20.0)]))))
+        }).collect()
+    } },
+    Damage { rule: "arrow-over-head", what: "two arrowheads touch within 0.5 px of each other", hurt: |p| {
+        arrows(p, |a| !a.heads.is_empty(), |r, a| {
+            let h = a.heads[0];
+            let dy = (h[0].1 - h[2].1).abs().max(h[0].0 - h[2].0).abs().max(12.0);
+            let sh = if (h[0].1 - h[2].1).abs() >= (h[0].0 - h[2].0).abs() { (0.0, dy + 0.5) } else { (dy + 0.5, 0.0) };
+            copy(&mut r.timeline, &a.said.id, sh);
+        })
+    } },
+    Damage { rule: "arrow-backtracks", what: "an arrow makes a pointless right-then-left hook mid-flight", hurt: |p| {
+        arrows(p, |a| a.arches.is_empty() && !caller(a) && a.tips.first().is_some_and(|&t| far(a.tail(), t) >= 24.0 && (t.0 - a.tail().0).abs() >= 10.0), |r, a| {
+            let (tail, tip) = (a.tail(), a.tips[0]);
+            let mid_x = (tail.0 + tip.0) * 0.5;
+            let mid_y = (tail.1 + tip.1) * 0.5;
+            let s = (tip.0 - tail.0).signum();
+            edit(&mut r.timeline, &a.said.id, |e| via(e, &[tail, (mid_x + s * 18.0, tail.1), (mid_x + s * 18.0, mid_y), (mid_x - s * 12.0, mid_y)]));
+        })
+    } },
+    Damage { rule: "arrow-short-end-piece", what: "an arrow bends 1 px behind its arrowhead base", hurt: |p| {
+        arrows(p, |a| a.arches.is_empty() && !caller(a) && a.heads.first().is_some() && a.shaft.last().is_some_and(|s| far(s.0, s.1) >= 12.0), |r, a| {
+            let h = a.heads[0];
+            let base = ((h[0].0 + h[2].0) * 0.5, (h[0].1 + h[2].1) * 0.5);
+            let s = a.shaft.last().unwrap();
+            let l = far(s.0, s.1);
+            let ux = (s.1.0 - s.0.0) / l;
+            let uy = (s.1.1 - s.0.1) / l;
+            let bend = (base.0 - ux * 1.2, base.1 - uy * 1.2);
+            let pre = (bend.0 - uy * 18.0, bend.1 + ux * 18.0);
+            edit(&mut r.timeline, &a.said.id, |e| {
+                let d_new = format!("M {} {} L {} {} L {} {} L {} {}", a.tail().0, a.tail().1, pre.0, pre.1, bend.0, bend.1, base.0, base.1);
+                if e.contains(" d=\"") { attribute(e, "d", |_| d_new.clone()) }
+                else { attribute(e, "points", |_| written(&[a.tail(), pre, bend, base])) }
+            });
+        })
+    } },
+    Damage { rule: "arrow-tour", what: "an arrow detours past an outside column and back", hurt: |p| {
+        let mut cols: Vec<f64> = p.page.headers.iter().map(|h| h.area.middle().0).collect();
+        cols.sort_by(f64::total_cmp);
+        cols.dedup_by(|a, b| (*a - *b).abs() < 2.0);
+        let max_c = cols.last().copied().unwrap_or(0.0);
+        arrows(p, |a| a.arches.is_empty() && !caller(a) && a.tips.first().is_some_and(|&t| a.tail().0.max(t.0) + 20.0 < max_c), move |r, a| {
+            let tail = a.tail();
+            let tour_x = max_c + 100.0;
+            edit(&mut r.timeline, &a.said.id, |e| via(e, &[tail, (tour_x, tail.1), (tour_x, tail.1 + 15.0)]));
+        })
     } },
     Damage { rule: "arrow-in-later-row", what: "an arrow bends down over the next row", hurt: |p| {
         let next = |a: &Arrow| p.page.rows.iter().find(|(r, y)| **y > a.tail().1.max(a.tips.first().map_or(0.0, |t| t.1)) + 20.0 && !p.text(**r).is_empty()).map(|(_, y)| *y);
@@ -285,6 +475,17 @@ pub const DAMAGES: &[Damage] = &[
     } },
     Damage { rule: "sign-covered", what: "a call sign beside a column is on its dot", hurt: |p| p.page.signs.iter().filter(|s| s.beside).filter_map(|s| Some((s, p.page.dots.iter().find(|d| d.said.line == s.said.line)?)))
         .map(|(s, d)| hurt(move |r| shift(&mut r.timeline, &s.said.id, (d.at.0 - s.area.middle().0, d.at.1 - s.area.middle().1)))).collect() },
+    Damage { rule: "sign-covered", what: "a raised call sign sits only 0.5 px clear of its dot", hurt: |p| p.page.signs.iter().filter(|s| !s.beside).filter_map(|s| {
+        let d = p.page.dots.iter().find(|d| (d.at.0 - s.area.middle().0).abs() < 2.0 && (d.at.1 - s.area.middle().1).abs() < 22.0)?;
+        Some((s, d))
+    }).map(|(s, d)| hurt(move |r| {
+        // Keep half a pixel between the bottom of the sign and the
+        // rim of the dot. Some old drawings are crowded already.
+        let radius = if d.triangle == super::read::Triangle::Hollow { 6.0 } else { 5.0 };
+        let dy = d.at.1 - radius - 0.5 - s.area.bottom;
+        let dy = if dy.abs() < 0.05 { dy + 0.25 } else { dy };
+        shift(&mut r.timeline, &s.said.id, (0.0, dy))
+    })).collect() },
     Damage { rule: "sign-covered", what: "two call signs are on one spot", hurt: |p| p.page.signs.iter().map(|s| hurt(move |r| copy(&mut r.timeline, &s.said.id, (0.0, 0.0)))).collect() },
     Damage { rule: "names-overlap", what: "two columns are too close for their names", hurt: |p| p.page.headers.windows(2).filter(|h| h[0].area.top == h[1].area.top)
         .map(|h| hurt(move |r| shift(&mut r.timeline, &h[1].said.id, (h[0].area.right - h[1].area.left - 3.0, 0.0)))).collect() },
@@ -292,13 +493,13 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "borrow-unsaid", what: "the arrow or the call sign of a loan is missing", hurt: |p| unsay(p, &["borrow", "static_borrow", "mutable_borrow"]) },
     // Texts.
     Damage { rule: "mark-without-text", what: "a line has lost its text", hurt: |p| lines(p, |s| !s.said.text.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, blank)) },
-    Damage { rule: "mark-without-text", what: "a dot has lost its text", hurt: |p| dots(p, |d| !d.said.text.is_empty() && p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty()) && !super::texts::only_an_end(p, &d.said), |r, d| edit(&mut r.timeline, &d.said.id, blank)) },
+    Damage { rule: "mark-without-text", what: "a dot has lost its text", hurt: |p| dots(p, |d| !d.said.text.is_empty() && p.mark(&d.said.id).is_some_and(|m| m.has_events) && !super::texts::only_an_end(p, &d.said), |r, d| edit(&mut r.timeline, &d.said.id, blank)) },
     Damage { rule: "mark-without-text", what: "an arrow has lost its text", hurt: |p| arrows(p, |a| !a.said.text.is_empty(), |r, a| edit(&mut r.timeline, &a.said.id, blank)) },
     // What a line says of its value.
     Damage { rule: "gone-looks-alive", what: "a line goes on as if a value weren't moved or dropped", hurt: |p| states(p, &[Shows::Nothing], |w| !w.is_empty() && w.iter().all(|h| *h <= Has::Emptied), "All") },
     Damage { rule: "value-looks-gone", what: "a line looks as if the value were gone", hurt: |p| states(p, &[Shows::Held], |w| w.iter().eq([&Has::All]), "NoValue") },
     Damage { rule: "partly-wrong", what: "a line looks as if a part were gone", hurt: |p| states(p, &[Shows::Held], |w| w.iter().eq([&Has::All]), "Partly") },
-    Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
+    Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly, Shows::Nothing], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
         .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
     Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None && super::events::finds(p, t))
@@ -317,7 +518,7 @@ pub const DAMAGES: &[Damage] = &[
     } },
     Damage { rule: "dot-without-event", what: "a dot says that something is dropped, and nothing is", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.events.first().is_some_and(|e| {
         ["Move", "Borrow", "Init"].contains(&e.role.as_str()) && m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.does(e.at).any(|x| matches!(x.act, Act::Drop | Act::Dead))) })),
-        |r, d| mark(r, &d.said.id)["events"][0]["role"] = json!("Drop")) },
+        |r, d| invent_drop(mark(r, &d.said.id))) },
     Damage { rule: "dot-on-another-row", what: "a dot is three rows too low", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.events.iter().any(|e| ["Move", "Borrow"].contains(&e.role.as_str()))
         && m.events.iter().all(|e| m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.may_stand_on(e.at).contains(&(d.said.line + 3))))), |r, d| mark(r, &d.said.id)["rows"] = json!([d.said.line + 3, d.said.line + 3])) },
     Damage { rule: "triangle-false", what: "a triangle where a value is only lent or made", hurt: |p| dots(p, |d| d.triangle == Triangle::None && !["}", "panic", "exit", "return", "?"].iter().any(|w| p.text(d.said.line).contains(w))

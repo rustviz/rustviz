@@ -108,6 +108,7 @@ pub(crate) struct Site {
     pub position: Position,
     pub generated: Written,
     pub loop_end: usize,
+    #[serde(skip)] pub test_of:Option<usize>,
     pub jump: Option<Jump>,
     /// A local exit leaves only the scopes nested in this target.
     /// Function exits have no enclosing limit within this body.
@@ -122,6 +123,7 @@ pub(crate) struct Arm {
     #[serde(skip)] pub span: Span,
     #[serde(skip)] pub decision: Span,
     #[serde(skip)] declaration: Option<Span>,
+    #[serde(skip)] first_statement: Option<Span>,
     pub row: usize,
     pub group: usize,
     pub first: usize,
@@ -136,6 +138,8 @@ pub(crate) struct Arm {
 struct Pattern {
     span:Span,
     guard:Option<Span>,
+    body:Span,
+    direct:bool,
 }
 
 impl Arm {
@@ -159,10 +163,21 @@ pub(crate) struct Binding {
     pub name: String,
 }
 
+pub(crate) struct Closure {
+    pub first:usize,
+    pub last:usize,
+    pub body:rustviz_words::ClosureBody,
+    pub span:Span,
+    pub captures:Vec<Capture>,
+}
+
 pub(crate) struct BodySource {
+    file:std::sync::Arc<rustc_span::SourceFile>,
+    fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    initializers: BTreeMap<BytePos, (Span, Span)>,
     pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
-    pub frame: Option<Frame>,
+    pub frame: Option<Closure>,
     pub ops:Operations,
     /// First written gaps on each way, including the end of a block.
     /// An exit without a following gap cannot show a loan ending.
@@ -233,6 +248,44 @@ pub(crate) enum Region {
 pub(crate) enum Phase { Binding, Guard, Body }
 
 impl BodySource {
+    fn arm_phase(&self,s:&Site)->Option<(usize,Phase)> {
+        s.arms.iter().rev().find_map(|&i| {
+            let a=&self.arms[i];
+            if a.lane.is_some() {return None}
+            let phase=match a.pattern {
+                Some(p) if contains(p.span,s.span)=>Phase::Binding,
+                Some(p) if p.guard.is_some_and(|g|contains(g,s.span))=>Phase::Guard,
+                _=>Phase::Body,
+            };
+            Some((i,phase))
+        })
+    }
+
+    /// The operand written for a pattern binding is its pattern.
+    /// In a guarded arm the move occurs later than the pattern text.
+    pub fn operand(&self,n:Point)->Span {
+        let site=&self.sites[n];
+        match self.arm_phase(site) {
+            Some((i,Phase::Binding))=>self.arms[i].pattern.unwrap().span,
+            _=>site.span,
+        }
+    }
+
+    /// In `let p: T = e` the pattern and type are written first.
+    /// A loan created in e can last through the store, FakeRead
+    /// or type check of p, with the span of p or T.
+    /// Its end concerns the whole binding. Keep the exact MIR
+    /// point and exclude an unrelated let-else body or arm.
+    pub fn release_operand(&self, n: Point, made: Option<Point>) -> Span {
+        let at = self.sites[n].span;
+        if let Some((_, &(binding, init))) = self.initializers.range(..=at.lo()).next_back() {
+            if contains(binding, at) && made.is_some_and(|m| contains(init, self.sites[m].span)) {
+                return binding.to(init);
+            }
+        }
+        self.operand(n)
+    }
+
     pub fn region(&self,n:Point,jump:Option<Point>)->Region {
         if let Some(j)=jump {return Region::Jump(j)}
         let s=&self.sites[n];
@@ -243,17 +296,8 @@ impl BodySource {
         let Some(id)=s.statement else {return Region::Outside([s.span.lo().0,s.span.hi().0])};
         // An invisible choice made by a library macro belongs to
         // its invocation. There is no arm a reader can point to.
-        if let Some(pos)=self.forks.expansion(s.span) {return Region::Expansion(pos)}
-        let arm=s.arms.iter().rev().find_map(|&i| {
-            let a=&self.arms[i];
-            if a.lane.is_some() {return None}
-            let phase=match a.pattern {
-                Some(p) if contains(p.span,s.span)=>Phase::Binding,
-                Some(p) if p.guard.is_some_and(|g|contains(g,s.span))=>Phase::Guard,
-                _=>Phase::Body,
-            };
-            Some((i,phase))
-        });
+        if let Some(pos)=self.forks.expansion(n) {return Region::Expansion(pos)}
+        let arm=self.arm_phase(s);
         // Each operand is evaluated on its own piece of written
         // source. A result following a nested poll or a guard starts
         // only after control has reached that expression.
@@ -265,16 +309,24 @@ impl BodySource {
     /// Inside a written arm its own source identifies the path.
     /// Only an implicit alternative needs a separate introduction.
     pub fn lane(&self,arms:&[usize],at:Point)->Option<Case> {
+        self.lane_arm(arms,at).and_then(|id|self.arms[id].lane)
+    }
+
+    /// Different decisions can have the same heading. In f(g(x)?)?,
+    /// the inner success still allows the outer call to return early.
+    pub fn lane_arm(&self,arms:&[usize],at:Point)->Option<usize> {
         let site=self.sites.get(at)?;
         for &i in arms.iter().rev() {
             let a=&self.arms[i];
-            let Some(lane)=a.lane else {
-                if !a.span.is_empty() {return None;}
-                continue
-            };
+            if a.lane.is_none() {
+                if a.span.is_empty() {continue;}
+                // An arm written inside a macro argument identifies
+                // the way to this operand, but introduces no heading.
+                return self.forks.argument(at,a.decision).then_some(i);
+            }
             let direct=contains(site.span,a.decision) || site.statement.is_none() && contains(a.decision,site.span);
             let same=site.statement.is_some_and(|id|contains(self.ops.written[id.0].span,a.decision));
-            if direct || same {return Some(lane)}
+            if direct || same {return Some(i)}
         }
         None
     }
@@ -284,15 +336,34 @@ impl BodySource {
     /// holder at the fork does not cross this boundary.
     pub fn selected(&self,g:&Graph,e:Way)->Option<Region> {
         let from=g.edges[e].from;
-        // A release on a choice of values, with no intervening
-        // statement, belongs to the test. The actual reads of the
-        // values still belong to their respective operands.
-        if self.ops.values.contains_key(&from) {return None}
+        // The gap where two alternatives will meet says nothing
+        // about which one was selected. A release with its own
+        // written arm belongs to that arm, even for a single value.
         let before=&self.sites[from].arms;
         self.edges[e].iter().rev().find_map(|&id| {
             let a=&self.arms[id];
             (a.lane.is_none() && !a.span.is_empty() && !before.contains(&id)).then_some(Region::Enter(id))
         })
+    }
+
+    pub fn piece(&self,span:Span,ending:bool)->Option<rustviz_page::plan::Piece> {
+        let span=span.source_callsite();
+        if span.is_dummy() || !self.file.contains(span.lo()) || !self.file.contains(span.hi()) {
+            return None;
+        }
+        let lo=(span.lo()-self.file.start_pos).0 as usize;
+        let hi=(span.hi()-self.file.start_pos).0 as usize;
+        if ending || lo==hi {
+            let text=self.file.src.as_ref()?;
+            let (at,_)=text.get(..hi)?.char_indices().next_back()?;
+            return Some(rustviz_page::plan::Piece(at,hi))
+        }
+        Some(rustviz_page::plan::Piece(lo,hi))
+    }
+
+    pub fn component(&self,n:Point,index:usize)->Option<Span> {
+        let site=self.sites[n].span;
+        self.fields.get(&(site.lo(),site.hi(),index)).copied()
     }
 
     pub fn row(&self,n:Point) -> usize {self.sites[n].row}
@@ -324,9 +395,9 @@ impl BodySource {
             if !arms.iter().any(|&i|self.arms[i].group==self.arms[id].group) {arms.push(id);}
         }
     }
-    pub fn occurrence(&self,arms:&mut Vec<usize>,at:Point,jump:Option<Point>)->Option<Case> {
+    pub fn occurrence(&self,arms:&mut Vec<usize>,at:Point,jump:Option<Point>)->Option<usize> {
         if let Some(n)=jump {*arms=self.sites[n].arms.clone();}
-        self.lane(arms,jump.unwrap_or(at))
+        self.lane_arm(arms,jump.unwrap_or(at))
     }
     pub fn following(&self,e:Way) -> &BTreeSet<At> {&self.next[e]}
     pub fn visible(&self,e:Way) -> bool {!self.following(e).is_empty()}
@@ -338,21 +409,41 @@ impl BodySource {
     /// A transition can have a place of its own even when the first
     /// instruction at its destination has no mark. An unwritten arm
     /// has only the decision itself as a place to show its events.
+    fn entered(&self, g: &Graph, way: Way) -> Option<&Arm> {
+        let from = &self.sites[g.edges[way].from].arms;
+        self.edges[way].iter().rev().find(|id| !from.contains(id)).map(|&id| &self.arms[id])
+    }
+
     pub fn entrance(&self,g:&Graph,way:Way) -> usize {
         let Edge {from,to,..}=g.edges[way];
-        let test=&self.sites[from];
-        let target=&self.sites[to];
-        let arm=self.edges[way].iter().rev().find(|&&id|!test.arms.contains(&id));
-        let Some(&id)=arm else {return test.row};
-        let a=&self.arms[id];
+        let Some(a)=self.entered(g,way) else {return self.sites[from].row};
         let at=g.nodes[to].span.source_callsite();
         if a.span.is_empty() {a.row}
-        else if contains(a.span,at) {target.row}
+        else if contains(a.span,at) {self.sites[to].row}
         else {a.first}
+    }
+
+    /// The destination can be a compiler check with the span of a
+    /// subexpression of the condition. A release on the incoming
+    /// edge is already effective at the start of the alternative.
+    pub fn entrance_piece(&self, g: &Graph, way: Way) -> Option<rustviz_page::plan::Piece> {
+        let arm = self.entered(g, way)?;
+        if arm.span.is_empty() || arm.lane.is_some() { return None; }
+        let to = g.edges[way].to;
+        let target = self.operand(to);
+        let piece = if contains(arm.span, target) && self.sites[to].position != Position::ScopeEnd {
+            target
+        } else {
+            arm.first_statement.or(arm.pattern.map(|p| p.span)).unwrap_or(arm.span)
+        };
+        self.piece(piece, false)
     }
 }
 
 pub(super) struct Surface<'tcx> {
+    pub(super) captures:Vec<Capture>,
+    fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    initializers: BTreeMap<BytePos, (Span, Span)>,
     choices:forks::Choices,
     /// Anonymous constants can belong to a struct or enum in the HIR.
     /// The body being drawn owns their type results, not the enclosing item.
@@ -366,7 +457,7 @@ pub(super) struct Surface<'tcx> {
     ops: Operations,
     arms: Vec<Arm>,
     jumps: Vec<(Span,Jump,Option<Span>)>,
-    loops: Vec<Span>,
+    loops: Vec<(Span,Option<Span>)>,
     /// Which arm is established by each outcome of a *leaf* test.
     /// Negation may be lowered by exchanging destinations, and a
     /// short-circuit operand sometimes establishes no arm yet.
@@ -405,7 +496,7 @@ impl Surface<'_> {
         let row=self.start(decision);
         let group=self.arms.len();
         for (span,lane) in options {
-            self.arms.push(Arm {group,pattern:None,declaration:None,span:span.source_callsite(),decision:decision.source_callsite(),
+            self.arms.push(Arm {group,pattern:None,declaration:None,first_statement:None,span:span.source_callsite(),decision:decision.source_callsite(),
                 row,first:self.start(span),last:self.end(span),end:self.end(decision),lane});
         }
     }
@@ -418,6 +509,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         if l.els.is_some() {self.choices.insert(l.span,l.pat.span,ForkKind::LetElse);}
+        if let Some(init) = l.init { self.initializer(l.pat.span, init.span); }
         let prev = self.local.replace(l);
         // The successful arm of a refutable binding is the pattern
         // store. It has no block of its own. Its other arm diverges,
@@ -447,6 +539,23 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         self.choices.expression(e);
+        // MIR omits constants from its place operands and writes
+        // operands in field order. HIR names the source for each
+        // component even with shorthand or reordered fields.
+        let expr=e.span.source_callsite();
+        let key=|i|(expr.lo(),expr.hi(),i);
+        match e.kind {
+            E::Let(l) => self.initializer(l.pat.span, l.init.span),
+            E::Struct(_,fields,_)=>for field in fields {
+                if let Some(index)=self.types.opt_field_index(field.hir_id) {
+                    self.fields.insert(key(index.index()),field.span.source_callsite());
+                }
+            }
+            E::Tup(fields)=>for (i,field) in fields.iter().enumerate() {
+                self.fields.insert(key(i),field.span.source_callsite());
+            }
+            _=>{}
+        }
         self.calls.record(self.tcx,self.types,e);
         self.tokens.expression(self.tcx,self.types,e);
         match e.kind {
@@ -476,7 +585,8 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 for (i,a) in arms.iter().enumerate() {
                     if let Some(g)=a.guard {self.boolean(g,[None,Some(start+i)]);}
                     self.arms[start+i].pattern=Some(Pattern {span:a.pat.span.source_callsite(),
-                        guard:a.guard.map(|g|g.span.source_callsite())});
+                        guard:a.guard.map(|g|g.span.source_callsite()),body:a.body.span.source_callsite(),
+                        direct:matches!(a.body.kind,E::Continue(_)|E::Break(_,None)|E::Ret(None))});
                 }
             }
             E::Match(test, arms, MatchSource::TryDesugar(_)) if arms.len() == 2 => {
@@ -485,7 +595,10 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
             E::Match(test, arms, MatchSource::ForLoopDesugar) if arms.len() == 2 => {
                 self.alternatives(test.span,vec![(arms[0].span,Some(Case::LastPass)),(arms[1].body.span,Some(Case::EachPass))]);
             }
-            E::Loop(..) => self.loops.push(e.span.source_callsite()),
+            E::Loop(_,_,kind,test) => {
+                let head=matches!(kind,hir::LoopSource::While|hir::LoopSource::ForLoop).then_some(test);
+                self.loops.push((e.span.source_callsite(),head));
+            }
             E::Ret(..) => self.jumps.push((e.span.source_callsite(),
                 if Written::at(e.span) == Written::Try { Jump::Residual } else { Jump::Return },None)),
             E::Break(dest,_) | E::Continue(dest) if !e.span.from_expansion() => {
@@ -501,7 +614,15 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
 }
 
 impl Surface<'_> {
-    fn site(&self, g: &Graph, steps: &[Step], n: Point) -> Site {
+    fn initializer(&mut self, pat: Span, init: Span) {
+        let (pat, init) = (pat.source_callsite(), init.source_callsite());
+        if pat.hi() <= init.lo() && !pat.is_empty() && !init.is_empty() {
+            self.initializers.insert(pat.lo(), (pat.until(init), init));
+        }
+    }
+
+    fn site(&self,map:&Lowering<'_,'_>,n:Point) -> Site {
+        let (g,steps)=(map.graph,map.steps);
         let q = &g.nodes[n];
         let at = q.span.source_callsite();
         let a = &steps[n];
@@ -516,19 +637,25 @@ impl Surface<'_> {
             position == Position::Code && size(a.span)>0 && size(at)>0 && contains(a.span,at) && a.lane.is_none()
         ).map(|(id,_)| id).collect();
         arms.sort_by_key(|&i| std::cmp::Reverse(size(self.arms[i].span)));
-        let loop_end = self.loops.iter().filter(|&&s| contains(s,at)).min_by_key(|&&s| size(s))
-            .map_or(0,|&s| self.end(s));
+        // The compiler records the whole test, including the
+        // pattern. Its last instruction can name a token before
+        // the call whose result it examines.
+        let scope=self.loops.iter().enumerate().filter(|&(_, &(s,_))|contains(s,at))
+            .min_by_key(|(_, (s,_))|size(*s));
+        let loop_end=scope.map_or(0,|(_, &(s,_))|self.end(s));
+        let test_of=scope.and_then(|(id,&(_,test))|contains(test?,at).then_some(id));
         let exit = self.jumps.iter().filter(|&&(s,kind,_)| kind != Jump::Residual && contains(s,at) &&
             q.after.iter().any(|&e| {
                 let dest = g.edges[e].to;
                 !contains(s,g.nodes[dest].span.source_callsite()) || g.edges[e].again
-            })).min_by_key(|&&(s,_,_)| size(s));
+            }) && (position==Position::Code || map.entered(&self.arms,s,n))
+        ).min_by_key(|&&(s,_,_)| size(s));
         let jump=exit.map(|a|a.1);
         let target=exit.and_then(|a|a.2);
         let generated=Written::at(q.span);
         let invocation=if generated==Written::Macro {Some(at)} else {None};
         Site { span:exit.map_or(at,|j|j.0), statement:None, invocation, row: q.row, position: if jump.is_some() { Position::Code } else { position },
-               generated, loop_end, jump, target, arms }
+               generated, loop_end, test_of, jump, target, arms }
     }
 
     fn outcome(&self,at:Span,yes:bool)->Option<usize> {
@@ -671,9 +798,21 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {captures:vec![],fields:Default::default(),initializers:BTreeMap::new(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],lets:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
+    // A gap reaching from the opening brace to a statement has
+    // that statement at its right edge. A selection may lead first
+    // to compiler cleanup whose span is still in the condition.
+    let starts=syntax.ops.cuts.iter().filter(|c| c.left.is_none())
+        .filter_map(|c| Some(((c.block.lo(),c.block.hi()), (c.last, syntax.ops.written[c.right?.0].span))))
+        .collect::<BTreeMap<_,_>>();
+    for arm in &mut syntax.arms {
+        if let Some(&(row, span))=starts.get(&(arm.span.lo(),arm.span.hi())) {
+            arm.first = row;
+            arm.first_statement = Some(span);
+        }
+    }
     syntax
 }
 
@@ -686,26 +825,34 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     let span = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d)).source_callsite();
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
-    let frame=(closure && !coroutine && !tcx.def_span(d).from_expansion()).then(||{
+    let frame=(closure && !coroutine).then(||{
         let at=match body.value.kind {
             hir::ExprKind::Block(block,_)=>block.stmts.first().map(|s|s.span).or(block.expr.map(|e|e.span)),
             _=>Some(body.value.span),
         };
         let begin=if body.params.is_empty() { at.map_or(first,|s|first.max(syntax.start(s))) } else {first};
         let id=tcx.local_def_id_to_hir_id(d);
-        let label=match tcx.parent_hir_node(id) {
+        use rustviz_words::ClosureBody;
+        let owner=match tcx.parent_hir_node(id) {
             hir::Node::LetStmt(l) if l.init.is_some_and(|e|e.hir_id==id)
-                && matches!(l.pat.kind,hir::PatKind::Binding(..))=>names.binding_name(&tcx,l.pat.hir_id),
-            _=>"closure".into(),
+                && matches!(l.pat.kind,hir::PatKind::Binding(..))=>{
+                    let label=names.binding_name(&tcx,l.pat.hir_id);
+                    ClosureBody::Named(Name::from(names::display_text(&label)))
+                }
+            hir::Node::Expr(e)=>calls::recipient(tcx,syntax.types,e,id)
+                .map_or(ClosureBody::Anonymous,ClosureBody::Passed),
+            _=>ClosureBody::Anonymous,
         };
-        Frame {first:begin,last:begin.max(syntax.end(body.value.span)),label}
+        Closure {first:begin,last:begin.max(syntax.end(body.value.span)),span:body.value.span,
+            body:owner,captures:std::mem::take(&mut syntax.captures)}
     });
     let bindings=std::mem::take(&mut syntax.named);
     let parameters=steps.iter().enumerate().filter_map(|(n,step)| {
         let field=*syntax.forwarded.get(&step.dest()?)?;
         step.inputs().any(|u|u.slot==field && matches!(u.op,Operation::Move|Operation::Copy)).then_some(n)
     }).collect();
-    let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(g,steps,n)).collect();
+    let map=Lowering::new(tcx,b,g,steps,vars,&bindings,&syntax.ops);
+    let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(&map,n)).collect();
     for (n,step) in steps.iter().enumerate() {
         for u in &step.uses {
             if u.op==Operation::Begin && bindings.get(&u.slot).is_some_and(|b| b.uninitialized) {
@@ -813,7 +960,6 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     for (n,site) in sites.iter().enumerate() {
         if site.jump.is_some() {tail(&sites,n,&mut tails);}
     }
-    let map=Lowering::new(tcx,b,g,steps,vars,&bindings,&syntax.ops);
     syntax.ops.entries(&map,&mut sites,&syntax.arms);
     syntax.ops.block_ends(&map,&mut sites);
     syntax.ops.empty_statements(&map,&sites,&syntax.arms,&edges,&selection,&syntax.jumps,&tails);
@@ -822,6 +968,18 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     // points straight at the cleanup. Keep the jump's written position
     // and its own tail, just as for a jump with an instruction.
     let mut transfers=BTreeMap::new();
+    // An unbraced arm consisting of a direct jump has no block gap.
+    // It has the very same selection and binding boundary as a block.
+    for (id,a) in syntax.arms.iter().enumerate() {
+        let Some(p)=a.pattern.filter(|p|p.direct) else {continue};
+        let Some(&(jump,kind,target))=syntax.jumps.iter().find(|(s,_,_)|*s==p.body) else {continue};
+        if sites.iter().any(|s|s.jump==Some(kind) && s.span==jump) {continue}
+        let ways=map.body_inputs(id,&syntax.arms,p.body,&edges,&sites,&selection);
+        for n in ways.iter().map(|&w|g.edges[w].to).collect::<BTreeSet<_>>() {
+            let unique=g.nodes[n].before.iter().all(|e|ways.contains(e));
+            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target,Some(id))));
+        }
+    }
     for stmt in &syntax.ops.written {
         if !stmt.points.is_empty() {continue;}
         let Some(&(jump,kind,target))=syntax.jumps.iter().find(|(s,_,_)|contains(stmt.span,*s)) else {continue};
@@ -830,13 +988,14 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
             // An unrelated jump can enter the same cleanup. The
             // position belongs only to the edge established above.
             let unique=g.nodes[n].before.iter().all(|e|gap.ways.contains(e));
-            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target)));
+            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target,None)));
         }
     }
     for (n,transfer) in transfers {
-        let Some((jump,kind,target))=transfer else {continue};
+        let Some((jump,kind,target,arm))=transfer else {continue};
         let site=&mut sites[n];
         if site.jump.is_some() || site.position==Position::Code {continue;}
+        if let Some(id)=arm {append(&mut site.arms,id);}
         site.row=syntax.start(jump);
         site.span=jump;
         site.position=Position::Code;
@@ -874,7 +1033,8 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource {forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let file=tcx.sess.source_map().lookup_source_file(span.lo());
+    let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }
@@ -1064,6 +1224,10 @@ impl Operations {
         At::Entering(id,n)
     }
 
+    pub fn result_gap(&self,at:Point)->Option<At> {
+        self.values.get(&at).map(|&(_,gap)|gap)
+    }
+
     pub fn rejoin(&self,op:StatementId,at:Point)->Option<At> {
         let &(id,close)=self.values.get(&at)?;
         (op==id).then_some(close)
@@ -1089,7 +1253,15 @@ impl Operations {
         let on_way=|n:Point|g.nodes[n].before.iter().any(|e|gap.ways.contains(e) &&
             on[*e].tenure==Tenure::Within &&
             edges.iter().any(|&k|self.segment.get(k)==Some(&self.segment[*e])));
-        let here=|n,how|Opening::Here(self.at(*id,g,n),how);
+        // Even a unique insertion point can belong to another
+        // arm. A stroke on its sibling must not show a reference
+        // that already ended on every way into this gap.
+        let here=|n:Point,how| {
+            let mut inputs=g.nodes[n].before.iter().filter(|e|gap.ways.contains(e));
+            if inputs.clone().next().is_some() && !inputs.any(|&e|on[e].tenure==Tenure::Within) {
+                Opening::Away
+            } else {Opening::Here(self.at(*id,g,n),how)}
+        };
         if let Some(&n)=gap.points.iter().find(|&&n|through(n)) {return here(n,Crossing::Direct);}
         if let Some(&n)=gap.points.iter().find(|&&n|on_way(n)) {return here(n,Crossing::Linear);}
         if gap.points.len()==1 {return here(*gap.points.first().unwrap(),Crossing::Sole);}
@@ -1257,6 +1429,57 @@ impl<'a,'tcx> Lowering<'a,'tcx> {
                     }
                 }
             }
+        }
+        result
+    }
+
+    // Rustc stamps the cleanup of a failed guard with the last
+    // byte of the arm. A closing span can represent a jump in its
+    // body only after the guard's successful continuation.
+    fn entered(&self,arms:&[Arm],jump:Span,n:Point)->bool {
+        arms.iter().enumerate().all(|(id,arm)| {
+            let Some(p)=arm.pattern else {return true};
+            if p.guard.is_none() || !contains(p.body,jump) {return true}
+            let selected=self.selected(id,arms);
+            let mut bypass=false;
+            self.graph.through([n],Direction::Backward,|e|!selected.contains(&e),|q| {
+                bypass|=self.graph.nodes[q].before.is_empty();
+                !bypass
+            });
+            !bypass
+        })
+    }
+
+    fn body_inputs(&self,id:usize,arms:&[Arm],block:Span,edges:&[Vec<usize>],
+                   sites:&[Site],selection:&Selection)->BTreeSet<Way> {
+        let (graph,a)=(self.graph,&arms[id]);
+        let mut entries=self.selected(id,arms);
+        if entries.is_empty() {
+            entries.extend(selection.get(&id).into_iter().flatten().copied());
+        }
+        if entries.is_empty() {
+            entries.extend(edges.iter().enumerate().filter_map(|(w,path)| {
+                let from=graph.edges[w].from;
+                (path.contains(&id) && !sites[from].arms.contains(&id)).then_some(w)
+            }));
+        }
+        // Retire test temporaries and finish binding on each way in.
+        // An undecided pattern cannot yet be the entrance to its body.
+        let mut result=BTreeSet::new();
+        for mut w in entries {
+            loop {
+                let n=graph.edges[w].to;
+                if !self.before_body(a,block,n) {
+                    result.insert(w);
+                    break
+                }
+                let [e]=graph.nodes[n].after[..] else {break};
+                if graph.edges[e].again {break}
+                w=e;
+            }
+        }
+        if result.iter().any(|&w|contains(block,self.spans[graph.edges[w].to])) {
+            result.retain(|&w|contains(block,self.spans[graph.edges[w].to]));
         }
         result
     }
@@ -1454,39 +1677,10 @@ impl Operations {
                 // last temporaries are retired before the arm is entered.
                 let arm=arms.iter().enumerate().filter(|(_,a)|contains(a.span,block))
                     .min_by_key(|(_,a)|size(a.span));
-                if let Some((id,a))=arm {
-                    let mut entries=map.selected(id,arms);
-                    if entries.is_empty() {
-                        entries.extend(selection.get(&id).into_iter().flatten().copied());
-                    }
-                    if entries.is_empty() {
-                        entries.extend(edges.iter().enumerate().filter_map(|(w,path)| {
-                            let from=graph.edges[w].from;
-                            (path.contains(&id) && !sites[from].arms.contains(&id)).then_some(w)
-                        }));
-                    }
+                if let Some((id,_))=arm {
                     let gap=&mut self.cuts[here];
-                    for mut w in entries {
-                        // Move through binding stores, test temporaries and
-                        // the common entrance of an or-pattern. Never stop
-                        // *on* a decision that has yet to select the arm.
-                        loop {
-                            let n=graph.edges[w].to;
-                            if map.before_body(a,block,n) {
-                                let [e]=graph.nodes[n].after[..] else {break};
-                                if graph.edges[e].again {break}
-                                w=e;
-                            } else {
-                                gap.points.insert(n);
-                                gap.ways.insert(w);
-                                break
-                            }
-                        }
-                    }
-                    if gap.points.iter().any(|&n|contains(block,spans[n])) {
-                        gap.points.retain(|&n|contains(block,spans[n]));
-                        gap.ways.retain(|&e|gap.points.contains(&graph.edges[e].to));
-                    }
+                    gap.ways=map.body_inputs(id,arms,block,edges,sites,selection);
+                    gap.points.extend(gap.ways.iter().map(|&w|graph.edges[w].to));
                 }
             }
         }

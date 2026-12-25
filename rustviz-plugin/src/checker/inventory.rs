@@ -209,10 +209,10 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             let carriers=t.relations.reasons(r.at).filter(|k|k.loan==r.loan)
                 .map(|k|(k.by,t.vars[k.by].label.as_str(),k.for_drop)).collect::<Vec<_>>();
             for &s in &t.limits.ends[i].last {
-                let present=t.flow.live(s,r.at);
+                let present=t.flow.local_live(s,r.at);
                 let adjacent=t.graph.nodes[r.at].before.iter().map(|&e| {
                     let n=t.graph.edges[e].from;
-                    (n,t.flow.live(s,n),t.steps[n].uses.iter().any(|u|u.slot==s))
+                    (n,t.flow.local_live(s,n),t.steps[n].uses.iter().any(|u|u.slot==s))
                 }).collect::<Vec<_>>();
                 arriving.push(json!([i,s,present,adjacent,carriers]));
             }
@@ -245,15 +245,21 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         let d=&t.destruction[&c.at];
         let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
         let before=c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,c.place,at))).collect::<Vec<_>>();
-        json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
+        let owner=c.owner.map_or(t.vars[d.place].root(),|x|x.0);
+        let mut row=json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
             "member":c.member,"in_parts":c.in_parts,
-            "owner_inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,t.vars[d.place].root(),at)).collect::<Vec<_>>(),
+            "owner_inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,owner,at)).collect::<Vec<_>>(),
             "owner":c.owner.map(|(s,f)|(t.vars[s].key.source(),f)),"variants":c.variants,"guarded":c.guarded,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
-            "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
+            "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if let Some(s)=c.intact {
+            row["intact"]=json!({"place":t.vars[s].key.source(),
+                "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,s,at))).collect::<Vec<_>>()});
+        }
+        row
     }).collect::<Vec<_>>();
     // The page audit independently walks the normal edges from each
     // release, and checks the frontier of every multi-step operand route.
@@ -267,7 +273,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
         let slot=t.steps[n].dest().unwrap();
         let value=t.flow.certainty(&t.graph,slot,At::Along(e));
-        json!([n,e,slot,value,t.flow.live(slot,t.graph.edges[e].to)])
+        json!([n,e,slot,value,t.flow.local_live(slot,t.graph.edges[e].to)])
     })).collect::<Vec<_>>();
     let expression_ends=t.source.ops.written.iter().map(|s|s.end).collect::<Vec<_>>();
     let offsets=|s:Span|[s.lo().0,s.hi().0];

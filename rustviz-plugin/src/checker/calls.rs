@@ -22,6 +22,22 @@ pub(crate) struct WrittenCall {
     pub token: Option<Span>,
     #[serde(skip)]
     pub(super) span: Span,
+    /// The HIR call includes the receiver even when the lowered span
+    /// starts at the method name. A called value keeps its variable
+    /// link in the code panel and its own spelling on the sign.
+    #[serde(skip)]
+    pub expression: Span,
+    #[serde(skip)]
+    indirect: Option<(String,Span)>,
+}
+
+impl WrittenCall {
+    /// A compiler operation with no named callee (such as the comparison
+    /// in a string pattern) belongs to the syntax that caused the call.
+    pub fn spelling(&self)->(&str,Span) {
+        if let Some((s,span))=&self.indirect {return (s,*span);}
+        (self.name.spelling(),self.token.unwrap_or(self.span))
+    }
 }
 
 fn text(tcx: TyCtxt<'_>, span: Span) -> Option<String> {
@@ -54,6 +70,32 @@ fn operator(tcx: TyCtxt<'_>, token: Span) -> Option<(Callee, Span)> {
     Some((Callee::operator(&s, 0..s.len())?, token))
 }
 
+/// HIR keeps parentheses in the span of a unary expression. The
+/// operator is the first non-trivia token after those parentheses.
+/// Restrict the lexer to the prefix before the operand, even when the
+/// operand is another call to the same operator.
+fn unary(tcx: TyCtxt<'_>, expr: Span, operand: Span) -> Option<(Callee, Span)> {
+    use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
+
+    let prefix = text(tcx, expr.until(operand.source_callsite()))?;
+    let mut end = 0;
+    for token in tokenize(&prefix, FrontmatterAllowed::No) {
+        let start = end;
+        end += token.len as usize;
+        match token.kind {
+            TokenKind::OpenParen | TokenKind::Whitespace
+            | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => continue,
+            TokenKind::Star | TokenKind::Minus | TokenKind::Bang => {
+                let at = expr.lo() + BytePos(start as u32);
+                let sign = expr.with_lo(at).with_hi(at + BytePos(token.len));
+                return Some((Callee::operator(&prefix, start..end)?, sign));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<WrittenCall> {
     if e.span.from_expansion() {
         if matches!(e.kind, E::Call(..))
@@ -75,7 +117,7 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
                     return Some(WrittenCall {
                         name,
                         token: Some(token),
-                        span: e.span,
+                        span: e.span,expression:e.span,indirect:None,
                     });
                 }
                 break;
@@ -98,17 +140,29 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
         E::Index(_, _, span) => (span, operator(tcx, span)),
         E::Binary(op, ..) => (e.span, operator(tcx, op.span)),
         E::AssignOp(op, ..) => (e.span, operator(tcx, op.span)),
-        E::Unary(..) => (
-            e.span,
-            operator(tcx, e.span.with_hi(e.span.lo() + BytePos(1))),
-        ),
+        E::Unary(_, arg) => (e.span, unary(tcx, e.span, arg.span)),
         _ => return None,
     };
     let (name, token) = match token {
         Some((name, at)) => (name, Some(at)),
         None => (Callee::indirect(), None),
     };
-    Some(WrittenCall { name, token, span })
+    let indirect=match (token,e.kind) {
+        (None,E::Call(callee,_))=>text(tcx,callee.span).map(|s|(s,callee.span)),
+        _=>None,
+    };
+    Some(WrittenCall { name, token, span,expression:e.span,indirect })
+}
+
+/// Only a direct argument is passed to the function. The body
+/// of a callable expression in receiver position belongs to itself.
+pub(super) fn recipient(tcx:TyCtxt<'_>,types:&ty::TypeckResults<'_>,parent:&Expr<'_>,id:rustc_hir::HirId)->Option<Callee> {
+    let args=match parent.kind {
+        E::Call(_,args)|E::MethodCall(_,_,args,_)=>args,
+        _=>return None,
+    };
+    if !args.iter().any(|arg|arg.hir_id==id) {return None;}
+    Some(syntax(tcx,types,parent)?.name)
 }
 
 fn expansion_name(tcx: TyCtxt<'_>, span: Span) -> Option<(Callee, Span)> {
@@ -183,7 +237,7 @@ impl Calls {
                 .flatten();
             let (name, token) =
                 visible.map_or((Callee::indirect(), None), |(name, at)| (name, Some(at)));
-            Some(WrittenCall { name, token, span })
+            Some(WrittenCall { name, token, span,expression:span,indirect:None })
         };
         Call {
             signature,

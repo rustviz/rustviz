@@ -34,7 +34,12 @@ pub(super) fn render_with(
     let display = &rs.display;
     let place = |row: usize| display.range(ModelRow(row)..).next().or_else(|| display.range(..ModelRow(row)).next_back()).map(|(_, &SvgRow(r))| r).unwrap_or(1);
     let arrows = listed::arrows(rs.bodies, rs.vd, &rs.tips, &place);
+    graph_page::ways_out(rs.bodies, &mut rs.own_marks, &place);
     if let Some(slot) = plan_out {
+        let ticks = rs.painted.ticks.iter()
+            .map(|t| crate::svg::arrow_layout::TickSpec { at: t.at, drops: t.drops != Falls::Never })
+            .collect();
+        rs.own_marks.sort_by_key(|m| m.row);
         *slot = Some(PlannedArrows {
             events: arrows.events,
             ends: arrows.ends,
@@ -42,10 +47,12 @@ pub(super) fn render_with(
             drops: rs.pending_dots.iter().filter(|d| d.drop != Falls::Never).map(|d| (d.x, d.y)).collect(),
             dots: rs.pending_dots.into_iter().map(|d| (d.hash, d.x, d.y, d.row)).collect(),
             strokes: rs.strokes,
+            brackets: rs.brackets,
+            ticks,
+            own_marks: rs.own_marks,
         });
         return (0, rs.width);
     }
-    graph_page::ways_out(rs.bodies, &mut rs.own_marks, &place);
     finalize_dots_and_render_arrows(rs, arrows)
 }
 
@@ -66,6 +73,7 @@ struct RenderState<'a> {
     pending_dots: Vec<SingleDot>,
     tips: listed::Tips,
     strokes: Vec<((f64, f64), (f64, f64))>,
+    brackets: Vec<((f64, f64), (f64, f64))>,
     /// The ways to the caller that no column shows (`graph_page::ways_out`),
     /// each with its body, its source row and what it stands for.
     own_marks: Vec<OwnMark>,
@@ -93,6 +101,7 @@ impl<'a> RenderState<'a> {
             arrow_lanes: BTreeMap::new(),
             pending_dots: Vec::new(),
             strokes: Vec::new(),
+            brackets: Vec::new(),
             own_marks: Vec::new(),
         }
     }
@@ -100,20 +109,40 @@ impl<'a> RenderState<'a> {
 }
 
 
-/// Stage 6: merges co-located terminal dots, applies approximation notes and
-/// per-column sentence tagging, paints all `pending_dots` into `output`, runs
-/// contract censuses, and renders all `GivenArrow`s.
+/// Distinct points in the graph can land on one physical dot. Keep
+/// every endpoint in the layout and every reason in the hover. Equal
+/// spelling or a common row alone is not evidence of a shared dot.
+fn shared_dots(dots:Vec<SingleDot>)->Vec<SingleDot> {
+    let mut at=BTreeMap::new();
+    let mut out:Vec<SingleDot>=Vec::new();
+    for d in dots {
+        let key=(d.hash,d.x,d.y,d.row,d.drop,d.dead);
+        if let Some(&i)=at.get(&key) {
+            let point:&mut SingleDot=&mut out[i];
+            for event in d.events {
+                if !point.events.contains(&event) {point.events.push(event)}
+            }
+            point.identity=Identity::merge([std::mem::take(&mut point.identity),d.identity]);
+        } else {
+            at.insert(key,out.len());
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Keep the graph endpoints for layout even when several use the
+/// same painted glyph.
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
     arrows: ModelArrows,
 ) -> (i64, i32) {
     let RenderState {
         output, vd, layout, registry, width, rctx, bottom, mut painted,
-        arrow_lanes, pending_dots, strokes, mut own_marks, ..
+        arrow_lanes, pending_dots, strokes, brackets, mut own_marks, ..
     } = rs;
-    // A static a binding holds a reference to is said on the binding's dot.
-    // Any other use of one has a label of its own.
-    for dot in pending_dots {
+    painted.dots.extend(pending_dots.iter().map(|d|(d.hash,d.x,d.y,d.row)));
+    for dot in shared_dots(pending_dots) {
         let pale=dot.dead;
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
             .identity(&dot.identity));
@@ -123,9 +152,6 @@ fn finalize_dots_and_render_arrows(
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
-        // (Every dot painted is one the arrows keep clear of, an exit's
-        // drop dot too: what the arrow invariants read, `arrow_cost`.)
-        painted.dots.push((dot.hash, dot.x, dot.y, dot.row));
     }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
@@ -133,6 +159,7 @@ fn finalize_dots_and_render_arrows(
     // strokes.
     painted.positions = painted.dots.iter().map(|&(_, x, y, _)| (x, y)).collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+    painted.brackets = brackets;
     own_marks.sort_by_key(|m|m.row);
     let (painted,width)=render_given_arrows(output,vd,layout,registry,arrows.events,arrows.ends,arrows.end_ys,arrows.identities,
         arrow_lanes,painted,width,rctx,own_marks);

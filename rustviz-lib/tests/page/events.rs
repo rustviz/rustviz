@@ -157,7 +157,10 @@ fn triangle_false(p: &Program) -> Vec<Found> {
             let row = d.said.line;
             let here = drops.iter().filter(|x| body.may_stand_on(x.at).contains(&row));
             // (A `panic!`, or a call that never returns: the drops are on its way out.)
-            let ends = body.instructions().any(|l| body.line(l) == Some(row) && body.next[&l].is_empty());
+            // A normal Return also has no successor. In a short closure
+            // it can share the row with a borrow that drops nothing.
+            let ends = body.instructions().any(|l| body.line(l) == Some(row)
+                && body.next[&l].is_empty() && body.blocks()[l.0]["diverges"] == true);
             if !ends && !here.clone().any(|x| x.ways.iter().any(|w| *w > Has::Emptied)) {
                 out.push(found(&d.said.id, format!("{} drops here, none has anything left: {}", here.count(), p.text(row))));
             }
@@ -167,7 +170,11 @@ fn triangle_false(p: &Program) -> Vec<Found> {
 }
 
 fn triangle_missing(p: &Program) -> Vec<Found> {
-    let mut out = Vec::new();
+    // First compare each planned fill with the physical dot itself.
+    // A nearby triangle on a different exit cannot cover this one.
+    let mut out: Vec<_> = p.page.dots.iter().filter(|d| d.triangle != Triangle::Filled
+        && p.mark(&d.said.id).is_some_and(|m| m.filled))
+        .map(|d| found(&d.said.id, "listed drop has no filled triangle")).collect();
     for (hash, c, body) in p.columns() {
         let dots = drop_dots(p, hash);
         let drops = drops(p, hash);

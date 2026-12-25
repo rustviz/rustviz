@@ -44,6 +44,15 @@ pub(super) fn certain(g:&Graph,flow:&Flow,steps:&[Step],borrows:&[Borrow])->Vec<
         if let Some(proof)=&mut Rc::make_mut(out).0 {
             proof.single.retain(alive);
             proof.alternatives.retain(|_,ids|ids.iter().all(alive));
+            // Losing the newest loan does not undo a restriction
+            // still imposed by a surviving earlier loan. Carry that
+            // witness to the join before intersecting loan numbers.
+            for &id in &proof.single {
+                let place=borrows[id].place;
+                if repeated.contains(&place) {
+                    proof.alternatives.entry(place).or_insert_with(||BTreeSet::from([id]));
+                }
+            }
             if let Some(id)=made {
                 proof.single.insert(id);
                 let place=borrows[id].place;
@@ -62,8 +71,9 @@ pub(crate) struct Interval {
     pub may: bool,
     finish: Option<Box<Finish>>,
     pub until_new: bool,
-    /// The binding, as distinct from its present value, still has
-    /// a use. A reassignment is also a use of the binding.
+    /// This value is used again, or an empty binding is waiting
+    /// for its initialization. Replacing an initialized reference
+    /// does not read the value it currently holds.
     pub needed: bool,
     pub tenure: Tenure,
 }
@@ -201,6 +211,10 @@ impl Table {
         std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
+    pub fn live(&self,slot:Slot,n:Point)->bool {
+        self.flow.local_live(slot,n) && !self.relations.cleanup_only.contains(&(n,slot))
+    }
+
     /// One answer per edge. Find both the next assignment and the first
     /// releases in one backward pass for the whole place.
     pub fn intervals(&self, slot: Slot) -> Vec<Interval> {
@@ -230,7 +244,7 @@ impl Table {
                 // also stop if a read *at the join* would be rejected.
                 // StorageDead can be that very join. It has no outgoing
                 // edge still carrying the loan.
-                if !self.flow.live(slot,n) {
+                if !self.live(slot,n) {
                     let incoming=node.before.iter().any(|&e|intervals[e].state.spent());
                     let reset=step.uses.iter().any(|u|
                         matches!(u.op,Operation::Begin|Operation::Close|Operation::Store|Operation::Move)
@@ -286,11 +300,11 @@ impl Table {
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
-            let live=self.flow.live(slot,edge.to);
+            let live=self.live(slot,edge.to);
             // A live reborrow is a use of the lender even where
             // MaybeLiveLocals has no further read of its MIR local.
             let in_use = incoming || live || !a.state.limits.is_empty();
-            a.needed = future.store || in_use;
+            a.needed = in_use || future.store && !a.state.value.whole();
             a.tenure=if a.state.spent() ||
                 (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
                 Tenure::Spent

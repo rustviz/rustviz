@@ -53,6 +53,11 @@ impl Figure {
         let (code, timeline, height) =
             svg_generation::render_svg(&markup, &source, &mut data, &self.panel, &mut ctx);
         let texts = page_texts::Texts::from_marks(&ctx.marks);
+        let written = crate::svg::pieces::Written {
+            starts: &self.syntax.starts,
+            code: &ctx.code,
+            panel: &self.panel,
+        };
         let claims = export.claims.then(|| texts.claims(&ctx.marks));
         let checks = export.checks.then(|| {
             json!({
@@ -66,7 +71,7 @@ impl Figure {
         // Apply XML conversion after writing their attributes as well.
         Panels {
             code_panel: xml_chars(code),
-            timeline_panel: xml_chars(page_texts::put(&timeline, &ctx.marks, &texts)),
+            timeline_panel: xml_chars(page_texts::put_at(&timeline, &ctx.marks, &texts, Some(&written))),
             height,
             claims,
             checks,

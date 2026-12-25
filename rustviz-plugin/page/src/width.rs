@@ -12,6 +12,19 @@ pub fn char_columns(c: char) -> usize {
     }
 }
 
+/// The browser addresses SVG text in UTF-16 units. Tab expansion
+/// still uses terminal columns, even after a wide character.
+pub(crate) fn svg_offset(prefix: &str) -> usize {
+    let mut col = 0;
+    let mut offset = 0;
+    for c in prefix.chars() {
+        let width = if c == '\t' { TAB_WIDTH - col % TAB_WIDTH } else { char_columns(c) };
+        col += width;
+        offset += if c == '\t' { width } else { c.len_utf16() };
+    }
+    offset
+}
+
 /// Columns a raw source line takes in the code panel, tabs expanded to
 /// the next tab stop (`expand_tabs`). Counting bytes made a line with
 /// non-ASCII text look wider than it is, and one indented with tabs

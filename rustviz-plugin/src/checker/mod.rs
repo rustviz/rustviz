@@ -22,7 +22,7 @@ pub(crate) mod inventory;
 // Second extraction for the independent completeness checks only.
 // The product reads no records from this module.
 pub(crate) mod inspect;
-pub(crate) use rustviz_page::plan::{At,Frame,GapId,Input,Point,Slot,Way};
+pub(crate) use rustviz_page::plan::{At,GapId,Input,Point,Slot,Way};
 mod graph;
 pub(crate) use graph::*;
 mod places;
@@ -78,6 +78,7 @@ pub(crate) struct Table {
     pub reaching: Reaching,
     pub relations: Relations,
     pub cleanup: Vec<Cleanup>,
+    pub field_ends:Vec<FieldEnd>,
     pub destruction: BTreeMap<Point, Destruction>,
 }
 
@@ -98,14 +99,21 @@ impl Table {
     }
 }
 
-pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&names::BindingNameCache,
-                         panel:&rustviz_words::Panel)->Table {
+#[derive(Default)]
+pub(crate) struct Sources<'tcx> {
+    names:names::BindingNameCache,
+    writes:events::Writes<'tcx>,
+}
+
+pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<'tcx>,
+                              panel:&rustviz_words::Panel)->Table {
+    let names=&sources.names;
     let raw = crate::checker::session::facts(tcx, def);
     let b = &raw.body;
     let graph = Graph::new(tcx, b);
     let mut surface=source::surface(tcx,def);
-    let mut p=Places::new(tcx,b,&mut surface,names);
-    let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p, &surface.calls);
+    let mut p=Places::new(tcx,b,&mut surface,sources);
+    let (steps, borrows, detached) = events::read(tcx, raw, &graph, &mut p, &surface.calls,&sources.writes);
     let moves = rustc_mir_dataflow::move_paths::MoveData::gather_moves(b, tcx, |_| true);
     let path_slots: Vec<_> = moves.move_paths.iter().map(|path| p.intern(path.place)).collect();
     let (destruction, saved) = destruction::read(tcx, b, &graph, &mut p);
@@ -117,8 +125,9 @@ pub(crate) fn read_named(tcx: TyCtxt<'_>,def:LocalDefId,names:&names::BindingNam
     let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations,&source.ops);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
-    let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup:vec![], expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
+    let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup:vec![],field_ends:vec![], expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };
     table.cleanup=destruction::occurrences(tcx,b,&p.raw,&table);
+    table.field_ends=table.field_ends();
     table.expansions=expansions::analyze(&table);
     table
 }

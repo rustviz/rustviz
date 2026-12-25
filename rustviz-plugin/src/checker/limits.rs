@@ -38,13 +38,21 @@ impl Referent {
     }
 }
 
+/// The loss that explains the restriction on a whole place. Keep
+/// separate causes for parts taken on different lines. State::lost
+/// keeps all reaching moves, including those of other parts.
+pub(crate) struct Movement {
+    pub possible: bool,
+    pub partial: bool,
+    pub by_lines: BTreeMap<BTreeSet<usize>, Vec<Slot>>,
+}
+
 /// The state *and* the evidence needed to say why. No changes to an
 /// expression, its type, or the captures in the surrounding function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct State {
     pub value: Value,
     pub lost: Vec<Taken>,
-    pub possible_move: bool,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
     pub shared: Option<SharedAccess>,
@@ -331,15 +339,60 @@ impl Table {
         stored.map_or(Referent::Unknown,Referent::Known)
     }
 
-    /// Live origins of the stored value that can still be named.
-    /// A reference needs one source. Losing the name of an alternative
-    /// never makes the remaining one the unique source. An aggregate
-    /// can keep several loans alive independently.
+    /// Loan inputs the signature couples to a single call result.
+    /// A union of alternative arguments would overstate its sources.
+    fn supplied(&self,n:Point)->Option<Vec<usize>> {
+        let mut inputs=vec![];
+        for &id in &self.relations.assigned[n] {
+            let b=&self.borrows[id];
+            if b.source!=Source::Reference || self.vars[b.place].temporary() {continue}
+            if b.tracked {
+                if !self.limits.certain[n].contains(id) {return None}
+            } else {
+                // Reborrowing through a shared reference need not
+                // introduce a BorrowSet loan. Require the actual input
+                // to have this definition on every incoming way.
+                let history=self.reaching.get(&self.graph,At::Before(n));
+                if !self.steps[n].inputs().any(|u|{
+                    let key=&self.vars[u.slot].key;
+                    let mut defs=history.contents(key).filter(|r|r.definition && &r.in_place==key).peekable();
+                    defs.peek().is_some() && defs.all(|r|r.loan==id && r.current && r.invalidated.is_none())
+                }) {continue}
+            }
+            inputs.push(id);
+        }
+        Some(inputs)
+    }
+
+    pub fn supplied_loans(&self,n:Point)->Vec<rustviz_words::Loan> {
+        self.supplied(n).into_iter().flatten().filter_map(|id|self.loan(id)).collect()
+    }
+
+    /// Live origins of one stored value. The address may be unknown
+    /// even though the reference keeps several loans in force. Only
+    /// report those together if one call requires all of them.
+    fn one_result(&self,n:Point,v:&Variable,state:&State)->Vec<usize> {
+        let history=self.reaching.get(&self.graph,At::Before(n));
+        let mut defs=history.contents(&v.key).filter(|r|r.definition && r.in_place==v.key);
+        let Some(call)=defs.next().and_then(|r|r.call) else {return vec![]};
+        if !defs.all(|r|r.call==Some(call)) {return vec![]}
+        let ids=self.supplied(call).unwrap_or_default();
+        if ids.iter().all(|&id|state.carries.contains(&id) && !state.former.contains(&id) &&
+            (!self.borrows[id].tracked || self.limits.certain[n].contains(id)) &&
+            self.relations.holders(n,id).any(|h|h==v.root())) {ids} else {vec![]}
+    }
+
     pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
+        if state.carries.is_empty() {return vec![]}
         let v=&self.vars[s];
-        if state.target==Referent::Several {return vec![]}
+
         let mut names=Vec::<rustviz_words::Loan>::new();
-        for &id in &state.carries {
+        // An unknown caller address, even if only one local loan
+        // reaches the join, is another possible value of a reference.
+        let ids=if v.ty.reference.is_some() {
+            self.one_result(n,v,state)
+        } else {state.carries.clone()};
+        for id in ids {
             let b=&self.borrows[id];
             if b.source!=Source::Reference || b.place==s || self.vars[b.place].temporary() ||
                 !self.relations.holders(n,id).any(|h|h==v.root()) {continue;}
@@ -351,7 +404,7 @@ impl Table {
                 if !names.iter().any(|l|l.what()==loan.what()) {names.push(loan);}
             }
         }
-        if v.ty.reference.is_some() && names.len()>1 {names.clear();}
+        if v.ty.reference.is_none() && state.target==Referent::Several {names.clear();}
         names
     }
 
@@ -374,6 +427,51 @@ impl Table {
             }
         }
         rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo)
+    }
+
+    pub fn movement(&self, place:Slot, at:At, lost:&[Taken]) -> Option<Movement> {
+        if lost.is_empty() {return None}
+        let contains=|a:Slot,b:Slot|self.vars[a].key.contains(&self.vars[b].key);
+        let partial=lost.iter().all(|m|!contains(m.place,place));
+        let mut by_lines=BTreeMap::<_,Vec<_>>::new();
+        if !partial {
+            // A move of an owner also takes this place. Test the flag
+            // for this place even if one way takes it directly.
+            by_lines.insert(lost.iter().map(|m|m.row).collect(),vec![place]);
+            let possible=self.flow.can_skip_move(&self.graph,place,at);
+            return Some(Movement {possible,partial,by_lines})
+        }
+
+        let parts=lost.iter().map(|m|m.place).collect::<BTreeSet<_>>();
+        let certain=parts.iter().copied().filter(|&s| {
+            if self.flow.can_skip_move(&self.graph,s,at) {return false}
+            // A move of an enum changes the flags of every variant.
+            // It cannot prove which payload was present.
+            let key=&self.vars[s].key;
+            !lost.iter().any(|m| {
+                let owner=&self.vars[m.place].key;
+                owner.contains(key) && key.projection[owner.projection.len()..]
+                    .iter().any(|p|matches!(p,Part::Downcast(_)))
+            })
+        }).collect::<Vec<_>>();
+        let possible=certain.is_empty();
+        if possible {
+            let operands=lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
+            by_lines.insert(lost.iter().map(|m|m.row).collect(),operands.into_iter().collect());
+        } else if certain.len()==parts.len() {
+            // Rustc may split one written operand into several paths.
+            let mut rows=BTreeMap::<_,BTreeSet<_>>::new();
+            for m in lost {rows.entry(m.operand).or_default().insert(m.row);}
+            for (s,lines) in rows {by_lines.entry(lines).or_default().push(s);}
+        } else {
+            // A certain loss explains the restriction on every way.
+            // Include a move of its parent, but no moves of siblings.
+            for s in certain {
+                let rows=lost.iter().filter(|m|contains(m.place,s)).map(|m|m.row).collect();
+                by_lines.entry(rows).or_default().push(s);
+            }
+        }
+        Some(Movement {possible,partial,by_lines})
     }
 
     pub fn state(&self, place: Slot, at: At) -> State {
@@ -408,13 +506,7 @@ impl Table {
         let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
-        let possible_move=lost.iter().any(|m| {
-            // A field can be moved directly on one way and as part of
-            // its owner on the other. In both cases test the field.
-            let part=if v.key.contains(&self.vars[m.place].key) {m.place} else {place};
-            self.flow.can_skip_move(&self.graph,part,at)
-        });
-        State { value, lost, possible_move, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        State { value, lost, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: self.referent(place,at), writable, readable, movable, assignable }
     }
 }

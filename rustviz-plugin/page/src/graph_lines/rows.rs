@@ -101,8 +101,11 @@ pub(super) fn from_pass(g:&Graph,p:Pass)->Unrolled {
         // (Where the only ways round are `continue`s, the last code before one.)
         let end_row = body.iter().filter(|&&n| n != head && g.nodes[n].kind == Kind::Code).map(|&n| g.nodes[n].row).max().unwrap_or(0).max(g.nodes[head].loop_end);
         kinds.push((end_row, Kind::Meet));
-        // The start's own row: its code up to where another row's begins.
+        // The next evaluation of a test includes all its operands
+        // and the decision even on separate rows. Stop before the
+        // body, including when it starts on the very same row.
         let mut row = None;
+        let mut first_test=None;
         let mut copy: BTreeMap<usize, usize> = BTreeMap::from([(head, end)]);
         let mut work = vec![head];
         let mut found = Vec::new();
@@ -112,7 +115,12 @@ pub(super) fn from_pass(g:&Graph,p:Pass)->Unrolled {
                 if goes_back { continue; }
                 // (What the test itself drops on its way out is dropped there.)
                 if !body.contains(&to) && !drops_first(g, &next, to, end_row) { found.push((copy[&n], to, e, true)); continue; }
-                if g.nodes[to].kind == Kind::Code && *row.get_or_insert(g.nodes[to].row) != g.nodes[to].row { continue; }
+                if g.nodes[to].kind==Kind::Code {
+                    let here=g.tests.get(&to).copied();
+                    let test=*first_test.get_or_insert(here);
+                    let start=*row.get_or_insert(g.nodes[to].row);
+                    if test!=here || test.is_none() && start!=g.nodes[to].row {continue}
+                }
                 let new = !copy.contains_key(&to);
                 let t = *copy.entry(to).or_insert_with(|| { nodes.push((to, None)); kinds.push((0, Kind::Silent)); nodes.len() - 1 });
                 found.push((copy[&n], t, e, false));

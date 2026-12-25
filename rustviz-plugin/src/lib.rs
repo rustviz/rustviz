@@ -667,9 +667,172 @@ mod render_ctx_tests {
   const CRATE_A: &str = "n2_note_lanes";
   const CRATE_B: &str = "shadow_matrix_scopes";
 
+  fn explanation(fixture: &str, start: &str) -> serde_json::Value {
+    let page: serde_json::Value =
+      serde_json::from_slice(&render_with_edition(fixture, "--edition=2024")).unwrap();
+    let doc = roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let node = doc.descendants().find(|e|
+      e.attribute("data-rv-id").is_some_and(|id| id.starts_with(start))
+    ).unwrap_or_else(|| panic!("missing {start} on {fixture}"));
+    serde_json::from_str(node.attribute("data-rv-details").unwrap()).unwrap()
+  }
+
+  #[test]
+  fn a_loan_can_end_on_the_binding_that_took_it() {
+    let hover = explanation("advanced_deref2", "x@L3:dot:");
+    // First the borrow, then the completion of `mut y = & mut x`.
+    assert_eq!(hover["pieces"], serde_json::json!([[[3,14,21]], [[3,6,21]]]));
+    assert_eq!(hover["items"][0]["text"], "y borrows x mutably.");
+    assert_eq!(hover["items"][1]["text"], "The mutable borrow of x ends here.");
+  }
+
+  #[test]
+  fn checking_the_declared_type_finishes_the_binding_after_its_initializer() {
+    // `let _: &[u8] = &y as &[u8];` has a MIR check pointing at the
+    // first type. That check ends the loan of y made by the initializer.
+    let hover = explanation("inline/converted_argument_no_shortcut_from_a_binding_or_across_a_merge",
+                            "y@L11:dot:");
+    assert_eq!(hover["items"][0]["text"], "y is borrowed immutably.");
+    assert_eq!(hover["items"][1]["text"], "The immutable borrow of y ends here.");
+    assert_eq!(hover["pieces"], serde_json::json!([[[11,19,21]], [[11,8,30]]]));
+  }
+
+  #[test]
+  fn an_incoming_loan_ends_before_a_new_one_on_the_same_loop_statement() {
+    let hover = explanation("shapes/cr_o18_loop_later", "b@L9:dot:");
+    // At the old restriction's end MIR points inside the test i == 0.
+    // On the chosen way the entry belongs to `r = &b;`, before `&b`.
+    assert_eq!(hover["pieces"], serde_json::json!([[[9,20,27]], [[9,24,26]]]));
+    assert_eq!(hover["items"][0]["pieces"], serde_json::json!([1]));
+    assert!(hover["items"][0]["text"].as_str().unwrap().contains("borrow of b"));
+    assert_eq!(hover["items"][1]["pieces"], serde_json::json!([2]));
+    assert_eq!(hover["items"][1]["text"], "r borrows b immutably.");
+  }
+
+  #[test]
+  fn identical_end_words_stay_with_their_respective_loans() {
+    let hover = explanation("known_bugs/1686_nested_chain", "v@L6:dot:");
+    let items = hover["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    for (i, name, piece) in [(0,"first",1), (3,"last",3)] {
+      assert_eq!(items[i]["text"], format!("{name} borrows v immutably."));
+      assert_eq!(items[i+1]["text"], "The immutable borrow of v ends here.");
+      for item in &items[i..=i+1] {
+        assert_eq!(item["pieces"], serde_json::json!([piece]));
+      }
+    }
+  }
+
+  #[test]
+  fn a_borrow_in_an_argument_can_end_before_the_call() {
+    let hover = explanation("inline/temporary_intervals_later_argument_can_skip_the_call",
+                            "the_temporary_String@b4_p1@L4:dot:");
+    let items = hover["items"].as_array().unwrap();
+    assert_eq!(items[1]["text"], "send borrows the temporary String immutably.");
+    assert_eq!(items[1]["pieces"], serde_json::json!([2]));
+    // `&String::new()` is evaluated before the other argument can return.
+    assert_eq!(hover["pieces"][1], serde_json::json!([[4,9,23]]));
+    assert_eq!(items[2]["text"], "The immutable borrow of the temporary String ends here.");
+    assert_eq!(hover["pieces"][2], serde_json::json!([[4,35,41]]));
+  }
+
+  #[test]
+  fn a_reservation_precedes_its_operands_and_ends_after_them() {
+    // v.push(v.len())
+    let tip = explanation("rv3_facts_constructs", "v@L22:dot:");
+    let items = tip["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["text"], "push borrows v mutably. Until its arguments are done, v can still be read.");
+    assert_eq!(items[1]["text"], "len borrows v immutably until it returns.");
+    assert_eq!(items[2]["text"], "The mutable borrow of v ends here.");
+    let sign = explanation("rv3_facts_constructs", "v@L22:call:");
+    assert_eq!(sign["items"][0]["text"], "push");
+    assert_eq!(sign["items"][1]["text"], "len");
+  }
+
+  #[test]
+  fn read_the_operand_before_the_outer_call_but_signs_in_token_order() {
+    // The nested first_len(&t) supplies an argument to println!.
+    let tip = explanation("if_exit_borrow_end", "t@L37:dot:");
+    assert_eq!(tip["items"][0]["text"], "first_len borrows t immutably until it returns.");
+    assert_eq!(tip["items"][1]["text"], "println! borrows t immutably until it returns.");
+    let sign = explanation("if_exit_borrow_end", "t@L37:call:");
+    assert_eq!(sign["items"][0]["text"], "println!");
+    assert_eq!(sign["items"][1]["text"], "first_len");
+    assert_eq!(sign["pieces"], serde_json::json!([[[37,4,12]], [[37,37,46]]]));
+  }
+
+  #[test]
+  fn a_common_heading_does_not_pull_a_later_exit_before_a_use() {
+    let tip = explanation("aggregate_iterator_controls_agg7", "k@L13:dot:");
+    assert_eq!(tip["pieces"], serde_json::json!([[[13,9,10]], [[13,23,46]], [[13,48,49]]]));
+    let items = tip["items"].as_array().unwrap();
+    assert_eq!(items[0]["heading"], "On each pass");
+    assert_eq!(items[0]["text"], "k is assigned an i32.");
+    assert_eq!(items[1]["text"], "k is copied into std::hint::black_box.");
+    assert_eq!(items[2]["heading"], "On each pass");
+    assert_eq!(items[2]["text"], "k goes out of scope.");
+    for (i, item) in items.iter().enumerate() {
+      assert_eq!(item["pieces"], serde_json::json!([i+1]));
+    }
+  }
+
+  #[test]
+  fn closure_frames_name_only_the_body_inside_each_border() {
+    for (fixture, expected) in [
+      ("learner/threads_scope_sum_chunks", 4),
+      ("rare/adjacent_captures", 9),
+    ] {
+      let page: serde_json::Value =
+        serde_json::from_slice(&render_in_process(fixture)).unwrap();
+      let doc = roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+      let mut borders = std::collections::BTreeSet::new();
+      let mut bodies = std::collections::BTreeSet::new();
+      for frame in doc.descendants().filter(|e| e.attribute("data-rv-kind") == Some("closure_frame")) {
+        let body = frame.attribute("data-rv-body").unwrap();
+        assert!(body.parse::<u32>().is_ok() && bodies.insert(body));
+        let mut boxes = frame.children().filter(|c| c.has_tag_name("rect"));
+        let shape = |n: roxmltree::Node<'_, '_>| {
+          ["x","y","width","height"].map(|key| n.attribute(key).unwrap().parse::<i32>().unwrap())
+        };
+        let border = shape(boxes.next().unwrap());
+        assert!(borders.insert(border), "shared closure border at {border:?}");
+        let hit = boxes.next().unwrap();
+        assert_eq!(hit.attribute("pointer-events"), Some("stroke"));
+        assert_eq!(border, shape(hit));
+        let d: serde_json::Value =
+          serde_json::from_str(frame.attribute("data-rv-details").unwrap()).unwrap();
+        let facts = d["items"].as_array().unwrap();
+        let title = facts[0]["text"].as_str().unwrap();
+        assert!(title.starts_with("The body of the closure"));
+        for capture in &facts[1..] {
+          assert!(capture["text"].as_str().unwrap().contains(" captures "));
+        }
+        match title {
+          "The body of the closure passed to spawn." => {
+            assert_eq!(facts.len(), 3);
+            assert_eq!(facts[1]["text"], "The closure captures part by value, so part is copied into the closure.");
+            assert_eq!(facts[2]["text"], "The closure captures discount by value, so discount is copied into the closure.");
+          }
+          "The body of the closure passed to map." if facts.len() > 1 => {
+            assert_eq!(facts.len(), 2);
+            assert_eq!(facts[1]["text"], "The closure captures discount by immutable reference.");
+          }
+          _ => {}
+        }
+      }
+      assert_eq!(bodies.len(), expected);
+      assert_eq!(borders.len(), expected);
+    }
+  }
+
   /// Render `tests/<fixture>.rs` in-process through `plugin::render_crate`
   /// and return the serialized JSON bytes (identical to stdout output).
   fn render_in_process(fixture: &str) -> Vec<u8> {
+    render_with_edition(fixture, "--edition=2021")
+  }
+
+  fn render_with_edition(fixture: &str, edition: &str) -> Vec<u8> {
     struct Run(Option<Result<Vec<u8>, String>>);
     impl rustc_driver::Callbacks for Run {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
@@ -702,7 +865,7 @@ mod render_ctx_tests {
       "--crate-type=lib",
       "--sysroot",
       std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
-      "--edition=2021",
+      edition,
       "-Awarnings",
       "-Zidentify-regions",
       "-Zmir-opt-level=0",

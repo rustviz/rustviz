@@ -6,7 +6,6 @@ use super::list::{Kind, Shows};
 use super::read::{far, Brush, Xy};
 use super::{found, Found, Program, Rule};
 use crate::common::{svg, well_formed};
-use std::collections::BTreeSet;
 
 pub const RULES: &[Rule] = &[
     Rule { name: "id-wrong", says: "an element has no id, a wrong one or another's, or lacks what its kind needs (docs/element-ids.md)", look: id_wrong },
@@ -17,6 +16,7 @@ pub const RULES: &[Rule] = &[
     Rule { name: "texts-withheld", says: "the plugin took all texts off a panel", look: texts_withheld },
     Rule { name: "inner-name", says: "a text says a name only the compiler or RustViz knows", look: inner_name },
     Rule { name: "mark-unlisted", says: "an element is not in the page's own list of marks", look: mark_unlisted },
+    Rule { name: "mark-omitted", says: "a listed mark (arrow, sign, dot, line, bracket, or header) is missing from the painted timeline", look: mark_omitted },
     Rule { name: "state-misdrawn", says: "a line doesn't look like what the list of marks says of it", look: state_misdrawn },
     Rule { name: "wrong-height", says: "a dot or a line's end isn't at the height of its row", look: wrong_height },
     Rule { name: "row-misnumbered", says: "a dot or a line is on another row than the list of marks says", look: row_misnumbered },
@@ -32,7 +32,7 @@ fn panels(p: &Program, look: impl Fn(&str) -> Vec<String>) -> Vec<Found> {
 /// (A dot where ways part or meet tells no event, if the list has none.)
 fn id_wrong(p: &Program) -> Vec<Found> {
     let mut out = panels(p, svg::rv_problems);
-    out.extend(p.page.dots.iter().filter(|d| d.said.events.is_empty() && p.mark(&d.said.id).is_some_and(|m| !m.events.is_empty())).map(|d| found(&d.said.id, "a dot that doesn't name its event")));
+    out.extend(p.page.dots.iter().filter(|d| d.said.events.is_empty() && p.mark(&d.said.id).is_some_and(|m| m.has_events)).map(|d| found(&d.said.id, "a dot that doesn't name its event")));
     out
 }
 
@@ -66,17 +66,57 @@ fn mark_unlisted(p: &Program) -> Vec<Found> {
     })).map(|(s, kind)| found(&s.id, format!("a {kind}: {:?}", p.mark(&s.id).map(|m| m.kind)))).collect()
 }
 
+/// Property (l): every timeline mark in the page's list of marks must appear in the painted timeline
+/// with the same id and kind (exact multiset match, catching any omitted arrow, call sign, dot, line,
+/// bracket, header or closure frame).
+fn mark_omitted(p: &Program) -> Vec<Found> {
+    let doc = roxmltree::Document::parse(&p.render.timeline).expect("read before");
+    let mut painted = std::collections::BTreeMap::<(&str, Kind), usize>::new();
+    for n in doc.descendants() {
+        let Some(id) = n.attribute("data-rv-id") else { continue };
+        let kind = match n.attribute("data-rv-kind") {
+            Some("arrow") => Kind::Arrow,
+            Some("fn") => Kind::Function,
+            Some("call") => Kind::Call,
+            Some("dot") => Kind::Dot,
+            Some("line" | "branch_line") => Kind::Line,
+            Some("bracket") => Kind::Bracket,
+            Some("header") => Kind::Header,
+            Some("closure_frame") => Kind::Frame,
+            _ => continue,
+        };
+        *painted.entry((id, kind)).or_default() += 1;
+    }
+    let mut listed = std::collections::BTreeMap::<(&str, Kind), usize>::new();
+    for (id, &idx) in &p.list.of {
+        let m = &p.list.marks[idx];
+        if m.kind == Kind::Other { continue; }
+        *listed.entry((id.as_str(), m.kind)).or_default() += 1;
+    }
+    let mut out = Vec::new();
+    for ((id, kind), want) in listed {
+        let got = painted.get(&(id, kind)).copied().unwrap_or(0);
+        if got != want {
+            out.push(found(id, format!("listed {kind:?} count differs on painted timeline ({got} drawn, {want} listed)")));
+        }
+    }
+    out
+}
+
 fn state_misdrawn(p: &Program) -> Vec<Found> {
     p.page.strokes.iter().filter_map(|s| {
         let m = p.mark(&s.said.id)?;
-        let fits = match m.shows? {
-            // (Hollow: it can't be changed.)
-            Shows::Held => matches!(s.brush, Brush::Solid | Brush::Hollow), Shows::ReadOnly => s.brush == Brush::Hollow, Shows::Lent => s.brush == Brush::Lent,
-            Shows::Partly => s.brush == Brush::Part, Shows::Nothing | Shows::Refused | Shows::CountedGone | Shows::TakenOut => s.brush == Brush::Unusable,
-        };
-        // (Only a line that is whole otherwise can say by its dashes that it waits.)
-        let waits = !matches!(s.brush, Brush::Solid | Brush::Hollow) || s.waits == m.waits;
-        (!fits || !waits).then(|| found(&s.said.id, format!("{:?}{}, drawn {:?}{}", m.shows, if m.waits { ", waits" } else { "" }, s.brush, if s.waits { ", waits" } else { "" })))
+        let shows = m.shows?;
+        s.brushes.iter().find_map(|&brush| {
+            let fits = match shows {
+                // (Hollow: it can't be changed.)
+                Shows::Held => matches!(brush, Brush::Solid | Brush::Hollow), Shows::ReadOnly => brush == Brush::Hollow, Shows::Lent => brush == Brush::Lent,
+                Shows::Partly => brush == Brush::Part, Shows::Nothing | Shows::Refused | Shows::CountedGone | Shows::TakenOut => brush == Brush::Unusable,
+            };
+            // (Only a line that is whole otherwise can say by its dashes that it waits.)
+            let waits = !matches!(brush, Brush::Solid | Brush::Hollow) || s.waits == m.waits;
+            (!fits || !waits).then(|| found(&s.said.id, format!("{:?}{}, drawn {:?}{}", m.shows, if m.waits { ", waits" } else { "" }, brush, if s.waits { ", waits" } else { "" })))
+        })
     }).collect()
 }
 

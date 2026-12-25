@@ -9,6 +9,36 @@ pub(crate) use rustviz_page::plan::{Arrow,End,Following,Line,Mark,Picture,Sectio
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
 
+/// Like a header, a closure's border explains a declaration. It
+/// belongs to this inline body even when source rows overlap.
+pub(crate) fn closure_frame(t:&Table)->Result<Option<rustviz_page::plan::Frame>,Incomplete> {
+    use rustviz_words::{Rule,ClosureBody,Name};
+    let Some(frame)=&t.source.frame else {return Ok(None)};
+    let by=match &frame.body {
+        ClosureBody::Named(name)=>name.clone(),
+        _=>Name::closure(),
+    };
+    let mut mark=Mark::default();
+    let mut add=|key,span,rule| {
+        let mut site=evidence(t,key,0,None);
+        site.piece=t.source.piece(span,false);
+        site.row=frame.first;
+        mark.causes.push(Reason {site,data:Fact::Rule(rule)});
+    };
+    add(Key::Closure,frame.span,Rule::Body(frame.body.clone()));
+    for (i,c) in frame.captures.iter().enumerate() {
+        if c.subjects.is_empty() {return Err(Incomplete::Capture(i))}
+        for (n,(place,span)) in c.subjects.iter().enumerate() {
+            add(Key::Capture(i,n),*span,Rule::Capture {by:by.clone(),place:place.clone(),mode:c.mode});
+        }
+    }
+    let label=match &frame.body {
+        ClosureBody::Named(c)=>c.text.clone(),
+        _=>"closure".into(),
+    };
+    Ok(Some(rustviz_page::plan::Frame {first:frame.first,last:frame.last,label,mark}))
+}
+
 #[derive(Clone)]
 pub(super) struct GapAnswer {
     pub status:rustviz_words::State,
@@ -106,6 +136,7 @@ fn graph(t:&Table) -> l::Graph {
             Position::Silent => Kind::Silent,
         };
         g.nodes.push(l::Node { row,loop_end,kind,label:format!("{:?}",t.graph.at(n)) });
+        if let Some(scope)=t.source.sites[n].test_of {g.tests.insert(n,scope);}
         if jumps { g.jumps.push(n); }
     }
     g.source = (t.source.first.max(1)..=t.source.last.max(1)).map(|r|(r,r,String::new())).collect();
@@ -211,6 +242,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
             let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
             let exit=match p.why.fact {
                 Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
+                Key::FieldEnd(i)=>l::Occurs::Only(t.cleanup[t.field_ends[i].cleanup].jump),
                 _=>l::Occurs::Every,
             };
             g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
@@ -222,6 +254,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
 
 #[derive(Debug,Serialize)]
 pub(crate) enum Incomplete {
+    Capture(usize),
     Endpoint {key:Key,tip:Tip},
     ScopeChoice([Point;2]),
     Drop(UnprovedDrop),
@@ -507,12 +540,28 @@ impl Plan {
         self.observed(t,|_|{})
     }
 
+    /// If either result keeps the same owner borrowed, the choice
+    /// determines which loan ends, but not the restriction afterwards.
+    /// Keep both endings with the choice and its common continuation.
+    fn shared_releases(&self,t:&Table)->BTreeSet<Way> {
+        t.relations.ends.iter().enumerate().filter_map(|(i,r)| {
+            let e=r.edge?;
+            let at=t.source.ops.result_gap(t.graph.edges[e].from)?;
+            let s=t.borrows[r.loan].place;
+            let c=self.column[s]?;
+            let joined=t.interval(s,at,&self.intervals[c]);
+            let others=&t.limits.ends[i].continuing;
+            (!joined.may && joined.group(t).any(|l|l.loan==r.loan)
+                && joined.group(t).any(|l|others.contains(&l.loan))).then_some(e)
+        }).collect()
+    }
+
     pub fn observed(&self,t:&Table,mut record:impl FnMut(&BTreeMap<usize,Vec<l::Visit>>))
         -> Result<Picture,Incomplete> {
         let results=self.returns();
         let mut ways=Occurrences::evaluated(t,&results);
         let pass=super::graph_lines::rows::pass(&self.graph);
-        let work=super::visits::Work::new(t,&self.graph,&pass);
+        let work=super::visits::Work::new(t,&self.graph,&pass,&self.shared_releases(t));
         for arrow in &self.ledger.arrows {
             if let Key::End(i)=arrow.site.fact {
                 if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}

@@ -7,25 +7,57 @@ fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
     Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line}
 }
 
+impl MovedParts {
+    fn claim(&self, may:Certainty, whole:Option<Name>, until_new:bool) -> Claim {
+        Claim::MovedOut {what:self.what.as_slice().to_vec(),lines:self.lines.as_slice().to_vec(),
+            may:may.possible(),whole,until_new}
+    }
+}
+
 fn state(s:&State) -> Claim {
     match s.clone() {
         State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
         State::Reference {what,how,to} => Claim::IsReference {what,how,to},
-        State::Carrier {what,noun,borrows} => Claim::IsBorrowing {what,noun,borrows:borrows.as_slice().to_vec()},
+        State::Carrier {what,owns,noun,borrows} => Claim::IsBorrowing {what,owns,noun,borrows:borrows.as_slice().to_vec()},
         State::Empty {what,may} => Claim::NoValue {what,may:may.possible()},
-        State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
-            what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may:may.possible(),whole,until_new,
-        },
+        State::Moved {first,may,whole,until_new,..} => first.claim(may,whole,until_new),
         State::Lent(reason) => borrowed(reason),
         State::Reserved {by,loan} => Claim::Reserved {by,loan},
         State::Guard {what} => Claim::Guard {what},
     }
 }
 
+impl Stretch {
+    /// Successive loans can impose the same restriction. Compare all
+    /// places and conditions while retaining every loan as evidence.
+    pub fn same_claim(&self, other:&Self)->bool {
+        fn subject(s:&State)->Claim {
+            let mut claim=state(s);
+            match &mut claim {
+                Claim::Borrowed {loan,..} | Claim::Reserved {loan,..} => loan.number=None,
+                Claim::IsBorrowing {borrows,..} => {
+                    for loan in borrows {loan.number=None;}
+                }
+                _=>{}
+            }
+            claim
+        }
+        if let (Self::Here(State::Moved{also:a,..}),Self::Here(State::Moved{also:b,..}))=(self,other) {
+            if a!=b {return false}
+        }
+        self==other || matches!((self,other),(Self::Here(a),Self::Here(b))
+            if std::mem::discriminant(a)==std::mem::discriminant(b) && subject(a)==subject(b))
+    }
+}
+
 fn receipt(r:Receipt) -> Claim {
     match r {
-        Receipt::Into {what,noun} => Claim::GetsNew {what,noun},
-        Receipt::Caller {noun} => Claim::CallerGetsThis {noun},
+        Receipt::Moved {from,what} => Claim::Moves {what:from,to:To::Place(what)},
+        Receipt::Borrow {what,loan,reborrow} => Claim::BorrowMade {
+            by:By::Holder(Keeper(what)),loan,then:Then::Made,reborrow
+        },
+        Receipt::Into {what,noun,supply} => Claim::GetsNew {what,noun,supply},
+        Receipt::Caller {noun,producer} => Claim::CallerGetsThis {noun,producer},
         Receipt::Temporary {of,noun} => Claim::ResultIsTemporary {of,noun},
     }
 }
@@ -34,9 +66,10 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Transfer(transfer) => match transfer {
             Passage::Give {from,to,method:Method::Move} => Claim::Moves {what:from.value,to:to.value},
             Passage::Give {from,to,method:Method::Copy} => match to.value {
-                To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false},
-                To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true},
-                To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true},
+                To::Caller => Claim::CopiedTo {what:from.value,to:"the caller".into(),into:false,caller:true},
+                To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false,caller:false},
+                To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true,caller:false},
+                To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true,caller:false},
                 To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
             },
             Passage::Lend {from,to,duration} => match duration {
@@ -44,19 +77,19 @@ fn event<A>(e:Event<A>) -> Claim {
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
             Passage::Back {from,to,branch} => Claim::BorrowEnds {last:from.value,loans:to.value.into(),branch},
-            Passage::Parameter {to,noun,..} => Claim::Passed {to:to.value,noun},
+            Passage::Parameter {to,noun,passing,..} => Claim::Passed {to:to.value,noun,passing},
             Passage::Result {to,..} => receipt(to.value),
         },
         Event::Store(r) => receipt(r),
         Event::Inspect {what,discriminant} => Claim::Reads {what,discriminant},
-        Event::Change {what,through:None} => Claim::Changes {what},
-        Event::Change {what,through:Some(through)} => Claim::ChangesThrough {what,through},
+        Event::Change {what,noun,through:None} => Claim::Changes {what,noun},
+        Event::Change {what,noun,through:Some(through)} => Claim::ChangesThrough {what,noun,through},
         Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
-            Destruction::Part {frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere,
-            Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:matches!(frequency,Frequency::Conditional(_))},
+            Destruction::Part {noun,frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere {noun},
+            Destruction::Old {of,noun,frequency} => Claim::OldDropped {of,noun,conditional:matches!(frequency,Frequency::Conditional(_))},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
@@ -76,6 +109,8 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
         Fact::State(Stretch::Inside{..}) => return None,
         Fact::Rule(r) => match r.clone() {
+            Rule::Body(what) => Claim::Body(what),
+            Rule::Capture {by,place,mode} => Claim::Capture {by,place,mode},
             Rule::PassingMutable {what,binding} => Claim::PassingMutable {what,binding},
             Rule::Assigning {what,noun,copies,binding} => Claim::Assigning {what,noun,copies,binding},
             Rule::Immutable {what} => Claim::NotMut {what},
@@ -95,12 +130,45 @@ pub struct Caption(Vec<Explanation>);
 struct Explanation {
     #[serde(flatten)]
     sentence:Sentence,
+    /// Positions in the input stream. They stay meaningful when
+    /// equal claims have been collected into one explanation.
+    #[serde(skip)]
+    inputs:Vec<usize>,
+    #[serde(skip)]
+    consequence:bool,
     /// Further evidence for the same sentence. The receiver, names or
     /// loan ids can be different without changing what the reader sees.
     #[serde(skip_serializing_if="Vec::is_empty")]
     also:Vec<Claim>,
 }
+/// A claim and its immediate consequence. The words layer never
+/// needs to know how its input positions map to source code.
+#[derive(Debug,PartialEq,Eq)]
+pub struct Bullet {
+    pub heading:Option<&'static str>,
+    pub text:String,
+    pub inputs:Vec<usize>,
+}
 impl Caption {
+    pub fn bullets(&self)->Vec<Bullet> {
+        let mut result=Vec::<Bullet>::new();
+        for e in &self.0 {
+            let heading=e.sentence.when.map(|w|w.words().trim_end_matches(", "));
+            let text=crate::claim::print([&Sentence {when:None,..e.sentence.clone()}]);
+            if e.consequence {
+                if let Some(prior)=result.iter_mut().rev().find(|b| b.heading==heading &&
+                    b.inputs.iter().any(|i|e.inputs.contains(i))) {
+                    prior.text.push(' ');
+                    prior.text.push_str(&text);
+                    for &i in &e.inputs {if !prior.inputs.contains(&i) {prior.inputs.push(i);}}
+                    continue;
+                }
+            }
+            result.push(Bullet {heading,text,inputs:e.inputs.clone()});
+        }
+        result
+    }
+
     pub fn words(&self) -> String { crate::claim::print(self.0.iter().map(|s|&s.sentence)) }
     pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.sentence.claim.wording(s.sentence.may))}
     pub fn is_empty(&self) -> bool {self.0.is_empty()}
@@ -110,7 +178,7 @@ impl Caption {
 /// A fixed introduction stands once before the facts to which it applies.
 /// Simultaneous endings with one last holder form a single list.
 pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
-    with_limits(facts.into_iter().map(|f|(f,None)))
+    with_limits(facts.into_iter().map(|f|((), f, None)))
 }
 
 /// One introduction can cover more than one event. A limit belongs
@@ -132,76 +200,177 @@ fn subjects(mut sentence: Sentence)->impl Iterator<Item=Sentence> {
     }))
 }
 
+/// Two exits from a scope can share a mark. They can share a bullet
+/// only when they agree about what happened to the value as well.
+struct Statement {
+    first: Explanation,
+    outcome: Option<Explanation>,
+}
+impl Statement {
+    fn same_wording(&self, other:&Self) -> bool {
+        self.first.consequence == other.first.consequence &&
+        self.first.sentence.same_wording(&other.first.sentence) &&
+        match (&self.outcome,&other.outcome) {
+            (None,None)=>true,
+            (Some(a),Some(b))=>a.sentence.same_wording(&b.sentence),
+            _=>false,
+        }
+    }
+
+    /// On separate expressions the same words can refer to
+    /// different loans. Keep each end with its own loan.
+    fn same_claims(&self, other: &Self) -> bool {
+        let same = |a: &Explanation, b: &Explanation| {
+            a.consequence == b.consequence && a.sentence == b.sentence && a.also == b.also
+        };
+        same(&self.first, &other.first) &&
+            match (&self.outcome, &other.outcome) {
+                (None, None) => true,
+                (Some(a), Some(b)) => same(a,b),
+                _ => false,
+            }
+    }
+
+    fn merge(&mut self, other:Self) {
+        self.first.merge(other.first);
+        if let (Some(a),Some(b))=(&mut self.outcome,other.outcome) { a.merge(b); }
+    }
+}
+
 #[derive(Default)]
 struct Group {
-    facts: Vec<Sentence>,
-    limits: Vec<(usize,Sentence)>,
+    facts:Vec<Statement>,
+    limits:Vec<(usize,Explanation)>,
+}
+impl Explanation {
+    fn of(sentence:Sentence,index:usize,consequence:bool)->Self {
+        Self {sentence,inputs:vec![index],consequence,also:vec![]}
+    }
+
+    fn include(&mut self,index:usize) {
+        if !self.inputs.contains(&index) {self.inputs.push(index);}
+    }
+
+    fn merge(&mut self,other:Self) {
+        for i in other.inputs {self.include(i);}
+        for claim in std::iter::once(other.sentence.claim).chain(other.also) {
+            if self.sentence.claim != claim && !self.also.contains(&claim) {
+                self.also.push(claim);
+            }
+        }
+    }
 }
 impl Group {
-    fn record(&mut self,sentence:Sentence) -> usize {
+    fn record(&mut self,sentence:Sentence,index:usize) -> usize {
         if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
-            for (i,s) in self.facts.iter_mut().enumerate() {
+            for (i,item) in self.facts.iter_mut().enumerate() {
+                let s=&mut item.first.sentence;
                 let Claim::BorrowEnds {last:k,loans:to,branch:b}=&mut s.claim else {continue};
                 if s.may!=sentence.may || k!=last || b!=branch || to.how()!=loans.how() {continue;}
                 if s.may && to.names()!=loans.names() {continue;}
-                for loan in loans.iter() {
-                    to.push(loan.clone());
-                }
+                for loan in loans.iter() { to.push(loan.clone()); }
+                item.first.include(index);
                 return i;
             }
         }
-        if let Some(i)=self.facts.iter().position(|s|s==&sentence) {return i;}
-        self.facts.push(sentence);
+        if let Some(i)=self.facts.iter().position(|e|e.outcome.is_none() && e.first.sentence==sentence) {
+            self.facts[i].first.include(index);
+            return i;
+        }
+        self.facts.push(Statement { first:Explanation::of(sentence,index,false), outcome:None });
         self.facts.len()-1
     }
 
-    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>) {
+    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>,index:usize) {
         let mut i=0;
-        for s in subjects(sentence) { i=self.record(s); }
+        for s in subjects(sentence) {i=self.record(s,index);}
         if let Some(limit)=limit {
             for next in subjects(Sentence::from(borrowed(limit.clone()))) {
-            if let Some((at,_))=self.limits.iter_mut().find(|(_,s)|*s==next) {
-                *at=(*at).max(i);
-            } else {
-                self.limits.push((i,next));
-            }
+                if let Some((at,e))=self.limits.iter_mut().find(|(_,e)|e.sentence==next) {
+                    *at=(*at).max(i);
+                    e.include(index);
+                } else {self.limits.push((i,Explanation::of(next,index,true)));}
             }
         }
     }
 
-    fn ordered(mut self)->Vec<Sentence> {
+    fn ordered(mut self)->Vec<Statement> {
         self.limits.sort_by_key(|(i,_)|*i);
-        for (i,s) in self.limits.into_iter().rev() {self.facts.insert(i+1,s);}
+        for (i,first) in self.limits.into_iter().rev() {
+            self.facts.insert(i+1,Statement { first, outcome:None });
+        }
         self.facts
     }
 }
 
-pub fn with_limits<'a,A:Clone+'a>(
-    facts:impl Iterator<Item=(&'a Fact<A>,Option<&'a Lending>)>
+fn outcome<A>(fact:&Fact<A>) -> Option<Sentence> {
+    let Fact::Event {what:Event::Leaves {noun,part,then,..},when,may}=fact else {return None};
+    let claim=match then {
+        ScopeDrop::None|ScopeDrop::Partial{..}=>return None,
+        ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
+        ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere {noun:noun.clone()},
+        ScopeDrop::Moved {lines}=>match part {
+            Some(what)=>Claim::PartMoved {what:what.clone(),lines:lines.as_slice().to_vec()},
+            None=>Claim::ItMovedOut {noun:noun.clone(),lines:lines.as_slice().to_vec()},
+        },
+    };
+    Some(Sentence {when:*when,may:may.possible(),claim})
+}
+
+/// The input order is the order of the pieces supplied by the
+/// drawing. Only simultaneous ends can share a list of lenders.
+/// The same claim on several pieces still has just one bullet.
+pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
+    facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>)>
 ) -> Caption {
-    let mut groups:Vec<Group>=vec![];
-    for (fact,limit) in facts {
-        let Some(sentence)=say(fact) else {continue};
-        let n=groups.iter().position(|g|g.facts[0].when==sentence.when)
-            .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
-        groups[n].add(sentence,limit);
-        if let Fact::Event {what:Event::Leaves {then,..},when,may}=fact {
-            let claim=match then {
-                ScopeDrop::None=>continue,
-                ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
-                ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere,
-                ScopeDrop::Moved {lines}=>Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
-            };
-            groups[n].add(Sentence {when:*when,may:may.possible(),claim},None);
+    let mut groups = Vec::<(P, Group)>::new();
+    for (index, (piece, fact, limit)) in facts.enumerate() {
+        let Some(sentence) = say(fact) else { continue };
+        if groups.last().is_none_or(|(at,g)| *at != piece ||
+            g.facts[0].first.sentence.when != sentence.when) {
+            groups.push((piece, Group::default()));
+        }
+        let group = &mut groups.last_mut().unwrap().1;
+        if let Some(then)=outcome(fact) {
+            group.facts.push(Statement {
+                first:Explanation::of(sentence,index,false),
+                outcome:Some(Explanation::of(then,index,true)),
+            });
+        } else {
+            group.add(sentence,limit,index);
+            if let Fact::State(Stretch::Here(State::Moved{also,may,whole,until_new,..}))=fact {
+                for parts in also {
+                    group.add(parts.claim(*may,whole.clone(),*until_new).into(),limit,index);
+                }
+            }
         }
     }
-    let mut ordered=Vec::<Explanation>::new();
-    for sentence in groups.into_iter().flat_map(Group::ordered) {
-        if let Some(s)=ordered.iter_mut().find(|s|s.sentence.same_wording(&sentence)) {
-            if s.sentence.claim!=sentence.claim && !s.also.contains(&sentence.claim) {s.also.push(sentence.claim);}
-        } else {ordered.push(Explanation{sentence,also:vec![]});}
+    let mut ordered = Vec::<Statement>::new();
+    let mut previous = None;
+    for (_, group) in groups {
+        let mut here = Vec::<Statement>::new();
+        for item in group.ordered() {
+            if let Some(s) = here.iter_mut().find(|s| s.same_wording(&item)) {
+                s.merge(item);
+            } else {
+                here.push(item);
+            }
+        }
+        for item in here {
+            // Alternative ends with a shared continuing restriction
+            // are one statement. Distinct issues of a loan can have
+            // the same words but an intervening action separates them.
+            if let Some((_,s)) = ordered.iter_mut().enumerate().find(|(i,s)|
+                s.same_claims(&item) || (Some(*i)==previous && item.first.sentence.may
+                    && s.same_wording(&item))) {
+                s.merge(item);
+            } else {
+                if !item.first.consequence { previous = Some(ordered.len()); }
+                ordered.push(item);
+            }
+        }
     }
-    Caption(ordered)
+    Caption(ordered.into_iter().flat_map(|s|std::iter::once(s.first).chain(s.outcome)).collect())
 }
 
 #[cfg(test)]
@@ -213,10 +382,39 @@ mod tests {
         assert_eq!(caption([&fact]).words(),expected);
     }
     #[test]
+    fn a_common_restriction_retains_the_identity_of_each_loan() {
+        let state = |number, name:&str, how, by:&str, may| Stretch::Here(State::Lent(Lending {
+            loan:Loan::record(name.into(),how,Some(number)), by:NonEmpty::one(Keeper(by.into())), may, line:None,
+        }));
+        let first = state(3,"s",How::Shared,"r",Certainty::Certain);
+        let next = state(7,"s",How::Shared,"r",Certainty::Certain);
+        assert!(first.same_claim(&next));
+        let fork = Fork {kind:ForkKind::If, source:[1,2], at:3, along:[4,5], entering:false, failure_only:false};
+        let sometimes = |at| state(3,"s",How::Shared,"r",Certainty::Possible(Fork {at,..fork}));
+        assert!(sometimes(4).same_claim(&sometimes(8)));
+        for different in [
+            sometimes(5),
+            state(7,"s",How::Mutable,"r",Certainty::Certain),
+            state(7,"t",How::Shared,"r",Certainty::Certain),
+            state(7,"s",How::Shared,"other",Certainty::Certain),
+            Stretch::Elsewhere, Stretch::Inside {above:1, below:2},
+        ] {
+            assert!(!first.same_claim(&different),"{different:?}");
+        }
+        let facts=[Fact::<()>::State(first), Fact::State(next)];
+        let text=caption(&facts);
+        assert_eq!(text.len(),1);
+        assert_eq!(text.bullets()[0].inputs,[0,1]);
+        let record=serde_json::to_value(&text).unwrap();
+        assert_eq!(record[0]["claim"]["Borrowed"]["loan"],3);
+        assert_eq!(record[0]["also"][0]["Borrowed"]["loan"],7);
+    }
+
+    #[test]
     fn movement_and_caption_have_the_same_two_ends() {
-        check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves to t.");
-        check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller passes a String as s.");
-        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s gets a String.");
+        check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves into t.");
+        check(Passage::Parameter {from:7,passing:Passing::Move,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller moves a String into s.");
+        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),supply:Assignment::Value,noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s is assigned a String.");
     }
     #[test]
     fn two_loans_of_one_place_have_two_identities_and_one_subject() {
@@ -240,6 +438,39 @@ mod tests {
             assert_eq!(claim["of"].as_array().unwrap().len(),1);
         }
     }
+    #[test]
+    fn endings_with_distinct_subjects_share_a_list_only_on_their_own_piece() {
+        let end = |name: &str| Fact::<()>::Event {
+            what: Event::End {
+                last: None, loan: Loan::of_a_test(name, How::Shared), branch: false,
+            },
+            when: None,
+            may: Certainty::Certain,
+        };
+        let (x, y) = (end("x"), end("y"));
+        let separate = with_limits([(1,&x,None), (2,&y,None), (3,&x,None)].into_iter());
+        assert_eq!(separate.words(), "The immutable borrow of x ends here. The immutable borrow of y ends here.");
+        let bullets = separate.bullets();
+        assert_eq!(bullets[0].inputs, [0,2]);
+        assert_eq!(bullets[1].inputs, [1]);
+        let together = with_limits([(1,&x,None), (1,&y,None)].into_iter());
+        assert_eq!(together.words(), "The immutable borrow of x and y ends here.");
+    }
+    #[test]
+    fn two_separate_issues_of_a_loan_name_their_own_ends() {
+        let lend = |n| Loan::record("s".into(), How::Shared, Some(n));
+        let end = |n| Fact::<()>::Event {
+            what: Event::End { last: None, loan: lend(n), branch: false },
+            when: None, may: Certainty::Certain,
+        };
+        let (x, y) = (end(3), end(7));
+        let captions = with_limits([(1, &x, None), (2, &y, None)].into_iter());
+        let bullets = captions.bullets();
+        assert_eq!(bullets.len(), 2);
+        assert_eq!(bullets[0].inputs, [0]);
+        assert_eq!(bullets[1].inputs, [1]);
+    }
+
     #[test]
     fn two_passes_of_one_variable_preserve_each_loan_on_one_sentence() {
         let lend = |id| Fact::Event {

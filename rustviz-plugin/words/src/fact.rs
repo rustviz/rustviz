@@ -66,13 +66,24 @@ pub enum Stretch {
     Inside { above:usize,below:usize },
 }
 
+/// Parts with precisely the same set of originating rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MovedParts {
+    pub what:NonEmpty<Name>,
+    pub lines:NonEmpty<Row>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum State {
     Held { what:Name, owns:bool, noun:TypeName },
     Reference { what:Name, how:How, to:Name },
-    Carrier { what:Keeper, noun:TypeName, borrows:NonEmpty<Loan> },
+    Carrier { what:Keeper, owns:bool, noun:TypeName, borrows:NonEmpty<Loan> },
     Empty { what:Name, may:Certainty },
-    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:Certainty, whole:Option<Name>, until_new:bool },
+    Moved {
+        #[serde(flatten)] first:MovedParts,
+        #[serde(skip_serializing_if="Vec::is_empty")] also:Vec<MovedParts>,
+        may:Certainty, whole:Option<Name>, until_new:bool,
+    },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
     Guard { what:Name },
@@ -94,10 +105,32 @@ impl<A,T> Located<A,T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Method { Move, Copy }
 
+/// The caller can reborrow a mutable reference when passing it
+/// to this parameter. A non-Copy parameter alone is not a proof
+/// that its argument was moved.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub enum Passing { Copy, Move, MutableReference }
+
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub enum Assignment {
+    Value,
+    Produced(super::Callee),
+    Reference { how:How, lenders:NonEmpty<Name> },
+    StringLiteral,
+}
+
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub enum ClosureBody { Anonymous, Named(Name), Passed(super::Callee) }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub enum Captured { Reference(How), Value(Method) }
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
-    Into { what:Name, noun:TypeName },
-    Caller { noun:TypeName },
+    Moved { from:Name, what:Name },
+    Borrow { what:Name, loan:Loan, reborrow:bool },
+    Into { what:Name, noun:TypeName, supply:Assignment },
+    Caller { noun:TypeName, producer:Option<super::Callee> },
     Temporary { of:super::Callee, noun:TypeName },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -113,7 +146,7 @@ pub enum Passage<A> {
     Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
     Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
     Back { from:Located<A,Option<Keeper>>, to:Located<A,Loan>, branch:bool },
-    Parameter { from:A, to:Located<A,Name>, noun:TypeName },
+    Parameter { from:A, to:Located<A,Name>, noun:TypeName, passing:Passing },
     Result { from:A, to:Located<A,Receipt>, method:Method },
 }
 impl<A> Passage<A> {
@@ -139,7 +172,7 @@ impl Serialize for Frequency {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
-    Old { of:Name, frequency:Frequency },
+    Old { of:Name, noun:TypeName, frequency:Frequency },
     /// A member with its own timeline is destroyed at its owner's
     /// scope boundary. It has no scope of its own.
     Part { of:Name, noun:TypeName, frequency:Frequency },
@@ -171,16 +204,21 @@ pub enum ScopeDrop {
     Dropped { noun:TypeName },
     IfPresent(Fork),
     Moved { lines:NonEmpty<Row> },
+    /// No drop on this way. At least one of the moves consumed
+    /// a component rather than its owner. Keep its evidence for a
+    /// possible join with a path that does drop the whole.
+    Partial { lines:NonEmpty<Row> },
 }
 impl Serialize for ScopeDrop {
     fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
         #[derive(Serialize)]
-        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>}}
+        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>},Partial{lines:&'a NonEmpty<Row>}}
         match self {
             Self::None=>Effect::None,
             Self::IfPresent(_)=>Effect::IfPresent,
             Self::Dropped{noun}=>Effect::Dropped{noun},
             Self::Moved{lines}=>Effect::Moved{lines},
+            Self::Partial{lines}=>Effect::Partial{lines},
         }.serialize(s)
     }
 }
@@ -190,10 +228,10 @@ pub enum Event<A> {
     Transfer(Passage<A>),
     Store(Receipt),
     Inspect { what:Name, discriminant:bool },
-    Change { what:Name, through:Option<Name> },
+    Change { what:Name, noun:TypeName, through:Option<Name> },
     /// No named holder to give this loan back.
     End { last:Option<Keeper>, loan:Loan, branch:bool },
-    Leaves { what:ScopedName, then:ScopeDrop },
+    Leaves { what:ScopedName, part:Option<Name>, noun:TypeName, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
     UntilDrop { loan:Loan, holder:Keeper, line:Row },
@@ -208,6 +246,8 @@ pub enum Binding {
 /// Fields have a type, but no declaration of their own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Rule {
+    Body(ClosureBody),
+    Capture { by:Name, place:Name, mode:Captured },
     PassingMutable {what:Name,binding:Option<Binding>},
     Assigning { what:Name, noun:TypeName, copies:bool, binding:Option<Binding> },
     Immutable { what:Name },
@@ -216,7 +256,7 @@ pub enum Rule {
     Lifetime { what:Name, lifetime:String },
 }
 
-/// An event may be absent on some ways through its row.
+/// An implicit event can be absent on some ways through the evaluation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Fact<A> {
     Event { what:Event<A>, when:Option<Case>, may:Certainty },
