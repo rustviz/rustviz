@@ -307,6 +307,11 @@ impl Table {
         // after which to retire this parameter's line.
         let incoming=v.storage==Storage::Argument && v.parent.is_none() &&
             self.routes.uses[slot].inputs.is_empty() && self.routes.uses[slot].stores.is_empty();
+        // A join with a spent incoming edge is itself spent, even if the
+        // other arm never stored a tracked reference in `history.references`.
+        let spent_join: Vec<bool> = g.nodes.iter().map(|node| {
+            node.before.len() > 1 && node.before.iter().any(|&e| intervals[e].state.spent())
+        }).collect();
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
@@ -316,7 +321,8 @@ impl Table {
             let in_use = incoming || live || !a.state.limits.is_empty();
             a.needed = in_use || future.store && !a.state.value.whole();
             a.tenure=if a.state.spent() ||
-                (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
+                (a.state.value.whole() &&
+                    (spent_join[edge.to] || !in_use && future.expires && !a.state.carries.is_empty())) {
                 Tenure::Spent
             } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
             else { Tenure::Within };

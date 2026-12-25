@@ -85,6 +85,13 @@ pub(crate) struct History {
     /// This also covers loans that rustc tracks only in the type of
     /// an opaque collection or a call result.
     through: ByLocal<usize>,
+    /// Tracked loans constrained to outlive an origin in each local's
+    /// type that have reached this point without being killed or
+    /// severed by a whole redefinition of the local.
+    reaching: ByLocal<usize>,
+    /// Invalidation points `(loan, at)` reached while `loan` was in
+    /// `reaching[local]`, before any subsequent whole redefinition.
+    region_blocked: ByLocal<(usize, Point)>,
     /// Which shared origins reach the same storage on *every* incoming
     /// way. A union of reaching stores cannot distinguish Some(&x) from
     /// a choice between Some(&x) and None. None here is unvisited top.
@@ -95,6 +102,8 @@ impl History {
     fn join(&mut self, other: &Self) {
         self.references.join(&other.references);
         self.through.join(&other.through);
+        self.reaching.join(&other.reaching);
+        self.region_blocked.join(&other.region_blocked);
         if let Some(incoming)=&other.shared {
             if let Some(ours)=&mut self.shared {
                 if !Rc::ptr_eq(ours,incoming) && !ours.is_empty() {
@@ -132,6 +141,10 @@ impl History {
 
     pub fn contents<'a>(&'a self, key: &'a PlaceId) -> impl Iterator<Item=&'a Stored> {
         self.references.get(key.local).into_iter().flatten().filter(move |s| key.contains(&s.in_place))
+    }
+
+    pub fn region_blocked(&self, local: Local) -> impl Iterator<Item=(usize, Point)> + '_ {
+        self.region_blocked.get(local).into_iter().flatten().copied()
     }
 
     pub fn target(&self, key: &PlaceId) -> Option<Slot> {
@@ -182,10 +195,12 @@ impl Reaching {
 }
 
 struct Transfers<'a> {
+    graph: &'a Graph,
     vars: &'a [Variable],
     slots: BTreeMap<&'a PlaceId, Slot>,
     steps: &'a [Step],
     loans: &'a [Borrow],
+    flow: &'a Flow,
     rel: &'a Relations,
 }
 
@@ -303,7 +318,18 @@ impl Transfers<'_> {
     fn apply(&self, n: Point, h: &mut Rc<History>) {
         let a = &self.steps[n];
         let killed = &self.rel.kills[n];
-        if a.uses.is_empty() && self.rel.invalidates[n].is_empty() && killed.is_empty() { return; }
+        let ids = &self.rel.invalidates[n];
+        // A loan already live in rustc at Start(n) bridges into any
+        // local whose type region it outlives.
+        for force in &self.flow.borrows[n] {
+            if ids.contains(&force.id) { continue; }
+            for &local in &self.rel.loan_holders[force.id] {
+                if !h.reaching.get(local).is_some_and(|ls| ls.contains(&force.id)) {
+                    Rc::make_mut(h).reaching.write(local).insert(force.id);
+                }
+            }
+        }
+        if a.uses.is_empty() && ids.is_empty() && killed.is_empty() { return; }
         let dst = a.dest().map(|s| self.address(h,s));
         let writes = dst.as_ref().map(|d| self.received(h, n, d));
         let through: BTreeSet<_> = a.inputs().filter(|u| a.call.is_some() &&
@@ -315,14 +341,47 @@ impl Transfers<'_> {
             History::change(h,|r| r.points_to.is_some() &&
                 through.iter().any(|&p| self.vars[p].key.contains(&r.in_place)), |r| r.points_to = None);
         }
-        let ids = &self.rel.invalidates[n];
         if !ids.is_empty() {
             History::change(h,|r| !r.detached && r.invalidated.is_none() && ids.contains(&r.loan),|r| r.invalidated=Some(n));
+            for &loan in ids {
+                for &local in &self.rel.loan_holders[loan] {
+                    if h.reaching.get(local).is_some_and(|ls| ls.contains(&loan)) {
+                        Rc::make_mut(h).region_blocked.write(local).insert((loan, n));
+                    }
+                }
+            }
         }
+        let mut redefined = BTreeSet::new();
         for u in &a.uses {
             if matches!(u.op, Operation::Begin | Operation::Close | Operation::Move) {
+                let key = &self.vars[u.slot].key;
+                if key.projection.is_empty() { redefined.insert(key.local); }
                 let h = Rc::make_mut(h);
-                h.clear(&self.vars[u.slot].key);
+                h.clear(key);
+            }
+        }
+        if let Some(s) = a.dest() {
+            let key = &self.vars[s].key;
+            if key.projection.is_empty() { redefined.insert(key.local); }
+        }
+        if !redefined.is_empty() {
+            let mut still_live = BTreeSet::new();
+            still_live.extend(self.rel.assigned[n].iter().copied());
+            for &e in &self.graph.nodes[n].after {
+                still_live.extend(self.flow.along[e].iter().map(|b| b.id));
+            }
+            for local in redefined {
+                if h.reaching.get(local).is_some() {
+                    Rc::make_mut(h).reaching.remove(local, |_| true);
+                }
+                if h.region_blocked.get(local).is_some() {
+                    Rc::make_mut(h).region_blocked.remove(local, |_| true);
+                }
+                for &loan in &still_live {
+                    if self.rel.loan_holders[loan].binary_search(&local).is_ok() {
+                        Rc::make_mut(h).reaching.write(local).insert(loan);
+                    }
+                }
             }
         }
         if let (Some(dst), Some((writes,shared))) = (dst, writes) {
@@ -338,6 +397,11 @@ impl Transfers<'_> {
             if key.projection.contains(&Part::Deref) {
                 Rc::make_mut(h).through.write(key.local).insert(id);
             }
+            for &local in &self.rel.loan_holders[id] {
+                if !h.reaching.get(local).is_some_and(|ls| ls.contains(&id)) {
+                    Rc::make_mut(h).reaching.write(local).insert(id);
+                }
+            }
         }
         for u in &a.uses {
             if matches!(u.op,Operation::Move|Operation::Begin|Operation::Close|Operation::Store) {
@@ -352,12 +416,19 @@ impl Transfers<'_> {
                 r.detached = true;
                 if r.points_to == Some(self.loans[r.loan].place) { r.points_to = None; }
             });
+            for &loan in killed {
+                for &local in &self.rel.loan_holders[loan] {
+                    if h.reaching.get(local).is_some_and(|ls| ls.contains(&loan)) {
+                        Rc::make_mut(h).reaching.remove(local, |&l| l == loan);
+                    }
+                }
+            }
         }
     }
 }
 
-pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Borrow], rel: &Relations, ops:&Operations) -> Reaching {
-    let tr = Transfers { vars, steps, loans, rel, slots: vars.iter().enumerate().map(|(s, v)| (&v.key,s)).collect() };
+pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Borrow], flow: &Flow, rel: &Relations, ops:&Operations) -> Reaching {
+    let tr = Transfers { graph: g, vars, steps, loans, flow, rel, slots: vars.iter().enumerate().map(|(s, v)| (&v.key,s)).collect() };
     let mut entered = vec![Rc::new(History::default()); g.nodes.len()];
     let mut start = History { shared:Some(Rc::default()), ..Default::default() };
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {

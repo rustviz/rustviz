@@ -122,7 +122,7 @@ pub(crate) fn read_named<'tcx>(tcx:TyCtxt<'tcx>,def:LocalDefId,sources:&Sources<
     let relations = loans::analyze(raw, &graph, &p, &steps, &borrows, &flow);
     let temporaries = temporaries::analyze(&graph,&p.vars,&source,&destruction,&borrows,&flow,&relations);
     let routes = routes::analyze(&graph,&source.ops,&flow,&p.vars,&steps,&destruction,&temporaries);
-    let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &relations,&source.ops);
+    let reaching = history::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations,&source.ops);
     let limits = limits::analyze(&graph, &p.vars, &steps, &borrows, &flow, &relations, &destruction,&routes,&temporaries,&source);
     let signature = signature::read(tcx,def.to_def_id());
     let mut table=Table { environment:events::environment(b.coroutine_kind()),panel:panel.clone(),cleanup:vec![],field_ends:vec![], expansions:Default::default(),routes, temporaries, source, signature, limits, saved, detached, reaching, def: def.to_def_id(), name: tcx.def_path_str(def), graph, vars: p.vars, steps, borrows, flow, relations, destruction };

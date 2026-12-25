@@ -4213,3 +4213,52 @@ fn a_projected_field_stops_when_its_enclosing_reference_or_holder_ends() {
         }
     });
 }
+
+#[test]
+fn region_invalidation_ends_borrow_holding_containers_until_reassigned() {
+    // Container receiving borrows through &mut self (`push`) becomes spent
+    // when the lender moves, and usable again once wholly overwritten.
+    in_body("inline/held_loans_a_new_value_makes_the_holder_usable_again","main",|t| {
+        let done=var(t,"done");
+        let on=t.intervals(done);
+        let before_reset=t.source.insertions[&9];
+        assert!(t.state(done,At::Before(before_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(before_reset),&on).tenure,Tenure::Spent);
+        let after_reset=t.source.insertions[&11];
+        assert!(!t.state(done,At::Before(after_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(after_reset),&on).tenure,Tenure::Within);
+    });
+    // Arm-local lender pushed into outer Vec invalidates the Vec at the join.
+    for (body,bad_row) in [
+        ("match_binding",13),
+        ("match_binding_block",25),
+        ("tuple_binding",37),
+        ("let_in_if_arm",47),
+        ("let_in_first_of_three_arms",72),
+        ("if_let_else",81),
+    ] {
+        in_body("arm_local_lender_outer_holder_1498",body,|t| {
+            let vr=var(t,"vr");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==vr).unwrap();
+            assert!(col.lines.iter().flatten().all(|l|l.site.row!=bad_row),
+                "{body}: vr still drew a line at spent row {bad_row}");
+        });
+    }
+    // Partial field overwrite leaves the struct's region tied to the old loan.
+    in_body("borrow_struct_overwrite_call","field_struct",|t| {
+        let o=var(t,"o");
+        let on=t.intervals(o);
+        let at_end=t.source.insertions[&85];
+        assert!(t.state(o,At::Before(at_end)).spent());
+        assert_eq!(t.interval(o,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+    // NLL region tie survives reassignment while another holder bridges the loan.
+    in_body("borrow_end_nll","moved_struct",|t| {
+        let other=var(t,"other");
+        let on=t.intervals(other);
+        let at_end=t.source.insertions[&23];
+        assert!(t.state(other,At::Before(at_end)).spent());
+        assert_eq!(t.interval(other,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+}

@@ -513,6 +513,9 @@ impl Table {
             if !r.current {former.insert(r.loan);}
             if let Some(point) = r.invalidated { blocked.insert((r.loan,point)); }
         }
+        if v.key.projection.is_empty() {
+            blocked.extend(history.region_blocked(v.key.local));
+        }
         // A reference stored inside a collection can come from outside
         // the local BorrowSet. Only a conflict or an invalidation of that
         // origin can prevent a read, not the absence of a local loan ID.
