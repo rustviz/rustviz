@@ -36,6 +36,14 @@ CASES = [
     ("let r = unsafe { &ITEM };", "unsafe { ITEM = 1; }", "use_ref(r);", None),
     ("let r = unsafe { &mut ITEM };", "let _copy = ITEM;", "use_mut(r);", "E0133"),
     ("let r = unsafe { &ITEM };", "ITEM = 1;", "use_ref(r);", "E0133"),
+    ("let r = &*q;", "q.left = 1;", "let _ = r.left;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let n = r.left;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let _n = r.left;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let _ = r;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let _ = &r.left;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let _ = r.left + 1;", "E0506"),
+    ("let r = &*q;", "q.left = 1;", "let _ = q.right;", None),
+    ("let r = &q.left;", "q.right = 1;", "let _ = r;", None),
 ]
 
 

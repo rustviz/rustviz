@@ -48,3 +48,13 @@ The [cross-column reader](names/neighbours.json) now sees **one more silent lend
 | Mutable static, inside an unsafe block | Read during a mutable borrow or write during a shared borrow | Accepted by the checker |
 
 Acceptance of the unsafe expressions tells us nothing about whether running them would be valid. The settled wording for a mutable loan on a line says the reader cannot use the lender. That restriction is absent from the compiler evidence for `ref_static_lender_mut`. Its borrow dot and arrow remain. I asked the coordinator about wording in the progress log.
+
+## A later mention
+
+Rustc puts the local for `r` at `Mid(bb0[9])` in [its use facts](before/var_used_at.facts) for `let _ = r.0;` in `inline/tooltip_static_pointer_and_reborrow_identify_the_static`. The ordinary event inventory intentionally has no read there. [Eight more checks](before/mentions.json), together with the original fourteen, distinguish a mention of the reference from a mention of an unrelated place. All 22 agreed. With `let r = &*q;`, inserting `q.left = 1;` before either `let _ = r;` or `let _ = r.left;` gives E0506. It compiles if the later line only mentions `q.right`. Borrowing just `q.left` also allows a write to `q.right`.
+
+## Which field was read
+
+In the [four product controls](projections/products.rs), a tuple contains an optional and an unconditional copy of the same reference. The [independent replay](../../tools/shared_products.py) follows the operands and tuple indices separately on every path. It reconstructs the projected value of each holder. An [intermediate build](projections/earlier.json) called four borrows certain, using the other field's input. The [revised build](projections/after.json) agrees with all 21 observations, including all four conditional ones. Projecting the definite field still gives a definite result. These two builds are recorded separately from the comparison against the last committed page.
+
+[The interval check](../../tools/shared_lines.py) pairs the before and after states at the same body, place, gap, source span, point and entrance. It checks the reason, claim and visible words. It starts from the raw shared reference operand and propagates dependence through assignments and calls, including two-phase receivers. A call's result can depend on its inputs without identifying the address it returns. The check finds a later use before replacement, asking rustc for its liveness facts if there is no read event. For each conditional restriction it also follows unmerged paths through opposite sides of the cited fork. Changing a definite holder to an optional one changes the answer even if both paths reach the same bit in the region solution.
