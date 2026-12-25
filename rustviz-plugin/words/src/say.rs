@@ -22,6 +22,26 @@ fn state(s:&State) -> Claim {
     }
 }
 
+impl Stretch {
+    /// Successive loans can impose the same restriction. Compare all
+    /// places and conditions while retaining every loan as evidence.
+    pub fn same_claim(&self, other:&Self)->bool {
+        fn subject(s:&State)->Claim {
+            let mut claim=state(s);
+            match &mut claim {
+                Claim::Borrowed {loan,..} | Claim::Reserved {loan,..} => loan.number=None,
+                Claim::IsBorrowing {borrows,..} => {
+                    for loan in borrows {loan.number=None;}
+                }
+                _=>{}
+            }
+            claim
+        }
+        self==other || matches!((self,other),(Self::Here(a),Self::Here(b))
+            if std::mem::discriminant(a)==std::mem::discriminant(b) && subject(a)==subject(b))
+    }
+}
+
 fn receipt(r:Receipt) -> Claim {
     match r {
         Receipt::Moved {from,what} => Claim::Moves {what:from,to:To::Place(what)},
@@ -348,6 +368,35 @@ mod tests {
         let fact=Fact::Event {what:Event::Transfer(p),when:None,may:Certainty::Certain};
         assert_eq!(caption([&fact]).words(),expected);
     }
+    #[test]
+    fn a_common_restriction_retains_the_identity_of_each_loan() {
+        let state = |number, name:&str, how, by:&str, may| Stretch::Here(State::Lent(Lending {
+            loan:Loan::record(name.into(),how,Some(number)), by:NonEmpty::one(Keeper(by.into())), may, line:None,
+        }));
+        let first = state(3,"s",How::Shared,"r",Certainty::Certain);
+        let next = state(7,"s",How::Shared,"r",Certainty::Certain);
+        assert!(first.same_claim(&next));
+        let fork = Fork {kind:ForkKind::If, source:[1,2], at:3, along:[4,5], entering:false, failure_only:false};
+        let sometimes = |at| state(3,"s",How::Shared,"r",Certainty::Possible(Fork {at,..fork}));
+        assert!(sometimes(4).same_claim(&sometimes(8)));
+        for different in [
+            sometimes(5),
+            state(7,"s",How::Mutable,"r",Certainty::Certain),
+            state(7,"t",How::Shared,"r",Certainty::Certain),
+            state(7,"s",How::Shared,"other",Certainty::Certain),
+            Stretch::Elsewhere, Stretch::Inside {above:1, below:2},
+        ] {
+            assert!(!first.same_claim(&different),"{different:?}");
+        }
+        let facts=[Fact::<()>::State(first), Fact::State(next)];
+        let text=caption(&facts);
+        assert_eq!(text.len(),1);
+        assert_eq!(text.bullets()[0].inputs,[0,1]);
+        let record=serde_json::to_value(&text).unwrap();
+        assert_eq!(record[0]["claim"]["Borrowed"]["loan"],3);
+        assert_eq!(record[0]["also"][0]["Borrowed"]["loan"],7);
+    }
+
     #[test]
     fn movement_and_caption_have_the_same_two_ends() {
         check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves into t.");

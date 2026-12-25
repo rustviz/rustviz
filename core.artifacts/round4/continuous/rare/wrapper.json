@@ -1,0 +1,28 @@
+{
+ "counts": {
+  "arrow": 892,
+  "bracket": 98,
+  "branch_line": 123,
+  "bullets": 764,
+  "call": 204,
+  "closure_frame": 30,
+  "dot": 1798,
+  "fn": 287,
+  "former targets": 2,
+  "grid witnesses": 1,
+  "header": 571,
+  "headings": 68,
+  "items": 6075,
+  "joined targets": 1,
+  "line": 1116,
+  "numbered": 270,
+  "pages": 72,
+  "pieces": 5488,
+  "reachable former targets": 2,
+  "sample covered": 1,
+  "triggers": 5119
+ },
+ "failures": [],
+ "issues": {},
+ "mode": "wrapper"
+}

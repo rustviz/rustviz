@@ -1,0 +1,41 @@
+{
+ "counts": {
+  "branch and main/connected": [
+   1942,
+   981
+  ],
+  "caught deleted interval": [
+   32591,
+   4307
+  ],
+  "intervals": [
+   185917,
+   4681
+  ],
+  "lines": [
+   96725,
+   4681
+  ],
+  "mixed ink": [
+   55,
+   43
+  ],
+  "pages": [
+   4706,
+   4706
+  ],
+  "same kind/ambiguous": [
+   2,
+   1
+  ],
+  "same kind/different graph ends": [
+   3,
+   3
+  ],
+  "silent": [
+   16720,
+   2359
+  ]
+ },
+ "errors": []
+}

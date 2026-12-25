@@ -1,0 +1,41 @@
+{
+ "counts": {
+  "after hovers": 1239,
+  "after intervals": 2468,
+  "after other marks": 5331,
+  "after proofs": 58,
+  "after silent": 406,
+  "after strokes": 1645,
+  "after visible segments": 2628,
+  "before hovers": 1240,
+  "before intervals": 2468,
+  "before other marks": 5331,
+  "before proofs": 58,
+  "before silent": 406,
+  "before strokes": 1646,
+  "before visible segments": 2628,
+  "combined": 1,
+  "consumed": 2,
+  "pages": 72
+ },
+ "errors": [],
+ "programs": {
+  "after hovers": 72,
+  "after intervals": 72,
+  "after other marks": 72,
+  "after proofs": 72,
+  "after silent": 40,
+  "after strokes": 72,
+  "after visible segments": 72,
+  "before hovers": 72,
+  "before intervals": 72,
+  "before other marks": 72,
+  "before proofs": 72,
+  "before silent": 40,
+  "before strokes": 72,
+  "before visible segments": 72,
+  "combined": 1,
+  "consumed": 1,
+  "pages": 72
+ }
+}

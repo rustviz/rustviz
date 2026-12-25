@@ -1,0 +1,386 @@
+{
+ "counts": {
+  "after hovers": 80005,
+  "after intervals": 185917,
+  "after other marks": 347897,
+  "after proofs": 5973,
+  "after silent": 16720,
+  "after strokes": 96725,
+  "after visible segments": 197368,
+  "before hovers": 80371,
+  "before intervals": 185917,
+  "before other marks": 347897,
+  "before proofs": 5973,
+  "before silent": 16720,
+  "before strokes": 97091,
+  "before visible segments": 197368,
+  "combined": 352,
+  "consumed": 712,
+  "pages": 4706
+ },
+ "errors": [
+  [
+   "copied_ref_field_end_1568",
+   "no match",
+   "c@L28-34:line:full_privilege",
+   0,
+   [
+    "c@L28-33:line:full_privilege"
+   ],
+   0
+  ],
+  [
+   "copied_ref_field_end_1568",
+   "points",
+   "c@L28-34:line:full_privilege",
+   [],
+   [
+    "210,875",
+    "210,905",
+    "210,935",
+    "210,965",
+    "210,995",
+    "210,1025",
+    "210,1055"
+   ]
+  ],
+  [
+   "copied_ref_field_end_1568",
+   "unused",
+   "c@L28-33:line:full_privilege"
+  ],
+  [
+   "copied_ref_field_end_1568",
+   "unused",
+   "c@L33-34:line:full_privilege"
+  ],
+  [
+   "field_until_new_target",
+   "no match",
+   "tracks@b7_p1@L24-26:line:partial_privilege",
+   0,
+   [
+    "tracks@b7_p1@L24-25:line:partial_privilege"
+   ],
+   0
+  ],
+  [
+   "field_until_new_target",
+   "points",
+   "tracks@b7_p1@L24-26:line:partial_privilege",
+   [],
+   [
+    "70,755",
+    "70,785",
+    "70,815"
+   ]
+  ],
+  [
+   "field_until_new_target",
+   "unused",
+   "tracks@b7_p1@L24-25:line:partial_privilege"
+  ],
+  [
+   "field_until_new_target",
+   "unused",
+   "tracks@b7_p1@L25-26:line:partial_privilege"
+  ],
+  [
+   "inline__inv_find_cheapest",
+   "no match",
+   "products@L23-25:line:partial_privilege",
+   0,
+   [
+    "products@L23-24:line:partial_privilege"
+   ],
+   0
+  ],
+  [
+   "inline__inv_find_cheapest",
+   "points",
+   "products@L23-25:line:partial_privilege",
+   [],
+   [
+    "91,725",
+    "91,755",
+    "91,785"
+   ]
+  ],
+  [
+   "inline__inv_find_cheapest",
+   "unused",
+   "products@L23-24:line:partial_privilege"
+  ],
+  [
+   "inline__inv_find_cheapest",
+   "unused",
+   "products@L24-25:line:partial_privilege"
+  ],
+  [
+   "inline__kept_borrows_top",
+   "no match",
+   "words@b6_p1@L30-34:line:partial_privilege",
+   0,
+   [
+    "words@b6_p1@L30-31:line:partial_privilege"
+   ],
+   0
+  ],
+  [
+   "inline__kept_borrows_top",
+   "points",
+   "words@b6_p1@L30-34:line:partial_privilege",
+   [],
+   [
+    "70,935",
+    "70,965",
+    "70,995",
+    "70,1025",
+    "70,1055"
+   ]
+  ],
+  [
+   "inline__kept_borrows_top",
+   "unused",
+   "words@b6_p1@L30-31:line:partial_privilege"
+  ],
+  [
+   "inline__kept_borrows_top",
+   "unused",
+   "words@b6_p1@L31-34:line:partial_privilege"
+  ],
+  [
+   "inline__skipped_moves_a_store_in_the_condition_is_skipped_above_its_dot",
+   "no match",
+   "s@L5-8:line:partial_privilege",
+   0,
+   [
+    "s@L5-7:line:partial_privilege"
+   ],
+   0
+  ],
+  [
+   "inline__skipped_moves_a_store_in_the_condition_is_skipped_above_its_dot",
+   "points",
+   "s@L5-8:line:partial_privilege",
+   [],
+   [
+    "140,185",
+    "140,215",
+    "140,245",
+    "140,275"
+   ]
+  ],
+  [
+   "inline__skipped_moves_a_store_in_the_condition_is_skipped_above_its_dot",
+   "unused",
+   "s@L5-7:line:partial_privilege"
+  ],
+  [
+   "inline__skipped_moves_a_store_in_the_condition_is_skipped_above_its_dot",
+   "unused",
+   "s@L7-8:line:partial_privilege"
+  ],
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "no match",
+   "x@L19-20:line:full_privilege_uninit",
+   0,
+   [
+    "x@L19-21:line:full_privilege_uninit"
+   ],
+   0
+  ],
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "points",
+   "x@L19-20:line:full_privilege_uninit",
+   [],
+   [
+    "210,605",
+    "210,635"
+   ]
+  ],
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "no match",
+   "x@L20-21:line:full_privilege_uninit",
+   0,
+   [],
+   0
+  ],
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "points",
+   "x@L20-21:line:full_privilege_uninit",
+   [],
+   [
+    "210,635",
+    "210,665"
+   ]
+  ],
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "unused",
+   "x@L19-21:line:full_privilege_uninit"
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "no match",
+   "stack@L8-10:line:full_privilege",
+   0,
+   [
+    "stack@L8-12:line:full_privilege"
+   ],
+   0
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "points",
+   "stack@L8-10:line:full_privilege",
+   [],
+   [
+    "70,275",
+    "70,305",
+    "70,335"
+   ]
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "no match",
+   "stack@L10-12:line:full_privilege",
+   0,
+   [],
+   0
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "points",
+   "stack@L10-12:line:full_privilege",
+   [],
+   [
+    "70,335",
+    "70,365",
+    "70,395"
+   ]
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "unused",
+   "stack@L8-12:line:full_privilege"
+  ],
+  [
+   "p4_indexed_review",
+   "no match",
+   "slots@b13_p1@L30-32:line:full_privilege",
+   0,
+   [
+    "slots@b13_p1@L30-31:line:full_privilege"
+   ],
+   0
+  ],
+  [
+   "p4_indexed_review",
+   "points",
+   "slots@b13_p1@L30-32:line:full_privilege",
+   [],
+   [
+    "210,995",
+    "210,1025",
+    "210,1055"
+   ]
+  ],
+  [
+   "p4_indexed_review",
+   "no match",
+   "slots@b13_p1.left@L30-33:line:full_privilege",
+   0,
+   [
+    "slots@b13_p1.left@L30-31:line:full_privilege"
+   ],
+   0
+  ],
+  [
+   "p4_indexed_review",
+   "points",
+   "slots@b13_p1.left@L30-33:line:full_privilege",
+   [],
+   [
+    "327,995",
+    "327,1025",
+    "327,1055",
+    "327,1085"
+   ]
+  ],
+  [
+   "p4_indexed_review",
+   "unused",
+   "slots@b13_p1@L30-31:line:full_privilege"
+  ],
+  [
+   "p4_indexed_review",
+   "unused",
+   "slots@b13_p1@L31-32:line:full_privilege"
+  ],
+  [
+   "p4_indexed_review",
+   "unused",
+   "slots@b13_p1.left@L30-31:line:full_privilege"
+  ],
+  [
+   "p4_indexed_review",
+   "unused",
+   "slots@b13_p1.left@L31-33:line:full_privilege"
+  ],
+  [
+   "shapes__v13_s30_best_ref_loop",
+   "no match",
+   "v@L8-10:line:partial_privilege",
+   0,
+   [
+    "v@L8-9:line:partial_privilege"
+   ],
+   0
+  ],
+  [
+   "shapes__v13_s30_best_ref_loop",
+   "points",
+   "v@L8-10:line:partial_privilege",
+   [],
+   [
+    "70,275",
+    "70,305",
+    "70,335"
+   ]
+  ],
+  [
+   "shapes__v13_s30_best_ref_loop",
+   "unused",
+   "v@L8-9:line:partial_privilege"
+  ],
+  [
+   "shapes__v13_s30_best_ref_loop",
+   "unused",
+   "v@L9-10:line:partial_privilege"
+  ]
+ ],
+ "programs": {
+  "after hovers": 4679,
+  "after intervals": 4681,
+  "after other marks": 4706,
+  "after proofs": 4681,
+  "after silent": 2359,
+  "after strokes": 4681,
+  "after visible segments": 4681,
+  "before hovers": 4679,
+  "before intervals": 4681,
+  "before other marks": 4706,
+  "before proofs": 4681,
+  "before silent": 2359,
+  "before strokes": 4681,
+  "before visible segments": 4681,
+  "combined": 215,
+  "consumed": 215,
+  "pages": 4706
+ }
+}

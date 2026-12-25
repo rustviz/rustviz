@@ -40,6 +40,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [Macro operands and repeated questions](core.artifacts/round4/operands/README.md) changed 18 mark records on eight main pages. All 2,380 compiler calls across 1,155 layout pairs agreed with the expected certainty, including 140 closure reborrows without loan numbers. All 160 assignment checks agreed. The generated sets alone lacked a written jump for the eleventh damage test. The combined set caught all 1,100 changes.
 
+[Continuous lines](core.artifacts/round4/continuous/README.md) combine 728 hover targets into 360 and split two that crossed unrelated graph nodes. All 185,917 intervals and all 197,368 visible segments survived. Chromium reached every part of the changed lines. One nearby reference bracket still left too little room on the main line.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

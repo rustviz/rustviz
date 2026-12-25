@@ -36,7 +36,7 @@ function writePage(code, timeline, mode) {
     }
 }
 
-function inspect() {
+function inspect(joined) {
     const counts = {}, problems = [];
     const add = (k,n=1) => {counts[k]=(counts[k]||0)+n;};
     const issue = (msg,mark,detail='') => {
@@ -118,6 +118,45 @@ function inspect() {
         read.innerHTML=mark.getAttribute('data-tooltip-text');
         return read.value;
     };
+    // A single reachable point can hide a covered end. Check each of
+    // the old targets independently on the *new* SVG. Use the earlier
+    // vertices and the new mark's coordinate system.
+    function reachPart(mark, id, points) {
+        add('former targets');
+        const transform=mark.getScreenCTM();
+        let found, thin=false;
+        const blocks=new Set();
+        const xy=points.map(p=>new DOMPoint(...p.split(',').map(Number)).matrixTransform(transform));
+        for (const [i,p] of xy.entries()) {
+            if (!i || found) continue;
+            const from=xy[i-1];
+            const n=Math.ceil(Math.hypot(p.x-from.x,p.y-from.y));
+            for (let j=0;j<n;j++) {
+                const f=(j+.5)/n, x=from.x+(p.x-from.x)*f, y=from.y+(p.y-from.y)*f;
+                const actual=hit(x,y);
+                if (actual!==mark) {
+                    if (actual) blocks.add(actual.getAttribute('data-rv-id'));
+                    continue;
+                }
+                if (Math.min(width(mark,x,y,1,0),width(mark,x,y,0,1))>=3) {
+                    found={clientX:x,clientY:y};
+                    break;
+                }
+                thin=true;
+            }
+        }
+        if (!found) { issue(thin?'thin piece':'covered piece',mark,[id,...blocks]); return; }
+        const at={...found,bubbles:true};
+        mark.dispatchEvent(new MouseEvent('mouseenter',found));
+        mark.dispatchEvent(new MouseEvent('mousemove',at));
+        const {items}=JSON.parse(mark.getAttribute('data-rv-details'));
+        if (items.length!==1 || printed(tip)!==items[0].text || tip.style.display==='none' ||
+            !code.querySelector('.emph')) issue('former target hover',mark,id);
+        else add('reachable former targets');
+        mark.dispatchEvent(new MouseEvent('mouseleave',found));
+        if (code.querySelector('.emph,.rv-pieces') || tip.style.display!=='none' || tip.textContent)
+            issue('stale after piece',mark,id);
+    }
     const signs = new Set(['call','fn']);
     function verify(mark) {
         const kind=mark.getAttribute('data-rv-kind');
@@ -192,11 +231,23 @@ function inspect() {
         mark.dispatchEvent(new MouseEvent('mouseleave',at));
         if (code.querySelector('.emph,.rv-pieces') || tip.style.display!=='none' || tip.textContent) issue('stale',mark);
     }
-    for (const mark of time.querySelectorAll('.tooltip-trigger')) verify(mark);
+    for (const mark of time.querySelectorAll('.tooltip-trigger')) {
+        verify(mark);
+        const id=mark.getAttribute('data-rv-id');
+        if (joined && Object.hasOwn(joined,id)) {
+            add('joined targets');
+            for (const [prior,path] of joined[id]) reachPart(mark,prior,path);
+            delete joined[id];
+        }
+    }
+    if (joined && Object.keys(joined).length) throw Error('missing joined mark '+Object.keys(joined)[0]);
     for (const mark of time.querySelectorAll('[data-rv-details]:not(.tooltip-trigger)')) issue('missing trigger',mark);
     return {counts,problems};
 }
 
+// Optional file of old line coordinates produced by joined_hovers.py.
+const former=process.env.RV_JOINED ? JSON.parse(readFileSync(process.env.RV_JOINED)).targets : null;
+if (process.env.RV_JOINED && !former) throw Error('missing former targets');
 const flags=mode==='objects'?['--allow-file-access-from-files']:[];
 const report={mode,counts:{pages:0},issues:{},failures:[]};
 if (!files.length) throw Error('no input pages');
@@ -219,7 +270,8 @@ await withBrowser(async ({open,profile})=>{
         } else {
             await page.evaluate('writePage('+[p.code_panel,p.timeline_panel,mode].map(x=>JSON.stringify(x)).join(',')+')');
         }
-        const {counts,problems}=await page.evaluate('inspect()');
+        const joined=former?.[f.slice(0,-8)] || null;
+        const {counts,problems}=await page.evaluate('inspect('+JSON.stringify(joined)+')');
         if (page.errors.length) throw Error(JSON.stringify(page.errors.slice(-3)));
         report.counts.pages++;
         for (const [k,n] of Object.entries(counts)) report.counts[k]=(report.counts[k]||0)+n;

@@ -1,0 +1,29 @@
+{
+ "counts": {
+  "branch and main/connected": [
+   27,
+   7
+  ],
+  "caught deleted interval": [
+   393,
+   61
+  ],
+  "intervals": [
+   2468,
+   72
+  ],
+  "lines": [
+   1645,
+   72
+  ],
+  "pages": [
+   72,
+   72
+  ],
+  "silent": [
+   406,
+   40
+  ]
+ },
+ "errors": []
+}

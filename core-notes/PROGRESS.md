@@ -8337,3 +8337,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:26:46Z 78a installs macro operand and guard fixes in worktree, 238 units clean. 8 main pages changed incl short-circuit and matches!, no loss on 4706, verifying independent controls.
 2026-12-25T07:30:11Z 78a confirmed in worktree 238 plugin tests, 8 main hover changes. Corrected arm IDs and hidden expansion decisions. All 2380 compiler calls and 160 assignment copies agreed, 12180 altered calls rejected.
 2026-12-25T07:30:11Z Separate written macro operands from the tests surrounding them
+2026-12-25T07:30:11Z eae39bbeacf6fbbd23b30974f7fd81a9de9e19eb Separate written macro operands from the tests surrounding them
+2026-12-25T07:49:09Z 79d user #110 continuous stretches. 4706 + 72 drawn, 224 + 72 in browser, all 732 addresses on changed main lines reached. 310 unit tests pass. 80a also clears the separate thin bracket on 616 targeted pages.
+2026-12-25T07:49:09Z Follow a single ownership claim through dots and changing branch strokes

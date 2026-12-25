@@ -1,0 +1,70 @@
+{
+ "counts": {
+  "branch and main/connected": [
+   1943,
+   981
+  ],
+  "caught deleted interval": [
+   32354,
+   4295
+  ],
+  "intervals": [
+   185917,
+   4681
+  ],
+  "lines": [
+   97091,
+   4681
+  ],
+  "pages": [
+   4706,
+   4706
+  ],
+  "same kind/ambiguous": [
+   2,
+   1
+  ],
+  "same kind/connected": [
+   368,
+   222
+  ],
+  "same kind/different graph ends": [
+   1,
+   1
+  ],
+  "silent": [
+   16720,
+   2359
+  ]
+ },
+ "errors": [
+  [
+   "known_bugs__1791_short_circuit_reassignment",
+   "x@L19-21:line:full_privilege_uninit",
+   "gap",
+   [
+    3,
+    20,
+    21,
+    {
+     "Before": 26
+    },
+    1
+   ]
+  ],
+  [
+   "learner__vecs_last_then_pop",
+   "stack@L8-12:line:full_privilege",
+   "gap",
+   [
+    1,
+    10,
+    11,
+    {
+     "Before": 48
+    },
+    1
+   ]
+  ]
+ ]
+}

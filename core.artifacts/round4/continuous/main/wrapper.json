@@ -1,0 +1,44 @@
+{
+ "counts": {
+  "arrow": 4021,
+  "bracket": 678,
+  "branch_line": 2278,
+  "bullets": 3520,
+  "call": 1208,
+  "closure_frame": 32,
+  "dot": 9329,
+  "fn": 1540,
+  "former targets": 732,
+  "grid witnesses": 5,
+  "header": 2754,
+  "headings": 381,
+  "items": 32537,
+  "joined targets": 364,
+  "line": 6435,
+  "numbered": 1141,
+  "pages": 224,
+  "pieces": 29699,
+  "reachable former targets": 732,
+  "sample covered": 3,
+  "sample thin": 3,
+  "triggers": 28275
+ },
+ "failures": [
+  [
+   "edition2024__rv3_1969_00001",
+   "thin",
+   "m@L43-44:line:partial_privilege",
+   [
+    "m@L43-44:bracket:partial_privilege",
+    "m@L44:dot:move",
+    "m@L39-43:line:full_privilege_gray",
+    "m@L39-43:bracket:full_privilege_gray",
+    "m>m2@L44:arrow:move"
+   ]
+  ]
+ ],
+ "issues": {
+  "thin": 1
+ },
+ "mode": "wrapper"
+}
