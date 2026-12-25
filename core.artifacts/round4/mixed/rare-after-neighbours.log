@@ -1,0 +1,16 @@
+Checked 72 pages in 1.35s
+Unparsed tooltip fragments: 1833 (544 distinct)
+  UNPARSED [97]: 'The String it owns is dropped here.'
+  UNPARSED [83]: 'len'
+  UNPARSED [61]: 'drop'
+  UNPARSED [54]: 'The caller copies a bool into flag.'
+  UNPARSED [35]: 'An Option is returned to the caller.'
+  UNPARSED [34]: 'flag is read.'
+  UNPARSED [33]: 'String::from'
+  UNPARSED [29]: 'String::new'
+  UNPARSED [26]: 'The caller moves a String into a.'
+  UNPARSED [24]: 'The caller moves a String into s.'
+Total findings: 13 across 6 pages
+  certainty_borrow_end_mismatch                    11 findings (   5 pages)
+  move_both_owners                                  2 findings (   1 pages)
+Zero-finding properties (24): part_drop_contradicts_live_part, part_moved_while_whole_intact, part_whole_gone_while_part_alive, part_partial_move_disagrees_with_part, part_whole_mut_borrowed_part_free, part_whole_plain_while_part_borrows, part_outlives_whole, borrow_dangling_target, borrow_unacknowledged_by_lender, borrow_lender_holder_not_live, borrow_until_exceeded_by_borrower, borrow_end_holder_still_active, borrow_mutability_conflict, move_neither_owner, transfer_endpoints_disagree, copy_marks_giver_moved, ref_used_while_target_exclusively_borrowed, target_used_against_live_ref, ref_assign_through_immutable, certainty_transfer_mismatch, certainty_borrow_state_mismatch, closure_capture_contradicts_outer, inner_fn_cross_body_leak, shadow_same_name_confusion

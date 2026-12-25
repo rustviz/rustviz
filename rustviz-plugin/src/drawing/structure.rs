@@ -128,9 +128,21 @@ impl Audit {
                 for (m,(a,b)) in words.iter().zip(spans) {
                     let insertion=(a+1..=b).any(|r|t.source.gaps.contains(&r));
                     let length=m.mark().text().len();
+                    let mut expected=1;
                     if let Stretch::Here(ref state)=m.stretch {
                         let interval=t.interval(s,m.point(),&p.intervals[c]);
                         let raw=&interval.state;
+                        if let State::Moved{first,also,whole,may,..}=state {
+                            let agrees=t.movement(s,m.point(),&raw.lost).is_some_and(|loss| {
+                                expected=loss.by_lines.len();
+                                loss.partial==whole.is_some() && loss.possible==may.possible() &&
+                                    expected==1+also.len() && std::iter::once(first).chain(also)
+                                        .zip(&loss.by_lines).all(|(cause,(rows,parts))|
+                                            parts.iter().map(|&p|&t.vars[p].name).eq(cause.what.as_slice()) &&
+                                            rows.iter().map(|&r|t.printed(r)).eq(cause.lines.as_slice().iter().copied().map(Some)))
+                            });
+                            if !agrees {self.flag(t,"5.move-causes",(&v.label,a,b));}
+                        }
                         if v.ty.reference.is_some() && interval.tenure!=Tenure::Within {
                             self.flag(t,"4.after-last-use",(&v.label,a,b,m.point()));
                         }
@@ -149,7 +161,7 @@ impl Audit {
                         Stretch::Here(State::Lent(_)|State::Guard{..}|State::Reserved{..}) if !insertion=>
                             self.flag(t,"5.limit-inside-expression",(&v.label,a,b)),
                         Stretch::Here(_) if !insertion=>self.flag(t,"5.state-inside-expression",(&v.label,a,b)),
-                        Stretch::Here(_)|Stretch::Elsewhere if length!=1=>
+                        Stretch::Here(_)|Stretch::Elsewhere if length!=expected=>
                             self.flag(t,"5.states",(&v.label,a,b)),
                         _=>{}
                     }

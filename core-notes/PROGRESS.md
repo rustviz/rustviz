@@ -8354,3 +8354,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T08:28:11Z cda915cd61e3126cbad89b9bdc3e81ce3cc6ae83 Let the pointer follow each short arm into the main stroke
 2026-12-25T08:44:36Z Mixed movements #115 in scratch. 83b clears 47 of 47, definite field on 86 intervals, no changes outside 27 pages. 83c separates lines, 2,640 compile-only trials and 26 new copies for fields and slices. Checking two slice paths and the 87 + 2 multi-claim strokes. No commit yet.
 2026-12-25T08:54:02Z Record the compiler paths behind each operand and assignment
+2026-12-25T08:54:02Z d1c1218429652e03ebd520556b4dab285621eb9a Record the compiler paths behind each operand and assignment
+2026-12-25T09:03:01Z Name the fields lost on every path and keep their own move lines

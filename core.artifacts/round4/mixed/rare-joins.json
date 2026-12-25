@@ -1,0 +1,42 @@
+{
+  "counts": {
+    "pages": 1,
+    "strokes before": 237,
+    "strokes after": 237,
+    "visible segments": 353,
+    "changed on same target": 2,
+    "multi-claim targets": 2
+  },
+  "targets": {
+    "intact_drop_fields": {
+      "p@L7-9:line:full_privilege_uninit": [
+        [
+          "p@L7-9:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275",
+            "70,305"
+          ],
+          [
+            "p.b moved on L3, so you can\u2019t use p as a whole.",
+            "The value inside Some moved on L4, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "the_temporary_closure@b12_p0@L41-43:line:full_privilege_uninit": [
+        [
+          "the_temporary_closure@b12_p0@L41-43:line:full_privilege_uninit",
+          [
+            "540,1265",
+            "540,1295",
+            "540,1325"
+          ],
+          [
+            "text moved on L35, so you can\u2019t use the temporary closure as a whole.",
+            "The value inside Some moved on L36, so you can\u2019t use the temporary closure as a whole."
+          ]
+        ]
+      ]
+    }
+  }
+}

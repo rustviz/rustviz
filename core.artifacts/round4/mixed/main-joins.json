@@ -1,0 +1,1812 @@
+{
+  "counts": {
+    "pages": 48,
+    "strokes before": 2538,
+    "strokes after": 2535,
+    "visible segments": 5369,
+    "changed on same target": 134,
+    "multi-claim targets": 87,
+    "pieces before": 6,
+    "joined after": 3
+  },
+  "targets": {
+    "box_payload_whole_move_898": {
+      "b1@L14-17:line:full_privilege_uninit": [
+        [
+          "b1@L14-17:line:full_privilege_uninit",
+          [
+            "70,455",
+            "70,515",
+            "70,545"
+          ]
+        ]
+      ],
+      "b1@L21-40:line:full_privilege_uninit": [
+        [
+          "b1@L21-40:line:full_privilege_uninit",
+          [
+            "70,665",
+            "70,725",
+            "70,755",
+            "70,785",
+            "70,815",
+            "70,845",
+            "70,875",
+            "70,905",
+            "70,935",
+            "70,965",
+            "70,1025",
+            "70,1055",
+            "70,1085",
+            "70,1115",
+            "70,1145",
+            "70,1175",
+            "70,1205",
+            "70,1235"
+          ]
+        ]
+      ],
+      "b3@L31-40:line:full_privilege_uninit": [
+        [
+          "b3@L31-40:line:full_privilege_uninit",
+          [
+            "1180,965",
+            "1180,1025",
+            "1180,1055",
+            "1180,1085",
+            "1180,1115",
+            "1180,1145",
+            "1180,1175",
+            "1180,1205",
+            "1180,1235"
+          ]
+        ]
+      ],
+      "b4@L39-40:line:full_privilege_uninit": [
+        [
+          "b4@L39-40:line:full_privilege_uninit",
+          [
+            "1580,1205",
+            "1580,1235"
+          ]
+        ]
+      ]
+    },
+    "code_panel_colours_1189_1190": {
+      "q@L23-25:line:full_privilege_uninit": [
+        [
+          "q@L23-25:line:full_privilege_uninit",
+          [
+            "70,725",
+            "70,755",
+            "70,785"
+          ],
+          [
+            "q.a moved on L21, so you can\u2019t use q as a whole.",
+            "q.b moved on L23, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ]
+    },
+    "drop_exit_sites_1904": {
+      "p@b23_p0@L97-98:line:full_privilege_uninit": [
+        [
+          "p@b23_p0@L97-98:line:full_privilege_uninit",
+          [
+            "186,2945",
+            "186,2975"
+          ],
+          [
+            "The value inside Some moved on L94, so you can\u2019t use p as a whole.",
+            "p.1 moved on L97, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b23_p0@L98-99:line:full_privilege_uninit": [
+        [
+          "p@b23_p0@L98-99:line:full_privilege_uninit",
+          [
+            "186,2975",
+            "186,3005"
+          ]
+        ]
+      ]
+    },
+    "fields_maybe_all_moved_1583": {
+      "p@L14-15:line:full_privilege_uninit": [
+        [
+          "p@L14-15:line:full_privilege_uninit",
+          [
+            "162,455",
+            "162,485"
+          ],
+          [
+            "p.b moved on L12, so you can\u2019t use p as a whole.",
+            "p.a moved on L14, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L16-17:line:full_privilege_uninit": [
+        [
+          "p@L16-17:line:full_privilege_uninit",
+          [
+            "162,515",
+            "162,545"
+          ],
+          [
+            "p.b moved on L12, so you can\u2019t use p as a whole.",
+            "p.a moved on L16, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L17-18:line:full_privilege_uninit": [
+        [
+          "p@L17-18:line:full_privilege_uninit",
+          [
+            "162,545",
+            "162,575"
+          ]
+        ]
+      ],
+      "q@L23-24:line:full_privilege_uninit": [
+        [
+          "q@L23-24:line:full_privilege_uninit",
+          [
+            "162,725",
+            "162,755"
+          ],
+          [
+            "q.b moved on L21, so you can\u2019t use q as a whole.",
+            "q.a moved on L23, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ],
+      "q@L26-27:line:full_privilege_uninit": [
+        [
+          "q@L26-27:line:full_privilege_uninit",
+          [
+            "162,815",
+            "162,845"
+          ],
+          [
+            "q.b moved on L21, so you can\u2019t use q as a whole.",
+            "q.a moved on L26, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ],
+      "u@L70-71:line:full_privilege_uninit": [
+        [
+          "u@L70-71:line:full_privilege_uninit",
+          [
+            "162,2135",
+            "162,2165"
+          ],
+          [
+            "u.b moved on L68, so you can\u2019t use u as a whole.",
+            "u.a moved on L70, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L72-73:line:full_privilege_uninit": [
+        [
+          "u@L72-73:line:full_privilege_uninit",
+          [
+            "162,2195",
+            "162,2225"
+          ],
+          [
+            "u.b moved on L68, so you can\u2019t use u as a whole.",
+            "u.a moved on L72, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L73-74:line:full_privilege_uninit": [
+        [
+          "u@L73-74:line:full_privilege_uninit",
+          [
+            "162,2225",
+            "162,2255"
+          ],
+          [
+            "u.b moved on L68, so you can\u2019t use u as a whole.",
+            "u.a moved on L70 or L72, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "w@L34-35:line:full_privilege_uninit": [
+        [
+          "w@L34-35:line:full_privilege_uninit",
+          [
+            "162,1055",
+            "162,1085"
+          ],
+          [
+            "w.b moved on L32, so you can\u2019t use w as a whole.",
+            "w.a moved on L34, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ],
+      "w@L36-37:line:full_privilege_uninit": [
+        [
+          "w@L36-37:line:full_privilege_uninit",
+          [
+            "162,1115",
+            "162,1145"
+          ],
+          [
+            "w.b moved on L32, so you can\u2019t use w as a whole.",
+            "w.a moved on L36, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ],
+      "x@L46-47:line:full_privilege_uninit": [
+        [
+          "x@L46-47:line:full_privilege_uninit",
+          [
+            "162,1415",
+            "162,1445"
+          ]
+        ]
+      ],
+      "x@L48-49:line:full_privilege_uninit": [
+        [
+          "x@L48-49:line:full_privilege_uninit",
+          [
+            "162,1475",
+            "162,1505"
+          ]
+        ]
+      ],
+      "z@L63-64:line:full_privilege_uninit": [
+        [
+          "z@L63-64:line:full_privilege_uninit",
+          [
+            "162,1925",
+            "162,1955"
+          ],
+          [
+            "z.b moved on L61, so you can\u2019t use z as a whole.",
+            "z.a moved on L63, so you can\u2019t use z as a whole."
+          ]
+        ]
+      ],
+      "z@L64-65:line:full_privilege_uninit": [
+        [
+          "z@L64-65:line:full_privilege_uninit",
+          [
+            "162,1955",
+            "162,1985"
+          ]
+        ]
+      ],
+      "q@L27-29:line:full_privilege_uninit": [
+        [
+          "q@L27-28:line:full_privilege_uninit",
+          [
+            "162,845",
+            "162,875"
+          ]
+        ],
+        [
+          "q@L28-29:line:full_privilege_uninit",
+          [
+            "162,875",
+            "162,905"
+          ]
+        ]
+      ],
+      "w@L37-39:line:full_privilege_uninit": [
+        [
+          "w@L37-38:line:full_privilege_uninit",
+          [
+            "162,1145",
+            "162,1175"
+          ]
+        ],
+        [
+          "w@L38-39:line:full_privilege_uninit",
+          [
+            "162,1175",
+            "162,1205"
+          ]
+        ]
+      ]
+    },
+    "geometry_1907__rv3_1907_1127_07_line_starts_nowhere": {
+      "p@L13-15:line:full_privilege_uninit": [
+        [
+          "p@L13-15:line:full_privilege_uninit",
+          [
+            "70,425",
+            "70,455",
+            "70,485"
+          ],
+          [
+            "p.a moved on L8, so you can\u2019t use p as a whole.",
+            "p.b moved on L13, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L15-16:line:full_privilege_uninit": [
+        [
+          "p@L15-16:line:full_privilege_uninit",
+          [
+            "70,485",
+            "70,515"
+          ]
+        ]
+      ]
+    },
+    "inline__constructed_members_staged_input_is_not_the_second_string_2": {
+      "p@L7-8:line:full_privilege_uninit": [
+        [
+          "p@L7-8:line:full_privilege_uninit",
+          [
+            "70,275",
+            "70,305"
+          ],
+          [
+            "p.a moved on L6, so you can\u2019t use p as a whole.",
+            "p.b moved on L7, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "inline__field_nouns_the_type_of_the_remaining_field_decides_the_noun": {
+      "p@L6-8:line:full_privilege_uninit": [
+        [
+          "p@L6-8:line:full_privilege_uninit",
+          [
+            "280,215",
+            "280,245",
+            "280,275"
+          ],
+          [
+            "p.a moved on L4, so you can\u2019t use p as a whole.",
+            "p.b moved on L6, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "q@L14-16:line:full_privilege_uninit": [
+        [
+          "q@L14-16:line:full_privilege_uninit",
+          [
+            "280,485",
+            "280,515",
+            "280,545"
+          ],
+          [
+            "q.b moved on L12, so you can\u2019t use q as a whole.",
+            "q.a moved on L14, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ]
+    },
+    "inline__geometry_routes_continuation_partial_nested_merges": {
+      "p@L11-12:line:full_privilege_uninit": [
+        [
+          "p@L11-12:line:full_privilege_uninit",
+          [
+            "70,365",
+            "70,395"
+          ],
+          [
+            "p.b moved on L7, so you can\u2019t use p as a whole.",
+            "p.a moved on L11, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L12-13:line:full_privilege_uninit": [
+        [
+          "p@L12-13:line:full_privilege_uninit",
+          [
+            "70,395",
+            "70,425"
+          ]
+        ]
+      ],
+      "p@L9-10:line:full_privilege_uninit": [
+        [
+          "p@L9-10:line:full_privilege_uninit",
+          [
+            "70,305",
+            "70,335"
+          ],
+          [
+            "p.b moved on L7, so you can\u2019t use p as a whole.",
+            "p.a moved on L9, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "inline__guard_line_guard_line_array_elements": {
+      "names@L7-9:line:full_privilege_uninit": [
+        [
+          "names@L7-9:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275",
+            "70,305"
+          ]
+        ]
+      ]
+    },
+    "inline__long_conditions_both_fields_moved_after_a_pair_of_tests": {
+      "p@L10-12:line:full_privilege_uninit": [
+        [
+          "p@L10-12:line:full_privilege_uninit",
+          [
+            "235,335",
+            "235,365",
+            "235,395"
+          ]
+        ]
+      ],
+      "p@L8-10:line:full_privilege_uninit": [
+        [
+          "p@L8-10:line:full_privilege_uninit",
+          [
+            "235,275",
+            "235,305",
+            "235,335"
+          ],
+          [
+            "p.b moved on L4, so you can\u2019t use p as a whole.",
+            "p.a moved on L8, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "inline__review_fields_a_common_move_and_one_of_two_siblings": {
+      "a@L10-11:line:full_privilege_uninit": [
+        [
+          "a@L10-11:line:full_privilege_uninit",
+          [
+            "70,335",
+            "70,365"
+          ]
+        ]
+      ],
+      "a@L3-5:line:full_privilege_uninit": [
+        [
+          "a@L3-5:line:full_privilege_uninit",
+          [
+            "70,125",
+            "70,155",
+            "70,185"
+          ],
+          [
+            "a.0 moved on L2, so you can\u2019t use a as a whole.",
+            "a.1 moved on L3, so you can\u2019t use a as a whole."
+          ]
+        ]
+      ],
+      "a@L7-8:branch_line:full_privilege_uninit": [
+        [
+          "a@L7-8:branch_line:full_privilege_uninit",
+          [
+            "95,245",
+            "95,275"
+          ],
+          [
+            "a.0 moved on L2, so you can\u2019t use a as a whole.",
+            "a.1 moved on L3, so you can\u2019t use a as a whole."
+          ]
+        ]
+      ]
+    },
+    "inline__review_fields_a_common_move_and_one_of_two_siblings_2": {
+      "t@L7-9:line:full_privilege_uninit": [
+        [
+          "t@L7-9:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275",
+            "70,305"
+          ]
+        ]
+      ]
+    },
+    "inline__tooltip_box_layout_partial": {
+      "b@L10-11:line:full_privilege_uninit": [
+        [
+          "b@L10-11:line:full_privilege_uninit",
+          [
+            "140,365",
+            "140,395"
+          ]
+        ]
+      ]
+    },
+    "inline__tooltip_conditional_field_move_is_still_conditional": {
+      "p@L5-6:line:full_privilege_uninit": [
+        [
+          "p@L5-6:line:full_privilege_uninit",
+          [
+            "70,185",
+            "70,215"
+          ]
+        ]
+      ]
+    },
+    "inline__tooltip_readable_field_until_its_own_move": {
+      "q@L5-7:line:full_privilege_uninit": [
+        [
+          "q@L5-7:line:full_privilege_uninit",
+          [
+            "70,185",
+            "70,215",
+            "70,245"
+          ],
+          [
+            "q.a moved on L4, so you can\u2019t use q as a whole.",
+            "q.b moved on L5, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ]
+    },
+    "known_bugs__1595_struct_arm_parts_moved": {
+      "ap@L193-195:line:full_privilege_uninit": [
+        [
+          "ap@L193-195:line:full_privilege_uninit",
+          [
+            "162,5825",
+            "162,5855",
+            "162,5885"
+          ],
+          [
+            "ap.a moved on L192, so you can\u2019t use ap as a whole.",
+            "An element of ap.xs moved on L193, so you can\u2019t use ap as a whole."
+          ]
+        ]
+      ],
+      "op@L199-201:line:full_privilege_uninit": [
+        [
+          "op@L199-201:line:full_privilege_uninit",
+          [
+            "162,6005",
+            "162,6035",
+            "162,6065"
+          ],
+          [
+            "op.a moved on L198, so you can\u2019t use op as a whole.",
+            "The value inside Some moved on L199, so you can\u2019t use op as a whole."
+          ]
+        ]
+      ],
+      "op@L201-202:line:full_privilege_uninit": [
+        [
+          "op@L201-202:line:full_privilege_uninit",
+          [
+            "162,6065",
+            "162,6095"
+          ]
+        ]
+      ],
+      "rf@L294-295:line:full_privilege_uninit": [
+        [
+          "rf@L294-295:line:full_privilege_uninit",
+          [
+            "162,9095",
+            "162,9125"
+          ],
+          [
+            "rf.a moved on L293, so you can\u2019t use rf as a whole.",
+            "rf.b moved on L294, so you can\u2019t use rf as a whole."
+          ]
+        ]
+      ],
+      "u@L93-95:line:full_privilege_uninit": [
+        [
+          "u@L93-95:line:full_privilege_uninit",
+          [
+            "162,2825",
+            "162,2855",
+            "162,2885"
+          ],
+          [
+            "u.b moved on L91, so you can\u2019t use u as a whole.",
+            "u.a moved on L93, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L96-98:line:full_privilege_uninit": [
+        [
+          "u@L96-98:line:full_privilege_uninit",
+          [
+            "162,2915",
+            "162,2945",
+            "162,2975"
+          ],
+          [
+            "u.b moved on L91, so you can\u2019t use u as a whole.",
+            "u.a moved on L96, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L98-99:line:full_privilege_uninit": [
+        [
+          "u@L98-99:line:full_privilege_uninit",
+          [
+            "162,2975",
+            "162,3005"
+          ],
+          [
+            "u.b moved on L91, so you can\u2019t use u as a whole.",
+            "u.a moved on L93 or L96, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "w@L40-41:line:full_privilege_uninit": [
+        [
+          "w@L40-41:line:full_privilege_uninit",
+          [
+            "162,1235",
+            "162,1265"
+          ],
+          [
+            "w.b moved on L38, so you can\u2019t use w as a whole.",
+            "w.a moved on L40, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ],
+      "w@L42-43:line:full_privilege_uninit": [
+        [
+          "w@L42-43:line:full_privilege_uninit",
+          [
+            "162,1295",
+            "162,1325"
+          ],
+          [
+            "w.b moved on L38, so you can\u2019t use w as a whole.",
+            "w.a moved on L42, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ],
+      "w@L43-44:line:full_privilege_uninit": [
+        [
+          "w@L43-44:line:full_privilege_uninit",
+          [
+            "162,1325",
+            "162,1355"
+          ]
+        ]
+      ]
+    },
+    "known_bugs__1666_struct_last_move_in_arms": {
+      "o@b10_p1@L20-21:line:full_privilege_uninit": [
+        [
+          "o@b10_p1@L20-21:line:full_privilege_uninit",
+          [
+            "70,635",
+            "70,665"
+          ]
+        ]
+      ],
+      "o@b9_p0.p@L11-12:line:full_privilege_uninit": [
+        [
+          "o@b9_p0.p@L11-12:line:full_privilege_uninit",
+          [
+            "140,365",
+            "140,395"
+          ]
+        ]
+      ],
+      "o@b9_p0.p@L14-15:line:full_privilege_uninit": [
+        [
+          "o@b9_p0.p@L14-15:line:full_privilege_uninit",
+          [
+            "140,455",
+            "140,485"
+          ]
+        ]
+      ],
+      "o@b9_p0.p@L15-16:line:full_privilege_uninit": [
+        [
+          "o@b9_p0.p@L15-16:line:full_privilege_uninit",
+          [
+            "140,485",
+            "140,515"
+          ]
+        ]
+      ],
+      "o@b9_p0@L11-12:line:full_privilege_uninit": [
+        [
+          "o@b9_p0@L11-12:line:full_privilege_uninit",
+          [
+            "70,365",
+            "70,395"
+          ]
+        ]
+      ],
+      "o@b9_p0@L14-15:line:full_privilege_uninit": [
+        [
+          "o@b9_p0@L14-15:line:full_privilege_uninit",
+          [
+            "70,455",
+            "70,485"
+          ]
+        ]
+      ],
+      "o@b9_p0@L15-16:line:full_privilege_uninit": [
+        [
+          "o@b9_p0@L15-16:line:full_privilege_uninit",
+          [
+            "70,485",
+            "70,515"
+          ]
+        ]
+      ]
+    },
+    "known_bugs__1711_struct_inner_moves": {
+      "p@b10_p2@L21-22:line:full_privilege_uninit": [
+        [
+          "p@b10_p2@L21-22:line:full_privilege_uninit",
+          [
+            "70,665",
+            "70,695"
+          ],
+          [
+            "An element of p.a moved on L20, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L21, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b11_p3@L28-30:line:full_privilege_uninit": [
+        [
+          "p@b11_p3@L28-30:line:full_privilege_uninit",
+          [
+            "70,875",
+            "70,905",
+            "70,935"
+          ],
+          [
+            "An element of p.a moved on L27, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L28, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b8_p0@L7-9:line:full_privilege_uninit": [
+        [
+          "p@b8_p0@L7-9:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275",
+            "70,305"
+          ],
+          [
+            "An element of p.a moved on L6, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L7, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b9_p1@L14-16:line:full_privilege_uninit": [
+        [
+          "p@b9_p1@L14-16:line:full_privilege_uninit",
+          [
+            "70,455",
+            "70,485",
+            "70,515"
+          ],
+          [
+            "An element of p.a moved on L13, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L14, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "known_bugs__1728_struct_nested_maybe_moves": {
+      "p@b10_p1.i@L13-15:line:full_privilege_uninit": [
+        [
+          "p@b10_p1.i@L13-15:line:full_privilege_uninit",
+          [
+            "210,425",
+            "210,455",
+            "210,485"
+          ],
+          [
+            "p.i.a moved on L12, so you can\u2019t use p.i as a whole.",
+            "p.i.b moved on L13, so you can\u2019t use p.i as a whole."
+          ]
+        ]
+      ],
+      "p@b10_p1@L13-15:line:full_privilege_uninit": [
+        [
+          "p@b10_p1@L13-15:line:full_privilege_uninit",
+          [
+            "70,425",
+            "70,455",
+            "70,485"
+          ],
+          [
+            "p.i.a moved on L12, so you can\u2019t use p as a whole.",
+            "p.i.b moved on L13, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b11_p2.i@L20-22:line:full_privilege_uninit": [
+        [
+          "p@b11_p2.i@L20-22:line:full_privilege_uninit",
+          [
+            "165,635",
+            "165,665",
+            "165,695"
+          ],
+          [
+            "p.i.a moved on L19, so you can\u2019t use p.i as a whole.",
+            "p.i.b moved on L20, so you can\u2019t use p.i as a whole."
+          ]
+        ]
+      ],
+      "p@b11_p2@L20-21:line:full_privilege_uninit": [
+        [
+          "p@b11_p2@L20-21:line:full_privilege_uninit",
+          [
+            "70,635",
+            "70,665"
+          ],
+          [
+            "p.i.a moved on L19, so you can\u2019t use p as a whole.",
+            "p.i.b moved on L20, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@b11_p2@L21-22:line:full_privilege_uninit": [
+        [
+          "p@b11_p2@L21-22:line:full_privilege_uninit",
+          [
+            "70,665",
+            "70,695"
+          ],
+          [
+            "p.i.a moved on L19, so you can\u2019t use p as a whole.",
+            "p.i.b moved on L20, so you can\u2019t use p as a whole.",
+            "p.z moved on L21, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "learner__closures_move_one_field": {
+      "book@L16-19:line:full_privilege_uninit": [
+        [
+          "book@L16-19:line:full_privilege_uninit",
+          [
+            "70,515",
+            "70,545",
+            "70,575",
+            "70,605"
+          ],
+          [
+            "book.title moved on L13, so you can\u2019t use book as a whole.",
+            "book.author moved on L16, so you can\u2019t use book as a whole."
+          ]
+        ]
+      ]
+    },
+    "learner__match_tuple_field_partly_moved": {
+      "entry@L8-10:line:full_privilege_uninit": [
+        [
+          "entry@L8-10:line:full_privilege_uninit",
+          [
+            "70,275",
+            "70,305",
+            "70,335"
+          ]
+        ]
+      ]
+    },
+    "learner__methods_finish_takes_self": {
+      "self@L13-17:line:full_privilege_uninit": [
+        [
+          "self@L13-17:line:full_privilege_uninit",
+          [
+            "162,425",
+            "162,455",
+            "162,485",
+            "162,515",
+            "162,545"
+          ],
+          [
+            "self.title moved on L12, so you can\u2019t use self as a whole.",
+            "self.lines moved on L13, so you can\u2019t use self as a whole."
+          ]
+        ]
+      ]
+    },
+    "learner__moves_from_and_back": {
+      "group@b9_p0@L17-18:line:full_privilege_uninit": [
+        [
+          "group@b9_p0@L17-18:line:full_privilege_uninit",
+          [
+            "70,575",
+            "70,605"
+          ],
+          [
+            "group.rest moved on L16, so you can\u2019t use group as a whole.",
+            "group.leader moved on L17, so you can\u2019t use group as a whole."
+          ]
+        ]
+      ]
+    },
+    "loop_struct_line_1031": {
+      "y@L111-112:line:full_privilege_uninit": [
+        [
+          "y@L111-112:line:full_privilege_uninit",
+          [
+            "140,3515",
+            "140,3545"
+          ],
+          [
+            "y.a moved on L110, so you can\u2019t use y as a whole.",
+            "y.b moved on L111, so you can\u2019t use y as a whole."
+          ]
+        ]
+      ]
+    },
+    "or_pattern_join_review": {
+      "t@b3_p0@L4-5:line:full_privilege_uninit": [
+        [
+          "t@b3_p0@L4-5:line:full_privilege_uninit",
+          [
+            "70,305",
+            "70,335"
+          ]
+        ]
+      ],
+      "t@b4_p1@L11-12:line:full_privilege_uninit": [
+        [
+          "t@b4_p1@L11-12:line:full_privilege_uninit",
+          [
+            "140,575",
+            "140,605"
+          ]
+        ]
+      ]
+    },
+    "or_pattern_nested_fields": {
+      "t@L6-7:line:full_privilege_uninit": [
+        [
+          "t@L6-7:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275"
+          ]
+        ]
+      ]
+    },
+    "or_pattern_nested_let": {
+      "t@L3-5:line:full_privilege_uninit": [
+        [
+          "t@L3-5:line:full_privilege_uninit",
+          [
+            "70,125",
+            "70,155",
+            "70,185"
+          ]
+        ]
+      ]
+    },
+    "or_pattern_nested_match": {
+      "t@L5-6:line:full_privilege_uninit": [
+        [
+          "t@L5-6:line:full_privilege_uninit",
+          [
+            "70,215",
+            "70,245"
+          ]
+        ]
+      ]
+    },
+    "or_pattern_tuple_scrutinee_nested": {
+      "the_temporary_(String,_(String,_String))@b6_p3@L29-31:line:full_privilege_uninit": [
+        [
+          "the_temporary_(String,_(String,_String))@b6_p3@L29-31:line:full_privilege_uninit",
+          [
+            "787,995",
+            "787,1055",
+            "787,1085"
+          ]
+        ]
+      ]
+    },
+    "partial_move_if_branches": {
+      "q@L32-33:line:full_privilege_uninit": [
+        [
+          "q@L32-33:line:full_privilege_uninit",
+          [
+            "140,995",
+            "140,1025"
+          ]
+        ]
+      ]
+    },
+    "remaining_field_reaches_its_arm_move_1966": {
+      "pair@L10-11:line:full_privilege_uninit": [
+        [
+          "pair@L10-11:line:full_privilege_uninit",
+          [
+            "140,335",
+            "140,365"
+          ],
+          [
+            "pair.left moved on L7, so you can\u2019t use pair as a whole.",
+            "pair.right moved on L10, so you can\u2019t use pair as a whole."
+          ]
+        ]
+      ],
+      "pair@L13-14:line:full_privilege_uninit": [
+        [
+          "pair@L13-14:line:full_privilege_uninit",
+          [
+            "140,425",
+            "140,455"
+          ],
+          [
+            "pair.left moved on L7, so you can\u2019t use pair as a whole.",
+            "pair.right moved on L13, so you can\u2019t use pair as a whole."
+          ]
+        ]
+      ],
+      "pair@L14-15:line:full_privilege_uninit": [
+        [
+          "pair@L14-15:line:full_privilege_uninit",
+          [
+            "140,455",
+            "140,485"
+          ],
+          [
+            "pair.left moved on L7, so you can\u2019t use pair as a whole.",
+            "pair.right moved on L10 or L13, so you can\u2019t use pair as a whole."
+          ]
+        ]
+      ]
+    },
+    "rtfix1_rt40_tuple_partial_move_branch_drop": {
+      "tup@L8-11:line:full_privilege_uninit": [
+        [
+          "tup@L8-11:line:full_privilege_uninit",
+          [
+            "70,275",
+            "70,305",
+            "70,335",
+            "70,365"
+          ]
+        ]
+      ]
+    },
+    "rv3_facts_review_1833": {
+      "t@b34_p2@L167-169:line:full_privilege_uninit": [
+        [
+          "t@b34_p2@L167-169:line:full_privilege_uninit",
+          [
+            "232,5075",
+            "232,5105",
+            "232,5135"
+          ],
+          [
+            "t.2 moved on L166, so you can\u2019t use t as a whole.",
+            "t.1 moved on L167, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@b34_p2@L169-171:line:full_privilege_uninit": [
+        [
+          "t@b34_p2@L169-170:line:full_privilege_uninit",
+          [
+            "232,5135",
+            "232,5165"
+          ]
+        ],
+        [
+          "t@b34_p2@L170-171:line:full_privilege_uninit",
+          [
+            "232,5165",
+            "232,5195"
+          ]
+        ]
+      ]
+    },
+    "rv3_issues__1595_struct_moved_in_arm_b": {
+      "p@L11-12:line:full_privilege_uninit": [
+        [
+          "p@L11-12:line:full_privilege_uninit",
+          [
+            "70,365",
+            "70,395"
+          ]
+        ]
+      ],
+      "p@L13-14:line:full_privilege_uninit": [
+        [
+          "p@L13-14:line:full_privilege_uninit",
+          [
+            "70,425",
+            "70,455"
+          ]
+        ]
+      ],
+      "p@L14-15:line:full_privilege_uninit": [
+        [
+          "p@L14-15:line:full_privilege_uninit",
+          [
+            "70,455",
+            "70,485"
+          ]
+        ]
+      ]
+    },
+    "rv3_issues__1666_struct_last_field_moved_in_every_arm": {
+      "o.p@L11-12:line:full_privilege_uninit": [
+        [
+          "o.p@L11-12:line:full_privilege_uninit",
+          [
+            "140,365",
+            "140,395"
+          ]
+        ]
+      ],
+      "o.p@L12-13:line:full_privilege_uninit": [
+        [
+          "o.p@L12-13:line:full_privilege_uninit",
+          [
+            "140,395",
+            "140,425"
+          ]
+        ]
+      ],
+      "o.p@L8-9:line:full_privilege_uninit": [
+        [
+          "o.p@L8-9:line:full_privilege_uninit",
+          [
+            "140,275",
+            "140,305"
+          ]
+        ]
+      ],
+      "o@L11-12:line:full_privilege_uninit": [
+        [
+          "o@L11-12:line:full_privilege_uninit",
+          [
+            "70,365",
+            "70,395"
+          ]
+        ]
+      ],
+      "o@L12-13:line:full_privilege_uninit": [
+        [
+          "o@L12-13:line:full_privilege_uninit",
+          [
+            "70,395",
+            "70,425"
+          ]
+        ]
+      ],
+      "o@L8-9:line:full_privilege_uninit": [
+        [
+          "o@L8-9:line:full_privilege_uninit",
+          [
+            "70,275",
+            "70,305"
+          ]
+        ]
+      ]
+    },
+    "rv3_issues__1711_struct_array_elem_and_box_content_moved": {
+      "p@L5-7:line:full_privilege_uninit": [
+        [
+          "p@L5-7:line:full_privilege_uninit",
+          [
+            "70,185",
+            "70,215",
+            "70,245"
+          ],
+          [
+            "An element of p.a moved on L4, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L5, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "rv3_issues__1804_rest_needs_no_drop_nested": {
+      "t@b6_p1@L11-12:line:full_privilege_uninit": [
+        [
+          "t@b6_p1@L11-12:line:full_privilege_uninit",
+          [
+            "140,395",
+            "140,425"
+          ],
+          [
+            "t.1 moved on L9, so you can\u2019t use t as a whole.",
+            "t.0 moved on L11, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@b6_p1@L12-14:line:full_privilege_uninit": [
+        [
+          "t@b6_p1@L12-14:line:full_privilege_uninit",
+          [
+            "140,425",
+            "140,455",
+            "140,485"
+          ]
+        ]
+      ]
+    },
+    "rv3_issues__1804_rest_needs_no_drop_on_exits": {
+      "t@L10-11:line:full_privilege_uninit": [
+        [
+          "t@L10-11:line:full_privilege_uninit",
+          [
+            "210,335",
+            "210,365"
+          ],
+          [
+            "t.1 moved on L3, so you can\u2019t use t as a whole.",
+            "t.2 moved on L4, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L4-5:line:full_privilege_uninit": [
+        [
+          "t@L4-5:line:full_privilege_uninit",
+          [
+            "210,155",
+            "210,185"
+          ],
+          [
+            "t.1 moved on L3, so you can\u2019t use t as a whole.",
+            "t.2 moved on L4, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L5-6:branch_line:full_privilege_uninit": [
+        [
+          "t@L5-6:branch_line:full_privilege_uninit",
+          [
+            "210,185",
+            "235,195",
+            "235,215"
+          ],
+          [
+            "t.1 moved on L3, so you can\u2019t use t as a whole.",
+            "t.2 moved on L4, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L7-8:line:full_privilege_uninit": [
+        [
+          "t@L7-8:line:full_privilege_uninit",
+          [
+            "210,245",
+            "210,275"
+          ],
+          [
+            "t.1 moved on L3, so you can\u2019t use t as a whole.",
+            "t.2 moved on L4, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L8-9:branch_line:full_privilege_uninit": [
+        [
+          "t@L8-9:branch_line:full_privilege_uninit",
+          [
+            "210,275",
+            "235,285",
+            "235,305"
+          ],
+          [
+            "t.1 moved on L3, so you can\u2019t use t as a whole.",
+            "t.2 moved on L4, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ]
+    },
+    "rv3_owner_lines_1852": {
+      "b@b9_p0@L27-28:line:full_privilege_uninit": [
+        [
+          "b@b9_p0@L27-28:line:full_privilege_uninit",
+          [
+            "232,875",
+            "232,905"
+          ],
+          [
+            "b.0 moved on L26, so you can\u2019t use b as a whole.",
+            "b.1 moved on L27, so you can\u2019t use b as a whole."
+          ]
+        ]
+      ]
+    },
+    "rv3_table_titles_1848": {
+      "b.inner@L35-37:line:full_privilege_uninit": [
+        [
+          "b.inner@L35-37:line:full_privilege_uninit",
+          [
+            "218,1115",
+            "218,1145",
+            "218,1175"
+          ],
+          [
+            "b.inner.x moved on L34, so you can\u2019t use b.inner as a whole.",
+            "b.inner.y moved on L35, so you can\u2019t use b.inner as a whole."
+          ]
+        ]
+      ],
+      "b@L35-37:line:full_privilege_uninit": [
+        [
+          "b@L35-37:line:full_privilege_uninit",
+          [
+            "70,1115",
+            "70,1145",
+            "70,1175"
+          ],
+          [
+            "b.inner.x moved on L34, so you can\u2019t use b as a whole.",
+            "b.inner.y moved on L35, so you can\u2019t use b as a whole."
+          ]
+        ]
+      ],
+      "p@b20_p1@L58-60:line:full_privilege_uninit": [
+        [
+          "p@b20_p1@L58-60:line:full_privilege_uninit",
+          [
+            "70,1835",
+            "70,1865",
+            "70,1895"
+          ],
+          [
+            "An element of p.a moved on L57, so you can\u2019t use p as a whole.",
+            "The value inside p.q moved on L58, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "t@b25_p0@L73-74:line:full_privilege_uninit": [
+        [
+          "t@b25_p0@L73-74:line:full_privilege_uninit",
+          [
+            "70,2285",
+            "70,2315"
+          ],
+          [
+            "t.a moved on L71, so you can\u2019t use t as a whole.",
+            "t.b moved on L73, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@b25_p0@L74-76:line:full_privilege_uninit": [
+        [
+          "t@b25_p0@L74-76:line:full_privilege_uninit",
+          [
+            "70,2315",
+            "70,2345",
+            "70,2375"
+          ]
+        ]
+      ]
+    },
+    "rv3_value_origins": {
+      "p@L22-23:line:full_privilege_uninit": [
+        [
+          "p@L22-23:line:full_privilege_uninit",
+          [
+            "70,755",
+            "70,785"
+          ],
+          [
+            "p.left moved on L20, so you can\u2019t use p as a whole.",
+            "p.right moved on L22, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L26-41:line:full_privilege_uninit": [
+        [
+          "p@L26-41:line:full_privilege_uninit",
+          [
+            "70,875",
+            "70,905",
+            "70,935",
+            "70,965",
+            "70,995",
+            "70,1025",
+            "70,1055",
+            "70,1085",
+            "70,1115",
+            "70,1145",
+            "70,1175",
+            "70,1205",
+            "70,1235",
+            "70,1265",
+            "70,1295",
+            "70,1325"
+          ],
+          [
+            "p.left moved on L20, so you can\u2019t use p as a whole.",
+            "p.right moved on L22, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "shapes__cr_n22_field_value": {
+      "w@L7-8:line:full_privilege_uninit": [
+        [
+          "w@L7-8:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275"
+          ],
+          [
+            "w.value moved on L6, so you can\u2019t use w as a whole.",
+            "w.from moved on L7, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ],
+      "w@L8-10:line:full_privilege_uninit": [
+        [
+          "w@L8-10:line:full_privilege_uninit",
+          [
+            "70,275",
+            "70,305",
+            "70,335"
+          ],
+          [
+            "w.value moved on L6, so you can\u2019t use w as a whole.",
+            "w.from moved on L7, so you can\u2019t use w as a whole.",
+            "w.name moved on L8, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ]
+    },
+    "slice_patterns_all_elems_1302": {
+      "arr@L10-12:line:full_privilege_uninit": [
+        [
+          "arr@L10-12:line:full_privilege_uninit",
+          [
+            "70,335",
+            "70,365",
+            "70,395"
+          ],
+          [
+            "An element of arr moved on L9, so you can\u2019t use arr as a whole.",
+            "An element of arr moved on L10, so you can\u2019t use arr as a whole."
+          ]
+        ]
+      ],
+      "br@L36-38:line:full_privilege_uninit": [
+        [
+          "br@L36-38:line:full_privilege_uninit",
+          [
+            "140,1325",
+            "140,1355",
+            "140,1385"
+          ],
+          [
+            "An element of br moved on L34, so you can\u2019t use br as a whole.",
+            "An element of br moved on L36, so you can\u2019t use br as a whole."
+          ]
+        ]
+      ],
+      "br@L38-40:line:full_privilege_uninit": [
+        [
+          "br@L38-40:line:full_privilege_uninit",
+          [
+            "140,1385",
+            "140,1415",
+            "140,1445"
+          ]
+        ]
+      ],
+      "pa@L50-52:line:full_privilege_uninit": [
+        [
+          "pa@L50-52:line:full_privilege_uninit",
+          [
+            "70,1805",
+            "70,1835",
+            "70,1865"
+          ],
+          [
+            "An element of pa moved on L49, so you can\u2019t use pa as a whole.",
+            "An element of pa moved on L50, so you can\u2019t use pa as a whole."
+          ]
+        ]
+      ],
+      "rs@L22-24:line:full_privilege_uninit": [
+        [
+          "rs@L22-24:line:full_privilege_uninit",
+          [
+            "70,815",
+            "70,845",
+            "70,875"
+          ],
+          [
+            "An element of rs moved on L21, so you can\u2019t use rs as a whole.",
+            "A slice of rs moved on L22, so you can\u2019t use rs as a whole."
+          ]
+        ]
+      ],
+      "st@L28-29:line:full_privilege_uninit": [
+        [
+          "st@L28-29:line:full_privilege_uninit",
+          [
+            "70,1055",
+            "70,1085"
+          ],
+          [
+            "An element of st moved on L27, so you can\u2019t use st as a whole.",
+            "An element of st moved on L28, so you can\u2019t use st as a whole."
+          ]
+        ]
+      ],
+      "st@L29-31:line:full_privilege_uninit": [
+        [
+          "st@L29-31:line:full_privilege_uninit",
+          [
+            "70,1085",
+            "70,1115",
+            "70,1145"
+          ],
+          [
+            "An element of st moved on L27, so you can\u2019t use st as a whole.",
+            "An element of st moved on L28, so you can\u2019t use st as a whole.",
+            "An element of st moved on L29, so you can\u2019t use st as a whole."
+          ]
+        ]
+      ],
+      "tri@L16-18:line:full_privilege_uninit": [
+        [
+          "tri@L16-18:line:full_privilege_uninit",
+          [
+            "70,575",
+            "70,605",
+            "70,635"
+          ],
+          [
+            "An element of tri moved on L15, so you can\u2019t use tri as a whole.",
+            "An element of tri and an element of tri moved on L16, so you can\u2019t use tri as a whole."
+          ]
+        ]
+      ]
+    },
+    "struct_last_field_moved_in_arms_1541": {
+      "p@L19-20:line:full_privilege_uninit": [
+        [
+          "p@L19-20:line:full_privilege_uninit",
+          [
+            "70,605",
+            "70,635"
+          ],
+          [
+            "p.b moved on L17, so you can\u2019t use p as a whole.",
+            "p.a moved on L19, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L21-22:line:full_privilege_uninit": [
+        [
+          "p@L21-22:line:full_privilege_uninit",
+          [
+            "70,665",
+            "70,695"
+          ],
+          [
+            "p.b moved on L17, so you can\u2019t use p as a whole.",
+            "p.a moved on L21, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "p@L22-24:line:full_privilege_uninit": [
+        [
+          "p@L22-24:line:full_privilege_uninit",
+          [
+            "70,695",
+            "70,725",
+            "70,755"
+          ],
+          [
+            "p.b moved on L17, so you can\u2019t use p as a whole.",
+            "p.a moved on L19 or L21, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ],
+      "q@L31-33:line:full_privilege_uninit": [
+        [
+          "q@L31-33:line:full_privilege_uninit",
+          [
+            "70,965",
+            "70,995",
+            "70,1025"
+          ],
+          [
+            "q.b moved on L27, so you can\u2019t use q as a whole.",
+            "q.a moved on L29 or L30, so you can\u2019t use q as a whole."
+          ]
+        ]
+      ],
+      "t@L38-39:line:full_privilege_uninit": [
+        [
+          "t@L38-39:line:full_privilege_uninit",
+          [
+            "70,1175",
+            "70,1205"
+          ],
+          [
+            "t.a moved on L36, so you can\u2019t use t as a whole.",
+            "t.b moved on L38, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L39-40:line:full_privilege_uninit": [
+        [
+          "t@L39-40:line:full_privilege_uninit",
+          [
+            "70,1205",
+            "70,1235"
+          ],
+          [
+            "t.a moved on L36, so you can\u2019t use t as a whole.",
+            "t.b moved on L38, so you can\u2019t use t as a whole.",
+            "t.c moved on L39, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L41-43:line:full_privilege_uninit": [
+        [
+          "t@L41-43:line:full_privilege_uninit",
+          [
+            "70,1265",
+            "70,1295",
+            "70,1325"
+          ],
+          [
+            "t.a moved on L36, so you can\u2019t use t as a whole.",
+            "t.b and t.c moved on L41, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "t@L43-45:line:full_privilege_uninit": [
+        [
+          "t@L43-45:line:full_privilege_uninit",
+          [
+            "70,1325",
+            "70,1355",
+            "70,1385"
+          ],
+          [
+            "t.a moved on L36, so you can\u2019t use t as a whole.",
+            "t.b moved on L38 or L41, so you can\u2019t use t as a whole.",
+            "t.c moved on L39 or L41, so you can\u2019t use t as a whole."
+          ]
+        ]
+      ],
+      "u@L52-53:line:full_privilege_uninit": [
+        [
+          "u@L52-53:line:full_privilege_uninit",
+          [
+            "70,1625",
+            "70,1655"
+          ],
+          [
+            "u.a moved on L50, so you can\u2019t use u as a whole.",
+            "u.b moved on L52, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L54-55:line:full_privilege_uninit": [
+        [
+          "u@L54-55:line:full_privilege_uninit",
+          [
+            "70,1685",
+            "70,1715"
+          ],
+          [
+            "u.a moved on L50, so you can\u2019t use u as a whole.",
+            "u.b moved on L54, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ],
+      "u@L55-57:line:full_privilege_uninit": [
+        [
+          "u@L55-57:line:full_privilege_uninit",
+          [
+            "70,1715",
+            "70,1745",
+            "70,1775"
+          ],
+          [
+            "u.a moved on L50, so you can\u2019t use u as a whole.",
+            "u.b moved on L52 or L54, so you can\u2019t use u as a whole."
+          ]
+        ]
+      ]
+    },
+    "struct_partial_move_all": {
+      "p@L7-9:line:full_privilege_uninit": [
+        [
+          "p@L7-9:line:full_privilege_uninit",
+          [
+            "70,245",
+            "70,275",
+            "70,305"
+          ],
+          [
+            "p.name moved on L6, so you can\u2019t use p as a whole.",
+            "p.nick moved on L7, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "struct_parts_moved_out_1157": {
+      "o.inner@L35-37:line:full_privilege_uninit": [
+        [
+          "o.inner@L35-37:line:full_privilege_uninit",
+          [
+            "218,1085",
+            "218,1115",
+            "218,1145"
+          ],
+          [
+            "o.inner.x moved on L33, so you can\u2019t use o.inner as a whole.",
+            "o.inner.y moved on L35, so you can\u2019t use o.inner as a whole."
+          ]
+        ]
+      ],
+      "o@L35-37:line:full_privilege_uninit": [
+        [
+          "o@L35-37:line:full_privilege_uninit",
+          [
+            "70,1085",
+            "70,1115",
+            "70,1145"
+          ],
+          [
+            "o.inner.x moved on L33, so you can\u2019t use o as a whole.",
+            "o.inner.y moved on L35, so you can\u2019t use o as a whole."
+          ]
+        ]
+      ],
+      "p@L21-23:line:full_privilege_uninit": [
+        [
+          "p@L21-23:line:full_privilege_uninit",
+          [
+            "70,665",
+            "70,695",
+            "70,725"
+          ],
+          [
+            "p.a moved on L19, so you can\u2019t use p as a whole.",
+            "p.b moved on L21, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "try_partial_move_1184": {
+      "p@L22-24:line:full_privilege_uninit": [
+        [
+          "p@L22-24:line:full_privilege_uninit",
+          [
+            "140,695",
+            "140,725",
+            "140,755"
+          ],
+          [
+            "p.a moved on L20, so you can\u2019t use p as a whole.",
+            "p.b moved on L22, so you can\u2019t use p as a whole."
+          ]
+        ]
+      ]
+    },
+    "tuple_self_swap_1138": {
+      "w@L34-35:line:full_privilege_uninit": [
+        [
+          "w@L34-35:line:full_privilege_uninit",
+          [
+            "70,1055",
+            "70,1085"
+          ],
+          [
+            "w.1 moved on L33, so you can\u2019t use w as a whole.",
+            "w.0 moved on L34, so you can\u2019t use w as a whole."
+          ]
+        ]
+      ]
+    }
+  }
+}

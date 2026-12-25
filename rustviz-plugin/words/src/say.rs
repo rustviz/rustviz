@@ -7,15 +7,20 @@ fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
     Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line}
 }
 
+impl MovedParts {
+    fn claim(&self, may:Certainty, whole:Option<Name>, until_new:bool) -> Claim {
+        Claim::MovedOut {what:self.what.as_slice().to_vec(),lines:self.lines.as_slice().to_vec(),
+            may:may.possible(),whole,until_new}
+    }
+}
+
 fn state(s:&State) -> Claim {
     match s.clone() {
         State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
         State::Reference {what,how,to} => Claim::IsReference {what,how,to},
         State::Carrier {what,owns,noun,borrows} => Claim::IsBorrowing {what,owns,noun,borrows:borrows.as_slice().to_vec()},
         State::Empty {what,may} => Claim::NoValue {what,may:may.possible()},
-        State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
-            what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may:may.possible(),whole,until_new,
-        },
+        State::Moved {first,may,whole,until_new,..} => first.claim(may,whole,until_new),
         State::Lent(reason) => borrowed(reason),
         State::Reserved {by,loan} => Claim::Reserved {by,loan},
         State::Guard {what} => Claim::Guard {what},
@@ -36,6 +41,9 @@ impl Stretch {
                 _=>{}
             }
             claim
+        }
+        if let (Self::Here(State::Moved{also:a,..}),Self::Here(State::Moved{also:b,..}))=(self,other) {
+            if a!=b {return false}
         }
         self==other || matches!((self,other),(Self::Here(a),Self::Here(b))
             if std::mem::discriminant(a)==std::mem::discriminant(b) && subject(a)==subject(b))
@@ -330,6 +338,11 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
             });
         } else {
             group.add(sentence,limit,index);
+            if let Fact::State(Stretch::Here(State::Moved{also,may,whole,until_new,..}))=fact {
+                for parts in also {
+                    group.add(parts.claim(*may,whole.clone(),*until_new).into(),limit,index);
+                }
+            }
         }
     }
     let mut ordered = Vec::<Statement>::new();

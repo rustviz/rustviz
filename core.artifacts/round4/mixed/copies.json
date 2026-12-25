@@ -1,0 +1,362 @@
+[
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 3,
+    "insertion": "let _check = &p;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 3,
+    "insertion": "let _check = &p.a;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 3,
+    "insertion": "let _check = &p.b;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 4,
+    "insertion": "let _check = &p.a;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 4,
+    "insertion": "let _check = &p;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of partially moved value: `p`",
+        "labels": [
+          [
+            3,
+            false,
+            "value partially moved here"
+          ],
+          [
+            4,
+            true,
+            "value borrowed here after partial move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 4,
+    "insertion": "let _check = &p.b;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `p.b`",
+        "labels": [
+          [
+            3,
+            false,
+            "value moved here"
+          ],
+          [
+            4,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 8,
+    "insertion": "let _check = &first;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 8,
+    "insertion": "let _check = &p;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of partially moved value: `p`",
+        "labels": [
+          [
+            3,
+            false,
+            "value partially moved here"
+          ],
+          [
+            8,
+            true,
+            "value borrowed here after partial move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 8,
+    "insertion": "let _check = &p.a;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of partially moved value: `p.a`",
+        "labels": [
+          [
+            4,
+            false,
+            "value partially moved here"
+          ],
+          [
+            8,
+            true,
+            "value borrowed here after partial move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 8,
+    "insertion": "let _check = &p.b;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `p.b`",
+        "labels": [
+          [
+            3,
+            false,
+            "value moved here"
+          ],
+          [
+            8,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 35,
+    "insertion": "let _check = &item;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 35,
+    "insertion": "let _check = &text;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 36,
+    "insertion": "let _check = &item;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 36,
+    "insertion": "let _check = &text;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `text`",
+        "labels": [
+          [
+            35,
+            false,
+            "value moved here"
+          ],
+          [
+            36,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 42,
+    "insertion": "let _check = &name;",
+    "diagnostics": []
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 42,
+    "insertion": "let _check = &item;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of partially moved value: `item`",
+        "labels": [
+          [
+            36,
+            false,
+            "value partially moved here"
+          ],
+          [
+            42,
+            true,
+            "value borrowed here after partial move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "rare/intact_drop_fields",
+    "before": 42,
+    "insertion": "let _check = &text;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `text`",
+        "labels": [
+          [
+            35,
+            false,
+            "value moved here"
+          ],
+          [
+            42,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 21,
+    "insertion": "let [ref extra, _, _] = rs;",
+    "diagnostics": []
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 21,
+    "insertion": "let [_, ref extra, _] = rs;",
+    "diagnostics": []
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 21,
+    "insertion": "let [_, _, ref extra] = rs;",
+    "diagnostics": []
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 22,
+    "insertion": "let [ref extra, _, _] = rs;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `rs[..]`",
+        "labels": [
+          [
+            21,
+            false,
+            "value moved here"
+          ],
+          [
+            22,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 22,
+    "insertion": "let [_, ref extra, _] = rs;",
+    "diagnostics": []
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 22,
+    "insertion": "let [_, _, ref extra] = rs;",
+    "diagnostics": []
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 23,
+    "insertion": "let [ref extra, _, _] = rs;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `rs[..]`",
+        "labels": [
+          [
+            21,
+            false,
+            "value moved here"
+          ],
+          [
+            23,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 23,
+    "insertion": "let [_, ref extra, _] = rs;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `rs[..]`",
+        "labels": [
+          [
+            22,
+            false,
+            "value moved here"
+          ],
+          [
+            23,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "program": "slice_patterns_all_elems_1302",
+    "before": 23,
+    "insertion": "let [_, _, ref extra] = rs;",
+    "diagnostics": [
+      {
+        "code": "E0382",
+        "message": "borrow of moved value: `rs[..]`",
+        "labels": [
+          [
+            22,
+            false,
+            "value moved here"
+          ],
+          [
+            23,
+            true,
+            "value borrowed here after move"
+          ]
+        ]
+      }
+    ]
+  }
+]

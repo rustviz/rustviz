@@ -121,7 +121,7 @@ function inspect(joined) {
     // A single reachable point can hide a covered end. Check each of
     // the old targets independently on the *new* SVG. Use the earlier
     // vertices and the new mark's coordinate system.
-    function reachPart(mark, id, points) {
+    function reachPart(mark, id, points, expected) {
         add('former targets');
         const transform=mark.getScreenCTM();
         let found, thin=false;
@@ -150,8 +150,14 @@ function inspect(joined) {
         mark.dispatchEvent(new MouseEvent('mouseenter',found));
         mark.dispatchEvent(new MouseEvent('mousemove',at));
         const {items}=JSON.parse(mark.getAttribute('data-rv-details'));
-        if (items.length!==1 || printed(tip)!==items[0].text || tip.style.display==='none' ||
-            !code.querySelector('.emph')) issue('former target hover',mark,id);
+        // The default contract is one sentence. For separate field
+        // losses the path proof supplies every expected bullet in order.
+        const matches=expected ?
+            expected.length>1 && same(items.map(e=>e.text),expected) &&
+                same([...tip.querySelectorAll('li')].map(printed),expected) :
+            items.length===1 && printed(tip)===items[0].text;
+        if (!matches || tip.style.display==='none' || !code.querySelector('.emph'))
+            issue('former target hover',mark,id);
         else add('reachable former targets');
         mark.dispatchEvent(new MouseEvent('mouseleave',found));
         if (code.querySelector('.emph,.rv-pieces') || tip.style.display!=='none' || tip.textContent)
@@ -236,7 +242,7 @@ function inspect(joined) {
         const id=mark.getAttribute('data-rv-id');
         if (joined && Object.hasOwn(joined,id)) {
             add('joined targets');
-            for (const [prior,path] of joined[id]) reachPart(mark,prior,path);
+            for (const [prior,path,expected] of joined[id]) reachPart(mark,prior,path,expected);
             delete joined[id];
         }
     }

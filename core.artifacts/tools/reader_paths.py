@@ -127,6 +127,8 @@ def states(m):
                 subject = v["loan"]["what"] if tag == "Lent" else v["what"]
                 if not isinstance(subject, list):
                     subject = [subject]
+                if tag == "Moved":
+                    subject = [*subject, *(name for cause in v.get("also", []) for name in cause["what"])]
                 for item in subject:
                     if item.get("place"):
                         yield n, r, tag, v, item

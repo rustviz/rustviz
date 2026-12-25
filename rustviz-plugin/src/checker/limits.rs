@@ -38,13 +38,21 @@ impl Referent {
     }
 }
 
+/// The loss that explains the restriction on a whole place. Keep
+/// separate causes for parts taken on different lines. State::lost
+/// keeps all reaching moves, including those of other parts.
+pub(crate) struct Movement {
+    pub possible: bool,
+    pub partial: bool,
+    pub by_lines: BTreeMap<BTreeSet<usize>, Vec<Slot>>,
+}
+
 /// The state *and* the evidence needed to say why. No changes to an
 /// expression, its type, or the captures in the surrounding function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct State {
     pub value: Value,
     pub lost: Vec<Taken>,
-    pub possible_move: bool,
     pub limits: Vec<Limit>,
     pub carries: Vec<usize>,
     pub shared: Option<SharedAccess>,
@@ -421,6 +429,51 @@ impl Table {
         rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo)
     }
 
+    pub fn movement(&self, place:Slot, at:At, lost:&[Taken]) -> Option<Movement> {
+        if lost.is_empty() {return None}
+        let contains=|a:Slot,b:Slot|self.vars[a].key.contains(&self.vars[b].key);
+        let partial=lost.iter().all(|m|!contains(m.place,place));
+        let mut by_lines=BTreeMap::<_,Vec<_>>::new();
+        if !partial {
+            // A move of an owner also takes this place. Test the flag
+            // for this place even if one way takes it directly.
+            by_lines.insert(lost.iter().map(|m|m.row).collect(),vec![place]);
+            let possible=self.flow.can_skip_move(&self.graph,place,at);
+            return Some(Movement {possible,partial,by_lines})
+        }
+
+        let parts=lost.iter().map(|m|m.place).collect::<BTreeSet<_>>();
+        let certain=parts.iter().copied().filter(|&s| {
+            if self.flow.can_skip_move(&self.graph,s,at) {return false}
+            // A move of an enum changes the flags of every variant.
+            // It cannot prove which payload was present.
+            let key=&self.vars[s].key;
+            !lost.iter().any(|m| {
+                let owner=&self.vars[m.place].key;
+                owner.contains(key) && key.projection[owner.projection.len()..]
+                    .iter().any(|p|matches!(p,Part::Downcast(_)))
+            })
+        }).collect::<Vec<_>>();
+        let possible=certain.is_empty();
+        if possible {
+            let operands=lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
+            by_lines.insert(lost.iter().map(|m|m.row).collect(),operands.into_iter().collect());
+        } else if certain.len()==parts.len() {
+            // Rustc may split one written operand into several paths.
+            let mut rows=BTreeMap::<_,BTreeSet<_>>::new();
+            for m in lost {rows.entry(m.operand).or_default().insert(m.row);}
+            for (s,lines) in rows {by_lines.entry(lines).or_default().push(s);}
+        } else {
+            // A certain loss explains the restriction on every way.
+            // Include a move of its parent, but no moves of siblings.
+            for s in certain {
+                let rows=lost.iter().filter(|m|contains(m.place,s)).map(|m|m.row).collect();
+                by_lines.entry(rows).or_default().push(s);
+            }
+        }
+        Some(Movement {possible,partial,by_lines})
+    }
+
     pub fn state(&self, place: Slot, at: At) -> State {
         crate::checker::budget::Work::State.charge(1);
         let v = &self.vars[place];
@@ -453,13 +506,7 @@ impl Table {
         let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
             limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
                 .any(|p| *p == Part::Deref));
-        let possible_move=lost.iter().any(|m| {
-            // A field can be moved directly on one way and as part of
-            // its owner on the other. In both cases test the field.
-            let part=if v.key.contains(&self.vars[m.place].key) {m.place} else {place};
-            self.flow.can_skip_move(&self.graph,part,at)
-        });
-        State { value, lost, possible_move, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+        State { value, lost, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
             target: self.referent(place,at), writable, readable, movable, assignable }
     }
 }

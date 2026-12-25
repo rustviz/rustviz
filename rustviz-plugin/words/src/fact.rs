@@ -66,13 +66,24 @@ pub enum Stretch {
     Inside { above:usize,below:usize },
 }
 
+/// Parts with precisely the same set of originating rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MovedParts {
+    pub what:NonEmpty<Name>,
+    pub lines:NonEmpty<Row>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum State {
     Held { what:Name, owns:bool, noun:TypeName },
     Reference { what:Name, how:How, to:Name },
     Carrier { what:Keeper, owns:bool, noun:TypeName, borrows:NonEmpty<Loan> },
     Empty { what:Name, may:Certainty },
-    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:Certainty, whole:Option<Name>, until_new:bool },
+    Moved {
+        #[serde(flatten)] first:MovedParts,
+        #[serde(skip_serializing_if="Vec::is_empty")] also:Vec<MovedParts>,
+        may:Certainty, whole:Option<Name>, until_new:bool,
+    },
     Lent(Lending),
     Reserved { by:By, loan:Loan },
     Guard { what:Name },

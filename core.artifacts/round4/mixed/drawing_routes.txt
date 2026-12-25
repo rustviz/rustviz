@@ -1,0 +1,19 @@
+gone-looks-alive        70 times on 32 programs  a line goes on as if a value weren't moved or dropped
+value-looks-gone        65 times on 26 programs  a line looks as if the value were gone
+partly-wrong            65 times on 26 programs  a line looks as if a part were gone
+partly-wrong            47 times on 23 programs  a line doesn't show that a part is gone
+value-not-drawn         84 times on 38 programs  a column is empty
+goes-unsaid              5 times on  3 programs  the tick is missing where a way ends that had the value
+loop-line-short         28 times on 12 programs  a line ends inside a loop whose next pass reads the value
+event-without-dot      135 times on 46 programs  the dot of a move, a loan or a write is missing
+dot-without-event      137 times on 46 programs  a dot says that something is dropped, and nothing is
+dot-on-another-row     130 times on 46 programs  a dot is three rows too low
+triangle-false         103 times on 40 programs  a triangle where a value is only lent or made
+triangle-missing        90 times on 43 programs  the triangle of a drop is missing
+triangle-too-sure       18 times on  9 programs  a hollow triangle is filled
+maybe-unsaid            18 times on  9 programs  a hollow triangle is missing
+arms-on-one-line         7 times on  4 programs  the dots of two arms stand on one lane
+arrival-unsaid          80 times on 39 programs  an arrow leads to another column than the value
+way-broken              12 times on  7 programs  a piece in the middle of a line is missing
+way-impossible          24 times on 15 programs  the end of one way hangs on another's line
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 6.99s

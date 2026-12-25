@@ -1723,10 +1723,10 @@ fn a_variant_without_the_payload_can_skip_each_of_two_moves() {
             let v=&t.vars[col.slot];
             if !v.field || v.root()!=var(t,"pair") {continue;}
             for line in col.lines.iter().flatten() {
-                if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
+                if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[3]);
                     let state=t.state(col.slot,line.point());
-                    assert!(state.possible_move && may.possible());
+                    assert!(t.movement(col.slot,line.point(),&state.lost).unwrap().possible && may.possible());
                     fields.insert(col.slot);
                 }
             }
@@ -1745,9 +1745,9 @@ fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field(
             let v=&t.vars[col.slot];
             if !v.field || v.root()!=var(t,"b1") {continue;}
             for line in col.lines.iter().flatten() {
-                if let Stretch::Here(State::Moved{may,lines,..})=&line.stretch {
+                if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     if lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>()!=[12,13] {continue}
-                    assert!(!t.state(col.slot,line.point()).possible_move && !may.possible());
+                    assert!(!t.movement(col.slot,line.point(),&t.state(col.slot,line.point()).lost).unwrap().possible && !may.possible());
                     count+=1;
                 }
             }
@@ -3660,4 +3660,81 @@ fn the_known_arm_keeps_only_its_surviving_field() {
         assert_eq!(t.vars[c.place].key.projection,[Part::Downcast(0),Part::Field(1)]);
         crate::drawing::project(t).draw(t).unwrap();
     });
+}
+
+#[test]
+fn a_certain_move_of_one_field_proves_loss_of_the_whole() {
+    use rustviz_words::{Stretch, State};
+    for (file, root, member, rows) in [
+        ("or_pattern_nested_let","t","t.0",vec![3]),
+        ("box_payload_whole_move_898","b1","b1.0",vec![12,13]),
+    ] {
+        in_body(file,"main",|t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let c=picture.columns.iter().find(|c|c.slot==var(t,root)).unwrap();
+            let mut cases=0;
+            for line in c.lines.iter().flatten() {
+                let Stretch::Here(State::Moved {first:rustviz_words::MovedParts{what,lines},may,whole,also,..})=&line.stretch else {continue};
+                let evidence=t.state(c.slot,line.point());
+                if !evidence.lost.iter().any(|m|m.place==var(t,member)) ||
+                    !evidence.lost.iter().any(|m|m.place!=var(t,member)) {continue}
+                assert!(also.is_empty() && !may.possible());
+                assert_eq!(whole.as_ref(),Some(&t.vars[c.slot].name));
+                assert_eq!(what.as_slice(),&[t.vars[var(t,member)].name.clone()]);
+                assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),rows);
+                cases+=1;
+            }
+            assert!(cases>0,"{file}");
+        });
+    }
+}
+
+#[test]
+fn definite_parts_keep_their_own_sets_of_lines() {
+    use rustviz_words::{Stretch,State};
+    in_body("rare/mixed_move_lines","different",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let column=picture.columns.iter().find(|c|c.slot==var(t,"t")).unwrap();
+        let mut seen=false;
+        for line in column.lines.iter().flatten() {
+            if t.state(column.slot,line.point()).lost.len()!=3 {continue}
+            let Stretch::Here(State::Moved{first,also,may,whole,..})=&line.stretch else {continue};
+            assert!(!may.possible());
+            assert_eq!(whole.as_ref(),Some(&t.vars[column.slot].name));
+            assert_eq!(first.what.as_slice(),&[t.vars[var(t,"t.0")].name.clone()]);
+            assert_eq!(first.lines.as_slice()[0].number().get(),2);
+            assert_eq!(first.lines.as_slice().len(),1);
+            assert_eq!(also.len(),1);
+            assert_eq!(also[0].what.as_slice(),&[t.vars[var(t,"t.1.1")].name.clone()]);
+            assert_eq!(also[0].lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[4,6]);
+            assert_eq!(line.mark().text().len(),2);
+            seen=true;
+        }
+        assert!(seen);
+    });
+}
+
+#[test]
+fn moving_an_enum_does_not_establish_a_move_from_one_variant() {
+    use rustviz_words::{Stretch,State};
+    for (body, count) in [("variants",2),("sibling",3)] {
+        in_body("rare/mixed_move_lines",body,move|t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let column=picture.columns.iter().find(|c|c.slot==var(t,"t")).unwrap();
+            let mut seen=false;
+            for line in column.lines.iter().flatten() {
+                if t.state(column.slot,line.point()).lost.len()!=count {continue}
+                let Stretch::Here(State::Moved{may,whole,first,also,..})=&line.stretch else {continue};
+                assert_eq!(whole.as_ref(),Some(&t.vars[column.slot].name));
+                assert_eq!(may.possible(),body=="variants");
+                assert!(also.is_empty());
+                if body=="sibling" {
+                    assert_eq!(first.what.as_slice(),&[t.vars[var(t,"t.1")].name.clone()]);
+                    assert_eq!(first.lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[20]);
+                }
+                seen=true;
+            }
+            assert!(seen,"{body}");
+        });
+    }
 }

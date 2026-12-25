@@ -4,7 +4,7 @@
 
 The old `facts` and `account` trees are gone. The new checker and drawing cover all 127 Book programs. The [comparison by expression](core.artifacts/round4/evaluated/README.md) drew all 4,486 test inputs, 220 reader inputs and 62 extra controls. The latest [outside release check](core.artifacts/round4/neutral/release/summary.md) was on 57d. It drew 13,930 of 13,934 accepted programs. Four hit the existing size limit.
 
-**The accuracy goal is still open.** Returning a short-circuit expression now gives the same answer on one or two rows. Reformatting a match can still change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
+**The accuracy goal is still open.** Returning a short-circuit expression now gives the same answer on one or two rows. Reformatting a match can still change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The following links give the results for each stage. The newest checks are just above “How to follow one mark”.
 
 [Scope ends](core.artifacts/round4/boundaries/README.md) now combine distinct drop outcomes at a shared dot, while separate branches keep their individual outcomes. The [nested enum check](core.artifacts/round4/nested/README.md) drew all 4,510 valid generated inputs. The 14 remaining inputs produced the same errors in a separate compiler invocation. [The guarded jump check](core.artifacts/round4/guard/README.md) separates the move and the drop on the two ways out of a guard. All 206 active plugin unit tests passed and three helper tests were ignored.
 
@@ -51,6 +51,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 [The pointer now follows the incoming legs](core.artifacts/round4/incoming/README.md). Chromium reached the middle of all 77 and all 331,503 hover targets on 4,778 pages. All 17,126 remaining pointer reports match silent strokes inside expressions, checked individually against the drawing, its compiler position and the statement gaps. The raw reports remain available.
 
 [Compiler move records](core.artifacts/round4/move-records/README.md) now include the paths and initializations behind each move. Across 4,778 pages, the rest of the decoded archives remained identical. In the main set, four array operands accounted for 82 moves of individual elements. One field of a guarded match had two different inferred lifetimes and the same compiler move path.
+
+[A certain move of one field](core.artifacts/round4/mixed/README.md) now explains why the whole value is unavailable. This cleared all 47 disagreements about partial moves between neighboring columns. The raw count of strokes with other than one sentence rose by 87 in the main set and 2 in the additional set. The new bullets keep different fields with their own lines. All 2,666 compiler copies agreed with the checks. The 315 active unit tests and both drawing damage tests passed.
 
 ## How to follow one mark
 
