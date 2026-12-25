@@ -1,0 +1,131 @@
+{
+ "programs": 120,
+ "calls": 236,
+ "states": {
+  "payload conditional": 39,
+  "payload absent": 89,
+  "field changes": 94,
+  "whole or fields moved": 7,
+  "owner may be absent": 5,
+  "no missing path": 2
+ },
+ "owners": {
+  "local": 164,
+  "argument": 42,
+  "projection": 30
+ },
+ "split": [
+  [
+   [
+    "field changes",
+    "no payload drop",
+    "replacement"
+   ],
+   1
+  ],
+  [
+   [
+    "field changes",
+    "no payload drop",
+    "scope"
+   ],
+   38
+  ],
+  [
+   [
+    "field changes",
+    "payload drop",
+    "replacement"
+   ],
+   2
+  ],
+  [
+   [
+    "field changes",
+    "payload drop",
+    "scope"
+   ],
+   53
+  ],
+  [
+   [
+    "no missing path",
+    "no payload drop",
+    "scope"
+   ],
+   1
+  ],
+  [
+   [
+    "no missing path",
+    "payload drop",
+    "scope"
+   ],
+   1
+  ],
+  [
+   [
+    "owner may be absent",
+    "no payload drop",
+    "scope"
+   ],
+   3
+  ],
+  [
+   [
+    "owner may be absent",
+    "payload drop",
+    "scope"
+   ],
+   2
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "replacement"
+   ],
+   19
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "scope"
+   ],
+   70
+  ],
+  [
+   [
+    "payload conditional",
+    "payload drop",
+    "replacement"
+   ],
+   9
+  ],
+  [
+   [
+    "payload conditional",
+    "payload drop",
+    "scope"
+   ],
+   30
+  ],
+  [
+   [
+    "whole or fields moved",
+    "no payload drop",
+    "scope"
+   ],
+   4
+  ],
+  [
+   [
+    "whole or fields moved",
+    "payload drop",
+    "scope"
+   ],
+   3
+  ]
+ ]
+}

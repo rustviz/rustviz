@@ -1,0 +1,1807 @@
+[
+ {
+  "file": "box_contents_move_string.rs",
+  "function": "main",
+  "before": null,
+  "probe": "s",
+  "expected": "accepted",
+  "span": [
+   92,
+   111
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "box_contents_move_string.rs",
+  "function": "main",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   92,
+   111
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      65,
+      67,
+      "value moved here"
+     ],
+     [
+      true,
+      108,
+      109,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "box_contents_move_string.rs",
+  "function": "main",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   92,
+   112
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      65,
+      67,
+      "value moved here"
+     ],
+     [
+      true,
+      108,
+      110,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "box_contents_move_pattern.rs",
+  "function": "main",
+  "before": null,
+  "probe": "n",
+  "expected": "accepted",
+  "span": [
+   161,
+   180
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "box_contents_move_pattern.rs",
+  "function": "main",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   161,
+   180
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      133,
+      135,
+      "value moved here"
+     ],
+     [
+      true,
+      177,
+      178,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "box_contents_move_pattern.rs",
+  "function": "main",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   161,
+   181
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      133,
+      135,
+      "value moved here"
+     ],
+     [
+      true,
+      177,
+      179,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "box_deref_assign.rs",
+  "function": "main",
+  "before": null,
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   77,
+   96
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "box_deref_assign.rs",
+  "function": "main",
+  "before": null,
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   77,
+   97
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "c15_10_box_string_move.rs",
+  "function": "main",
+  "before": null,
+  "probe": "c",
+  "expected": "accepted",
+  "span": [
+   92,
+   111
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "c15_10_box_string_move.rs",
+  "function": "main",
+  "before": null,
+  "probe": "*c",
+  "expected": "accepted",
+  "span": [
+   92,
+   112
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "c15_10_box_string_move.rs",
+  "function": "main",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   92,
+   111
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      66,
+      67,
+      "value moved here"
+     ],
+     [
+      true,
+      108,
+      109,
+      "value used here after move"
+     ],
+     [
+      false,
+      20,
+      21,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "c15_10_box_string_move.rs",
+  "function": "main",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   92,
+   112
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      66,
+      67,
+      "value moved here"
+     ],
+     [
+      true,
+      108,
+      110,
+      "value used here after move"
+     ],
+     [
+      false,
+      20,
+      21,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "intact",
+  "before": null,
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   95,
+   114
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "intact",
+  "before": null,
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   95,
+   115
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "moved",
+  "before": "let s =",
+  "probe": "&b",
+  "expected": "accepted",
+  "span": [
+   148,
+   168
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "moved",
+  "before": "let s =",
+  "probe": "&*b",
+  "expected": "accepted",
+  "span": [
+   148,
+   169
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "moved",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   177,
+   196
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      160,
+      162,
+      "value moved here"
+     ],
+     [
+      true,
+      193,
+      194,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "moved",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   177,
+   197
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      160,
+      162,
+      "value moved here"
+     ],
+     [
+      true,
+      193,
+      195,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "by_match",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   285,
+   304
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      256,
+      261,
+      "value moved here"
+     ],
+     [
+      true,
+      301,
+      302,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "by_match",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   285,
+   305
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      256,
+      261,
+      "value moved here"
+     ],
+     [
+      true,
+      301,
+      303,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "selected",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   392,
+   411
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      370,
+      372,
+      "value moved here"
+     ],
+     [
+      true,
+      408,
+      409,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "selected",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   392,
+   412
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      370,
+      372,
+      "value moved here"
+     ],
+     [
+      true,
+      408,
+      410,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "both",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   542,
+   561
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      515,
+      517,
+      "value moved here"
+     ],
+     [
+      false,
+      481,
+      483,
+      "value moved here"
+     ],
+     [
+      true,
+      558,
+      559,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "both",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   542,
+   562
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      515,
+      517,
+      "value moved here"
+     ],
+     [
+      false,
+      481,
+      483,
+      "value moved here"
+     ],
+     [
+      true,
+      558,
+      560,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "early",
+  "before": "return;",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   637,
+   656
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      632,
+      634,
+      "value moved here"
+     ],
+     [
+      true,
+      653,
+      654,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "early",
+  "before": "return;",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   637,
+   657
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      632,
+      634,
+      "value moved here"
+     ],
+     [
+      true,
+      653,
+      655,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "early",
+  "before": null,
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   680,
+   699
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "early",
+  "before": null,
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   680,
+   700
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": "*b =",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   756,
+   775
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      752,
+      754,
+      "value moved here"
+     ],
+     [
+      true,
+      772,
+      773,
+      "value used here after move"
+     ]
+    ]
+   ],
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      772,
+      773,
+      "value moved here"
+     ],
+     [
+      true,
+      779,
+      781,
+      "value used here after move"
+     ],
+     [
+      false,
+      707,
+      712,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": "*b =",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   756,
+   776
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      752,
+      754,
+      "value moved here"
+     ],
+     [
+      true,
+      772,
+      774,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": "*b =",
+  "probe": "&b",
+  "expected": "E0382",
+  "span": [
+   756,
+   776
+  ],
+  "errors": [
+   [
+    "E0382",
+    "borrow of moved value: `b`",
+    [
+     [
+      false,
+      752,
+      754,
+      "value moved here"
+     ],
+     [
+      true,
+      772,
+      774,
+      "value borrowed here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": "*b =",
+  "probe": "&*b",
+  "expected": "E0382",
+  "span": [
+   756,
+   777
+  ],
+  "errors": [
+   [
+    "E0382",
+    "borrow of moved value: `*b`",
+    [
+     [
+      false,
+      752,
+      754,
+      "value moved here"
+     ],
+     [
+      true,
+      772,
+      775,
+      "value borrowed here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": null,
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   793,
+   812
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "refilled",
+  "before": null,
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   793,
+   813
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "reset",
+  "before": "b = Box::new",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   864,
+   883
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      859,
+      861,
+      "value moved here"
+     ],
+     [
+      true,
+      880,
+      881,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "reset",
+  "before": "b = Box::new",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   864,
+   884
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      859,
+      861,
+      "value moved here"
+     ],
+     [
+      true,
+      880,
+      882,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "reset",
+  "before": null,
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   918,
+   937
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "reset",
+  "before": null,
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   918,
+   938
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "conditional_fill",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   1061,
+   1080
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      1024,
+      1026,
+      "this reinitialization might get skipped"
+     ],
+     [
+      false,
+      1005,
+      1007,
+      "value moved here"
+     ],
+     [
+      true,
+      1077,
+      1078,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "whole.rs",
+  "function": "conditional_fill",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   1061,
+   1081
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      1024,
+      1026,
+      "this reinitialization might get skipped"
+     ],
+     [
+      false,
+      1005,
+      1007,
+      "value moved here"
+     ],
+     [
+      true,
+      1077,
+      1079,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sibling",
+  "before": null,
+  "probe": "b.tag",
+  "expected": "accepted",
+  "span": [
+   288,
+   311
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sibling",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   288,
+   307
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `b`",
+    [
+     [
+      false,
+      254,
+      260,
+      "value partially moved here"
+     ],
+     [
+      true,
+      304,
+      305,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sibling",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   288,
+   308
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `*b`",
+    [
+     [
+      false,
+      254,
+      260,
+      "value partially moved here"
+     ],
+     [
+      true,
+      304,
+      306,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sibling",
+  "before": null,
+  "probe": "b.name",
+  "expected": "E0382",
+  "span": [
+   288,
+   312
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b.name`",
+    [
+     [
+      false,
+      254,
+      260,
+      "value moved here"
+     ],
+     [
+      true,
+      304,
+      310,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "all_fields",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   445,
+   464
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `b`",
+    [
+     [
+      false,
+      402,
+      405,
+      "value partially moved here"
+     ],
+     [
+      true,
+      461,
+      462,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "all_fields",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   445,
+   465
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `*b`",
+    [
+     [
+      false,
+      402,
+      405,
+      "value partially moved here"
+     ],
+     [
+      true,
+      461,
+      463,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "all_fields",
+  "before": null,
+  "probe": "b.name",
+  "expected": "E0382",
+  "span": [
+   445,
+   469
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b.name`",
+    [
+     [
+      false,
+      396,
+      400,
+      "value moved here"
+     ],
+     [
+      true,
+      461,
+      467,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "all_fields",
+  "before": null,
+  "probe": "b.tag",
+  "expected": "E0382",
+  "span": [
+   445,
+   468
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b.tag`",
+    [
+     [
+      false,
+      402,
+      405,
+      "value moved here"
+     ],
+     [
+      true,
+      461,
+      466,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "conditional_member",
+  "before": null,
+  "probe": "b.tag",
+  "expected": "accepted",
+  "span": [
+   611,
+   634
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "conditional_member",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   611,
+   630
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `b`",
+    [
+     [
+      false,
+      575,
+      581,
+      "value partially moved here"
+     ],
+     [
+      true,
+      627,
+      628,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "conditional_member",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   611,
+   631
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `*b`",
+    [
+     [
+      false,
+      575,
+      581,
+      "value partially moved here"
+     ],
+     [
+      true,
+      627,
+      629,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "conditional_member",
+  "before": null,
+  "probe": "b.name",
+  "expected": "E0382",
+  "span": [
+   611,
+   635
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b.name`",
+    [
+     [
+      false,
+      575,
+      581,
+      "value moved here"
+     ],
+     [
+      true,
+      627,
+      633,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sole_field",
+  "before": null,
+  "probe": "b.n",
+  "expected": "accepted",
+  "span": [
+   727,
+   748
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sole_field",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   727,
+   746
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `b`",
+    [
+     [
+      false,
+      701,
+      707,
+      "value partially moved here"
+     ],
+     [
+      true,
+      743,
+      744,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sole_field",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   727,
+   747
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `*b`",
+    [
+     [
+      false,
+      701,
+      707,
+      "value partially moved here"
+     ],
+     [
+      true,
+      743,
+      745,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "sole_field",
+  "before": null,
+  "probe": "b.name",
+  "expected": "E0382",
+  "span": [
+   727,
+   751
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b.name`",
+    [
+     [
+      false,
+      701,
+      707,
+      "value moved here"
+     ],
+     [
+      true,
+      743,
+      749,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_member",
+  "before": null,
+  "probe": "w.other",
+  "expected": "accepted",
+  "span": [
+   900,
+   925
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_member",
+  "before": null,
+  "probe": "w",
+  "expected": "E0382",
+  "span": [
+   900,
+   919
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `w`",
+    [
+     [
+      false,
+      846,
+      854,
+      "value partially moved here"
+     ],
+     [
+      true,
+      916,
+      917,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_member",
+  "before": null,
+  "probe": "w.inner",
+  "expected": "E0382",
+  "span": [
+   900,
+   925
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `w.inner`",
+    [
+     [
+      false,
+      846,
+      854,
+      "value partially moved here"
+     ],
+     [
+      true,
+      916,
+      923,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_member",
+  "before": null,
+  "probe": "*w.inner",
+  "expected": "E0382",
+  "span": [
+   900,
+   926
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*w.inner`",
+    [
+     [
+      false,
+      846,
+      854,
+      "value moved here"
+     ],
+     [
+      true,
+      916,
+      924,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_one_way",
+  "before": null,
+  "probe": "w.other",
+  "expected": "accepted",
+  "span": [
+   1073,
+   1098
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_one_way",
+  "before": null,
+  "probe": "w",
+  "expected": "E0382",
+  "span": [
+   1073,
+   1092
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `w`",
+    [
+     [
+      false,
+      1033,
+      1041,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1089,
+      1090,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_one_way",
+  "before": null,
+  "probe": "w.inner",
+  "expected": "E0382",
+  "span": [
+   1073,
+   1098
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `w.inner`",
+    [
+     [
+      false,
+      1033,
+      1041,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1089,
+      1096,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "through_one_way",
+  "before": null,
+  "probe": "*w.inner",
+  "expected": "E0382",
+  "span": [
+   1073,
+   1099
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*w.inner`",
+    [
+     [
+      false,
+      1033,
+      1041,
+      "value moved here"
+     ],
+     [
+      true,
+      1089,
+      1097,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "twice",
+  "before": null,
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   1151,
+   1170
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `b`",
+    [
+     [
+      false,
+      1145,
+      1148,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1167,
+      1168,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "twice",
+  "before": null,
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   1151,
+   1171
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `*b`",
+    [
+     [
+      false,
+      1145,
+      1148,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1167,
+      1169,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "fields.rs",
+  "function": "twice",
+  "before": null,
+  "probe": "**b",
+  "expected": "E0382",
+  "span": [
+   1151,
+   1172
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `**b`",
+    [
+     [
+      false,
+      1145,
+      1148,
+      "value moved here"
+     ],
+     [
+      true,
+      1167,
+      1170,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ }
+]
