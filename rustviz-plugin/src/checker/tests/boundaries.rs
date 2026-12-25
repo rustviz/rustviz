@@ -2844,6 +2844,27 @@ fn a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it() {
 }
 
 #[test]
+fn an_end_stands_behind_every_step_at_which_its_loan_is_in_force() {
+    for (file,body,row,says) in [
+        // One way ends the loan before the written use of the other.
+        ("loop_break_borrow_scope_end","main",12,"ra is copied into x. The immutable borrow of a ends here."),
+        ("rv3_release_occurrences","sibling",22,"r moves into q. The mutable borrow of text ends here."),
+        ("basic_ref5","main",5,"z borrows y mutably. z isn’t used after this, so the immutable borrow of x ends here."),
+        // The new borrow comes after the end of the old one. It is only
+        // reserved while its arguments are evaluated.
+        ("rv3_issues/1717_two_phase_alias_read","main",4,"r isn’t used after this, so the immutable borrow of v ends here. push borrows v mutably until it returns."),
+        ("known_bugs/1662_arm_loan_kinds","arms",10,"r isn’t used on this branch, so the mutable borrow of s ends here. v borrows s immutably."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let told=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
+                .filter(|(d,_)|d.row==row).map(|(_,m)|m.text().words()).collect::<Vec<_>>();
+            assert!(told.iter().any(|s|s.contains(says)),"{file} {told:?}");
+        });
+    }
+}
+
+#[test]
 fn a_loan_of_a_loops_test_ends_on_the_row_of_the_test() {
     for (file,body,test,close,says) in [
         ("learner/y45","main",3,9,"last_mut borrows v mutably. The mutable borrow of v may end here."),
@@ -3842,7 +3863,7 @@ fn the_old_element_and_its_replacement_share_the_indexed_column() {
         assert_eq!(t.steps[t.graph.edges[edge].to].dest(), Some(s));
         assert!(!p.columns.iter().any(|x| x.slot == s || x.slot == t.vars[s].root()));
         assert_eq!(event.mark.text().words(), "c moves into v[0].");
-        assert_eq!(dot.text().words(), "The String that v[0] owned is dropped here. [] borrows v mutably. The mutable borrow of v ends here. c moves into v[0].");
+        assert_eq!(dot.text().words(), "The String that v[0] owned is dropped here. [] borrows v mutably. c moves into v[0]. The mutable borrow of v ends here.");
     });
 }
 

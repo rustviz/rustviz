@@ -546,6 +546,15 @@ impl Plan {
                 };
                 (rank,0,false,field)
             });
+            mark.during=mark.causes.iter().filter(|r|!r.data.possible()).filter_map(|r| {
+                let Key::End(i)=r.fact else {return None};
+                let loan=t.relations.ends[i].loan;
+                let another=r.way.is_some() && t.made_again(loan,r.at);
+                Some((r.fact,mark.causes.iter().map(|q|(q.fact,q.at)).filter(|&(fact,at)|match fact {
+                    Key::End(other)=>other!=i && t.relations.ends[other].loan==loan,
+                    _=>!another && t.flow.loans(At::Before(t.takes_effect(at))).iter().any(|l|l.id==loan),
+                }).map(|(fact,_)|fact).collect()))
+            }).collect();
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }

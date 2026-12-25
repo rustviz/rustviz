@@ -282,6 +282,19 @@ impl Table {
             after.tenure!=Tenure::Within && after.state.blocked.is_empty()
     }
 
+    /// The same code makes this borrow again further on. Another pass
+    /// made the one that ends here.
+    pub fn made_again(&self,loan:usize,at:Point)->bool {
+        let (to,made)=(self.graph.at(at),self.borrows[loan].made);
+        to.block==made.block && to.statement_index<made.statement_index
+    }
+
+    /// A borrow can be reserved while its call's arguments are still
+    /// evaluated. It takes effect with the call.
+    pub fn takes_effect(&self,n:Point)->Point {
+        self.steps.get(n).and_then(|s|self.graph.id(self.borrows[s.loan?].activation?)).unwrap_or(n)
+    }
+
     /// A loop's test makes this loan and loses it on its own way out.
     /// The code behind the loop never sees such a loan.
     pub fn ends_in_its_test(&self,i:usize)->bool {

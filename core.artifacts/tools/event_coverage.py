@@ -16,7 +16,7 @@ import evaluations
 from drop_paths import intact_field
 from next_limits import key, Gaps, verify
 from return_evaluation import expressions,identity as expression_id
-from event_sentences import check_sentence_set, event, consequence, replacements
+from event_sentences import check_sentence_set, event, consequence, replacements, sent
 
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
 FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
@@ -425,6 +425,45 @@ def planted(w,uses,asked,release,row,may,cause,note):
             for k in early[:3]:
                 refuse('holder used later',judged(w,uses,asked,dict(release,edge=k),False,cause))
 
+def place(order,told,loan):
+    """Two ends on a line can have the same words, but not the same loan."""
+    return next((k for k,(*s,loans) in enumerate(order) if tuple(s)==told and (loan is None or loan in loans)),None)
+
+def early(order,steps,w):
+    """The certain ends told before a step at which their loan is in force."""
+    found=[]
+    for end,mine in steps:
+        i=end['fact'].get('End')
+        if i is None or mine[3]:continue
+        release=w['releases'][i]
+        a,b=w['locations'][end['at']] if end['at']<len(w['locations']) else (None,0)
+        c,m=w['made'][release['loan']]
+        # The step makes this borrow anew: another pass made the old one.
+        if end.get('way') is not None and a==c and b<m:continue
+        for step,told in steps:
+            if 'End' in step['fact'] or step.get('piece')==end.get('piece'):continue
+            if told[0] in ('OutOfScope','ItsDropped','OldDropped'):continue
+            if not any(release['loan'] in w['active'][e] for e in w['before'][w['effect'].get(step['at'],step['at'])]):continue
+            x,y=place(order,mine,release['loan']),place(order,told,None)
+            if x is None or y is None:continue
+            # A value which leaves its scope stays behind the ends before it.
+            if x<y and not any(t[0] in ('OutOfScope','ItsDropped','OldDropped') for t in order[x:y]):found.append((end['fact'],step['fact'],x,y))
+    return found
+
+def ordered(claims,steps,w,mid,words,note):
+    order=[(t,f,s.get('when'),s.get('may',False),s['claim'][t].get('loans',())) for t,f,s in sent(claims)]
+    for fault in early(order,steps,w):note('error end before a step with its loan',[mid,fault,words])
+    # Tell an end in front of the first step which it has to follow.
+    for end,mine in steps:
+        if 'End' not in end['fact'] or mine[3]:continue
+        x=place(order,mine,w['releases'][end['fact']['End']]['loan'])
+        for step,told in steps:
+            y=place(order,told,None)
+            if x is None or y is None or y>=x:continue
+            wrong=[*order[:y],order[x],*order[y:x],*order[x+1:]]
+            if any(q==step['fact'] for _,q,*_ in early(wrong,[(end,mine),(step,told)],w)):note('rejected planted end before a step with its loan')
+            else:note('an end may stand before a step without its loan')
+
 def sign_events(q,ids,svg):
     # Index by the complete witness, including body, operand and jump,
     # never by the row or the symbol on the sign.
@@ -503,6 +542,13 @@ def check(f):
         returned[w['body']]=expressions(w,d['marks']['list'],note) if 'expression_ends' in w else {}
         uses[w['body']]=Uses(w,raw[w['body']])
         survive[w['body']]=survivors(w,raw[w['body']],evaluations.Audit(w,note,raw[w['body']]),note)
+        w['made']={l['loan']:l['at'] for l in raw[w['body']]['loans']}
+        # A two-phase borrow is only reserved until its call.
+        at={tuple(x):n for n,x in enumerate(w['locations'])}
+        w['effect']={at[tuple(l['at'])]:at[tuple(l['activate'])] for l in raw[w['body']]['loans']
+                     if l.get('activate') and tuple(l['at']) in at and tuple(l['activate']) in at}
+        w['before']=defaultdict(set)
+        for e,(_,b) in enumerate(w['edges']):w['before'][b].add(e)
         gaps=Gaps(w,raw[w['body']])
         projection=proofs(w,raw[w['body']],gaps,note)
         if 'evaluations' in w:
@@ -548,6 +594,7 @@ def check(f):
         for body,part in item['reason']['parts']:
             if body not in tables:continue
             w,results,gaps=tables[body]
+            steps=[]
             # Independently verify the second possible reason for an
             # omission, a part which has no column and drops on some
             # visits only. Keep every replacement check unchanged.
@@ -640,6 +687,7 @@ def check(f):
                             wanted.append((tag,key(dict(fields,what=a)),when,may))
                             note('additional exclusive projection',[mid,a])
                     wanted.append((tag,key(fields),when,may))
+                    steps.append((r,wanted[-1]))
                     # The only scope consequence has exactly the parent's
                     # certainty and case. Demand both claims separately.
                     leaves=ev['what'].get('Leaves')
@@ -657,6 +705,7 @@ def check(f):
                     if not verify(stops,label,after) or label and label[0] not in words:
                         note('error continuation '+reason,[*ref,stops,after,label])
                     else:note(('possible ' if may else 'plain ')+reason,ref)
+            if item['kind']=='Dot':ordered(claims,steps,w,mid,words,note)
         check_sentence_set(wanted,claims,mid,note)
     return counts,examples
 

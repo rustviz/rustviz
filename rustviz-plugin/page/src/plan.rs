@@ -214,6 +214,10 @@ pub struct Mark {
     pub following: BTreeMap<usize, Following>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub omitted: BTreeSet<Key>,
+    /// What takes place here while a loan that ends for certain is
+    /// still in force, by the release.
+    #[serde(skip)]
+    pub during: BTreeMap<Key, BTreeSet<Key>>,
 }
 impl Mark {
     /// One notch for the consequence at this place. A separate
@@ -272,7 +276,19 @@ impl Mark {
                 _ => (hi, 0, Reverse(lo)),
             }
         });
-        facts.into_iter()
+        // Ways on one row need not follow the source. An end stands behind
+        // every step at which its loan is in force, but always before a
+        // value leaves. It waits only for what is written after it.
+        let leaves = |r: &Reason| matches!(r.data, Fact::Event { what: Event::Leaves { .. } | Event::Destruction(_), .. });
+        let waits = |i: usize, j: usize| i < j && facts[i].piece != facts[j].piece &&
+            self.during.get(&facts[i].fact).is_some_and(|d| d.contains(&facts[j].fact)) &&
+            !facts[i..=j].iter().any(|r| leaves(r));
+        let mut left: Vec<_> = (0..facts.len()).collect();
+        let mut order = Vec::with_capacity(left.len());
+        while let Some(k) = left.iter().position(|&i| !left.iter().any(|&j| waits(i, j))) {
+            order.push(facts[left.remove(k)]);
+        }
+        order.into_iter()
     }
     pub fn text(&self) -> Caption {
         Self::together(std::iter::once(self))
