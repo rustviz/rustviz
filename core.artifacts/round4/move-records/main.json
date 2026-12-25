@@ -9,6 +9,7 @@
     "init NonPanicPathOnly": 61862,
     "exact operand indices": 120454,
     "nonexact operands": 1246,
+    "individually paired": 120537,
     "same path distinct type": 1,
     "subslice operands": 4,
     "subslice elements": 82

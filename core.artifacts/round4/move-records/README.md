@@ -13,7 +13,7 @@ The [guarded stock update](guarded.json) showed a second difference. At `bb24[6]
 | [Main](main.json) (4,706 pages) | 11,903 | 246,187 | 120,537 | 214,832 | 120,454 | 1,246 |
 | [Extra](rare.json) (72 pages) | 245 | 2,634 | 1,256 | 1,855 | 1,256 | 10 |
 
-The original decoded exports matched on all 4,778 pages after removing the new field. The main group has 4 split operands accounting for 82 elements and 1 more move with a different inferred region. Together with the 120,454 direct matches they account for all 120,537 non-storage records. The other 1,241 operands without a direct index have no corresponding move out. The 72 additional programs have 10 such operands.
+Each of the 121,793 non-storage indices matched one operand occurrence. The check compares the multiplicity of every index within its own body. The original decoded exports matched on all 4,778 pages after removing the new field. The main group has 4 split operands accounting for 82 elements and 1 more move with a different inferred region. Together with the 120,454 direct matches they account for all 120,537 non-storage records. The other 1,241 operands without a direct index have no corresponding move out. The 72 additional programs have 10 such operands.
 
 ## Reading the archive
 

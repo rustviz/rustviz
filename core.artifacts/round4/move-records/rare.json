@@ -8,6 +8,7 @@
     "init Deep": 2003,
     "init NonPanicPathOnly": 485,
     "exact operand indices": 1256,
+    "individually paired": 1256,
     "nonexact operands": 10
   },
   "errors": []

@@ -47,6 +47,7 @@ def verify(data, events, count):
             assert not p["projection"]
         else:
             assert paths[parent][1] != p and within(paths[parent][1], p)
+    mentioned = Counter()
     by_place = defaultdict(list)
     for i, (at, j, dead) in enumerate(data["moves"]):
         count["storage dead" if dead else "move outs"] += 1
@@ -75,6 +76,7 @@ def verify(data, events, count):
         ids = by_place.get((at, key(p)), [])
         assert e["move_out"] == [i for i in ids if i not in canonical[n]], e
         assert sorted(e["move_out"] + canonical[n]) == ids, e
+        mentioned.update(ids)
         count["exact operand indices"] += len(e["move_out"])
         if e["k"] == "Move" and not e["move_out"]:
             count["nonexact operands"] += 1
@@ -84,7 +86,14 @@ def verify(data, events, count):
                 members = elements(p, paths)
                 for part in members:
                     assert by_place.get((at, key(part))), (e, part)
+                    mentioned.update(by_place[at, key(part)])
                 count["subslice elements"] += len(members)
+
+    # Check multiplicities as well as the total. An extra association
+    # must never balance a move that has no operand.
+    expected = Counter(i for i, (_, _, dead) in enumerate(data["moves"]) if not dead)
+    assert expected == mentioned, (expected - mentioned, mentioned - expected)
+    count["individually paired"] += sum(mentioned.values())
 
 
 def compare(job):
