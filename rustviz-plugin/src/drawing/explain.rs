@@ -103,10 +103,10 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
         rules.push(rule);
     }
     let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
-    if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
+    if v.ty.reference==Some(How::Shared) {
         add(Declaration::ImmutableReference { target:point_to(v) });
     }
-    else if v.ty.reference.is_some() && !v.ty.pointee_copy {
+    else if v.ty.reference==Some(How::Mutable) && !v.ty.pointee_copy {
         add(Declaration::BehindReference { target:point_to(v) });
     }
     if v.ty.indexed_noncopy { add(Declaration::ThroughIndex { index:"i".into() }); }

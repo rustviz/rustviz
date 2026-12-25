@@ -4249,23 +4249,21 @@ fn borrowing_a_captured_owner_says_borrows_not_reborrows() {
 }
 
 #[test]
-fn shared_reference_header_does_not_certify_read_only_across_interior_mutability_or_opaque_types() {
+fn every_shared_reference_header_forbids_reassignment_and_mutable_borrows() {
     for (fixture,body,name) in [
         ("inline/brief_conditions_a_deep_pointer_does_not_certify_read_only","f","r"),
         ("inline/brief_conditions_atomic_store_is_legal_through_a_shared_pointer","f","r"),
         ("interior_mut_opaque","main","r"),
+        ("book/c10_03_trait_impl","<Tweet as Summary>::summarize","self"),
     ] {
         in_body(fixture,body,|t| {
             let s=var(t,name);
             let h=header_for(t,s);
+            assert!(h.contains(&format!("{name} is an immutable reference, so you can’t reassign what {name} points to or borrow it mutably.")),"{fixture}: {h}");
             assert!(!h.contains("only read"),"{fixture}: {h}");
-            assert!(h.contains("can’t be moved out through"),"{fixture}: {h}");
+            assert!(!h.contains("can’t be moved out through"),"{fixture}: {h}");
         });
     }
-    in_body("book/c10_03_trait_impl","<Tweet as Summary>::summarize",|t| {
-        let s=var(t,"self");
-        assert!(header_for(t,s).contains("you can only read what self points to."));
-    });
 }
 
 #[test]

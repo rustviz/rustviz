@@ -89,7 +89,7 @@ wordings! {
     15 IfOld "If {x} still owns a {T}, that is dropped here."
     16 NotMut "{x} isn't mut, so you can't reassign it or borrow it mutably."
     16 AlreadyAssigned "{x} isn't mut and may already have its value, so you can't assign to it."
-    16 ImmutableReference "{r} is an immutable reference, so you can only read {place}."
+    16 ImmutableReference "{r} is an immutable reference, so you can't reassign {place} or borrow it mutably."
     16 BehindReference "{place} can't be moved out through {r}."
     16 Index "{v}[{i}] can't be moved out of {v}."
     16 HasDrop "{T} has its own Drop, so its parts can't be moved out."

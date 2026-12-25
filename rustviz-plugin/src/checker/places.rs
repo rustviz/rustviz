@@ -37,7 +37,6 @@ pub(crate) struct Type {
     pub assignment_type: Option<TypeName>,
     pub reference: Option<How>,
     pub pointee_copy: bool,
-    pub pointee_freeze: bool,
     pub indexed_noncopy: bool,
     pub outer: Option<usize>,
     pub mutable_inside: bool,
@@ -312,77 +311,6 @@ impl<'tcx> ty::TypeFolder<TyCtxt<'tcx>> for Spelling<'tcx> {
     }
 }
 
-/// True only when no shared-access mutation is reachable through `x`,
-/// including across heap indirections (`Box`, `Rc`, `Arc`, `Vec`, ...),
-/// nested references, local struct fields, or opaque trait/generic types.
-/// Recursive type cycles (e.g. `Box<Node>`) are accepted once visited.
-fn deeply_frozen<'tcx>(
-    tcx: TyCtxt<'tcx>,
-    env: ty::TypingEnv<'tcx>,
-    x: Ty<'tcx>,
-    depth: usize,
-    seen: &mut std::collections::HashSet<Ty<'tcx>>,
-) -> bool {
-    if depth == 0 || x.has_escaping_bound_vars() {
-        return false;
-    }
-    let x = tcx.erase_and_anonymize_regions(x);
-    if !(x.is_trivially_freeze() || tcx.is_freeze_raw(env.as_query_input(x))) {
-        return false;
-    }
-    if !seen.insert(x) {
-        return true;
-    }
-    match *x.kind() {
-        ty::Bool
-        | ty::Char
-        | ty::Int(_)
-        | ty::Uint(_)
-        | ty::Float(_)
-        | ty::Str
-        | ty::Never
-        | ty::FnDef(..)
-        | ty::FnPtr(..) => true,
-        ty::Ref(_, inner, _)
-        | ty::Array(inner, _)
-        | ty::Slice(inner)
-        | ty::Pat(inner, _) => deeply_frozen(tcx, env, inner, depth - 1, seen),
-        ty::Tuple(elems) => elems
-            .iter()
-            .all(|e| deeply_frozen(tcx, env, e, depth - 1, seen)),
-        ty::Adt(def, args) => {
-            args.types()
-                .all(|a| deeply_frozen(tcx, env, a, depth - 1, seen))
-                && (!def.did().is_local()
-                    || def.all_fields().all(|f| {
-                        let raw = tcx.type_of(f.did).instantiate(tcx, args);
-                        let field_ty = tcx
-                            .try_normalize_erasing_regions(env, raw)
-                            .unwrap_or_else(|_| raw.skip_norm_wip());
-                        deeply_frozen(tcx, env, field_ty, depth - 1, seen)
-                    }))
-        }
-        ty::Closure(_, args) => {
-            deeply_frozen(tcx, env, args.as_closure().tupled_upvars_ty(), depth - 1, seen)
-        }
-        ty::CoroutineClosure(_, args) => deeply_frozen(
-            tcx,
-            env,
-            args.as_coroutine_closure().tupled_upvars_ty(),
-            depth - 1,
-            seen,
-        ),
-        ty::Coroutine(_, args) => deeply_frozen(
-            tcx,
-            env,
-            args.as_coroutine().tupled_upvars_ty(),
-            depth - 1,
-            seen,
-        ),
-        _ => false,
-    }
-}
-
 fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     let mut regions = BTreeSet::new();
     tcx.for_each_free_region(&ty, |r| {
@@ -427,19 +355,11 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
     // query the Freeze trait there, including on a reference's target.
     let frozen = |x:Ty<'tcx>| traits && tcx.lang_items().freeze_trait().is_some()
         && (x.is_trivially_freeze() || tcx.is_freeze_raw(env.as_query_input(x)));
-    let (pointee_copy,pointee_freeze) = match *t.kind() {
-        ty::Ref(_,x,_) => (
-            copies(x),
-            traits
-                && tcx.lang_items().freeze_trait().is_some()
-                && deeply_frozen(tcx, env, x, 32, &mut std::collections::HashSet::new()),
-        ),
-        _ => (false,false),
-    };
+    let pointee_copy = matches!(*t.kind(), ty::Ref(_, x, _) if copies(x));
     let indexed_noncopy = matches!(*t.kind(), ty::Array(x,_) | ty::Slice(x) if !copies(x));
     let spelling = Spelling(tcx).spell(t);
     Type {
-        pointee_copy, pointee_freeze, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
+        pointee_copy, indexed_noncopy, noun, reference, outer, has_destructor,nameable_parts,
         copy: copies(t),
         assignment_type: if traits && reference!=Some(How::Mutable) && !matches!(
             t.kind(),ty::Str|ty::Slice(_)|ty::Dynamic(..)|ty::Foreign(_)|ty::Error(_)|ty::Never

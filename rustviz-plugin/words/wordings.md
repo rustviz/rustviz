@@ -107,7 +107,7 @@ The page uses 24 kinds and 93 wordings. Each line is one wording. Braces stand f
 **16. Allowed at all**
 - {x} isn't mut, so you can't reassign it or borrow it mutably.
 - {x} isn't mut and may already have its value, so you can't assign to it.
-- {r} is an immutable reference, so you can only read {place}.
+- {r} is an immutable reference, so you can't reassign {place} or borrow it mutably.
 - {place} can't be moved out through {r}.
 - {v}[{i}] can't be moved out of {v}.
 - {T} has its own Drop, so its parts can't be moved out.
