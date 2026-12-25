@@ -248,13 +248,20 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
                     t.cleanup[i].frequency==Frequency::Always=>"drop",
                 _=>p.tag,
             };
-            let exit=match p.why.fact {
-                Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
-                Key::FieldEnd(i)=>l::Occurs::Only(t.cleanup[t.field_ends[i].cleanup].jump),
-                _=>l::Occurs::Every,
+            let mut add=|exit| {
+                g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
+                pins[c].push(p.why.clone());
             };
-            g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });
-            pins[c].push(p.why.clone());
+            match p.why.fact {
+                Key::Cleanup(i)|Key::Member(i)=>add(l::Occurs::Only(t.cleanup[i].jump)),
+                Key::FieldEnd(i)=>add(l::Occurs::Only(t.cleanup[t.field_ends[i].cleanup].jump)),
+                Key::Access(_)|Key::Scope(..) if matches!(p.why.data,Fact::Event {what:Event::Leaves {..},..})=>{
+                    if let Some(visits)=t.scope_visits(p.slot,p.at) {
+                        for jump in visits {add(l::Occurs::Only(jump));}
+                    } else {add(l::Occurs::Every);}
+                }
+                _=>add(l::Occurs::Every),
+            }
         }
     }
     Ok(Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default() })

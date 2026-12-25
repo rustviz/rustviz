@@ -8368,3 +8368,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:27:18Z Name the lenders of a container only when they reach it together
 2026-12-25T23:27:18Z 54fa02101d36ad36ab50f00e5dc6c4d746253b4d Name the lenders of a container only when they reach it together
 2026-12-25T23:39:25Z Require a path through the actual call argument before naming lenders of a result
+2026-12-25T23:39:25Z e1556675d743b3017f046baeca9f41cdf85483a6 Require a path through the actual call argument before naming lenders of a result
+2026-12-25T23:42:51Z 96a 360 tests passed. Removed exactly 10/2/3 bad scope exits on controls/focus/extra, 30 compiler trials. Main SIGTERM after 737 files, restarted in resume96a.
+2026-12-25T23:47:26Z Only end bindings and temporaries on the exits that entered them

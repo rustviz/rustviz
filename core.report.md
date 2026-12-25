@@ -84,6 +84,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Reference results](core.artifacts/round5/call-inputs/README.md) now use the call's own inputs. A lifetime tie through an indirect store counts only with evidence on every path. On the main pages all 2,220 earlier receipt claims stayed, and six panels regained 14 container intervals with named lenders. Compared with the combined branch, the decrease in independently traceable pairs is now 37. The 63 receipt and 24 line or bracket cases that this walk cannot trace have separate compiler evidence. All 359 active library tests passed.
 
+[Early exits](core.artifacts/round5/exits/README.md) now use the evidence for the jump being drawn. The change removed the predicted 71 scope causes on 62 main pages and three more in the extra set. It kept all 23 bare declarations. On a line with two `?` expressions the text was correct but one of its highlights was wrong. The 30 compiler trials agreed and all 360 active tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

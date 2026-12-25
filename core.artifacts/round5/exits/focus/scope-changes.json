@@ -1,0 +1,125 @@
+{
+ "counts": {
+  "other entrance review": 2
+ },
+ "after": {},
+ "affected": 2,
+ "expected": 2,
+ "removed": 2,
+ "added": 0,
+ "review": 0,
+ "failures": {},
+ "before": [
+  {
+   "name": "question_map_err",
+   "line": "let n = text.parse::<i32>().map_err(|e| AppError::Parse(e.to_string()))?;",
+   "bare": false,
+   "case": {
+    "mark": "n@b3_p0@L7:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "age",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 29,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      127,
+      128
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      127,
+      128
+     ]
+    }
+   }
+  },
+  {
+   "name": "question_map_err_returns_input",
+   "line": "let port: u16 = text.parse().map_err(|_| format!(\"{text} is not a port\"))?;",
+   "bare": false,
+   "case": {
+    "mark": "port@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "read_port",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "port",
+    "part": null,
+    "at": [
+     19,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 38,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      60,
+      64
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      60,
+      64
+     ]
+    }
+   }
+  }
+ ],
+ "remaining": []
+}

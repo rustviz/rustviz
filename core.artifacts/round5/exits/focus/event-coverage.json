@@ -1,0 +1,1388 @@
+{
+  "counts": {
+    "an end may stand before a step without its loan": [
+      1,
+      1
+    ],
+    "avoiding path": [
+      14,
+      2
+    ],
+    "certain sign on companion": [
+      60,
+      6
+    ],
+    "change of join True to False": [
+      60,
+      6
+    ],
+    "change of lane On each pass to When ? succeeds": [
+      1,
+      1
+    ],
+    "evaluation avoiding path": [
+      4,
+      2
+    ],
+    "evaluation bindings checked before projection": [
+      55,
+      6
+    ],
+    "evaluation lane On each pass": [
+      1,
+      1
+    ],
+    "evaluation lane When ? returns early": [
+      9,
+      4
+    ],
+    "evaluation lane When ? succeeds": [
+      4,
+      3
+    ],
+    "evaluation lane limits domain": [
+      3,
+      3
+    ],
+    "evaluation no avoiding path": [
+      162,
+      6
+    ],
+    "evaluation operation with joined inputs": [
+      2,
+      1
+    ],
+    "evaluation rejected end on no path": [
+      7,
+      2
+    ],
+    "evaluation several instructions False": [
+      26,
+      6
+    ],
+    "evaluation variable outlives variant test": [
+      1,
+      1
+    ],
+    "evaluation visits checked against the compiler": [
+      179,
+      6
+    ],
+    "expression result, row possible False": [
+      2,
+      1
+    ],
+    "from row False to operation True": [
+      1,
+      1
+    ],
+    "from row True to operation False": [
+      14,
+      1
+    ],
+    "lane On each pass": [
+      2,
+      1
+    ],
+    "lane When ? returns early": [
+      9,
+      4
+    ],
+    "lane When ? succeeds": [
+      3,
+      3
+    ],
+    "lane limits domain": [
+      9,
+      4
+    ],
+    "no avoiding path": [
+      150,
+      6
+    ],
+    "one return on every exit": [
+      1,
+      1
+    ],
+    "plain away or inside": [
+      4,
+      1
+    ],
+    "plain no lending": [
+      9,
+      2
+    ],
+    "possible end, continuation told by its lines": [
+      4,
+      2
+    ],
+    "rejected added may": [
+      316,
+      6
+    ],
+    "rejected definite end on some paths": [
+      3,
+      2
+    ],
+    "rejected end on no path": [
+      6,
+      2
+    ],
+    "rejected lost may": [
+      3,
+      2
+    ],
+    "rejected missing and repeated result": [
+      2,
+      1
+    ],
+    "rejected planted arm of another row on the edge": [
+      2,
+      1
+    ],
+    "rejected planted certain end, one way keeps the loan": [
+      4,
+      2
+    ],
+    "rejected planted end before a step with its loan": [
+      2,
+      1
+    ],
+    "rejected planted holder used later": [
+      13,
+      2
+    ],
+    "rejected planted possible end, no way keeps the loan": [
+      13,
+      2
+    ],
+    "release on every way": [
+      8,
+      2
+    ],
+    "release with a surviving way": [
+      3,
+      2
+    ],
+    "several instructions False": [
+      25,
+      6
+    ],
+    "several instructions True": [
+      3,
+      2
+    ],
+    "unprojected scope": [
+      73,
+      6
+    ],
+    "variable outlives variant test": [
+      1,
+      1
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          9,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          15,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "change of join True to False": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          [
+            "{\"Access\":{\"at\":1,\"index\":0}}",
+            null
+          ],
+          6,
+          2
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          [
+            "{\"Access\":{\"at\":12,\"index\":1}}",
+            null
+          ],
+          17,
+          7
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          [
+            "{\"Access\":{\"at\":21,\"index\":0}}",
+            null
+          ],
+          7,
+          11
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          [
+            "{\"Access\":{\"at\":1,\"index\":0}}",
+            null
+          ],
+          2,
+          2
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          [
+            "{\"Access\":{\"at\":1,\"index\":0}}",
+            null
+          ],
+          6,
+          2
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          [
+            "{\"Access\":{\"at\":63,\"index\":1}}",
+            null
+          ],
+          6,
+          32
+        ]
+      ]
+    ],
+    "change of lane On each pass to When ? succeeds": [
+      [
+        "question_map_err_in_loop",
+        [
+          [
+            "{\"Access\":{\"at\":86,\"index\":0}}",
+            null
+          ],
+          6,
+          29
+        ]
+      ]
+    ],
+    "evaluation avoiding path": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          8,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          9,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation lane On each pass": [
+      [
+        "question_map_err_in_loop",
+        [
+          14,
+          7,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":14,\"projection\":[]},\"text\":\"word\",\"var\":\"word\"}}}"
+            ],
+            1
+          ]
+        ]
+      ]
+    ],
+    "evaluation lane When ? returns early": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          26,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            2
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          null,
+          38,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\",\"producer\":\"?\"}}"
+            ],
+            0
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          2,
+          31,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"sum\",\"var\":\"sum\"}"
+            ],
+            2
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          42,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            0
+          ]
+        ]
+      ]
+    ],
+    "evaluation lane When ? succeeds": [
+      [
+        "question_map_err",
+        [
+          2,
+          11,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            1
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          15,
+          19,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            3
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          2,
+          17,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"u16\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"port\",\"var\":\"port\"}}}"
+            ],
+            1
+          ]
+        ]
+      ]
+    ],
+    "evaluation lane limits domain": [
+      [
+        "question_map_err",
+        [
+          2,
+          11,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            1
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          15,
+          19,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            3
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          2,
+          17,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"u16\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"port\",\"var\":\"port\"}}}"
+            ],
+            1
+          ]
+        ]
+      ]
+    ],
+    "evaluation no avoiding path": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"bool\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Order\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"order\",\"var\":\"order\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"words\",\"var\":\"words\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"String\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation several instructions False": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          21,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          1,
+          3,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"order\",\"var\":\"order\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          26,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"r\",\"var\":\"r\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          6,
+          7,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":6,\"projection\":[]},\"text\":\"the temporary Result<i32, String>\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          1,
+          16,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          37,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation variable outlives variant test": [
+      [
+        "enums_matches_before_move",
+        [
+          14,
+          {
+            "at": 14,
+            "blocks": [
+              12
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Along": 13
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 11,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 1,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 0
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ]
+    ],
+    "expression result, row possible False": [
+      [
+        "enums_matches_before_move",
+        [
+          "return>caller@L13:arrow:return",
+          [
+            "{\"Access\":{\"at\":23,\"index\":0}}",
+            null
+          ],
+          "An Option is returned to the caller.",
+          12
+        ]
+      ]
+    ],
+    "from row False to operation True": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          [
+            "{\"End\":0}",
+            null
+          ],
+          12,
+          8
+        ]
+      ]
+    ],
+    "from row True to operation False": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          [
+            "{\"Scope\":[43,1]}",
+            23
+          ],
+          9,
+          21
+        ]
+      ]
+    ],
+    "lane On each pass": [
+      [
+        "question_map_err_in_loop",
+        [
+          14,
+          3,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"immutable reference\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":14,\"projection\":[]},\"text\":\"word\",\"var\":\"word\"}}}"
+            ],
+            "On each pass"
+          ]
+        ]
+      ]
+    ],
+    "lane When ? returns early": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          45,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          null,
+          7,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\",\"producer\":\"?\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          2,
+          4,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"sum\",\"var\":\"sum\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          2,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ]
+    ],
+    "lane When ? succeeds": [
+      [
+        "question_map_err",
+        [
+          2,
+          7,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          15,
+          4,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"i32\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":15,\"projection\":[]},\"text\":\"n\",\"var\":\"n\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          2,
+          2,
+          [
+            [
+              "receipt",
+              "{\"Into\":{\"noun\":\"u16\",\"supply\":\"Value\",\"what\":{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"port\",\"var\":\"port\"}}}"
+            ],
+            "When ? succeeds"
+          ]
+        ]
+      ]
+    ],
+    "lane limits domain": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          45,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          null,
+          7,
+          [
+            [
+              "receipt",
+              "{\"Caller\":{\"noun\":\"Result\",\"producer\":\"?\"}}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          2,
+          4,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"sum\",\"var\":\"sum\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          2,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          1,
+          5,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"bool\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"c\",\"var\":\"c\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          1,
+          6,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Order\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"order\",\"var\":\"order\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          6,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"words\",\"var\":\"words\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"immutable reference\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"String\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "one return on every exit": [
+      [
+        "enums_matches_before_move",
+        [
+          1,
+          [
+            23,
+            29
+          ]
+        ]
+      ]
+    ],
+    "plain away or inside": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          "r>s@L8:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "r isn’t used on this branch, so the immutable borrow of s ends here.",
+          12
+        ]
+      ]
+    ],
+    "plain no lending": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          "r>s@L9:arrow:static_die",
+          [
+            "{\"End\":1}",
+            null
+          ],
+          "r isn’t used after this, so the immutable borrow of s ends here.",
+          9
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          "n@b5_p1>r@L16:arrow:static_die",
+          [
+            "{\"End\":10}",
+            null
+          ],
+          "n isn’t used after this, so the immutable borrow of r ends here.",
+          16
+        ]
+      ]
+    ],
+    "release on every way": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          9,
+          0
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          16,
+          0
+        ]
+      ]
+    ],
+    "release with a surviving way": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          3,
+          8,
+          0
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          15,
+          0
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          15,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          1,
+          8,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"order\",\"var\":\"order\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          19,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"r\",\"var\":\"r\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          6,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":6,\"projection\":[]},\"text\":\"the temporary Result<i32, String>\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          1,
+          2,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"text\",\"var\":\"text\"}"
+            ],
+            "When ? returns early"
+          ]
+        ]
+      ]
+    ],
+    "several instructions True": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          2,
+          9,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":2,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          1,
+          15,
+          [
+            [
+              "release",
+              0
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "arm_value_after_early_exit_1501",
+        [
+          "c@b3_p0@L15:dot:owner_go_out_of_scope",
+          [
+            "{\"Scope\":[43,1]}",
+            null
+          ],
+          "c goes out of scope.",
+          15
+        ]
+      ],
+      [
+        "enums_matches_before_move",
+        [
+          "order@L8:dot:owner_go_out_of_scope",
+          [
+            "{\"Scope\":[21,1]}",
+            11
+          ],
+          "order goes out of scope. The Order it owns is dropped here.",
+          8
+        ]
+      ],
+      [
+        "question_map_err",
+        [
+          "n@b3_p0@L12:dot:owner_go_out_of_scope",
+          [
+            "{\"Access\":{\"at\":55,\"index\":0}}",
+            null
+          ],
+          "n goes out of scope.",
+          12
+        ]
+      ],
+      [
+        "question_map_err_in_loop",
+        [
+          "sum@L4:dot:owner_go_out_of_scope",
+          [
+            "{\"Access\":{\"at\":104,\"index\":0}}",
+            75
+          ],
+          "When ? returns early, sum goes out of scope.",
+          4
+        ]
+      ],
+      [
+        "question_map_err_match",
+        [
+          "e@L2:dot:borrow+owner_go_out_of_scope+parameter",
+          [
+            "{\"Scope\":[4,2]}",
+            null
+          ],
+          "The caller moves a ParseIntError into e. to_string borrows e immutably until it returns. e goes out of scope.",
+          2
+        ]
+      ],
+      [
+        "question_map_err_returns_input",
+        [
+          "text@b3_p0@L2:dot:borrow+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[101,1]}",
+            38
+          ],
+          "parse borrows text immutably until it returns. map_err borrows text immutably until it returns. When ? returns early, text goes out of scope; the String it owns is dropped here.",
+          2
+        ]
+      ]
+    ],
+    "variable outlives variant test": [
+      [
+        "enums_matches_before_move",
+        [
+          14,
+          {
+            "at": 14,
+            "blocks": [
+              12
+            ],
+            "destructor": false,
+            "frequency": "Sometimes",
+            "guarded": true,
+            "in_parts": false,
+            "inputs": [
+              [
+                {
+                  "Along": 13
+                },
+                {
+                  "absent": false,
+                  "ever": true,
+                  "partial": false,
+                  "present": true,
+                  "stored": true
+                }
+              ]
+            ],
+            "jump": 11,
+            "ladder": "Sometimes",
+            "member": false,
+            "moves": [],
+            "original": "Sometimes",
+            "owner": [
+              {
+                "local": 1,
+                "projection": []
+              },
+              "Always"
+            ],
+            "owner_inputs": [
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ],
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "downcast": 0
+                },
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "replaced": false,
+            "variants": [
+              0,
+              1
+            ],
+            "whole": {
+              "local": 1,
+              "projection": []
+            }
+          }
+        ]
+      ]
+    ]
+  },
+  "files": 6
+}

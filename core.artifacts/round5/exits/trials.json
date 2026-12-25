@@ -1,0 +1,374 @@
+[
+ {
+  "case": "choice",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:bool,b:bool)->i32 { let n=if a {  return 10 } else { 1 }; if b {  return 20; } n }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "choice",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:bool,b:bool)->i32 { let n=if a { let _check=&n; return 10 } else { 1 }; if b {  return 20; } n }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    52,
+    53,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "choice",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:bool,b:bool)->i32 { let n=if a {  return 10 } else { 1 }; if b { let _check=&n; return 20; } n }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "declared",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:bool,b:bool)->i32 { let n:i32; if a {  return 10; } n=1; if b {  return 20; } n }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "declared",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:bool,b:bool)->i32 { let n:i32; if a { let _check=&n; return 10; } n=1; if b {  return 20; } n }",
+  "inserted": "let _check=&n;",
+  "expected": "E0381",
+  "observed": [
+   [
+    "E0381",
+    "used binding `n` is possibly-uninitialized",
+    56,
+    58,
+    "&n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "declared",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:bool,b:bool)->i32 { let n:i32; if a {  return 10; } n=1; if b { let _check=&n; return 20; } n }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "owned",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:bool,b:bool)->String { let n=if a {  return String::new() } else { String::from(\"yes\") }; if b {  return String::new(); } n }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "owned",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:bool,b:bool)->String { let n=if a { let _check=&n; return String::new() } else { String::from(\"yes\") }; if b {  return String::new(); } n }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    55,
+    56,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "owned",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:bool,b:bool)->String { let n=if a {  return String::new() } else { String::from(\"yes\") }; if b { let _check=&n; return String::new(); } n }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "else",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:Option<String>,b:bool)->Option<String> { let Some(n)=a else {  return None; }; if b {  return None; } Some(n) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "else",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:Option<String>,b:bool)->Option<String> { let Some(n)=a else { let _check=&n; return None; }; if b {  return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    81,
+    82,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "else",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:Option<String>,b:bool)->Option<String> { let Some(n)=a else {  return None; }; if b { let _check=&n; return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "question",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=({  a })?; if b {  return None; } Some(n) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "question",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=({ let _check=&n; a })?; if b {  return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    63,
+    64,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "question",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=({  a })?; if b { let _check=&n; return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "match",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=match a {Some(v)=>v,None=>{  return None }}; if b {  return None; } Some(n) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "match",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=match a {Some(v)=>v,None=>{ let _check=&n; return None }}; if b {  return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    88,
+    89,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "match",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let n=match a {Some(v)=>v,None=>{  return None }}; if b { let _check=&n; return None; } Some(n) }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let pair=(1,({  a })?); if b {  return None; } Some(pair.0) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let pair=(1,({ let _check=&pair; a })?); if b {  return None; } Some(pair.0) }",
+  "inserted": "let _check=&pair;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `pair` in this scope",
+    69,
+    73,
+    "pair"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "tuple",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let pair=(1,({  a })?); if b { let _check=&pair; return None; } Some(pair.0) }",
+  "inserted": "let _check=&pair;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "binding",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let (n,t)=(1,({  a })?); if b {  return None; } Some(n+t) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "binding",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let (n,t)=(1,({ let _check=&n; a })?); if b {  return None; } Some(n+t) }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    70,
+    71,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "binding",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(a:Option<u32>,b:bool)->Option<u32> { let (n,t)=(1,({  a })?); if b { let _check=&n; return None; } Some(n+t) }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(mut a:bool,b:bool)->i32 { loop { let n=if a {  break 10 } else { 1 }; if b {  break n; } a=true; } }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "loop",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(mut a:bool,b:bool)->i32 { loop { let n=if a { let _check=&n; break 10 } else { 1 }; if b {  break n; } a=true; } }",
+  "inserted": "let _check=&n;",
+  "expected": "E0425",
+  "observed": [
+   [
+    "E0425",
+    "cannot find value `n` in this scope",
+    63,
+    64,
+    "n"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "loop",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(mut a:bool,b:bool)->i32 { loop { let n=if a {  break 10 } else { 1 }; if b { let _check=&n; break n; } a=true; } }",
+  "inserted": "let _check=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "shadow",
+  "tall": false,
+  "point": "control",
+  "source": "fn f(n:String,a:Option<u32>,b:bool)->Option<u32> { let n=({  a })?; if b {  return None; } Some(n) }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "shadow",
+  "tall": false,
+  "point": "before",
+  "source": "fn f(n:String,a:Option<u32>,b:bool)->Option<u32> { let n=({ let _check:&String=&n; a })?; if b {  return None; } Some(n) }",
+  "inserted": "let _check:&String=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "shadow",
+  "tall": false,
+  "point": "after",
+  "source": "fn f(n:String,a:Option<u32>,b:bool)->Option<u32> { let n=({  a })?; if b { let _check:&u32=&n; return None; } Some(n) }",
+  "inserted": "let _check:&u32=&n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

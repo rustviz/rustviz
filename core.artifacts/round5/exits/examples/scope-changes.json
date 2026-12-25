@@ -1,0 +1,701 @@
+{
+ "counts": {
+  "other entrance review": 10,
+  "other entrance bare": 1
+ },
+ "after": {
+  "other entrance bare": 1
+ },
+ "affected": 2,
+ "expected": 10,
+ "removed": 10,
+ "added": 0,
+ "review": 0,
+ "failures": {},
+ "before": [
+  {
+   "name": "arm",
+   "line": "let n = if a {",
+   "bare": false,
+   "case": {
+    "mark": "n@b3_p0@L6:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "give",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     9,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 4,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       2,
+       0
+      ]
+     ],
+     [
+      [
+       2,
+       0
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      46,
+      47
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      46,
+      47
+     ]
+    }
+   }
+  },
+  {
+   "name": "arm",
+   "line": "let n = v?;",
+   "bare": false,
+   "case": {
+    "mark": "n@b5_p2@L18:dot:acquire+owner_go_out_of_scope",
+    "body": 5,
+    "fn": "read",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      410,
+      411
+     ],
+     "line": 18,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      410,
+      411
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let n = if a { return 10; } else { 1 };",
+   "bare": false,
+   "case": {
+    "mark": "n@b3_p0@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "take",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     5,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 4,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       2,
+       0
+      ]
+     ],
+     [
+      [
+       2,
+       0
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      43,
+      44
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      43,
+      44
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let text = if a { return 10; } else { String::new() };",
+   "bare": false,
+   "case": {
+    "mark": "text@L7:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "owner",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "text",
+    "part": null,
+    "at": [
+     8,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 4,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       2,
+       0
+      ]
+     ],
+     [
+      [
+       2,
+       0
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      155,
+      159
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      155,
+      159
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let n: i32;",
+   "bare": true,
+   "case": {
+    "mark": "n@b5_p1@L13:dot:owner_go_out_of_scope",
+    "body": 5,
+    "fn": "empty",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     5,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       2,
+       3
+      ]
+     ],
+     [
+      [
+       2,
+       3
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      298,
+      299
+     ],
+     "line": 12,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      298,
+      299
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let n = x? + n;",
+   "bare": false,
+   "case": {
+    "mark": "n₂@L19:dot:acquire+owner_go_out_of_scope",
+    "body": 6,
+    "fn": "shadow",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n₂",
+    "part": null,
+    "at": [
+     10,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 23,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       0
+      ]
+     ],
+     [
+      [
+       7,
+       0
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      441,
+      442
+     ],
+     "line": 19,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      441,
+      442
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let n = if a { break 10; } else { 1 };",
+   "bare": false,
+   "case": {
+    "mark": "n@b8_p3@L30:dot:acquire+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "repeated",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     7,
+     0
+    ],
+    "visit": [
+     3,
+     0
+    ],
+    "jump": 6,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       0
+      ]
+     ],
+     [
+      [
+       4,
+       0
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      698,
+      699
+     ],
+     "line": 30,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      698,
+      699
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "pair@L24:dot:acquire+owner_go_out_of_scope",
+    "body": 7,
+    "fn": "part",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "pair",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 24,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       10,
+       4
+      ]
+     ],
+     [
+      [
+       10,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      567,
+      571
+     ],
+     "line": 24,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      567,
+      571
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "pair@L24:dot:acquire+owner_go_out_of_scope",
+    "body": 7,
+    "fn": "part",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "pair",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     11,
+     4
+    ],
+    "jump": 54,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       10,
+       4
+      ]
+     ],
+     [
+      [
+       10,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      567,
+      571
+     ],
+     "line": 24,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      567,
+      571
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "pair.0@L24:dot:acquire+owner_go_out_of_scope",
+    "body": 7,
+    "fn": "part",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Scope",
+    "name": "pair",
+    "part": {
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "pair.0",
+     "var": "pair"
+    },
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 24,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       10,
+       4
+      ]
+     ],
+     [
+      [
+       10,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      567,
+      571
+     ],
+     "line": 24,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      567,
+      571
+     ]
+    }
+   }
+  },
+  {
+   "name": "early",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "pair.0@L24:dot:acquire+owner_go_out_of_scope",
+    "body": 7,
+    "fn": "part",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Scope",
+    "name": "pair",
+    "part": {
+     "place": {
+      "local": 4,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "pair.0",
+     "var": "pair"
+    },
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     11,
+     4
+    ],
+    "jump": 54,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       10,
+       4
+      ]
+     ],
+     [
+      [
+       10,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      567,
+      571
+     ],
+     "line": 24,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      567,
+      571
+     ]
+    }
+   }
+  }
+ ],
+ "remaining": [
+  {
+   "name": "early",
+   "line": "let n: i32;",
+   "bare": true,
+   "case": {
+    "mark": "n@b5_p1@L13:dot:owner_go_out_of_scope",
+    "body": 5,
+    "fn": "empty",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     5,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       2,
+       3
+      ]
+     ],
+     [
+      [
+       2,
+       3
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      298,
+      299
+     ],
+     "line": 12,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      298,
+      299
+     ]
+    }
+   }
+  }
+ ]
+}

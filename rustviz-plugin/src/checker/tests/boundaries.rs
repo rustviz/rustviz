@@ -4831,3 +4831,21 @@ fn loans_live_in_other_values_cannot_supply_a_reference_result() {
         });
     }
 }
+
+#[test]
+fn one_storage_dead_can_be_inside_only_one_of_the_bindings() {
+    in_body("learner/question_map_err","age",|t| {
+        let n=var(t,"n");
+        let close=t.steps.iter().enumerate().find_map(|(i,step)|
+            (step.uses.iter().any(|u|u.slot==n && u.op==Operation::Close)
+                && t.source.cleanup.get(&i).is_some_and(|v|v.len()>1)).then_some(i)).unwrap();
+        assert!(t.in_scope(n,At::Before(close)));
+        let seen=t.scope_visits(n,close).unwrap().map(|p|t.source.row(p.unwrap())).collect::<Vec<_>>();
+        assert_eq!(seen,[9]);
+        assert_eq!(dot_rows(t,"n","scope"),[9,12]);
+    });
+    for (body,rows) in [("take",&[3,5][..]),("empty",&[13,15,17][..])] {
+        in_body("../../core.artifacts/round5/exits/controls/early",body,move |t|
+            assert_eq!(dot_rows(t,"n","scope"),rows));
+    }
+}

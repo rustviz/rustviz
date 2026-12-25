@@ -1,0 +1,28 @@
+{
+ "counts": {
+  "Access": 31,
+  "Cleanup": 13,
+  "Scope": 69,
+  "causes": 113,
+  "definition reaches visit": 102,
+  "exit marks": 95,
+  "marks with jump": 61,
+  "of part": 4,
+  "other entrance": 11,
+  "with jump": 73
+ },
+ "files": 2,
+ "programs": {
+  "Access": 2,
+  "Cleanup": 2,
+  "Scope": 2,
+  "causes": 2,
+  "definition reaches visit": 2,
+  "exit marks": 2,
+  "marks with jump": 2,
+  "of part": 1,
+  "other entrance": 2,
+  "with jump": 2
+ },
+ "review": 2
+}

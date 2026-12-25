@@ -1,0 +1,32 @@
+{
+ "counts": {
+  "Access": 20379,
+  "Cleanup": 17032,
+  "FieldEnd": 1948,
+  "Scope": 10507,
+  "causes": 49866,
+  "definition reaches visit": 49772,
+  "exit marks": 30456,
+  "marks with jump": 4185,
+  "no assignment": 33,
+  "of part": 4870,
+  "other entrance": 61,
+  "with jump": 6920
+ },
+ "files": 4706,
+ "programs": {
+  "Access": 4330,
+  "Cleanup": 4106,
+  "FieldEnd": 719,
+  "Scope": 2693,
+  "causes": 4610,
+  "definition reaches visit": 4610,
+  "exit marks": 4610,
+  "marks with jump": 1060,
+  "no assignment": 31,
+  "of part": 1042,
+  "other entrance": 52,
+  "with jump": 1060
+ },
+ "review": 82
+}

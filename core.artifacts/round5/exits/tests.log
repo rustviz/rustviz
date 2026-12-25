@@ -1,0 +1,6 @@
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+test checker::tests::boundaries::one_storage_dead_can_be_inside_only_one_of_the_bindings ... ok
+test checker::tests::boundaries::returning_from_the_initializer_never_enters_the_binding ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 287 filtered out; finished in 2.75s
+test result: ok. 285 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 13.12s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

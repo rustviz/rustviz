@@ -1,0 +1,171 @@
+{
+ "counts": {
+  "other entrance review": 2,
+  "no assignment review": 1
+ },
+ "after": {},
+ "affected": 3,
+ "expected": 3,
+ "removed": 3,
+ "added": 0,
+ "review": 0,
+ "failures": {},
+ "before": [
+  {
+   "name": "option_arm_cleanup",
+   "line": "let mut q1 = may_get(flag)?;",
+   "bare": false,
+   "case": {
+    "mark": "q1@L4:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "run",
+    "slot": 6,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "q1",
+    "part": null,
+    "at": [
+     23,
+     0
+    ],
+    "visit": [
+     11,
+     4
+    ],
+    "jump": 36,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       10,
+       2
+      ]
+     ],
+     [
+      [
+       10,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      242,
+      248
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      242,
+      248
+     ]
+    }
+   }
+  },
+  {
+   "name": "two_question_exits",
+   "line": "let mut q1 = may_fail(flag)?;",
+   "bare": false,
+   "case": {
+    "mark": "q1@L6:dot:acquire+owner_go_out_of_scope",
+    "body": 17,
+    "fn": "run",
+    "slot": 8,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "q1",
+    "part": null,
+    "at": [
+     56,
+     0
+    ],
+    "visit": [
+     14,
+     4
+    ],
+    "jump": 42,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       13,
+       2
+      ]
+     ],
+     [
+      [
+       13,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      374,
+      380
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      374,
+      380
+     ]
+    }
+   }
+  },
+  {
+   "name": "two_ways_out",
+   "line": "a?; b?;",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@L24:dot:acquire+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "residual",
+    "slot": 11,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     16,
+     1
+    ],
+    "visit": [
+     11,
+     4
+    ],
+    "jump": 45,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      653,
+      655
+     ],
+     "line": 24,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      653,
+      655
+     ]
+    }
+   }
+  }
+ ],
+ "remaining": []
+}

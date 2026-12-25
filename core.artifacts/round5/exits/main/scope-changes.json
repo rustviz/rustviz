@@ -1,0 +1,5954 @@
+{
+ "counts": {
+  "other entrance review": 59,
+  "no assignment bare": 21,
+  "no assignment review": 12,
+  "other entrance bare": 2
+ },
+ "after": {
+  "no assignment bare": 21,
+  "other entrance bare": 2
+ },
+ "affected": 62,
+ "expected": 71,
+ "removed": 71,
+ "added": 0,
+ "review": 0,
+ "failures": {},
+ "before": [
+  {
+   "name": "book__x15_question_in_main_style",
+   "line": "let x: i32 = a.parse()?;",
+   "bare": false,
+   "case": {
+    "mark": "x@L4:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "sum",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 30,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      95,
+      96
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      95,
+      96
+     ]
+    }
+   }
+  },
+  {
+   "name": "borrow_through_aggregate_1340",
+   "line": "let p5 = nested(s5)?;",
+   "bare": false,
+   "case": {
+    "mark": "p5@L85:dot:acquire+owner_go_out_of_scope",
+    "body": 47,
+    "fn": "via_try",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "p5",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 38,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2286,
+      2288
+     ],
+     "line": 85,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2286,
+      2288
+     ]
+    }
+   }
+  },
+  {
+   "name": "borrow_through_aggregate_1340",
+   "line": "let p5 = nested(s5)?;",
+   "bare": false,
+   "case": {
+    "mark": "p5.text@L85:dot:acquire+ref_go_out_of_scope",
+    "body": 47,
+    "fn": "via_try",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Scope",
+    "name": "p5",
+    "part": {
+     "place": {
+      "local": 2,
+      "projection": [
+       {
+        "field": 0
+       }
+      ]
+     },
+     "text": "p5.text",
+     "var": "p5"
+    },
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 38,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2286,
+      2288
+     ],
+     "line": 85,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2286,
+      2288
+     ]
+    }
+   }
+  },
+  {
+   "name": "c3__shop_checkout",
+   "line": "let bought = pay(book, &mut wallet)?;",
+   "bare": false,
+   "case": {
+    "mark": "bought@L19:dot:acquire+owner_go_out_of_scope",
+    "body": 7,
+    "fn": "shopping",
+    "slot": 6,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "bought",
+    "part": null,
+    "at": [
+     39,
+     0
+    ],
+    "visit": [
+     10,
+     4
+    ],
+    "jump": 43,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       9,
+       2
+      ]
+     ],
+     [
+      [
+       9,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      485,
+      491
+     ],
+     "line": 19,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      485,
+      491
+     ]
+    }
+   }
+  },
+  {
+   "name": "c4__box_expression",
+   "line": "let divisor = eval(b)?;",
+   "bare": false,
+   "case": {
+    "mark": "divisor@L12:dot:acquire+owner_go_out_of_scope",
+    "body": 15,
+    "fn": "eval",
+    "slot": 28,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "divisor",
+    "part": null,
+    "at": [
+     47,
+     0
+    ],
+    "visit": [
+     28,
+     4
+    ],
+    "jump": 69,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       27,
+       2
+      ]
+     ],
+     [
+      [
+       27,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      295,
+      302
+     ],
+     "line": 12,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      295,
+      302
+     ]
+    }
+   }
+  },
+  {
+   "name": "d__generic_07_parse_list",
+   "line": "let numbers: Vec<i32> = parse_list(&line)?;",
+   "bare": false,
+   "case": {
+    "mark": "numbers@L16:dot:acquire+owner_go_out_of_scope",
+    "body": 6,
+    "fn": "main",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "numbers",
+    "part": null,
+    "at": [
+     45,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 31,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      430,
+      437
+     ],
+     "line": 16,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      430,
+      437
+     ]
+    }
+   }
+  },
+  {
+   "name": "d__parser_04_split_words",
+   "line": "let key = words.next()?.to_string();",
+   "bare": false,
+   "case": {
+    "mark": "key@b11_p0@L9:dot:acquire+owner_go_out_of_scope",
+    "body": 11,
+    "fn": "parse",
+    "slot": 13,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "key",
+    "part": null,
+    "at": [
+     40,
+     0
+    ],
+    "visit": [
+     14,
+     4
+    ],
+    "jump": 63,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       13,
+       5
+      ]
+     ],
+     [
+      [
+       13,
+       5
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      179,
+      182
+     ],
+     "line": 9,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      179,
+      182
+     ]
+    }
+   }
+  },
+  {
+   "name": "d__stack_06_brackets",
+   "line": "let open = match stack.pop() {",
+   "bare": false,
+   "case": {
+    "mark": "open@L10:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "is_balanced",
+    "slot": 27,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "open",
+    "part": null,
+    "at": [
+     41,
+     0
+    ],
+    "visit": [
+     24,
+     0
+    ],
+    "jump": 112,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       25,
+       2
+      ]
+     ],
+     [
+      [
+       25,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      215,
+      219
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      215,
+      219
+     ]
+    }
+   }
+  },
+  {
+   "name": "deferred_init_one_branch",
+   "line": "let unused: i32;",
+   "bare": true,
+   "case": {
+    "mark": "unused@L15:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "unused",
+    "part": null,
+    "at": [
+     13,
+     1
+    ],
+    "visit": [
+     13,
+     1
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      225,
+      231
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      225,
+      231
+     ]
+    }
+   }
+  },
+  {
+   "name": "e2__question_read_settings",
+   "line": "let width: u32 = width.parse().map_err(|_| String::from(\"bad width\"))?;",
+   "bare": false,
+   "case": {
+    "mark": "width₂@L6:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "read_size",
+    "slot": 26,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "width₂",
+    "part": null,
+    "at": [
+     42,
+     0
+    ],
+    "visit": [
+     24,
+     4
+    ],
+    "jump": 116,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       23,
+       2
+      ]
+     ],
+     [
+      [
+       23,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      249,
+      254
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      249,
+      254
+     ]
+    }
+   }
+  },
+  {
+   "name": "e3__question_main_result",
+   "line": "let x = x.trim().parse()?;",
+   "bare": false,
+   "case": {
+    "mark": "x₂@L9:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "parse_point",
+    "slot": 14,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x₂",
+    "part": null,
+    "at": [
+     25,
+     0
+    ],
+    "visit": [
+     15,
+     4
+    ],
+    "jump": 75,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       14,
+       2
+      ]
+     ],
+     [
+      [
+       14,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      207,
+      208
+     ],
+     "line": 9,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      207,
+      208
+     ]
+    }
+   }
+  },
+  {
+   "name": "edition2024__progen_1906_2711_45_oracle_usable",
+   "line": "let n = len_opt(p.get_a())?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L21:dot:acquire+owner_go_out_of_scope",
+    "body": 10,
+    "fn": "run",
+    "slot": 9,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     13,
+     4
+    ],
+    "jump": 67,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       12,
+       2
+      ]
+     ],
+     [
+      [
+       12,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      355,
+      356
+     ],
+     "line": 21,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      355,
+      356
+     ]
+    }
+   }
+  },
+  {
+   "name": "edition2024__rv3_1907_shared_row_reservation",
+   "line": "let s4 = o?;",
+   "bare": false,
+   "case": {
+    "mark": "s4@b9_p0@L18:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "run",
+    "slot": 19,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "s4",
+    "part": null,
+    "at": [
+     78,
+     0
+    ],
+    "visit": [
+     10,
+     4
+    ],
+    "jump": 62,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       9,
+       2
+      ]
+     ],
+     [
+      [
+       9,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      346,
+      348
+     ],
+     "line": 18,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      346,
+      348
+     ]
+    }
+   }
+  },
+  {
+   "name": "edition2024__rv3_1969_00108",
+   "line": "let n2 = len_opt(longest(&s, &s))?;",
+   "bare": false,
+   "case": {
+    "mark": "n2@L18:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "run",
+    "slot": 24,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n2",
+    "part": null,
+    "at": [
+     52,
+     0
+    ],
+    "visit": [
+     17,
+     4
+    ],
+    "jump": 105,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       16,
+       2
+      ]
+     ],
+     [
+      [
+       16,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      478,
+      480
+     ],
+     "line": 18,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      478,
+      480
+     ]
+    }
+   }
+  },
+  {
+   "name": "exit_maybe_moved_1194",
+   "line": "bar()?;",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@L86:dot:acquire+owner_go_out_of_scope",
+    "body": 10,
+    "fn": "in_arm",
+    "slot": 11,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     23,
+     1
+    ],
+    "visit": [
+     16,
+     4
+    ],
+    "jump": 62,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      1721,
+      1727
+     ],
+     "line": 86,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1721,
+      1727
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__corpus_txfix27_line_numbers_are_the_panels",
+   "line": "let n = o?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "first_long",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     32,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 25,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      126,
+      127
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      126,
+      127
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__drop_glyphs_an_early_return_without_a_value_keeps_the_notch_at_the_bra",
+   "line": "let n = send(s)?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L7:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "f",
+    "slot": 6,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 78,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      181,
+      182
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      181,
+      182
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__drop_glyphs_an_implicit_failure_exit_on_a_shared_receipt_is_plain",
+   "line": "if let Some(s) = a && check!(b).is_empty() {",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "test",
+    "slot": 7,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     23,
+     1
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 32,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      136,
+      145
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [
+      [
+       "crate0::{{expn2}}",
+       "check"
+      ]
+     ],
+     "span": [
+      36,
+      39
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__earlier_questions_the_line_is_behind_the_earlier_question",
+   "line": "let x;",
+   "bare": true,
+   "case": {
+    "mark": "x@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "f",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     17,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 23,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ],
+      [
+       8,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ],
+      [
+       8,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      63,
+      64
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      63,
+      64
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__earlier_questions_top_2",
+   "line": "let first = items.pop()?;",
+   "bare": false,
+   "case": {
+    "mark": "first@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "chained",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "first",
+    "part": null,
+    "at": [
+     50,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 21,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      63,
+      68
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      63,
+      68
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__enum_stack_machine",
+   "line": "let b = stack.pop()?;",
+   "bare": false,
+   "case": {
+    "mark": "b@L13:dot:acquire+owner_go_out_of_scope",
+    "body": 11,
+    "fn": "run",
+    "slot": 19,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "b",
+    "part": null,
+    "at": [
+     53,
+     0
+    ],
+    "visit": [
+     22,
+     4
+    ],
+    "jump": 126,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       21,
+       2
+      ]
+     ],
+     [
+      [
+       21,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      316,
+      317
+     ],
+     "line": 13,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      316,
+      317
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__enum_stack_machine",
+   "line": "let b = stack.pop()?;",
+   "bare": false,
+   "case": {
+    "mark": "b₂@L18:dot:acquire+owner_go_out_of_scope",
+    "body": 11,
+    "fn": "run",
+    "slot": 43,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "b₂",
+    "part": null,
+    "at": [
+     52,
+     0
+    ],
+    "visit": [
+     38,
+     4
+    ],
+    "jump": 119,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       37,
+       2
+      ]
+     ],
+     [
+      [
+       37,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      480,
+      481
+     ],
+     "line": 18,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      480,
+      481
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__geometry_routes_moved_exit_init",
+   "line": "let s: String;",
+   "bare": true,
+   "case": {
+    "mark": "s@L3:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "test",
+    "slot": 3,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "s",
+    "part": null,
+    "at": [
+     21,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 33,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      71,
+      72
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      71,
+      72
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__geometry_routes_terminal_path_staged_operand",
+   "line": "let l = x?;",
+   "bare": false,
+   "case": {
+    "mark": "l@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "run",
+    "slot": 5,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "l",
+    "part": null,
+    "at": [
+     31,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      91,
+      92
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      91,
+      92
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__geometry_routes_through_drop_early_residual_before_a_move",
+   "line": "let l = x?;",
+   "bare": false,
+   "case": {
+    "mark": "l@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "run",
+    "slot": 5,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "l",
+    "part": null,
+    "at": [
+     33,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      106,
+      107
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      106,
+      107
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__guarded_exits_a_generic_operand_need_not_own_a_resource",
+   "line": "let left = a?;",
+   "bare": false,
+   "case": {
+    "mark": "left@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pair",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "left",
+    "part": null,
+    "at": [
+     25,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      66,
+      70
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      66,
+      70
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__historical_claims_conditional_and_unconditional_field_moves_finish_dif",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Option<String>@L2:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "run",
+    "slot": 6,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Option<String>",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      123,
+      125
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      123,
+      125
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__historical_claims_the_first_try_enables_the_second_move",
+   "line": "(a, b) = (oa?, ob?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Guard@L5:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "f",
+    "slot": 9,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Guard",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 20,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      181,
+      184
+     ],
+     "line": 5,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      181,
+      184
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__late_else_late_else_if_value_bypasses_a_continue",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L11:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 17,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     30,
+     0
+    ],
+    "visit": [
+     24,
+     4
+    ],
+    "jump": 113,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      89,
+      95
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      89,
+      95
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_before_a_return_ends_there",
+   "line": "let winner: String;",
+   "bare": true,
+   "case": {
+    "mark": "winner@L13:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "guess",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "winner",
+    "part": null,
+    "at": [
+     28,
+     0
+    ],
+    "visit": [
+     28,
+     0
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      48,
+      54
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      48,
+      54
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_before_an_outer_continue_ends_there",
+   "line": "let winner: String;",
+   "bare": true,
+   "case": {
+    "mark": "winner@L15:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "guess",
+    "slot": 15,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "winner",
+    "part": null,
+    "at": [
+     35,
+     0
+    ],
+    "visit": [
+     35,
+     0
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      105,
+      111
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      105,
+      111
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_goes_on_past_two_arms_that_only_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L6:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     1,
+     1
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_goes_on_past_two_arms_that_only_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L5:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     4,
+     1
+    ],
+    "jump": 13,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_a_match_arm_that_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L7:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 16,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_an_else_that_continues",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L8:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "all",
+    "slot": 13,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     21,
+     0
+    ],
+    "visit": [
+     16,
+     4
+    ],
+    "jump": 56,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      61,
+      67
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      61,
+      67
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_an_else_that_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L8:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 31,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      43,
+      49
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      43,
+      49
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__opt_parse_point",
+   "line": "let x = left.trim().parse().ok()?;",
+   "bare": false,
+   "case": {
+    "mark": "x@L10:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "Point::parse",
+    "slot": 13,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     26,
+     0
+    ],
+    "visit": [
+     15,
+     4
+    ],
+    "jump": 76,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       14,
+       2
+      ]
+     ],
+     [
+      [
+       14,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      179,
+      180
+     ],
+     "line": 10,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      179,
+      180
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__partial_rails_possible_first_and_definite_second_moves_leave_no_readab",
+   "line": "let pair = (x?, y?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Result<String,_String>@L2:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "run",
+    "slot": 6,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Result<String, String>",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      144,
+      146
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      144,
+      146
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_a_bare_declaration_is_in_scope_even_when_uninitialize",
+   "line": "let count = check?;",
+   "bare": false,
+   "case": {
+    "mark": "count@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "later",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "count",
+    "part": null,
+    "at": [
+     9,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 27,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      80,
+      85
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      80,
+      85
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_bare_let_before_an_enum_match",
+   "line": "let user;",
+   "bare": true,
+   "case": {
+    "mark": "user@L12:dot:owner_go_out_of_scope",
+    "body": 11,
+    "fn": "session_user",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "user",
+    "part": null,
+    "at": [
+     18,
+     0
+    ],
+    "visit": [
+     4,
+     0
+    ],
+    "jump": 7,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      113,
+      117
+     ],
+     "line": 8,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      113,
+      117
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_definite_drop_on_return_only_proves_the_option",
+   "line": "let left = a?;",
+   "bare": false,
+   "case": {
+    "mark": "left@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "join_boxes",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "left",
+    "part": null,
+    "at": [
+     28,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      90,
+      94
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      90,
+      94
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_exit_before_destructuring_assignment_keeps_the_uneval",
+   "line": "(a, b) = (oa?, ob?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Guard@L7:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "replace_both",
+    "slot": 9,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Guard",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 20,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      193,
+      196
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      193,
+      196
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_explicit_exit_inside_the_initializer",
+   "line": "let x = match a {",
+   "bare": false,
+   "case": {
+    "mark": "x@L5:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "stop",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     12,
+     0
+    ],
+    "visit": [
+     3,
+     1
+    ],
+    "jump": 6,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      65,
+      66
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      65,
+      66
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_move_then_test",
+   "line": "if let Some(s) = a && check!(b).is_empty() {",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@L3:dot:acquire+borrow+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "test",
+    "slot": 7,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     22,
+     1
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 32,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      136,
+      145
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [
+      [
+       "crate0::{{expn2}}",
+       "check"
+      ]
+     ],
+     "span": [
+      36,
+      39
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_question_then_return_of_the_bound_value",
+   "line": "let fb = a?;",
+   "bare": false,
+   "case": {
+    "mark": "fb@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "first",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "fb",
+    "part": null,
+    "at": [
+     11,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      56,
+      58
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      56,
+      58
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_shared_end_in_a_nested_block",
+   "line": "let entry = o?;",
+   "bare": false,
+   "case": {
+    "mark": "entry@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "both",
+    "slot": 6,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "entry",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 29,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      100,
+      105
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      100,
+      105
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_shared_end_with_later_explicit_return",
+   "line": "let token = o?;",
+   "bare": false,
+   "case": {
+    "mark": "token@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "read_value",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "token",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 18,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      72,
+      77
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      72,
+      77
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_shared_end_with_later_explicit_return_2",
+   "line": "let value = a?;",
+   "bare": false,
+   "case": {
+    "mark": "value@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "many",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "value",
+    "part": null,
+    "at": [
+     55,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 25,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      68,
+      73
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      68,
+      73
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_two_question_marks_on_one_line_use_the_initializer",
+   "line": "let x = a?; let y = b?;",
+   "bare": false,
+   "case": {
+    "mark": "x@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "both",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 25,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       4,
+       2
+      ]
+     ],
+     [
+      [
+       4,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      65,
+      66
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      65,
+      66
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_unassigned_name_at_a_nested_match_return",
+   "line": "let out;",
+   "bare": true,
+   "case": {
+    "mark": "out@L6:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "decode",
+    "slot": 3,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "out",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     10,
+     0
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      64,
+      67
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      64,
+      67
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__slot_loans_both_written_questions_end_the_same_parameter",
+   "line": "let pair = (y?, x?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Vec<u8>@L2:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "run",
+    "slot": 6,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Vec<u8>",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      102,
+      104
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      102,
+      104
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__tooltip_question_path_destructuring_waits_for_both_successes",
+   "line": "(a, b) = (oa?, ob?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Guard@L6:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "replace_both",
+    "slot": 9,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Guard",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 20,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      192,
+      195
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      192,
+      195
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__tooltip_question_path_repeated_with_hidden_source",
+   "line": "let _x = p?;",
+   "bare": false,
+   "case": {
+    "mark": "_x@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "run",
+    "slot": 16,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "_x",
+    "part": null,
+    "at": [
+     23,
+     0
+    ],
+    "visit": [
+     15,
+     4
+    ],
+    "jump": 62,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       14,
+       2
+      ]
+     ],
+     [
+      [
+       14,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      151,
+      153
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      151,
+      153
+     ]
+    }
+   }
+  },
+  {
+   "name": "join_type_wording",
+   "line": "let s;",
+   "bare": true,
+   "case": {
+    "mark": "s@b4_p1@L13:dot:owner_go_out_of_scope",
+    "body": 4,
+    "fn": "initialized",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "s",
+    "part": null,
+    "at": [
+     11,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      196,
+      197
+     ],
+     "line": 11,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      196,
+      197
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1594_let_else_one_line_binds_at_join",
+   "line": "let n;",
+   "bare": true,
+   "case": {
+    "mark": "n@b14_p1@L96:dot:acquire+owner_go_out_of_scope",
+    "body": 14,
+    "fn": "assigned_in_arm",
+    "slot": 4,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     3,
+     3
+    ],
+    "visit": [
+     3,
+     0
+    ],
+    "jump": 14,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      2919,
+      2920
+     ],
+     "line": 94,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2919,
+      2920
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1699_try_projected_place",
+   "line": "let x = (*b)?;",
+   "bare": false,
+   "case": {
+    "mark": "x@L41:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "copy_payloads",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     37,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 31,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1148,
+      1149
+     ],
+     "line": 41,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1148,
+      1149
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1699_try_projected_place",
+   "line": "let y;",
+   "bare": true,
+   "case": {
+    "mark": "y@L44:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "copy_payloads",
+    "slot": 15,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "y",
+    "part": null,
+    "at": [
+     35,
+     0
+    ],
+    "visit": [
+     14,
+     4
+    ],
+    "jump": 72,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       13,
+       4
+      ]
+     ],
+     [
+      [
+       13,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1219,
+      1220
+     ],
+     "line": 43,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1219,
+      1220
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1699_try_projected_place",
+   "line": "let z = (*shared)?;",
+   "bare": false,
+   "case": {
+    "mark": "z@L45:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "copy_payloads",
+    "slot": 24,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "z",
+    "part": null,
+    "at": [
+     34,
+     0
+    ],
+    "visit": [
+     20,
+     4
+    ],
+    "jump": 104,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       19,
+       2
+      ]
+     ],
+     [
+      [
+       19,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1256,
+      1257
+     ],
+     "line": 45,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1256,
+      1257
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1699_try_projected_place",
+   "line": "drop(((*left)?, (*right)?));",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@L78:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 14,
+    "fn": "same_row_tries",
+    "slot": 9,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     28,
+     1
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 32,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      2306,
+      2314
+     ],
+     "line": 78,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2306,
+      2314
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__async_question_never_run",
+   "line": "let a = read_number(&left).await?;",
+   "bare": false,
+   "case": {
+    "mark": "a@L8:dot:acquire+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "add::{closure#0}",
+    "slot": 5,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "a",
+    "part": null,
+    "at": [
+     49,
+     0
+    ],
+    "visit": [
+     19,
+     4
+    ],
+    "jump": 90,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       18,
+       2
+      ]
+     ],
+     [
+      [
+       18,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      258,
+      259
+     ],
+     "line": 8,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      258,
+      259
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__box_question_config",
+   "line": "let port = Box::new(port.parse()?);",
+   "bare": false,
+   "case": {
+    "mark": "port₂@L7:dot:acquire+owner_go_out_of_scope",
+    "body": 6,
+    "fn": "load",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "port₂",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 23,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       4
+      ]
+     ],
+     [
+      [
+       5,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      155,
+      159
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      155,
+      159
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_assign_or_leave",
+   "line": "let number: u32;",
+   "bare": true,
+   "case": {
+    "mark": "number@L7:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "seat",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "number",
+    "part": null,
+    "at": [
+     25,
+     1
+    ],
+    "visit": [
+     18,
+     1
+    ],
+    "jump": 83,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      123,
+      129
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      123,
+      129
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_assign_or_leave",
+   "line": "let number: u32;",
+   "bare": true,
+   "case": {
+    "mark": "number@L5:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "seat",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "number",
+    "part": null,
+    "at": [
+     25,
+     1
+    ],
+    "visit": [
+     10,
+     4
+    ],
+    "jump": 88,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      123,
+      129
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      123,
+      129
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_late_init_else_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L10:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     16,
+     4
+    ],
+    "jump": 67,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      43,
+      49
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      43,
+      49
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_skip_with_continue",
+   "line": "let task;",
+   "bare": true,
+   "case": {
+    "mark": "task@L13:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 23,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "task",
+    "part": null,
+    "at": [
+     32,
+     0
+    ],
+    "visit": [
+     27,
+     6
+    ],
+    "jump": 205,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      208,
+      212
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      208,
+      212
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__moves_late_init_or_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L9:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "setup",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     17,
+     6
+    ],
+    "jump": 105,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      31,
+      37
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      31,
+      37
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_from_on_two_errors",
+   "line": "let n: i32 = text.parse()?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L14:dot:acquire+owner_go_out_of_scope",
+    "body": 5,
+    "fn": "load",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     10,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 30,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      291,
+      292
+     ],
+     "line": 14,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      291,
+      292
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_inside_argument",
+   "line": "let body = clean(body)?;",
+   "bare": false,
+   "case": {
+    "mark": "body₂@L17:dot:acquire+owner_go_out_of_scope",
+    "body": 5,
+    "fn": "post",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "body₂",
+    "part": null,
+    "at": [
+     43,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 21,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      403,
+      407
+     ],
+     "line": 17,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      403,
+      407
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_map_err",
+   "line": "let n = text.parse::<i32>().map_err(|e| AppError::Parse(e.to_string()))?;",
+   "bare": false,
+   "case": {
+    "mark": "n@b3_p0@L7:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "age",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 29,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      127,
+      128
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      127,
+      128
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_map_err_returns_input",
+   "line": "let port: u16 = text.parse().map_err(|_| format!(\"{text} is not a port\"))?;",
+   "bare": false,
+   "case": {
+    "mark": "port@L2:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "read_port",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "port",
+    "part": null,
+    "at": [
+     19,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 38,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      60,
+      64
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      60,
+      64
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_ok_or_field",
+   "line": "let email = user.email.ok_or(String::from(\"no email\"))?;",
+   "bare": false,
+   "case": {
+    "mark": "email@L6:dot:acquire+owner_go_out_of_scope",
+    "body": 5,
+    "fn": "email_of",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "email",
+    "part": null,
+    "at": [
+     20,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 24,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      104,
+      109
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      104,
+      109
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_on_copy_option_in_loop",
+   "line": "let number = top?;",
+   "bare": false,
+   "case": {
+    "mark": "number@L4:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "sum_until",
+    "slot": 9,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "number",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     10,
+     4
+    ],
+    "jump": 53,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       9,
+       2
+      ]
+     ],
+     [
+      [
+       9,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      135,
+      141
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      135,
+      141
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_own_the_end",
+   "line": "let ending = path.to_lowercase().rsplit('.').next()?.to_string();",
+   "bare": false,
+   "case": {
+    "mark": "ending@b3_p0@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "extension",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "ending",
+    "part": null,
+    "at": [
+     19,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 40,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       8,
+       5
+      ]
+     ],
+     [
+      [
+       8,
+       5
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      115,
+      121
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      115,
+      121
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_owned_strings",
+   "line": "let mut out = read(a)?;",
+   "bare": false,
+   "case": {
+    "mark": "out@L8:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "join",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "out",
+    "part": null,
+    "at": [
+     28,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 21,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      211,
+      218
+     ],
+     "line": 8,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      211,
+      218
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_parse_twice",
+   "line": "let first = a.parse::<i32>()?;",
+   "bare": false,
+   "case": {
+    "mark": "first@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "total",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "first",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 29,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      96,
+      101
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      96,
+      101
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_twice_on_one_iterator",
+   "line": "let x = number(parts.next())?;",
+   "bare": false,
+   "case": {
+    "mark": "x@b5_p0@L14:dot:acquire+owner_go_out_of_scope",
+    "body": 5,
+    "fn": "point",
+    "slot": 4,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 32,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      357,
+      358
+     ],
+     "line": 14,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      357,
+      358
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_two_parses",
+   "line": "let width = w.parse()?;",
+   "bare": false,
+   "case": {
+    "mark": "width@L16:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "parse_size",
+    "slot": 11,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "width",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     13,
+     4
+    ],
+    "jump": 58,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       12,
+       2
+      ]
+     ],
+     [
+      [
+       12,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      450,
+      455
+     ],
+     "line": 16,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      450,
+      455
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__question_wraps_parse_error",
+   "line": "let age = text.trim().parse::<u32>().map_err(AgeError::Parse)?;",
+   "bare": false,
+   "case": {
+    "mark": "age@b4_p0@L10:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "read_age",
+    "slot": 2,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "age",
+    "part": null,
+    "at": [
+     12,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 38,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      168,
+      171
+     ],
+     "line": 10,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      168,
+      171
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__vecs_stack_calculator",
+   "line": "let right = stack.pop()?;",
+   "bare": false,
+   "case": {
+    "mark": "right@L5:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "eval",
+    "slot": 19,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "right",
+    "part": null,
+    "at": [
+     41,
+     0
+    ],
+    "visit": [
+     17,
+     4
+    ],
+    "jump": 102,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       16,
+       2
+      ]
+     ],
+     [
+      [
+       16,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      143,
+      148
+     ],
+     "line": 5,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      143,
+      148
+     ]
+    }
+   }
+  },
+  {
+   "name": "loop_exit_texts_1043",
+   "line": "let y = x?;",
+   "bare": false,
+   "case": {
+    "mark": "y@b8_p0@L67:dot:acquire+owner_go_out_of_scope",
+    "body": 8,
+    "fn": "first_ok",
+    "slot": 17,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "y",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     13,
+     4
+    ],
+    "jump": 67,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       12,
+       2
+      ]
+     ],
+     [
+      [
+       12,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1928,
+      1929
+     ],
+     "line": 67,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1928,
+      1929
+     ]
+    }
+   }
+  },
+  {
+   "name": "loop_exit_texts_1043",
+   "line": "let a = x?;",
+   "bare": false,
+   "case": {
+    "mark": "a@L76:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "two_tries",
+    "slot": 17,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "a",
+    "part": null,
+    "at": [
+     31,
+     0
+    ],
+    "visit": [
+     12,
+     4
+    ],
+    "jump": 54,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       11,
+       2
+      ]
+     ],
+     [
+      [
+       11,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2175,
+      2176
+     ],
+     "line": 76,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2175,
+      2176
+     ]
+    }
+   }
+  },
+  {
+   "name": "loop_exit_texts_1043",
+   "line": "let b = z?;",
+   "bare": false,
+   "case": {
+    "mark": "b@L78:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "two_tries",
+    "slot": 26,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "b",
+    "part": null,
+    "at": [
+     29,
+     0
+    ],
+    "visit": [
+     19,
+     4
+    ],
+    "jump": 98,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       18,
+       2
+      ]
+     ],
+     [
+      [
+       18,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2230,
+      2231
+     ],
+     "line": 78,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2230,
+      2231
+     ]
+    }
+   }
+  },
+  {
+   "name": "loop_exit_texts_1043",
+   "line": "let y = x?;",
+   "bare": false,
+   "case": {
+    "mark": "y@b10_p1@L88:dot:acquire+owner_go_out_of_scope",
+    "body": 10,
+    "fn": "while_try",
+    "slot": 9,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "y",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 42,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2452,
+      2453
+     ],
+     "line": 88,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2452,
+      2453
+     ]
+    }
+   }
+  },
+  {
+   "name": "loop_exit_texts_1043",
+   "line": "let y = x?;",
+   "bare": false,
+   "case": {
+    "mark": "y@b11_p2@L101:dot:acquire+owner_go_out_of_scope",
+    "body": 11,
+    "fn": "nested",
+    "slot": 17,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "y",
+    "part": null,
+    "at": [
+     21,
+     0
+    ],
+    "visit": [
+     14,
+     4
+    ],
+    "jump": 69,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       13,
+       2
+      ]
+     ],
+     [
+      [
+       13,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      2771,
+      2772
+     ],
+     "line": 101,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2771,
+      2772
+     ]
+    }
+   }
+  },
+  {
+   "name": "no_crash__type_names_itself",
+   "line": "let foo: Foo<()>;",
+   "bare": true,
+   "case": {
+    "mark": "foo@L8:dot:owner_go_out_of_scope",
+    "body": 11,
+    "fn": "declares",
+    "slot": 1,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "foo",
+    "part": null,
+    "at": [
+     0,
+     2
+    ],
+    "visit": [
+     0,
+     2
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      205,
+      208
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      205,
+      208
+     ]
+    }
+   }
+  },
+  {
+   "name": "rtfix1_rt34_try_result_reborrow_param",
+   "line": "let count = check?;",
+   "bare": false,
+   "case": {
+    "mark": "count@L8:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick_prefix",
+    "slot": 9,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "count",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     6,
+     4
+    ],
+    "jump": 39,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      [
+       5,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      194,
+      199
+     ],
+     "line": 8,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      194,
+      199
+     ]
+    }
+   }
+  },
+  {
+   "name": "rv3_1935_return_before_join",
+   "line": "let out;",
+   "bare": true,
+   "case": {
+    "mark": "out@L25:dot:owner_go_out_of_scope",
+    "body": 13,
+    "fn": "run",
+    "slot": 5,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "out",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     4,
+     0
+    ],
+    "jump": 22,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      296,
+      299
+     ],
+     "line": 22,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      296,
+      299
+     ]
+    }
+   }
+  },
+  {
+   "name": "rv3_review_value_results",
+   "line": "Ok(Out::Pair(a?, b?))",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_Observed@L38:dot:acquire+move+no_drop+owner_go_out_of_scope",
+    "body": 27,
+    "fn": "both",
+    "slot": 4,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary Observed",
+    "part": null,
+    "at": [
+     6,
+     2
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      796,
+      798
+     ],
+     "line": 38,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      796,
+      798
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_after_fnonce_call_1136",
+   "line": "let u = g()?;",
+   "bare": false,
+   "case": {
+    "mark": "u@L28:dot:acquire+owner_go_out_of_scope",
+    "body": 6,
+    "fn": "operand",
+    "slot": 5,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "u",
+    "part": null,
+    "at": [
+     35,
+     0
+    ],
+    "visit": [
+     8,
+     4
+    ],
+    "jump": 36,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1018,
+      1019
+     ],
+     "line": 28,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1018,
+      1019
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_after_fnonce_call_1136",
+   "line": "let n = k()?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L29:dot:acquire+owner_go_out_of_scope",
+    "body": 6,
+    "fn": "operand",
+    "slot": 15,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     33,
+     0
+    ],
+    "visit": [
+     17,
+     4
+    ],
+    "jump": 82,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       16,
+       2
+      ]
+     ],
+     [
+      [
+       16,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1036,
+      1037
+     ],
+     "line": 29,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1036,
+      1037
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_drops_owned",
+   "line": "let n = take(a)?;",
+   "bare": false,
+   "case": {
+    "mark": "n@L13:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "run",
+    "slot": 5,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 31,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       6,
+       2
+      ]
+     ],
+     [
+      [
+       6,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      521,
+      522
+     ],
+     "line": 13,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      521,
+      522
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_in_tuple_scrutinee_arm",
+   "line": "let k = w?;",
+   "bare": false,
+   "case": {
+    "mark": "k@L19:dot:acquire+owner_go_out_of_scope",
+    "body": 4,
+    "fn": "in_if_let",
+    "slot": 11,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "k",
+    "part": null,
+    "at": [
+     20,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 45,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       8,
+       2
+      ]
+     ],
+     [
+      [
+       8,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      703,
+      704
+     ],
+     "line": 19,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      703,
+      704
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_no_drop_glue_1137",
+   "line": "let v = opt?;",
+   "bare": false,
+   "case": {
+    "mark": "v@L36:dot:acquire+owner_go_out_of_scope",
+    "body": 12,
+    "fn": "demo",
+    "slot": 21,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "v",
+    "part": null,
+    "at": [
+     65,
+     0
+    ],
+    "visit": [
+     12,
+     4
+    ],
+    "jump": 77,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       11,
+       2
+      ]
+     ],
+     [
+      [
+       11,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1237,
+      1238
+     ],
+     "line": 36,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1237,
+      1238
+     ]
+    }
+   }
+  },
+  {
+   "name": "try_reassign_1151",
+   "line": "x.push_str(&bar()?);",
+   "bare": false,
+   "case": {
+    "mark": "the_temporary_String@b12_p0@L58:dot:acquire+borrow+owner_go_out_of_scope",
+    "body": 12,
+    "fn": "borrowed",
+    "slot": 8,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "the temporary String",
+    "part": null,
+    "at": [
+     18,
+     1
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 28,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      1213,
+      1219
+     ],
+     "line": 58,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1213,
+      1219
+     ]
+    }
+   }
+  }
+ ],
+ "remaining": [
+  {
+   "name": "deferred_init_one_branch",
+   "line": "let unused: i32;",
+   "bare": true,
+   "case": {
+    "mark": "unused@L15:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "unused",
+    "part": null,
+    "at": [
+     13,
+     1
+    ],
+    "visit": [
+     13,
+     1
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      225,
+      231
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      225,
+      231
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__earlier_questions_the_line_is_behind_the_earlier_question",
+   "line": "let x;",
+   "bare": true,
+   "case": {
+    "mark": "x@L3:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "f",
+    "slot": 3,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "x",
+    "part": null,
+    "at": [
+     17,
+     0
+    ],
+    "visit": [
+     5,
+     4
+    ],
+    "jump": 23,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       7,
+       2
+      ],
+      [
+       8,
+       2
+      ]
+     ],
+     [
+      [
+       7,
+       2
+      ],
+      [
+       8,
+       2
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      63,
+      64
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      63,
+      64
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__geometry_routes_moved_exit_init",
+   "line": "let s: String;",
+   "bare": true,
+   "case": {
+    "mark": "s@L3:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "test",
+    "slot": 3,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "s",
+    "part": null,
+    "at": [
+     21,
+     0
+    ],
+    "visit": [
+     7,
+     4
+    ],
+    "jump": 33,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      71,
+      72
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      71,
+      72
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__late_else_late_else_if_value_bypasses_a_continue",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L11:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 17,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     30,
+     0
+    ],
+    "visit": [
+     24,
+     4
+    ],
+    "jump": 113,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      89,
+      95
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      89,
+      95
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_before_a_return_ends_there",
+   "line": "let winner: String;",
+   "bare": true,
+   "case": {
+    "mark": "winner@L13:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "guess",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "winner",
+    "part": null,
+    "at": [
+     28,
+     0
+    ],
+    "visit": [
+     28,
+     0
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      48,
+      54
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      48,
+      54
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_before_an_outer_continue_ends_there",
+   "line": "let winner: String;",
+   "bare": true,
+   "case": {
+    "mark": "winner@L15:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "guess",
+    "slot": 15,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "winner",
+    "part": null,
+    "at": [
+     35,
+     0
+    ],
+    "visit": [
+     35,
+     0
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      105,
+      111
+     ],
+     "line": 4,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      105,
+      111
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_goes_on_past_two_arms_that_only_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L6:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     1,
+     1
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_goes_on_past_two_arms_that_only_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L5:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     15,
+     0
+    ],
+    "visit": [
+     4,
+     1
+    ],
+    "jump": 13,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_a_match_arm_that_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L7:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "pick",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 16,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      28,
+      34
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      28,
+      34
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_an_else_that_continues",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L8:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "all",
+    "slot": 13,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     21,
+     0
+    ],
+    "visit": [
+     16,
+     4
+    ],
+    "jump": 56,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      61,
+      67
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      61,
+      67
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__leaving_arms_value_skips_an_else_that_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L8:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     14,
+     0
+    ],
+    "visit": [
+     9,
+     4
+    ],
+    "jump": 31,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      43,
+      49
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      43,
+      49
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_bare_let_before_an_enum_match",
+   "line": "let user;",
+   "bare": true,
+   "case": {
+    "mark": "user@L12:dot:owner_go_out_of_scope",
+    "body": 11,
+    "fn": "session_user",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "user",
+    "part": null,
+    "at": [
+     18,
+     0
+    ],
+    "visit": [
+     4,
+     0
+    ],
+    "jump": 7,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      113,
+      117
+     ],
+     "line": 8,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      113,
+      117
+     ]
+    }
+   }
+  },
+  {
+   "name": "inline__scope_conditions_unassigned_name_at_a_nested_match_return",
+   "line": "let out;",
+   "bare": true,
+   "case": {
+    "mark": "out@L6:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "decode",
+    "slot": 3,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "out",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     10,
+     0
+    ],
+    "jump": 19,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      64,
+      67
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      64,
+      67
+     ]
+    }
+   }
+  },
+  {
+   "name": "join_type_wording",
+   "line": "let s;",
+   "bare": true,
+   "case": {
+    "mark": "s@b4_p1@L13:dot:owner_go_out_of_scope",
+    "body": 4,
+    "fn": "initialized",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "s",
+    "part": null,
+    "at": [
+     11,
+     0
+    ],
+    "visit": [
+     1,
+     0
+    ],
+    "jump": 5,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      196,
+      197
+     ],
+     "line": 11,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      196,
+      197
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1594_let_else_one_line_binds_at_join",
+   "line": "let n;",
+   "bare": true,
+   "case": {
+    "mark": "n@b14_p1@L96:dot:acquire+owner_go_out_of_scope",
+    "body": 14,
+    "fn": "assigned_in_arm",
+    "slot": 4,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "n",
+    "part": null,
+    "at": [
+     3,
+     3
+    ],
+    "visit": [
+     3,
+     0
+    ],
+    "jump": 14,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      2919,
+      2920
+     ],
+     "line": 94,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      2919,
+      2920
+     ]
+    }
+   }
+  },
+  {
+   "name": "known_bugs__1699_try_projected_place",
+   "line": "let y;",
+   "bare": true,
+   "case": {
+    "mark": "y@L44:dot:acquire+owner_go_out_of_scope",
+    "body": 9,
+    "fn": "copy_payloads",
+    "slot": 15,
+    "reason": "other entrance",
+    "kind": "Access",
+    "name": "y",
+    "part": null,
+    "at": [
+     35,
+     0
+    ],
+    "visit": [
+     14,
+     4
+    ],
+    "jump": 72,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [
+      [
+       13,
+       4
+      ]
+     ],
+     [
+      [
+       13,
+       4
+      ]
+     ]
+    ],
+    "source": {
+     "callsite": [
+      1219,
+      1220
+     ],
+     "line": 43,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      1219,
+      1220
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_assign_or_leave",
+   "line": "let number: u32;",
+   "bare": true,
+   "case": {
+    "mark": "number@L7:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "seat",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "number",
+    "part": null,
+    "at": [
+     25,
+     1
+    ],
+    "visit": [
+     18,
+     1
+    ],
+    "jump": 83,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      123,
+      129
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      123,
+      129
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_assign_or_leave",
+   "line": "let number: u32;",
+   "bare": true,
+   "case": {
+    "mark": "number@L5:dot:acquire+owner_go_out_of_scope",
+    "body": 3,
+    "fn": "seat",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "number",
+    "part": null,
+    "at": [
+     25,
+     1
+    ],
+    "visit": [
+     10,
+     4
+    ],
+    "jump": 88,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      123,
+      129
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      123,
+      129
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_late_init_else_returns",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L10:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     22,
+     0
+    ],
+    "visit": [
+     16,
+     4
+    ],
+    "jump": 67,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      43,
+      49
+     ],
+     "line": 3,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      43,
+      49
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__lets_skip_with_continue",
+   "line": "let task;",
+   "bare": true,
+   "case": {
+    "mark": "task@L13:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "main",
+    "slot": 23,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "task",
+    "part": null,
+    "at": [
+     32,
+     0
+    ],
+    "visit": [
+     27,
+     6
+    ],
+    "jump": 205,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      208,
+      212
+     ],
+     "line": 6,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      208,
+      212
+     ]
+    }
+   }
+  },
+  {
+   "name": "learner__moves_late_init_or_return",
+   "line": "let engine: String;",
+   "bare": true,
+   "case": {
+    "mark": "engine@L9:dot:owner_go_out_of_scope",
+    "body": 3,
+    "fn": "setup",
+    "slot": 2,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "engine",
+    "part": null,
+    "at": [
+     24,
+     0
+    ],
+    "visit": [
+     17,
+     6
+    ],
+    "jump": 105,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      31,
+      37
+     ],
+     "line": 2,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      31,
+      37
+     ]
+    }
+   }
+  },
+  {
+   "name": "no_crash__type_names_itself",
+   "line": "let foo: Foo<()>;",
+   "bare": true,
+   "case": {
+    "mark": "foo@L8:dot:owner_go_out_of_scope",
+    "body": 11,
+    "fn": "declares",
+    "slot": 1,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "foo",
+    "part": null,
+    "at": [
+     0,
+     2
+    ],
+    "visit": [
+     0,
+     2
+    ],
+    "jump": null,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      205,
+      208
+     ],
+     "line": 7,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      205,
+      208
+     ]
+    }
+   }
+  },
+  {
+   "name": "rv3_1935_return_before_join",
+   "line": "let out;",
+   "bare": true,
+   "case": {
+    "mark": "out@L25:dot:owner_go_out_of_scope",
+    "body": 13,
+    "fn": "run",
+    "slot": 5,
+    "reason": "no assignment",
+    "kind": "Access",
+    "name": "out",
+    "part": null,
+    "at": [
+     16,
+     0
+    ],
+    "visit": [
+     4,
+     0
+    ],
+    "jump": 22,
+    "on_path": [
+     [],
+     []
+    ],
+    "at_instruction": [
+     [],
+     []
+    ],
+    "source": {
+     "callsite": [
+      296,
+      299
+     ],
+     "line": 22,
+     "lowering": [],
+     "macros": [],
+     "span": [
+      296,
+      299
+     ]
+    }
+   }
+  }
+ ]
+}

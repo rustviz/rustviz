@@ -320,7 +320,16 @@ impl Table {
         if self.vars[s].static_def.is_some() {return !self.vars[s].static_address()}
         let root=self.vars[s].root();
         let v=self.flow.certainty(&self.graph,root,at);
-        v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
+        v.stored && (v.ever || self.source.bindings.get(&root).is_some_and(|b|b.uninitialized))
+    }
+
+    /// A single StorageDead can close storage on several returns.
+    /// Entering the binding is a property of each incoming jump, just
+    /// like ownership of the value passed to a shared Drop instruction.
+    /// None denotes an instruction outside a shared cleanup.
+    pub fn scope_visits(&self,s:Slot,n:Point)->Option<impl Iterator<Item=Option<Point>> + '_> {
+        Some(self.source.cleanup.get(&n)?.iter().filter_map(move |(&jump,inputs)|
+            inputs.iter().any(|&at|self.in_scope(s,at)).then_some(jump)))
     }
 
     pub fn scope_name(&self,s:Slot)->Option<rustviz_words::ScopedName> {
