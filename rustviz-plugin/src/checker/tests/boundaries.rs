@@ -1104,7 +1104,11 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         assert_eq!(f.limit.loan.what().text,lender);
                         assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
                         assert_eq!(f.limit.line.map(|d|d.row().number().get()),Some(until));
-                        assert!(f.gaps==*t.source.following(r.edge.unwrap()));
+                        let matches_line=col.lines.iter().flatten().any(|l| {
+                            matches!(l.site.fact,Key::Line(_,at) if f.gaps==std::collections::BTreeSet::from([at])) &&
+                                l.stretch==rustviz_words::Stretch::Here(rustviz_words::State::Lent(f.limit.clone()))
+                        });
+                        assert!(matches_line || f.gaps==*t.source.following(r.edge.unwrap()));
                         let text=m.text().words();
                         let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can only read {lender} or borrow it immutably.");
                         assert!(text.ends_with(&words),"{text}");
@@ -1190,21 +1194,16 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
         let s=var(t,"s9");
         let p=crate::drawing::project(t).draw(t).unwrap();
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+        // Both borrows end on the same row and the stretch leaving that
+        // row is no longer borrowed, so no continuing limit is added.
         for (row,holder) in [(121,"x9"),(124,"r9")] {
             let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
             let text=mark.text().words();
+            assert!(mark.following.is_empty(),"L{row} {text}");
+            assert!(text.contains(&format!("{holder} isn’t used after this, so the immutable borrow of s9 ends here.")),"{text}");
             let start=text.find("ends here.").unwrap();
-            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can only read s9 or borrow it immutably here.")).unwrap();
-            assert!(!text.contains(&format!("Until L{row}")),"{text}");
-            let after=mark.following.values().next().unwrap();
-            let intervals=t.intervals(s);
-            for &at in &after.gaps {
-                let gap=t.interval(s,at,&intervals);
-                assert_eq!(last_row(t,&gap),Some(row));
-                assert_eq!(after.limit.line,None);
-            }
             let end=text.rfind("ends here.").unwrap();
-            assert!(start<next && next<end,"{text}");
+            assert!(start<end,"{text}");
         }
     });
 }
@@ -2748,14 +2747,14 @@ fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
                     let Key::End(k)=r.fact else {continue};
                     if r.way.is_none() {continue;}
                     assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
-                    let limit=&a.mark.following[&k];
                     assert!(!c.dots[i].following.contains_key(&k));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
                     assert!(matches!(source.data,rustviz_words::Fact::Event{may,..}if may.possible()));
-                    assert_eq!(d.dots[j].following.get(&k),Some(limit));
-                    // The other borrow ends at this use. Its deadline
-                    // cannot be a new, future row from the earlier dot.
-                    assert!(limit.limit.line.is_none());
+                    // Both borrows end on the arm row, so the stretch
+                    // leaving it is unborrowed and neither mark carries
+                    // a continuing limit.
+                    assert_eq!(d.dots[j].following.get(&k),a.mark.following.get(&k));
+                    assert!(!a.mark.following.contains_key(&k));
                     checked=true;
                 }
             }
@@ -4150,6 +4149,32 @@ fn moving_a_replacement_also_takes_its_payload_to_the_caller() {
             assert!(v.moved.iter().any(|m|m.operand==v.slot));
             let words=scope_words(t,b);
             assert!(words.iter().any(|x|x.contains("The value inside b moved on L3 or L5, so it owns nothing to drop.")),"{words:?}");
+        });
+    }
+}
+
+#[test]
+fn a_dot_and_its_outgoing_stretch_share_one_continuing_holder() {
+    for (fixture,body,lender,row,expected,wrong) in [
+        ("inline/inv_find_cheapest","main","products",23,"cheapest","product"),
+        ("inline/kept_borrows_top","by_while","words",30,"last","word"),
+        ("learner/y30","main","names",6,"short","n"),
+        ("shapes/v13_s30_best_ref_loop","main","v",8,"best","x"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,lender);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let (_,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            let text=mark.text().words();
+            assert!(text.contains(expected),"{fixture} L{row}: expected {expected} in {text}");
+            assert!(!text.contains(&format!("by {wrong}")),"{fixture} L{row}: stale holder {wrong} in {text}");
+            let limit=mark.following.values().next().unwrap();
+            let line=col.lines.iter().flatten().find(|l|
+                matches!(l.site.fact,crate::drawing::Key::Line(_,at) if limit.gaps.contains(&at)));
+            let line=line.expect("outgoing stretch for following gap");
+            assert!(line.mark().text().words().contains(expected),"{fixture} L{row} line: {}",line.mark().text().words());
+            assert!(limit.limit.by.as_slice().iter().any(|k|k.0.text==expected));
         });
     }
 }

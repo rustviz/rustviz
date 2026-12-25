@@ -384,24 +384,29 @@ impl Plan {
         }).clone()
     }
 
-    fn following(&self,t:&Table,ways:&Occurrences,i:usize,row:usize)->Option<Following> {
+    /// Take any continuing borrow restriction solely from the drawn
+    /// stretches leaving `row` on `s`'s column, and only when every
+    /// stretch leaving `row` agrees on the same ongoing restriction.
+    fn following(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],i:usize,row:usize)->Option<Following> {
         let r=&t.relations.ends[i];
         let s=t.borrows[r.loan].place;
         let c=self.column[s]?;
-        let gaps=t.source.following(r.edge?);
         let ongoing=&t.limits.ends[i].continuing;
-        let mut states=gaps.iter().map(|&at|self.gap(t,ways,c,at,row));
-        let next=states.next()?;
-        // If the edge forks again before any statement, no one
-        // successor can supply the answer for the other successors.
-        let carries=|a:&GapAnswer|a.loans.iter().all(|id|ongoing.contains(id));
-        let mut same=carries(&next);
-        for other in states {same &= other.status==next.status && carries(&other);}
-        if !same {return None;}
-        let rustviz_words::State::Lent(limit)=next.status else {return None};
         let here=t.vars[s].name.place.as_ref()?;
-        if limit.loan.what().place.as_ref()!=Some(here) {return None;}
-        Some(Following {slot:self.slots[c],gaps:gaps.clone(),limit})
+        let stretches=leaving[c].get(&row)?;
+        let mut gaps=BTreeSet::new();
+        let mut agreed:Option<rustviz_words::Lending>=None;
+        for &slot in stretches {
+            let at=slot?;
+            let answer=self.gap(t,ways,c,at,row);
+            if !answer.loans.iter().any(|id|ongoing.contains(id)) {return None;}
+            let rustviz_words::State::Lent(limit)=answer.status else {return None};
+            if limit.loan.what().place.as_ref()!=Some(here) {return None;}
+            if let Some(prev)=&agreed { if prev!=&limit {return None;} }
+            else { agreed=Some(limit); }
+            gaps.insert(at);
+        }
+        Some(Following {slot:self.slots[c],gaps,limit:agreed?})
     }
 
     fn after_join(&self,t:&Table,i:usize,row:usize,ways:&Occurrences)->Option<Following> {
@@ -415,7 +420,7 @@ impl Plan {
         Some(Following {slot:self.slots[c],gaps:BTreeSet::from([at]),limit})
     }
 
-    fn add(&self,t:&Table,ways:&Occurrences,row:usize,mark:&mut Mark,reason:Reason) {
+    fn add(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],row:usize,mark:&mut Mark,reason:Reason) {
         if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),what:Event::Destruction(
             rustviz_words::Destruction::Old{..}),..}) && !ways.replacement.contains_key(&(reason.fact,reason.jump)) {
             mark.omitted.insert(reason.fact);
@@ -423,7 +428,7 @@ impl Plan {
         if let Key::End(i)=reason.fact {
             let after=if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),..}) {
                 self.after_join(t,i,row,ways)
-            } else {self.following(t,ways,i,row)};
+            } else {self.following(t,ways,leaving,i,row)};
             if let Some(after)=after {mark.following.insert(i,after);}
         }
         if !mark.causes.contains(&reason) { mark.causes.push(reason); }
@@ -434,7 +439,7 @@ impl Plan {
     /// Split only where this point changes. Waiting spans survive the
     /// split. Of two lanes at the same height, the one through that
     /// point is active and its sibling waits.
-    fn lines(&self,t:&Table,ways:&Occurrences,c:usize,d:&mut l::Drawn) -> Vec<Vec<Line>> {
+    fn lines(&self,t:&Table,ways:&Occurrences,c:usize,d:&mut l::Drawn) -> (Vec<Vec<Line>>, BTreeMap<usize,Vec<Option<At>>>) {
         let s=self.slots[c];
         // A contraction can leave the same entrance on several
         // pieces. Reserve one stroke for each compiler position.
@@ -466,6 +471,7 @@ impl Plan {
             spans.push(parts);
         }
         let mut lines=Vec::new();
+        let mut leaving=BTreeMap::<usize,Vec<Option<At>>>::new();
         for (i,(p,stretches)) in d.pieces.iter_mut().zip(spans).enumerate() {
             let mut parts=Vec::new();
             for (a,b,own,wait,gaps) in stretches {
@@ -486,6 +492,11 @@ impl Plan {
             }
             let (text,ink)=parts.into_iter().map(|(a,b,own,cut)| {
                 p.rows.extend([a,b]);
+                let slot=match cut {
+                    Opening::Here(at,_) => Some(at),
+                    Opening::Inside | Opening::Away => None,
+                };
+                leaving.entry(a).or_default().push(slot);
                 match cut {
                     Opening::Inside=>self.boundary(t,ways,c,own,a,false,Some((a,b))),
                     Opening::Here(at,_)=>self.boundary(t,ways,c,at,a,false,None),
@@ -495,10 +506,10 @@ impl Plan {
             d.ink.push(ink);
             lines.push(text);
         }
-        lines
+        (lines,leaving)
     }
 
-    fn shown(&self,t:&Table,ways:&Occurrences,c:usize,mut d:l::Drawn) -> Shown {
+    fn shown(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],c:usize,mut d:l::Drawn,lines:Vec<Vec<Line>>) -> Shown {
         let s=self.slots[c];
         let mut site=evidence(t,Key::Header(s),0,None);
         site.row=t.source.heading(&t.vars[s]);
@@ -523,8 +534,8 @@ impl Plan {
                     mark.omitted.insert(reason.fact);
                 }
                 let duration=ways.duration(t,&self.column,row,&reason);
-                self.add(t,ways,row,&mut mark,reason);
-                if let Some(limit)=duration {self.add(t,ways,row,&mut mark,limit);}
+                self.add(t,ways,leaving,row,&mut mark,reason);
+                if let Some(limit)=duration {self.add(t,ways,leaving,row,&mut mark,limit);}
             }
             mark.causes.sort_by_key(|r| {
                 if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after,None);}
@@ -547,8 +558,6 @@ impl Plan {
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
-        self.meetings(t,c,&mut d);
-        let lines=self.lines(t,ways,c,&mut d);
         let strand=super::strands::sections(t,s,&d,&lines);
         Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
@@ -612,7 +621,14 @@ impl Plan {
             ways.position_arrows(&d.visits,&self.pins[c],Some(&self.graph.columns[c]));
         }
         ways.position_arrows(&caller,&results,None);
-        let columns:Vec<_>=drawn.into_iter().enumerate().map(|(c,d)|self.shown(t,&ways,c,d)).collect();
+        let prepared:Vec<_>=drawn.into_iter().enumerate().map(|(c,mut d)| {
+            self.meetings(t,c,&mut d);
+            let (lines,out)=self.lines(t,&ways,c,&mut d);
+            (d,lines,out)
+        }).collect();
+        let leaving:Vec<_>=prepared.iter().map(|(_,_,out)|out.clone()).collect();
+        let columns:Vec<_>=prepared.into_iter().enumerate()
+            .map(|(c,(d,lines,_))|self.shown(t,&ways,&leaving,c,d,lines)).collect();
         // An assignment can receive a transfer at the same node
         // under its own key. Both ends of a return, however, carry
         // the exact release. Two loans on the same edge can end on
@@ -671,14 +687,14 @@ impl Plan {
                 };
                 if let Some(i)=routes.iter().copied().find(same) {
                     let arrow=&mut arrows[i];
-                    self.add(t,&ways,row,&mut arrow.mark,fact);
+                    self.add(t,&ways,&leaving,row,&mut arrow.mark,fact);
                     arrow.via.push(via);
                     continue;
                 }
                 routes.push(arrows.len());
                 let mut mark=Mark::default();
                 let at=fact.at;
-                self.add(t,&ways,row,&mut mark,fact);
+                self.add(t,&ways,&leaving,row,&mut mark,fact);
                 arrows.push(Arrow {from,to,what,at,via:vec![via],mark});
             }
         }
