@@ -3805,6 +3805,7 @@ fn a_call_that_can_choose_either_input_gets_its_own_destination() {
         let v = &t.vars[col.slot];
         assert_eq!(v.storage, Storage::Indirect);
         assert!(v.written.is_none());
+        assert_eq!(col.header.text().words(), "choose(c, d, yes).1 can’t be moved out through choose(c, d, yes).");
         assert!(col.lines.iter().all(Vec::is_empty));
         assert_eq!(col.dots[j].text().words(), "The String that choose(c, d, yes).1 owned is dropped here. next moves into choose(c, d, yes).1.");
     });

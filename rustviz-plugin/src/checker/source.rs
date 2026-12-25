@@ -176,6 +176,9 @@ pub(crate) struct BodySource {
     file:std::sync::Arc<rustc_span::SourceFile>,
     fields:BTreeMap<(BytePos,BytePos,usize),Span>,
     initializers: BTreeMap<BytePos, (Span, Span)>,
+    /// Written receivers of non-movable destinations with a column
+    /// of their own, e.g. the call returning a mutable reference.
+    pub receivers: BTreeMap<Slot, Name>,
     pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
     pub frame: Option<Closure>,
@@ -1044,9 +1047,9 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    targets.name(&syntax,vars,&bindings);
+    let receivers=targets.name(&syntax,vars,&bindings);
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {file,receivers,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

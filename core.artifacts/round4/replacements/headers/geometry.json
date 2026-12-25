@@ -1,0 +1,268 @@
+{
+ "focus drawing": {
+  "before": {
+   "pages": 39,
+   "arrows": 486,
+   "hops": 7,
+   "issues": {
+    "line-loose": 27,
+    "bracket-loose": 3,
+    "pointer-misses": 71,
+    "arrow-through-dot": 1,
+    "arrow-too-close-to-mark": 1,
+    "mark-without-text": 98,
+    "fork-without-dot": 27,
+    "same-head": 1,
+    "arrow-backtracks": 3,
+    "state-misdrawn": 22,
+    "move-unsaid": 5,
+    "borrow-unsaid": 4
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 39,
+   "arrows": 486,
+   "hops": 7,
+   "issues": {
+    "line-loose": 27,
+    "bracket-loose": 3,
+    "pointer-misses": 71,
+    "arrow-through-dot": 1,
+    "arrow-too-close-to-mark": 1,
+    "mark-without-text": 83,
+    "fork-without-dot": 27,
+    "same-head": 1,
+    "arrow-backtracks": 3,
+    "state-misdrawn": 22,
+    "move-unsaid": 5,
+    "borrow-unsaid": 4
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [
+   [
+    "field_of_method_result_assign",
+    "mark-without-text",
+    "header",
+    "hdr:v.last_mut().unwrap().s"
+   ],
+   [
+    "get_mut_write_861",
+    "mark-without-text",
+    "header",
+    "hdr:what_names.get_mut(0).unwrap()_points_to"
+   ],
+   [
+    "inline__arm_occurrences_temporary_end_follows_success",
+    "mark-without-text",
+    "header",
+    "hdr:what_a.borrow_mut()_points_to"
+   ],
+   [
+    "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution",
+    "mark-without-text",
+    "header",
+    "hdr:target(c).0"
+   ],
+   [
+    "inline__drop_order_a_nested_projection_is_not_a_single_field",
+    "mark-without-text",
+    "header",
+    "hdr:slot(&mut_a).1.0"
+   ],
+   [
+    "inline__drop_order_a_reassigned_source_cannot_name_the_first_call",
+    "mark-without-text",
+    "header",
+    "hdr:slot(&mut_a).1"
+   ],
+   [
+    "inline__drop_order_a_returned_reference_does_not_identify_either_argument",
+    "mark-without-text",
+    "header",
+    "hdr:choose(c,_d,_yes).1"
+   ],
+   [
+    "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue",
+    "mark-without-text",
+    "header",
+    "hdr:get(c).1"
+   ],
+   [
+    "inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself",
+    "mark-without-text",
+    "header",
+    "hdr:what_give(x)_points_to"
+   ],
+   [
+    "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+    "mark-without-text",
+    "header",
+    "hdr:fetch(c,_flag)?.1"
+   ],
+   [
+    "inline__drop_order_replacing_a_box_field_names_the_old_box",
+    "mark-without-text",
+    "header",
+    "hdr:pair(c).1"
+   ],
+   [
+    "inline__drop_order_returned_reference_can_select_either_caller_place",
+    "mark-without-text",
+    "header",
+    "hdr:whichever(one,_two,_c).0"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "mark-without-text",
+    "header",
+    "hdr:what_child.parent.borrow_mut()_points_to"
+   ],
+   [
+    "place_without_column",
+    "mark-without-text",
+    "header",
+    "hdr:v.last_mut().unwrap().name"
+   ],
+   [
+    "refcell_deref_assign_move",
+    "mark-without-text",
+    "header",
+    "hdr:what_cell.borrow_mut()_points_to"
+   ]
+  ],
+  "added": []
+ },
+ "focus drawing_routes": {
+  "before": {
+   "pages": 39,
+   "arrows": 486,
+   "hops": 7,
+   "issues": {
+    "event-without-dot": 33,
+    "dot-on-another-row": 87,
+    "triangle-false": 5,
+    "way-broken": 12,
+    "way-impossible": 19,
+    "gone-looks-alive": 4,
+    "dot-without-event": 30,
+    "partly-wrong": 1,
+    "value-not-drawn": 1,
+    "triangle-missing": 1
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 39,
+   "arrows": 486,
+   "hops": 7,
+   "issues": {
+    "event-without-dot": 33,
+    "dot-on-another-row": 87,
+    "triangle-false": 5,
+    "way-broken": 12,
+    "way-impossible": 19,
+    "gone-looks-alive": 4,
+    "dot-without-event": 30,
+    "partly-wrong": 1,
+    "value-not-drawn": 1,
+    "triangle-missing": 1
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ },
+ "examples drawing": {
+  "before": {
+   "pages": 7,
+   "arrows": 132,
+   "hops": 2,
+   "issues": {
+    "line-loose": 6,
+    "bracket-loose": 2,
+    "pointer-misses": 13,
+    "arrow-backtracks": 2,
+    "mark-without-text": 18,
+    "same-head": 1
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 7,
+   "arrows": 132,
+   "hops": 2,
+   "issues": {
+    "line-loose": 6,
+    "bracket-loose": 2,
+    "pointer-misses": 13,
+    "arrow-backtracks": 2,
+    "mark-without-text": 14,
+    "same-head": 1
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [
+   [
+    "choices",
+    "mark-without-text",
+    "header",
+    "hdr:what_(if_a_{_x_}_else_{_y_})_points_to"
+   ],
+   [
+    "references",
+    "mark-without-text",
+    "header",
+    "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p0"
+   ],
+   [
+    "references",
+    "mark-without-text",
+    "header",
+    "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p1"
+   ],
+   [
+    "unicode",
+    "mark-without-text",
+    "header",
+    "hdr:slot(a,_\"/*literal*/_&_<_>\").0"
+   ]
+  ],
+  "added": []
+ },
+ "examples drawing_routes": {
+  "before": {
+   "pages": 7,
+   "arrows": 132,
+   "hops": 2,
+   "issues": {
+    "event-without-dot": 4,
+    "dot-on-another-row": 68,
+    "way-impossible": 5
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 7,
+   "arrows": 132,
+   "hops": 2,
+   "issues": {
+    "event-without-dot": 4,
+    "dot-on-another-row": 68,
+    "way-impossible": 5
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ }
+}

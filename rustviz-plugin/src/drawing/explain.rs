@@ -29,6 +29,12 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     if v.binding == Some(rustviz_words::Binding::Fixed) {
         rules.push(Rule::Immutable { what:what.clone() });
     }
+    if let Some(receiver) = t.source.receivers.get(&s) {
+        rules.push(Rule::Declaration {
+            what: receiver.clone(),
+            rule: Declaration::BehindReference { target: what.clone() },
+        });
+    }
     if v.borrowed_capture(s) {
         rules.push(Rule::Declaration {
             what: t.environment.name(),

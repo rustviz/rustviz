@@ -53,17 +53,28 @@ impl<'tcx> Targets<'tcx> {
         syntax: &Surface<'tcx>,
         vars: &mut [Variable],
         bindings: &BTreeMap<Slot, Binding>,
-    ) {
+    ) -> BTreeMap<Slot, Name> {
+        let mut receivers = BTreeMap::new();
         if self.0.is_empty() {
-            return;
+            return receivers;
         }
         let slots = syntax.tokens.destinations(vars, bindings);
         for (s, target) in self.0 {
             let Some(left) = target else { continue };
-            let Some((column, text)) = destination(syntax, vars, &slots, left) else {
+            let Some(Destination { column, text, through }) = destination(syntax, vars, &slots, left) else {
                 continue;
             };
             let var = column.and_then(|owner| vars[owner].name.var.clone());
+            let v = &vars[s];
+            if column.is_none() && !v.can_move_out && !v.ty.copy {
+                if let Some(text) = through {
+                    receivers.insert(s, Name {
+                        text,
+                        place: Some(vars[v.root()].key.source()),
+                        var: None,
+                    });
+                }
+            }
             let v = &mut vars[s];
             v.storage = Storage::Indirect;
             v.written = column;
@@ -76,7 +87,16 @@ impl<'tcx> Targets<'tcx> {
             v.span = left.span;
             v.row = syntax.start(left.span);
         }
+        receivers
     }
+}
+
+/// The spelling on the left side and, for a projection through a
+/// reference, the spelling of the expression supplying that reference.
+struct Destination {
+    column: Option<Slot>,
+    text: String,
+    through: Option<String>,
 }
 
 /// Follow only written projections back to a base column. In particular,
@@ -86,7 +106,7 @@ fn destination(
     vars: &[Variable],
     slots: &HashMap<tokens::Access, Slot>,
     mut left: &hir::Expr<'_>,
-) -> Option<(Option<Slot>, String)> {
+) -> Option<Destination> {
     use hir::UnOp::Deref;
     while let E::Unary(Deref, base) = left.kind {
         let E::AddrOf(hir::BorrowKind::Ref, _, referent) = base.kind else {
@@ -99,16 +119,17 @@ fn destination(
     } else {
         None
     };
-    let (column, text) = projection(syntax, vars, slots, pointer.unwrap_or(left))?;
-    let mut name = Name::from(text);
+    let mut dest = projection(syntax, vars, slots, pointer.unwrap_or(left))?;
     if let Some(p) = pointer {
-        name = if syntax.types.expr_ty(p).is_box() {
-            name.inside()
+        let name = Name::from(dest.text);
+        dest.text = if syntax.types.expr_ty(p).is_box() {
+            name.inside().text
         } else {
-            name.pointed_to()
+            dest.through = Some(name.text.clone());
+            name.pointed_to().text
         };
     }
-    Some((column, name.text))
+    Some(dest)
 }
 
 /// Resolve the longest named prefix by identity. An element need not have
@@ -118,34 +139,54 @@ fn projection(
     vars: &[Variable],
     slots: &HashMap<tokens::Access, Slot>,
     expr: &hir::Expr<'_>,
-) -> Option<(Option<Slot>, String)> {
+) -> Option<Destination> {
+    use rustc_middle::ty::adjustment::Adjust;
     let resolve = |e: &hir::Expr<'_>| {
         let access = tokens::Access::expression(syntax.types, e)?;
         slots.get(&access).copied()
     };
     if let Some(s) = resolve(expr) {
-        return Some((Some(s), vars[s].name.text.clone()));
+        return Some(Destination {
+            column: Some(s),
+            text: vars[s].name.text.clone(),
+            through: None,
+        });
     }
     let descend = |e: &hir::Expr<'_>| projection(syntax, vars, slots, e);
     match expr.kind {
         E::Index(base, index, _) => {
-            let (column, text) = descend(base)?;
+            let mut dest = descend(base)?;
             let sub = match resolve(index) {
                 Some(s) => vars[s].name.text.clone(),
                 None => operand(syntax, index)?,
             };
-            Some((column, format!("{text}[{sub}]")))
+            dest.text = format!("{}[{sub}]", dest.text);
+            Some(dest)
         }
         E::Field(base, field) => {
-            let (column, text) = descend(base)?;
-            Some((column, format!("{text}.{field}")))
+            let mut dest = descend(base)?;
+            if !syntax.types.expr_ty(base).is_box()
+                && syntax.types.expr_adjustments(base).iter().any(|a| matches!(a.kind, Adjust::Deref(_)))
+            {
+                dest.through = Some(dest.text.clone());
+            }
+            dest.text = format!("{}.{field}", dest.text);
+            Some(dest)
         }
         E::Unary(hir::UnOp::Deref, base) => {
-            let (column, text) = descend(base)?;
-            Some((column, format!("(*{text})")))
+            let mut dest = descend(base)?;
+            if !syntax.types.expr_ty(base).is_box() {
+                dest.through = Some(dest.text.clone());
+            }
+            dest.text = format!("(*{})", dest.text);
+            Some(dest)
         }
         E::DropTemps(base) => descend(base),
-        _ => Some((None, operand(syntax, expr)?)),
+        _ => Some(Destination {
+            column: None,
+            text: operand(syntax, expr)?,
+            through: None,
+        }),
     }
 }
 

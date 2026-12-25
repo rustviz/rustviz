@@ -1,0 +1,24 @@
+{
+ "verified": 15,
+ "programs": 15,
+ "rejected": 75,
+ "records": [
+  ["field_of_method_result_assign","hdr:v.last_mut().unwrap().s",229,252,{"local":14,"projection":["deref",{"field":1}]},{"local":14,"projection":[]},[13,1],"v.last_mut().unwrap().s can’t be moved out through v.last_mut().unwrap()."],
+  ["get_mut_write_861","hdr:what_names.get_mut(0).unwrap()_points_to",482,508,{"local":55,"projection":["deref"]},{"local":55,"projection":[]},[43,1],"What names.get_mut(0).unwrap() points to can’t be moved out through names.get_mut(0).unwrap()."],
+  ["inline__arm_occurrences_temporary_end_follows_success","hdr:what_a.borrow_mut()_points_to",235,250,{"local":26,"projection":["deref"]},{"local":26,"projection":[]},[23,1],"What a.borrow_mut() points to can’t be moved out through a.borrow_mut()."],
+  ["inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution","hdr:target(c).0",101,112,{"local":3,"projection":["deref",{"field":0}]},{"local":3,"projection":[]},[2,1],"target(c).0 can’t be moved out through target(c)."],
+  ["inline__drop_order_a_nested_projection_is_not_a_single_field","hdr:slot(&mut_a).1.0",153,169,{"local":5,"projection":["deref",{"field":1},{"field":0}]},{"local":5,"projection":[]},[2,1],"slot(&mut a).1.0 can’t be moved out through slot(&mut a)."],
+  ["inline__drop_order_a_reassigned_source_cannot_name_the_first_call","hdr:slot(&mut_a).1",123,137,{"local":5,"projection":["deref",{"field":1}]},{"local":5,"projection":[]},[2,1],"slot(&mut a).1 can’t be moved out through slot(&mut a)."],
+  ["inline__drop_order_a_returned_reference_does_not_identify_either_argument","hdr:choose(c,_d,_yes).1",231,250,{"local":6,"projection":["deref",{"field":1}]},{"local":6,"projection":[]},[1,3],"choose(c, d, yes).1 can’t be moved out through choose(c, d, yes)."],
+  ["inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue","hdr:get(c).1",92,100,{"local":4,"projection":["deref",{"field":1}]},{"local":4,"projection":[]},[1,1],"get(c).1 can’t be moved out through get(c)."],
+  ["inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself","hdr:what_give(x)_points_to",78,86,{"local":3,"projection":["deref"]},{"local":3,"projection":[]},[2,1],"What give(x) points to can’t be moved out through give(x)."],
+  ["inline__drop_order_early_exit_destroys_the_rhs_temporary","hdr:fetch(c,_flag)?.1",185,202,{"local":4,"projection":["deref",{"field":1}]},{"local":4,"projection":[]},[6,4],"fetch(c, flag)?.1 can’t be moved out through fetch(c, flag)?."],
+  ["inline__drop_order_replacing_a_box_field_names_the_old_box","hdr:pair(c).1",117,126,{"local":4,"projection":["deref",{"field":1}]},{"local":4,"projection":[]},[3,1],"pair(c).1 can’t be moved out through pair(c)."],
+  ["inline__drop_order_returned_reference_can_select_either_caller_place","hdr:whichever(one,_two,_c).0",229,253,{"local":5,"projection":["deref",{"field":0}]},{"local":5,"projection":[]},[2,3],"whichever(one, two, c).0 can’t be moved out through whichever(one, two, c)."],
+  ["learner__rc_weak_parent","hdr:what_child.parent.borrow_mut()_points_to",295,321,{"local":10,"projection":["deref"]},{"local":10,"projection":[]},[10,1],"What child.parent.borrow_mut() points to can’t be moved out through child.parent.borrow_mut()."],
+  ["place_without_column","hdr:v.last_mut().unwrap().name",562,588,{"local":12,"projection":["deref",{"field":0}]},{"local":12,"projection":[]},[16,1],"v.last_mut().unwrap().name can’t be moved out through v.last_mut().unwrap()."],
+  ["refcell_deref_assign_move","hdr:what_cell.borrow_mut()_points_to",120,138,{"local":5,"projection":["deref"]},{"local":5,"projection":[]},[5,1],"What cell.borrow_mut() points to can’t be moved out through cell.borrow_mut()."]
+ ],
+ "errors": [],
+ "missing": []
+}

@@ -1,0 +1,96 @@
+{
+ "verified": 4,
+ "programs": 3,
+ "rejected": 20,
+ "records": [
+  [
+   "choices",
+   "hdr:what_(if_a_{_x_}_else_{_y_})_points_to",
+   65,
+   89,
+   {
+    "local": 6,
+    "projection": [
+     "deref"
+    ]
+   },
+   {
+    "local": 6,
+    "projection": []
+   },
+   [
+    3,
+    1
+   ],
+   "What (if a { x } else { y }) points to can’t be moved out through (if a { x } else { y })."
+  ],
+  [
+   "references",
+   "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p0",
+   399,
+   421,
+   {
+    "local": 13,
+    "projection": [
+     "deref"
+    ]
+   },
+   {
+    "local": 13,
+    "projection": []
+   },
+   [
+    9,
+    1
+   ],
+   "What v.get_mut(i).unwrap() points to can’t be moved out through v.get_mut(i).unwrap()."
+  ],
+  [
+   "references",
+   "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p1",
+   367,
+   389,
+   {
+    "local": 6,
+    "projection": [
+     "deref"
+    ]
+   },
+   {
+    "local": 6,
+    "projection": []
+   },
+   [
+    3,
+    1
+   ],
+   "What v.get_mut(i).unwrap() points to can’t be moved out through v.get_mut(i).unwrap()."
+  ],
+  [
+   "unicode",
+   "hdr:slot(a,_\"/*literal*/_&_<_>\").0",
+   295,
+   325,
+   {
+    "local": 4,
+    "projection": [
+     "deref",
+     {
+      "field": 0
+     }
+    ]
+   },
+   {
+    "local": 4,
+    "projection": []
+   },
+   [
+    1,
+    2
+   ],
+   "slot(a, \"/*literal*/ & < >\").0 can’t be moved out through slot(a, \"/*literal*/ & < >\")."
+  ]
+ ],
+ "errors": [],
+ "missing": []
+}

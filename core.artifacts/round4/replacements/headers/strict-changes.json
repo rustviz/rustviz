@@ -1,0 +1,16 @@
+{
+ "paired dot IDs": 0,
+ "identical after pairing": 327404,
+ "before": {
+  "confirmed": 312401,
+  "contradicted": 12510,
+  "undecided": 2493
+ },
+ "after": {
+  "confirmed": 312401,
+  "contradicted": 12510,
+  "undecided": 2493
+ },
+ "removed": {},
+ "added": {}
+}

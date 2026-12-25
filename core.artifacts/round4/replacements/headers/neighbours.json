@@ -1,0 +1,84 @@
+{
+ "main": {
+  "before": {
+   "total": 583,
+   "pages": 286,
+   "rules": {
+    "certainty_borrow_end_mismatch": 525,
+    "certainty_borrow_state_mismatch": 5,
+    "move_both_owners": 39,
+    "move_neither_owner": 2,
+    "borrow_lender_holder_not_live": 10,
+    "borrow_unacknowledged_by_lender": 1,
+    "borrow_end_holder_still_active": 1
+   }
+  },
+  "after": {
+   "total": 583,
+   "pages": 286,
+   "rules": {
+    "certainty_borrow_end_mismatch": 525,
+    "certainty_borrow_state_mismatch": 5,
+    "move_both_owners": 39,
+    "move_neither_owner": 2,
+    "borrow_lender_holder_not_live": 10,
+    "borrow_unacknowledged_by_lender": 1,
+    "borrow_end_holder_still_active": 1
+   }
+  },
+  "removed": [],
+  "added": []
+ },
+ "extra": {
+  "before": {
+   "total": 13,
+   "pages": 6,
+   "rules": {
+    "certainty_borrow_end_mismatch": 11,
+    "move_both_owners": 2
+   }
+  },
+  "after": {
+   "total": 13,
+   "pages": 6,
+   "rules": {
+    "certainty_borrow_end_mismatch": 11,
+    "move_both_owners": 2
+   }
+  },
+  "removed": [],
+  "added": []
+ },
+ "focus": {
+  "before": {
+   "total": 2,
+   "pages": 2,
+   "rules": {
+    "certainty_borrow_end_mismatch": 2
+   }
+  },
+  "after": {
+   "total": 2,
+   "pages": 2,
+   "rules": {
+    "certainty_borrow_end_mismatch": 2
+   }
+  },
+  "removed": [],
+  "added": []
+ },
+ "examples": {
+  "before": {
+   "total": 0,
+   "pages": 0,
+   "rules": {}
+  },
+  "after": {
+   "total": 0,
+   "pages": 0,
+   "rules": {}
+  },
+  "removed": [],
+  "added": []
+ }
+}
