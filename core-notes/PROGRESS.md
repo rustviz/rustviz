@@ -8330,3 +8330,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:05:30Z Separate the entrance of an arm from the choice of its result
 2026-12-25T07:05:30Z 12584f9465309e1d07a3451ffb6561ef93806ce7 Separate the entrance of an arm from the choice of its result
 2026-12-25T07:12:25Z Repeat the whole loop condition across source lines
+2026-12-25T07:12:25Z 5e25741988f352801255763267a54323a96fc2d9 Repeat the whole loop condition across source lines
+2026-12-25T07:15:19Z 5e2574198 committed. Rerunning 460 cases of intact members, all 71 rare and 4706 main with the current source and the before and after field check.
+2026-12-25T07:17:16Z Check intact fields and their lowered payload drops together

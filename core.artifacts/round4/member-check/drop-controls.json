@@ -1,0 +1,32 @@
+{
+  "whole": [],
+  "sibling": [
+    "error incomplete field",
+    "error wrong member"
+  ],
+  "missing entry": [
+    "error incomplete field"
+  ],
+  "partial": [
+    "error incomplete field"
+  ],
+  "unsupported block": [
+    "error block remapping"
+  ],
+  "wrong field": [
+    "error wrong member"
+  ],
+  "payload frequency": [
+    "error member certainty"
+  ],
+  "old": [],
+  "partial owner": [
+    "error replaced owner"
+  ],
+  "different assignment": [
+    "error replaced owner"
+  ],
+  "raw absent": [
+    "error replaced owner"
+  ]
+}

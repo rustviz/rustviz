@@ -1,0 +1,922 @@
+{
+ "main": {
+  "compiler": {
+   "Always to Sometimes": [
+    8,
+    4
+   ],
+   "complete owner with internal glue": [
+    1,
+    1
+   ],
+   "confirmed by second compiler dump": [
+    780,
+    392
+   ],
+   "confirmed destructor call": [
+    30,
+    19
+   ],
+   "confirmed through captured field": [
+    2,
+    2
+   ],
+   "confirmed through lowered pointer": [
+    40,
+    28
+   ],
+   "destruction of field": [
+    73,
+    41
+   ],
+   "exit Always": [
+    10,
+    6
+   ],
+   "field": [
+    63,
+    34
+   ],
+   "occurrences": [
+    852,
+    426
+   ],
+   "on parent": [
+    58,
+    28
+   ]
+  },
+  "different": {},
+  "events": {
+   "alternative return can be skipped or repeated": [
+    14,
+    14
+   ],
+   "avoiding path": [
+    7005,
+    1696
+   ],
+   "avoiding path on named lane": [
+    120,
+    55
+   ],
+   "certain sign on companion": [
+    40616,
+    4587
+   ],
+   "change of join False to True": [
+    986,
+    378
+   ],
+   "change of join True to False": [
+    66452,
+    4479
+   ],
+   "change of join True to True": [
+    71,
+    34
+   ],
+   "change of lane After the last pass to None": [
+    7,
+    2
+   ],
+   "change of lane None to After the last pass": [
+    28,
+    13
+   ],
+   "change of lane None to On each pass": [
+    15,
+    8
+   ],
+   "change of lane None to When ? returns early": [
+    10,
+    2
+   ],
+   "change of lane None to When ? succeeds": [
+    111,
+    44
+   ],
+   "change of lane On each pass to After the last pass": [
+    90,
+    44
+   ],
+   "change of lane On each pass to None": [
+    205,
+    75
+   ],
+   "change of lane On each pass to When ? returns early": [
+    2,
+    1
+   ],
+   "change of lane On each pass to When ? succeeds": [
+    32,
+    19
+   ],
+   "change of lane When ? returns early to None": [
+    6,
+    1
+   ],
+   "change of lane When ? succeeds to None": [
+    133,
+    50
+   ],
+   "evaluation avoiding path": [
+    777,
+    467
+   ],
+   "evaluation avoiding path on named lane": [
+    5,
+    5
+   ],
+   "evaluation bindings checked before projection": [
+    39790,
+    4706
+   ],
+   "evaluation failure cannot weaken continuation": [
+    9,
+    7
+   ],
+   "evaluation lane After the last pass": [
+    538,
+    323
+   ],
+   "evaluation lane On each pass": [
+    2013,
+    822
+   ],
+   "evaluation lane When ? returns early": [
+    2224,
+    361
+   ],
+   "evaluation lane When ? succeeds": [
+    688,
+    260
+   ],
+   "evaluation lane limits domain": [
+    756,
+    486
+   ],
+   "evaluation no avoiding path": [
+    123540,
+    4706
+   ],
+   "evaluation only on a failing path": [
+    8,
+    8
+   ],
+   "evaluation operation with joined inputs": [
+    2110,
+    977
+   ],
+   "evaluation rejected end on no path": [
+    9183,
+    2438
+   ],
+   "evaluation release at a holder drop": [
+    121,
+    66
+   ],
+   "evaluation several instructions False": [
+    18702,
+    4108
+   ],
+   "evaluation several instructions True": [
+    4,
+    4
+   ],
+   "evaluation variable outlives variant test": [
+    48,
+    41
+   ],
+   "evaluation visits checked against the compiler": [
+    132290,
+    4706
+   ],
+   "expression result, row possible False": [
+    150,
+    61
+   ],
+   "expression result, row possible True": [
+    3,
+    2
+   ],
+   "failure cannot weaken continuation": [
+    42,
+    27
+   ],
+   "from row False to operation True": [
+    229,
+    135
+   ],
+   "from row True to operation False": [
+    7190,
+    1561
+   ],
+   "lane After the last pass": [
+    462,
+    292
+   ],
+   "lane On each pass": [
+    2221,
+    826
+   ],
+   "lane When ? returns early": [
+    1947,
+    360
+   ],
+   "lane When ? succeeds": [
+    696,
+    287
+   ],
+   "lane limits domain": [
+    2394,
+    381
+   ],
+   "member destruction": [
+    73,
+    41
+   ],
+   "no avoiding path": [
+    115255,
+    4706
+   ],
+   "one return on every exit": [
+    62,
+    61
+   ],
+   "only on a failing path": [
+    18,
+    11
+   ],
+   "plain different place": [
+    14,
+    6
+   ],
+   "plain limit": [
+    309,
+    75
+   ],
+   "plain no common way": [
+    4,
+    2
+   ],
+   "plain no lending": [
+    20869,
+    2425
+   ],
+   "plain same loan on other way": [
+    64,
+    20
+   ],
+   "plain ways differ": [
+    56,
+    18
+   ],
+   "possible after join": [
+    8,
+    2
+   ],
+   "possible no limit behind join": [
+    44,
+    16
+   ],
+   "possible no same-row join": [
+    2142,
+    677
+   ],
+   "possible on signed event": [
+    12,
+    8
+   ],
+   "possible sign on companion": [
+    12,
+    8
+   ],
+   "rejected added may": [
+    235265,
+    4706
+   ],
+   "rejected definite end on some paths": [
+    1987,
+    688
+   ],
+   "rejected end on no path": [
+    8772,
+    2438
+   ],
+   "rejected lost may": [
+    2036,
+    712
+   ],
+   "rejected missing and repeated result": [
+    153,
+    61
+   ],
+   "release at a holder drop": [
+    121,
+    66
+   ],
+   "release seen from fork": [
+    834,
+    419
+   ],
+   "several instructions False": [
+    19388,
+    4197
+   ],
+   "several instructions True": [
+    651,
+    308
+   ],
+   "unprojected scope": [
+    49824,
+    4610
+   ],
+   "variable outlives variant test": [
+    48,
+    41
+   ]
+  },
+  "pages": 4706
+ },
+ "rare": {
+  "compiler": {
+   "Sometimes to Always": [
+    8,
+    2
+   ],
+   "complete owner with internal glue": [
+    5,
+    1
+   ],
+   "confirmed by second compiler dump": [
+    33,
+    5
+   ],
+   "confirmed intact field": [
+    9,
+    1
+   ],
+   "confirmed through lowered pointer": [
+    1,
+    1
+   ],
+   "destruction of field": [
+    17,
+    2
+   ],
+   "exit Always": [
+    1,
+    1
+   ],
+   "exit Sometimes": [
+    8,
+    1
+   ],
+   "field": [
+    10,
+    1
+   ],
+   "occurrences": [
+    34,
+    6
+   ],
+   "on parent": [
+    17,
+    2
+   ]
+  },
+  "different": {
+   "confirmed intact member": [
+    null,
+    [
+     5,
+     1
+    ]
+   ],
+   "error member is not on its parent": [
+    [
+     5,
+     1
+    ],
+    null
+   ],
+   "error member with wrong place or condition": [
+    [
+     5,
+     1
+    ],
+    null
+   ]
+  },
+  "events": {
+   "additional exclusive projection": [
+    5,
+    1
+   ],
+   "alternative return can be skipped or repeated": [
+    7,
+    2
+   ],
+   "avoiding path": [
+    221,
+    24
+   ],
+   "avoiding path on named lane": [
+    2,
+    1
+   ],
+   "certain sign on companion": [
+    480,
+    68
+   ],
+   "change of join False to True": [
+    33,
+    7
+   ],
+   "change of join True to False": [
+    872,
+    68
+   ],
+   "change of join True to True": [
+    3,
+    1
+   ],
+   "change of lane None to When ? succeeds": [
+    2,
+    1
+   ],
+   "change of lane On each pass to None": [
+    5,
+    1
+   ],
+   "change of lane When ? succeeds to None": [
+    3,
+    1
+   ],
+   "confirmed intact member": [
+    5,
+    1
+   ],
+   "evaluation avoiding path": [
+    7,
+    5
+   ],
+   "evaluation bindings checked before projection": [
+    624,
+    71
+   ],
+   "evaluation lane After the last pass": [
+    1,
+    1
+   ],
+   "evaluation lane On each pass": [
+    6,
+    2
+   ],
+   "evaluation lane When ? returns early": [
+    38,
+    7
+   ],
+   "evaluation lane When ? succeeds": [
+    11,
+    7
+   ],
+   "evaluation lane limits domain": [
+    8,
+    7
+   ],
+   "evaluation no avoiding path": [
+    2027,
+    71
+   ],
+   "evaluation only on a failing path": [
+    1,
+    1
+   ],
+   "evaluation operation with joined inputs": [
+    45,
+    13
+   ],
+   "evaluation rejected end on no path": [
+    118,
+    39
+   ],
+   "evaluation release at a holder drop": [
+    2,
+    1
+   ],
+   "evaluation several instructions False": [
+    347,
+    61
+   ],
+   "evaluation variable outlives variant test": [
+    17,
+    5
+   ],
+   "evaluation visits checked against the compiler": [
+    2206,
+    71
+   ],
+   "expression result, row possible False": [
+    11,
+    2
+   ],
+   "failure cannot weaken continuation": [
+    1,
+    1
+   ],
+   "from row False to operation True": [
+    1,
+    1
+   ],
+   "from row True to operation False": [
+    278,
+    23
+   ],
+   "lane After the last pass": [
+    1,
+    1
+   ],
+   "lane On each pass": [
+    8,
+    2
+   ],
+   "lane When ? returns early": [
+    35,
+    7
+   ],
+   "lane When ? succeeds": [
+    12,
+    7
+   ],
+   "lane limits domain": [
+    42,
+    7
+   ],
+   "member destruction": [
+    17,
+    2
+   ],
+   "no avoiding path": [
+    1738,
+    71
+   ],
+   "one return on every exit": [
+    5,
+    2
+   ],
+   "only on a failing path": [
+    2,
+    1
+   ],
+   "plain no lending": [
+    303,
+    39
+   ],
+   "possible no same-row join": [
+    13,
+    7
+   ],
+   "possible on signed event": [
+    2,
+    1
+   ],
+   "possible sign on companion": [
+    2,
+    1
+   ],
+   "rejected added may": [
+    3680,
+    71
+   ],
+   "rejected definite end on some paths": [
+    13,
+    7
+   ],
+   "rejected end on no path": [
+    116,
+    39
+   ],
+   "rejected lost may": [
+    22,
+    11
+   ],
+   "rejected missing and repeated result": [
+    11,
+    2
+   ],
+   "release at a holder drop": [
+    2,
+    1
+   ],
+   "release seen from fork": [
+    11,
+    7
+   ],
+   "several instructions False": [
+    338,
+    62
+   ],
+   "several instructions True": [
+    40,
+    9
+   ],
+   "unprojected scope": [
+    911,
+    71
+   ],
+   "variable outlives variant test": [
+    17,
+    5
+   ]
+  },
+  "pages": 71
+ },
+ "small": {
+  "compiler": {
+   "Sometimes to Always": [
+    96,
+    74
+   ],
+   "complete owner with internal glue": [
+    113,
+    64
+   ],
+   "confirmed by second compiler dump": [
+    804,
+    338
+   ],
+   "confirmed destructor call": [
+    2,
+    2
+   ],
+   "confirmed intact field": [
+    98,
+    49
+   ],
+   "confirmed through lowered pointer": [
+    10,
+    9
+   ],
+   "destruction of field": [
+    294,
+    161
+   ],
+   "exit Always": [
+    20,
+    20
+   ],
+   "exit Sometimes": [
+    42,
+    23
+   ],
+   "field": [
+    261,
+    152
+   ],
+   "occurrences": [
+    816,
+    341
+   ],
+   "on parent": [
+    324,
+    184
+   ]
+  },
+  "different": {
+   "confirmed intact member": [
+    null,
+    [
+     26,
+     21
+    ]
+   ],
+   "error member is not on its parent": [
+    [
+     26,
+     21
+    ],
+    null
+   ],
+   "error member with wrong place or condition": [
+    [
+     26,
+     21
+    ],
+    null
+   ]
+  },
+  "events": {
+   "avoiding path": [
+    2697,
+    458
+   ],
+   "avoiding path on named lane": [
+    1,
+    1
+   ],
+   "certain sign on companion": [
+    3634,
+    448
+   ],
+   "change of join False to True": [
+    370,
+    176
+   ],
+   "change of join True to False": [
+    6737,
+    440
+   ],
+   "change of join True to True": [
+    56,
+    56
+   ],
+   "change of lane None to After the last pass": [
+    4,
+    2
+   ],
+   "change of lane None to When ? succeeds": [
+    32,
+    11
+   ],
+   "change of lane On each pass to When ? succeeds": [
+    3,
+    1
+   ],
+   "change of lane When ? succeeds to None": [
+    10,
+    2
+   ],
+   "confirmed intact member": [
+    26,
+    21
+   ],
+   "evaluation avoiding path": [
+    161,
+    129
+   ],
+   "evaluation bindings checked before projection": [
+    5528,
+    460
+   ],
+   "evaluation lane After the last pass": [
+    2,
+    2
+   ],
+   "evaluation lane On each pass": [
+    18,
+    12
+   ],
+   "evaluation lane When ? returns early": [
+    161,
+    17
+   ],
+   "evaluation lane When ? succeeds": [
+    38,
+    15
+   ],
+   "evaluation lane limits domain": [
+    18,
+    15
+   ],
+   "evaluation no avoiding path": [
+    17120,
+    460
+   ],
+   "evaluation operation with joined inputs": [
+    584,
+    192
+   ],
+   "evaluation rejected end on no path": [
+    585,
+    234
+   ],
+   "evaluation release at a holder drop": [
+    11,
+    11
+   ],
+   "evaluation several instructions False": [
+    3339,
+    460
+   ],
+   "evaluation several instructions True": [
+    1,
+    1
+   ],
+   "evaluation variable outlives variant test": [
+    117,
+    70
+   ],
+   "evaluation visits checked against the compiler": [
+    18880,
+    460
+   ],
+   "expression result, row possible False": [
+    6,
+    2
+   ],
+   "failure cannot weaken continuation": [
+    22,
+    20
+   ],
+   "from row False to operation True": [
+    16,
+    12
+   ],
+   "from row True to operation False": [
+    3193,
+    457
+   ],
+   "lane On each pass": [
+    20,
+    13
+   ],
+   "lane When ? returns early": [
+    145,
+    17
+   ],
+   "lane When ? succeeds": [
+    27,
+    17
+   ],
+   "lane limits domain": [
+    154,
+    17
+   ],
+   "member destruction": [
+    294,
+    161
+   ],
+   "no avoiding path": [
+    13666,
+    460
+   ],
+   "one return on every exit": [
+    2,
+    2
+   ],
+   "only on a failing path": [
+    32,
+    18
+   ],
+   "plain limit": [
+    3,
+    1
+   ],
+   "plain no lending": [
+    1526,
+    234
+   ],
+   "possible no same-row join": [
+    153,
+    40
+   ],
+   "rejected added may": [
+    31061,
+    460
+   ],
+   "rejected definite end on some paths": [
+    123,
+    40
+   ],
+   "rejected end on no path": [
+    539,
+    234
+   ],
+   "rejected lost may": [
+    233,
+    141
+   ],
+   "rejected missing and repeated result": [
+    6,
+    2
+   ],
+   "release at a holder drop": [
+    11,
+    11
+   ],
+   "release seen from fork": [
+    53,
+    39
+   ],
+   "several instructions False": [
+    3605,
+    460
+   ],
+   "several instructions True": [
+    506,
+    212
+   ],
+   "unprojected scope": [
+    7999,
+    460
+   ],
+   "variable outlives variant test": [
+    117,
+    70
+   ]
+  },
+  "pages": 460
+ }
+}

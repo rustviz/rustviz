@@ -13,6 +13,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 sys.path.insert(0,str(Path(__file__).parent))
 import evaluations
+from drop_paths import intact_field
 from next_limits import key, Gaps, verify
 from return_evaluation import expressions,identity as expression_id
 from event_sentences import check_sentence_set, event, consequence, replacements
@@ -344,6 +345,23 @@ def sign_check(item,mid,node,said,paired,note):
     if said:note('possible on signed event',[mid,said])
 
 
+def member_target(w, raw, index, note):
+    """Distinguish the field leaving scope from its variant's drop glue."""
+    c = w['cleanup'][index]
+    if 'intact' not in c:
+        return c['place'], c['frequency']
+    # The field's paths must all be initialized on every relevant
+    # arrival. Also require the actual lowered drop of the payload.
+    at = w['locations'][c['at']]
+    lowered = any(not d['cleanup'] and d['at'] == at and d['place'] == c['place']
+                  and d['runtime'][0] in c['blocks'] for d in raw['runtime'])
+    if not lowered or not intact_field(w, raw, index):
+        note('error unproved intact member', [w['body'], index, c])
+        return c['place'], c['frequency']
+    note('confirmed intact member', [w['body'], index])
+    return c['intact']['place'], 'Always'
+
+
 def check(f):
     q=json.load(gzip.open(f))
     d=q['checks']
@@ -419,12 +437,15 @@ def check(f):
             rest=dict(part,omitted=[i for i in omissions if 'Member' not in i])
             suppressed=replacements(raw[body],w,rest,claims,lambda label,v=None:note(label,[mid,v]))
             expected=set()
+            members={}
             for cause in part['causes']:
                 if 'Member' not in cause['fact']:continue
                 i=cause['fact']['Member']
                 c=w['cleanup'][i]
+                members[i]=member_target(w,raw[body],i,note)
+                place,_=members[i]
                 on=item['on']['Column']['places']
-                if c['place'] in on:continue
+                if place in on:continue
                 if c['owner'] is None or c['owner'][0] not in on or not c['in_parts']:
                     note('error member is not on its parent',[mid,c,on])
                 if results[(key(cause['fact']),cause.get('jump'))][0]:
@@ -470,10 +491,11 @@ def check(f):
                         note('unprojected scope',ref)
                 if 'Member' in r['fact']:
                     c=w['cleanup'][r['fact']['Member']]
+                    place,frequency=members[r['fact']['Member']]
                     member=ev['what']['Destruction']['Part']
-                    if not c['member'] or not c['place']['projection'] or c['replaced'] or c['frequency']=='Never':
+                    if r['at']!=c['at'] or not c['member'] or not c['place']['projection'] or c['replaced'] or c['frequency']=='Never':
                         note('error member without cleanup',[ref,c])
-                    if member['of']['place']!=c['place'] or (member['frequency']=='Conditional')!=(may or c['frequency']=='Sometimes'):
+                    if member['of']['place']!=place or member['frequency']!=('Conditional' if may or frequency=='Sometimes' else 'Always'):
                         note('error member with wrong place or condition',[ref,c])
                     note('member destruction',ref)
                 tag,fields=event(ev['what'],may)

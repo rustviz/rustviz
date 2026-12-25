@@ -1,0 +1,63 @@
+{
+  "whole": {},
+  "sibling": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "missing entry": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "partial": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "unsupported block": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "wrong field": {
+    "error member with wrong place or condition": 1
+  },
+  "payload frequency": {
+    "error member with wrong place or condition": 1,
+    "error wrong wire event": 1
+  },
+  "untracked": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "wrong instruction": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "different block": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "unwind": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "different payload": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  },
+  "different condition": {
+    "error member with wrong place or condition": 1
+  },
+  "wrong discriminant": {
+    "error unproved intact member": 1,
+    "error member is not on its parent": 1,
+    "error member with wrong place or condition": 1
+  }
+}

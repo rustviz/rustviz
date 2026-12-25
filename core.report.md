@@ -36,6 +36,8 @@ A release on entry to a written arm now keeps its own certainty. Of 29 known pai
 
 The repeated loop condition now follows the compiler’s span. All 29 previously reported pairs agree. In a further 48 programs each drawn four ways, 104 differences became zero. [Loop evidence](core.artifacts/round4/loop-test/README.md) includes both drawings and the check against compiler move data at all 528 cleanup sites.
 
+The [member check](core.artifacts/round4/member-check/README.md) now proves the intact field and its variant payload separately. This resolves the ten nested-member flags above. Both event and drop checks report zero errors on the same 4,706 main, 71 rare and 460 selected pages. The event reader rejected all 13 deliberate changes.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

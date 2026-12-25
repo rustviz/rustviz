@@ -8,7 +8,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import gzip,json,os,sys
 
-root=Path(sys.argv[1])
+root=Path(sys.argv[1]) if len(sys.argv)>1 else None
 
 def below(field,place):
     return (field['local']==place['local'] and
