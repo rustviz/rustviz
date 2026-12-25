@@ -184,7 +184,6 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             passing:passing(v),from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
         }));
     }
-    let init=t.flow.certainty(&t.graph,s,At::Before(n));
     if step.invocation().is_some() && !v.ty.unit {
         let target=match t.routes.result[n] {
             Some(Sink::Read|Sink::Target(_)|Sink::Value(_))|None => Tip::Column(s,n),
@@ -218,13 +217,10 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
         let address=t.referent(v.root(),At::Before(n)).one();
-        let (what,through)=if let Some(target)=address.filter(|&q|
+        if let Some(target)=address.filter(|&q|
             v.key.projection.len()==1 && !t.temporaries.hidden(&t.vars[q])) {
-            (name(t,target),Some(base.name.clone()))
-        } else {(name(t,s),None)};
-        e.event(t,Event::Change {what,noun:noun(v),through});
-    } else if s!=0 && init.whole() && v.ty.copy && v.ty.reference.is_none() {
-        e.event(t,Event::Change {what:name(t,s),noun:noun(v),through:None});
+            e.event(t,Event::Change {what:name(t,target),noun:noun(v),through:Some(base.name.clone())});
+        } else {received(t,e);}
     } else {received(t,e);}
 }
 

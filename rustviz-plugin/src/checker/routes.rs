@@ -178,13 +178,15 @@ impl Index<'_> {
                 return self.component(dst,&path).unwrap_or(Sink::Component {at:n,of:dst});
             }
             if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
-            if dst==0 {return Sink::Caller;}
+            let inside=path.iter().any(|p|!matches!(p,Part::Deref));
+            if dst==0 {
+                return if inside { Sink::Component {at:n,of:0} } else { Sink::Caller };
+            }
             let Some(next)=self.channel(n,dst,&mut path) else {
                 if let Some(field)=self.component(dst,&path) {return field;}
-                // A forwarded aggregate can be stored whole through
-                // an address. An input still inside one of its fields
-                // did not itself supply the entire destination.
-                if self.vars[dst].storage==Storage::Indirect && path.iter().any(|p|matches!(p,Part::Field(_))) {
+                // An input still inside a component of a forwarded
+                // aggregate did not itself supply the entire destination.
+                if inside {
                     return Sink::Component {at:n,of:dst};
                 }
                 if self.steps[start.at].uses[start.index].op==Operation::Copy

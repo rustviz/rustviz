@@ -4195,3 +4195,28 @@ fn operator_operands_are_read_and_indexed_writes_name_their_target() {
         assert!(!words.contains("the new i32"),"{words}");
     });
 }
+
+#[test]
+fn a_field_call_in_a_forwarded_aggregate_does_not_produce_the_whole_struct() {
+    for name in ["st","st2"] {
+        in_body("chain_wording_other_fn_1002",name,|t| {
+            let p=var(t,"p");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==p).unwrap();
+            for m in &col.dots {
+                assert!(!m.text().words().contains("String::from moves a P"),"{}",m.text().words());
+            }
+            assert!(col.dots.iter().any(|m|m.text().words().contains("p is assigned a P")));
+        });
+    }
+    in_body("vfix2_list_append_cursor","append",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        for col in &pic.columns {
+            for m in &col.dots {
+                let w=m.text().words();
+                assert!(!w.contains("Box::new moves an Option"),"{w}");
+                assert!(w.matches("is assigned an Option.").count() <= 1,"{w}");
+            }
+        }
+    });
+}
