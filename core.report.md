@@ -20,6 +20,8 @@ I kept the [routing experiment](core.artifacts/round4/routing/README.md) separat
 
 The [new hovers](core.artifacts/round4/pieces/README.md) put a number under the source for each bullet, name the function on its sign and describe the captures at a closure border. All 185,916 main line segments retain their compiler evidence in 97,090 strokes. Chromium reached all 326,710 main targets. An overlapping arrow and a nested function header in the focused checks remain open. The [guard](core.artifacts/round4/pieces/focused/66l-1.png) now reads in written order. The [two jumps](core.artifacts/round4/pieces/focused/jumps66m-0.png) each have their own drop outcome.
 
+The [compiler copies](core.artifacts/round4/pieces/README.md#which-uses-keep-the-loan) agreed on all 248 attempted moves around eight disputed reference targets. The ninth review still disputes 5,896 questions on 1,643 programs. The 37-rule and 49-rule readers rose to 7,297 and 7,590 findings. Many compare a sign showing just the name with the full event. The [check of paired marks](core.artifacts/round4/pieces/event-coverage.json) found all 40,628 signed events on their arrows or dots. One operator sign still read “the call” on this build.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -12474,5 +12474,195 @@
     3
    ]
   }
+ },
+ "written66n": {
+  "review": [
+   8719,
+   2009
+  ],
+  "undecided": [
+   2167,
+   940
+  ],
+  "confirmed": [
+   312581,
+   4705
+  ],
+  "raw": [
+   12588,
+   2786
+  ],
+  "matched": [
+   10851,
+   2367
+  ],
+  "frozen": [
+   10253,
+   2219
+  ],
+  "groups": {
+   "drop": [
+    410,
+    219
+   ],
+   "holder": [
+    213,
+    78
+   ],
+   "move": [
+    139,
+    86
+   ],
+   "reason": [
+    20,
+    14
+   ],
+   "state": [
+    313,
+    156
+   ],
+   "unread": [
+    842,
+    478
+   ],
+   "until": [
+    15,
+    6
+   ],
+   "when": [
+    215,
+    85
+   ]
+  },
+  "forms": {
+   "drop/dropped": [
+    113,
+    69
+   ],
+   "drop/notdropped": [
+    2,
+    2
+   ],
+   "drop/old": [
+    66,
+    38
+   ],
+   "drop/oldmaybe": [
+    17,
+    9
+   ],
+   "drop/scope": [
+    29,
+    12
+   ],
+   "drop/stillmaybe": [
+    183,
+    118
+   ],
+   "holder/borrowed": [
+    98,
+    51
+   ],
+   "holder/borrows": [
+    3,
+    3
+   ],
+   "holder/going": [
+    8,
+    4
+   ],
+   "holder/lend": [
+    88,
+    23
+   ],
+   "holder/points": [
+    16,
+    5
+   ],
+   "move/callergets": [
+    68,
+    65
+   ],
+   "move/moves": [
+    63,
+    23
+   ],
+   "move/newvalue": [
+    8,
+    2
+   ],
+   "reason/changes": [
+    4,
+    3
+   ],
+   "reason/reads": [
+    16,
+    14
+   ],
+   "state/mayhave": [
+    22,
+    20
+   ],
+   "state/moved": [
+    56,
+    36
+   ],
+   "state/none": [
+    6,
+    3
+   ],
+   "state/partly": [
+    7,
+    7
+   ],
+   "state/reserved": [
+    48,
+    17
+   ],
+   "state/value": [
+    174,
+    80
+   ],
+   "unread/": [
+    842,
+    478
+   ],
+   "until/ends": [
+    14,
+    5
+   ],
+   "until/stretches": [
+    1,
+    1
+   ],
+   "when/": [
+    20,
+    12
+   ],
+   "when/callergets": [
+    4,
+    1
+   ],
+   "when/dropped": [
+    45,
+    35
+   ],
+   "when/newvalue": [
+    10,
+    3
+   ],
+   "when/notdropped": [
+    13,
+    6
+   ],
+   "when/scope": [
+    120,
+    74
+   ],
+   "when/stillmaybe": [
+    3,
+    3
+   ]
+  }
  }
 }

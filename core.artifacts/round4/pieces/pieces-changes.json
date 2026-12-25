@@ -1,0 +1,28 @@
+{
+  "axes": {
+    "claims": 4508,
+    "timeline_panel": 4773
+  },
+  "baseline": "49db3bcf1",
+  "by_step": {
+    "source pieces, closure borders and continuous stretches": 4773
+  },
+  "changed": 4773,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare66n-full": {
+      "added": [],
+      "compared": 67
+    },
+    "written66n": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "source pieces, closure borders and continuous stretches"
+  ],
+  "pages": 4773
+}

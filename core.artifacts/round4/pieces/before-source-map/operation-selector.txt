@@ -1,0 +1,11 @@
+Traceback (most recent call last):
+  File "core.artifacts/tools/operation_evidence.py", line 164, in <module>
+    if any(
+       ^^^
+  File "core.artifacts/tools/operation_evidence.py", line 169, in <genexpr>
+    for _, _, s in words(q)
+                   ~~~~~^^^
+  File "core.artifacts/tools/operation_evidence.py", line 42, in words
+    page = [page[q["claim"]]]
+            ~~~~^^^^^^^^^^^^
+IndexError: list index out of range

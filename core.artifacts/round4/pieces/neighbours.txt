@@ -1,0 +1,22 @@
+Checked 4706 pages in 2.59s
+Unparsed tooltip fragments: 116997 (15211 distinct)
+  UNPARSED [7694]: 'println!'
+  UNPARSED [5980]: 'The String it owns is dropped here.'
+  UNPARSED [5980]: 'String::from'
+  UNPARSED [3073]: 'len'
+  UNPARSED [2218]: 'String::from moves a String into s.'
+  UNPARSED [1880]: 'push'
+  UNPARSED [1652]: 'The caller copies a bool into c.'
+  UNPARSED [1617]: 'The Vec it owns is dropped here.'
+  UNPARSED [1287]: 'An Option is returned to the caller.'
+  UNPARSED [1267]: 'drop'
+Total findings: 614 across 311 pages
+  certainty_borrow_end_mismatch                   493 findings ( 251 pages)
+  part_partial_move_disagrees_with_part            47 findings (  23 pages)
+  move_both_owners                                 39 findings (  13 pages)
+  borrow_unacknowledged_by_lender                  16 findings (  14 pages)
+  borrow_lender_holder_not_live                    10 findings (   4 pages)
+  certainty_borrow_state_mismatch                   6 findings (   4 pages)
+  move_neither_owner                                2 findings (   2 pages)
+  borrow_end_holder_still_active                    1 findings (   1 pages)
+Zero-finding properties (18): part_drop_contradicts_live_part, part_moved_while_whole_intact, part_whole_gone_while_part_alive, part_whole_mut_borrowed_part_free, part_whole_plain_while_part_borrows, part_outlives_whole, borrow_dangling_target, borrow_until_exceeded_by_borrower, borrow_mutability_conflict, transfer_endpoints_disagree, copy_marks_giver_moved, ref_used_while_target_exclusively_borrowed, target_used_against_live_ref, ref_assign_through_immutable, certainty_transfer_mismatch, closure_capture_contradicts_outer, inner_fn_cross_body_leak, shadow_same_name_confusion

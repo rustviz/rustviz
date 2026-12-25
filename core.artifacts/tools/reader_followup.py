@@ -159,11 +159,19 @@ if __name__ == "__main__":
         ),
         ("rv3_issues__1625_repoint_with_live_reborrow", 7): ("*r =", "*a =", "x", "y"),
     }
-    unfamiliar = {
-        (r["program"], r["line"])
-        for r in findings
-        if r["rule"] == "ref_target_rustc_mismatch"
-    } - samples.keys()
+    sys.path.insert(0, str(Path(__file__).parent))
+    from reader_targets import check
+
+    verified_targets = check(lines, compile_copy, findings, dest)
+    unfamiliar = (
+        {
+            (r["program"], r["line"])
+            for r in findings
+            if r["rule"] == "ref_target_rustc_mismatch"
+        }
+        - samples.keys()
+        - verified_targets
+    )
     assert not unfamiliar, unfamiliar
     for (program, row), (left, right, old, new) in samples.items():
         a, b = lines(program)[row - 1 : row + 1]

@@ -1,0 +1,26 @@
+{
+  "base and branch/different arms": [
+    10,
+    6
+  ],
+  "base and branch/one equal at fork": [
+    10,
+    6
+  ],
+  "interactive": [
+    951,
+    67
+  ],
+  "same kind/one equal at fork": [
+    1,
+    1
+  ],
+  "same kind/same arms": [
+    1,
+    1
+  ],
+  "silent": [
+    344,
+    37
+  ]
+}

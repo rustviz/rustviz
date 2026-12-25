@@ -1,0 +1,18 @@
+{
+  "start": "49db3bcf1",
+  "totals": {
+    "before": 10598,
+    "same path": 10476,
+    "moved out": 2,
+    "removed or rewritten": 120,
+    "moved in": 2,
+    "added or rewritten": 834,
+    "after": 11312
+  },
+  "destinations": {
+    "src/checker/source.rs": {
+      "src/checker/tests/boundaries.rs": 1,
+      "src/drawing/plan.rs": 1
+    }
+  }
+}

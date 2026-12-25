@@ -1,0 +1,24 @@
+{
+  "counts": {
+    "arrive at dot": 4105,
+    "branch_line": 11911,
+    "continue": 43,
+    "dot": 111691,
+    "ends across from a dot": 4149,
+    "line": 85179
+  },
+  "files": 4706,
+  "issues": {
+    "loose": [
+      [
+        "borrow_ends_at_condition_exit_1525",
+        "o@L69-70:branch_line:partial_privilege",
+        70.0,
+        2315.0,
+        [
+          "o@L70:dot:return"
+        ]
+      ]
+    ]
+  }
+}

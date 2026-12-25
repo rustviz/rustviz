@@ -14,6 +14,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "judge"))
 from operation_token import operators, sign
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from translate import evidence
+
 
 def check_path(events, where, route, value, method):
     for i, n in enumerate(route):
@@ -35,11 +38,19 @@ def check_path(events, where, route, value, method):
 
 
 def words(q):
-    page = q["page"]
+    page = list(evidence(q["page"]))
     if q["cause"] == "dest":
-        if not isinstance(q.get("claim"), int):
+        # A printed claim can have extra witnesses. The question's
+        # index is in the expanded reader input, not the bullets. A
+        # transfer is unchanged there except for the certainty wrapper.
+        if not isinstance(q.get("translated_index"), int):
+            assert not isinstance(q.get("claim"), int)
             return
-        page = [page[q["claim"]]]
+        row = q["translated"][q["translated_index"]]
+        if row.get("may"):
+            row = dict(row, claim=row["claim"]["May"])
+        assert row in page, (q["file"], q["id"], row)
+        page = [row]
     for row in page:
         c = row["claim"]
         if "Moves" in c:

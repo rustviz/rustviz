@@ -1,0 +1,94 @@
+{
+  "programs": 67,
+  "headers": [
+    474,
+    67
+  ],
+  "mismatches": [
+    2,
+    2
+  ],
+  "questions for review": {},
+  "counts": {
+    "capture Mutable / FnMut": [
+      7,
+      6
+    ],
+    "capture Mutable / by value": [
+      1,
+      1
+    ],
+    "capture Shared / Fn": [
+      1,
+      1
+    ],
+    "capture Shared / by value": [
+      3,
+      3
+    ],
+    "capture Unique / FnMut": [
+      1,
+      1
+    ],
+    "capture Value / Fn": [
+      2,
+      2
+    ],
+    "capture Value / FnMut": [
+      2,
+      1
+    ],
+    "capture Value / by value": [
+      3,
+      3
+    ],
+    "fixed captured reference": [
+      1,
+      1
+    ],
+    "fixed captured value": [
+      7,
+      7
+    ],
+    "fixed reference": [
+      47,
+      25
+    ],
+    "fixed value": [
+      245,
+      57
+    ],
+    "header agrees": [
+      407,
+      66
+    ],
+    "headers": [
+      474,
+      67
+    ],
+    "mutable captured value": [
+      7,
+      5
+    ],
+    "mutable reference": [
+      17,
+      7
+    ],
+    "mutable value": [
+      85,
+      28
+    ],
+    "not a single declaration": [
+      65,
+      29
+    ],
+    "projected capture": [
+      5,
+      5
+    ],
+    "rejected inverted answer": [
+      407,
+      66
+    ]
+  }
+}

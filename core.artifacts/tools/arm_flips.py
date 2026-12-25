@@ -30,16 +30,30 @@ def path(g, start, end, stop=None):
                 todo.append(b)
 
 
+def sections(mark, part):
+    # The first gap where the reader saw a changed claim has its own
+    # compiler position. A joined stroke may have later positions too.
+    a, b = mark["rows"]
+    end = a
+    state = part["causes"][0]["data"]
+    for r in part["causes"]:
+        x, y = r.get("interval", (a, b))
+        assert end == x < y <= b and r["data"] == state, (a, b, r)
+        end = y
+        yield x, y, r
+    assert end == b, (end, b)
+
+
 def audit(page, flag):
     q = page["checks"]
     ms = q["marks"]
     index = dict(ms["elements"])
     row = ms["list"][index[flag["mark"]]]
     ((body, data),) = row["reason"]["parts"]
-    (cause,) = data["causes"]
+    upper, lower = row["rows"]
+    (cause,) = [r for a, z, r in sections(row, data) if a == upper]
     (fork,) = cause["forks"]
     slot, point = cause["fact"]["Line"]
-    upper, lower = row["rows"]
     w = next(x for x in q["witnesses"] if x["body"] == body)
     raw = next(x for x in q["rustc"] if x["body"] == body)
     here = cause["at"]
@@ -75,12 +89,11 @@ def audit(page, flag):
         m = ms["list"][i]
         if not m["rows"] or not m["rows"][0] <= upper <= m["rows"][1]:
             continue
-        a, z = m["rows"]
         for b, item in m["reason"]["parts"]:
-            if b != body:
+            if b != body or not any("Line" in r["fact"] for r in item["causes"]):
                 continue
-            for r in item["causes"]:
-                if r["fact"].get("Line", [None])[0] != slot:
+            for a, z, r in sections(m, item):
+                if not a <= upper <= z or r["fact"]["Line"][0] != slot:
                     continue
                 if r["data"]["State"] == "Elsewhere":
                     if z > upper:
@@ -148,6 +161,7 @@ def audit(page, flag):
         active=active,
         idle=idle,
         model_row=upper,
+        sections=[r.get("interval", row["rows"]) for r in data["causes"]],
         point=point,
         position=w["locations"][here],
         gap=gap,
@@ -171,6 +185,8 @@ def main(folder, out):
     summary = Counter()
     for x in records:
         summary["reader"] += 1
+        if len(x["sections"]) > 1:
+            summary["joined line"] += 1
         summary["checked join" if len(x["selected"]) > 1 else "no join"] += 1
         summary["two distinct routes" if x["paths"] else "needs proof"] += 1
         if set(x["selected"]) - set(x["drawn"]):

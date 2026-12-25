@@ -300,6 +300,50 @@ def departures(w,raw,arrows,note):
                     note('release seen from fork')
     return found
 
+def sign_events(q,ids,svg):
+    # Index by the complete witness, including body, operand and jump,
+    # never by the row or the symbol on the sign.
+    result=defaultdict(list)
+    for node in svg.iter():
+        mid=node.get('data-rv-id')
+        if mid not in ids or node.get("data-rv-kind") not in ("dot","arrow"):continue
+        mark=q['checks']['marks']['list'][ids[mid]]
+        for body,part in mark['reason']['parts']:
+            for r in part['causes']:
+                if r.get("sign") and r["fact"] not in part.get("omitted",()):
+                    result[body,key(r)].append((mid,node))
+    return result
+
+
+def sign_check(item,mid,node,said,paired,note):
+    # A function sign has only the written name. Its action is read
+    # on the corresponding dot or arrow, with exactly the same
+    # evidence. A conditional action must be qualified there.
+    import html
+    details=json.loads(node.get('data-rv-details','{}'))
+    names=[x['text'] for x in details.get('items',())]
+    proofs=set()
+    for body,part in item['reason']['parts']:
+        for r in part['causes']:
+            sign=r.get('sign')
+            if not sign or not sign.get('token'):
+                note('error sign without compiler token',[mid,body,r['fact']])
+                continue
+            proofs.add(sign['name'])
+            others=paired.get((body,key(r)),())
+            if not others:
+                note('error no sign companion',[mid,body,r['fact']])
+            elif r['data']['Event']['may']:
+                if not any(MAY.search(n.get('data-tooltip-text','')) for _,n in others):
+                    note('error missing qualification beside sign',[mid,body,r['fact']])
+                else:note('possible sign on companion',[mid,[k for k,n in others]])
+            else:note('certain sign on companion')
+    text=node.get('data-tooltip-text','')
+    if not names or proofs!=set(names) or len(proofs)!=len(names) or html.unescape(text)!='\n'.join(names):
+        note('error incorrect sign',[mid,sorted(proofs),names,text])
+    if said:note('possible on signed event',[mid,said])
+
+
 def check(f):
     q=json.load(gzip.open(f))
     d=q['checks']
@@ -339,7 +383,9 @@ def check(f):
                     projection[link]=(may,lane,row,meeting,failure)
         tables[w['body']]=(w,projection,gaps)
     ids=dict(d['marks']['elements'])
-    for node in ET.fromstring(q['timeline_panel']).iter():
+    svg=ET.fromstring(q['timeline_panel'])
+    paired=sign_events(q,ids,svg)
+    for node in svg.iter():
         mid=node.get('data-rv-id')
         if mid not in ids:continue
         words=node.get('data-tooltip-text','')
@@ -358,7 +404,9 @@ def check(f):
                 else:said+=1
                 if tag=='BorrowEnds' and (s['claim'][tag]['last'] or s['claim'][tag]['branch']):
                     note('error reason for possible end',[mid,s])
-        if said!=len(MAY.findall(words)):note('error words disagree',[mid,said,words])
+        if node.get('data-rv-kind') in ('call','fn') and 'data-rv-details' in node.attrib:
+            sign_check(item,mid,node,said,paired,note)
+        elif said!=len(MAY.findall(words)):note('error words disagree',[mid,said,words])
         wanted=[]
         for body,part in item['reason']['parts']:
             if body not in tables:continue

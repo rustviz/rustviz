@@ -1,0 +1,1084 @@
+{
+  "counts": {
+    "analysis edge": 8,
+    "checked join": 14,
+    "joined line": 2,
+    "reader": 14,
+    "two distinct routes": 14,
+    "waiting stroke": 1
+  },
+  "records": [
+    {
+      "active": [
+        "b7.0@L15-18:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "b7.0@L13-15:line:full_privilege_uninit",
+          [
+            8,
+            6
+          ]
+        ]
+      ],
+      "body": 6,
+      "checked": [
+        9,
+        10
+      ],
+      "drawn": [
+        10
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          4,
+          9
+        ],
+        "at": 3,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          428,
+          492
+        ]
+      },
+      "gap": 2,
+      "idle": [],
+      "mark": "b7.0@L15-18:line:full_privilege_uninit",
+      "model_row": 15,
+      "paths": [
+        [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          10,
+          11
+        ],
+        [
+          3,
+          9,
+          11
+        ]
+      ],
+      "point": {
+        "Before": 70
+      },
+      "position": [
+        11,
+        1
+      ],
+      "program": "box_partial_move_match_892",
+      "sections": [
+        [
+          15,
+          17
+        ],
+        [
+          17,
+          18
+        ]
+      ],
+      "selected": [
+        9,
+        10
+      ],
+      "slot": 115
+    },
+    {
+      "active": [
+        "bq.b@L36-37:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "bq.b@L34-36:line:full_privilege_uninit",
+          [
+            54,
+            6
+          ]
+        ]
+      ],
+      "body": 6,
+      "checked": [
+        55,
+        56
+      ],
+      "drawn": [
+        56
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          50,
+          55
+        ],
+        "at": 49,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          978,
+          1049
+        ]
+      },
+      "gap": 10,
+      "idle": [],
+      "mark": "bq.b@L36-37:line:full_privilege_uninit",
+      "model_row": 36,
+      "paths": [
+        [
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          56,
+          57
+        ],
+        [
+          49,
+          55,
+          57
+        ]
+      ],
+      "point": {
+        "Before": 373
+      },
+      "position": [
+        57,
+        0
+      ],
+      "program": "box_partial_move_match_892",
+      "sections": [
+        [
+          36,
+          37
+        ]
+      ],
+      "selected": [
+        55,
+        56
+      ],
+      "slot": 151
+    },
+    {
+      "active": [
+        "b5.0@L7-8:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "b5.0@L5-7:line:full_privilege_uninit",
+          [
+            9,
+            6
+          ]
+        ]
+      ],
+      "body": 3,
+      "checked": [
+        12,
+        13
+      ],
+      "drawn": [
+        12,
+        13
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          4,
+          12
+        ],
+        "at": 3,
+        "entering": false,
+        "failure_only": false,
+        "kind": "And",
+        "source": [
+          182,
+          210
+        ]
+      },
+      "gap": 2,
+      "idle": [],
+      "mark": "b5.0@L7-8:line:full_privilege_uninit",
+      "model_row": 7,
+      "paths": [
+        [
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          13,
+          14
+        ],
+        [
+          3,
+          12,
+          14
+        ]
+      ],
+      "point": {
+        "Before": 71
+      },
+      "position": [
+        14,
+        1
+      ],
+      "program": "edition2024__box_partial_move_chain_892",
+      "sections": [
+        [
+          7,
+          8
+        ]
+      ],
+      "selected": [
+        12,
+        13
+      ],
+      "slot": 24
+    },
+    {
+      "active": [
+        "a@L26-27:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "a@L23-26:line:full_privilege_uninit",
+          [
+            5,
+            1
+          ]
+        ]
+      ],
+      "body": 4,
+      "checked": [
+        6,
+        7
+      ],
+      "drawn": [
+        7
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          1,
+          6
+        ],
+        "at": 0,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          974,
+          1027
+        ]
+      },
+      "gap": 2,
+      "idle": [],
+      "mark": "a@L26-27:line:full_privilege_uninit",
+      "model_row": 26,
+      "paths": [
+        [
+          0,
+          1,
+          2,
+          3,
+          5,
+          7,
+          8
+        ],
+        [
+          0,
+          6,
+          8
+        ]
+      ],
+      "point": {
+        "Before": 21
+      },
+      "position": [
+        8,
+        0
+      ],
+      "program": "edition2024__irrefutable_iflet_inline_995",
+      "sections": [
+        [
+          26,
+          27
+        ]
+      ],
+      "selected": [
+        6,
+        7
+      ],
+      "slot": 1
+    },
+    {
+      "active": [
+        "s1@L26-27:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "s1@L25-26:line:full_privilege_uninit",
+          [
+            5,
+            1
+          ]
+        ]
+      ],
+      "body": 4,
+      "checked": [
+        6,
+        7
+      ],
+      "drawn": [
+        7
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          1,
+          6
+        ],
+        "at": 0,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          974,
+          1027
+        ]
+      },
+      "gap": 2,
+      "idle": [],
+      "mark": "s1@L26-27:line:full_privilege_uninit",
+      "model_row": 26,
+      "paths": [
+        [
+          0,
+          1,
+          2,
+          3,
+          5,
+          7,
+          8
+        ],
+        [
+          0,
+          6,
+          8
+        ]
+      ],
+      "point": {
+        "Before": 21
+      },
+      "position": [
+        8,
+        0
+      ],
+      "program": "edition2024__irrefutable_iflet_inline_995",
+      "sections": [
+        [
+          26,
+          27
+        ]
+      ],
+      "selected": [
+        6,
+        7
+      ],
+      "slot": 2
+    },
+    {
+      "active": [
+        "g@L26-27:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "g@L25-26:line:full_privilege_uninit",
+          [
+            7,
+            2
+          ]
+        ]
+      ],
+      "body": 6,
+      "checked": [
+        9,
+        11
+      ],
+      "drawn": [
+        11
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          3,
+          8
+        ],
+        "at": 2,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          750,
+          824
+        ]
+      },
+      "gap": 1,
+      "idle": [],
+      "mark": "g@L26-27:line:full_privilege_uninit",
+      "model_row": 26,
+      "paths": [
+        [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          10,
+          11,
+          12
+        ],
+        [
+          2,
+          8,
+          9,
+          12
+        ]
+      ],
+      "point": {
+        "Before": 64
+      },
+      "position": [
+        12,
+        0
+      ],
+      "program": "edition2024__irrefutable_iflet_literal_981",
+      "sections": [
+        [
+          26,
+          27
+        ]
+      ],
+      "selected": [
+        9,
+        11
+      ],
+      "slot": 3
+    },
+    {
+      "active": [
+        "s@L12-14:line:partial_privilege"
+      ],
+      "before": [
+        [
+          "s@L10-12:line:partial_privilege",
+          [
+            15,
+            6
+          ]
+        ]
+      ],
+      "body": 3,
+      "checked": [
+        15,
+        17
+      ],
+      "drawn": [
+        15,
+        17
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          11,
+          16
+        ],
+        "at": 9,
+        "entering": false,
+        "failure_only": false,
+        "kind": "And",
+        "source": [
+          433,
+          459
+        ]
+      },
+      "gap": 6,
+      "idle": [],
+      "mark": "s@L12-14:line:partial_privilege",
+      "model_row": 12,
+      "paths": [
+        [
+          9,
+          11,
+          12,
+          13,
+          14,
+          15,
+          18
+        ],
+        [
+          9,
+          16,
+          17,
+          18
+        ]
+      ],
+      "point": {
+        "Before": 99
+      },
+      "position": [
+        18,
+        3
+      ],
+      "program": "fubatch4_cond_assign_ref_loop_slant",
+      "sections": [
+        [
+          12,
+          13
+        ],
+        [
+          13,
+          14
+        ]
+      ],
+      "selected": [
+        15,
+        17
+      ],
+      "slot": 1
+    },
+    {
+      "active": [
+        "second@L14-15:line:partial_privilege"
+      ],
+      "before": [
+        [
+          "second@L13-14:line:partial_privilege",
+          [
+            14,
+            6
+          ]
+        ]
+      ],
+      "body": 6,
+      "checked": [
+        14,
+        15
+      ],
+      "drawn": [
+        14,
+        15
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          13,
+          15
+        ],
+        "at": 12,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          277,
+          331
+        ]
+      },
+      "gap": 8,
+      "idle": [],
+      "mark": "second@L14-15:line:partial_privilege",
+      "model_row": 14,
+      "paths": [
+        [
+          12,
+          13,
+          14,
+          16
+        ],
+        [
+          12,
+          15,
+          16
+        ]
+      ],
+      "point": {
+        "Before": 96
+      },
+      "position": [
+        16,
+        1
+      ],
+      "program": "inline__iterator_holders_borrowed_for_next_pass_even_after_field_overwrite",
+      "sections": [
+        [
+          14,
+          15
+        ]
+      ],
+      "selected": [
+        14,
+        15
+      ],
+      "slot": 2
+    },
+    {
+      "active": [
+        "second@L8-9:line:partial_privilege"
+      ],
+      "before": [
+        [
+          "second@L7-8:line:partial_privilege",
+          [
+            12,
+            6
+          ]
+        ]
+      ],
+      "body": 6,
+      "checked": [
+        12,
+        13
+      ],
+      "drawn": [
+        12,
+        13
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          11,
+          13
+        ],
+        "at": 10,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          184,
+          238
+        ]
+      },
+      "gap": 6,
+      "idle": [],
+      "mark": "second@L8-9:line:partial_privilege",
+      "model_row": 8,
+      "paths": [
+        [
+          10,
+          11,
+          12,
+          14
+        ],
+        [
+          10,
+          13,
+          14
+        ]
+      ],
+      "point": {
+        "Before": 89
+      },
+      "position": [
+        14,
+        1
+      ],
+      "program": "inline__iterator_holders_changing_a_field_does_not_replace_the_borrow_checkers",
+      "sections": [
+        [
+          8,
+          9
+        ]
+      ],
+      "selected": [
+        12,
+        13
+      ],
+      "slot": 2
+    },
+    {
+      "active": [
+        "n@L7-8:line:revoked_privilege"
+      ],
+      "before": [
+        [
+          "n@L6-7:line:revoked_privilege",
+          [
+            14,
+            8
+          ]
+        ]
+      ],
+      "body": 3,
+      "checked": [
+        14,
+        15
+      ],
+      "drawn": [
+        14,
+        15
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          14,
+          15
+        ],
+        "at": 12,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          128,
+          177
+        ]
+      },
+      "gap": 7,
+      "idle": [],
+      "mark": "n@L7-8:line:revoked_privilege",
+      "model_row": 7,
+      "paths": [
+        [
+          12,
+          14,
+          16
+        ],
+        [
+          12,
+          15,
+          16
+        ]
+      ],
+      "point": {
+        "Before": 82
+      },
+      "position": [
+        16,
+        1
+      ],
+      "program": "learner__y19",
+      "sections": [
+        [
+          7,
+          8
+        ]
+      ],
+      "selected": [
+        14,
+        15
+      ],
+      "slot": 19
+    },
+    {
+      "active": [
+        "s@b4_p1@L16-17:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "s@b4_p1@L15-16:line:full_privilege_uninit",
+          [
+            4,
+            2
+          ]
+        ]
+      ],
+      "body": 4,
+      "checked": [
+        1,
+        4
+      ],
+      "drawn": [
+        4
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          3,
+          1
+        ],
+        "at": 2,
+        "entering": false,
+        "failure_only": false,
+        "kind": "OrPattern",
+        "source": [
+          319,
+          331
+        ]
+      },
+      "gap": 1,
+      "idle": [],
+      "mark": "s@b4_p1@L16-17:line:full_privilege_uninit",
+      "model_row": 16,
+      "paths": [
+        [
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          2,
+          1,
+          5
+        ]
+      ],
+      "point": {
+        "Before": 11
+      },
+      "position": [
+        5,
+        0
+      ],
+      "program": "p4_join_review",
+      "sections": [
+        [
+          16,
+          17
+        ]
+      ],
+      "selected": [
+        1,
+        4
+      ],
+      "slot": 2
+    },
+    {
+      "active": [
+        "input@b10_p0@L40-41:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "input@b10_p0@L38-40:line:full_privilege_uninit",
+          [
+            5,
+            1
+          ]
+        ]
+      ],
+      "body": 10,
+      "checked": [
+        6,
+        7
+      ],
+      "drawn": [
+        7
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          2,
+          6
+        ],
+        "at": 1,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          827,
+          874
+        ]
+      },
+      "gap": 4,
+      "idle": [],
+      "mark": "input@b10_p0@L40-41:line:full_privilege_uninit",
+      "model_row": 40,
+      "paths": [
+        [
+          1,
+          2,
+          3,
+          5,
+          7,
+          8
+        ],
+        [
+          1,
+          6,
+          8
+        ]
+      ],
+      "point": {
+        "Before": 18
+      },
+      "position": [
+        8,
+        1
+      ],
+      "program": "p4_loop_review",
+      "sections": [
+        [
+          40,
+          41
+        ]
+      ],
+      "selected": [
+        6,
+        7
+      ],
+      "slot": 1
+    },
+    {
+      "active": [
+        "x@L7-8:line:full_privilege_uninit"
+      ],
+      "before": [
+        [
+          "x@L6-7:line:full_privilege_uninit",
+          [
+            7,
+            2
+          ]
+        ]
+      ],
+      "body": 3,
+      "checked": [
+        7,
+        8,
+        9
+      ],
+      "drawn": [
+        7,
+        9
+      ],
+      "extra_analysis": 1,
+      "fork": {
+        "along": [
+          6,
+          8
+        ],
+        "at": 5,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          85,
+          131
+        ]
+      },
+      "gap": 6,
+      "idle": [
+        "x@L3-8:branch_line:full_privilege_gray"
+      ],
+      "mark": "x@L7-8:line:full_privilege_uninit",
+      "model_row": 7,
+      "paths": [
+        [
+          5,
+          6,
+          7,
+          10
+        ],
+        [
+          5,
+          8,
+          10
+        ]
+      ],
+      "point": {
+        "Entering": [
+          6,
+          10
+        ]
+      },
+      "position": [
+        10,
+        0
+      ],
+      "program": "rv3_issues__1804_runtime_moved_or_unassigned",
+      "sections": [
+        [
+          7,
+          8
+        ]
+      ],
+      "selected": [
+        7,
+        8
+      ],
+      "slot": 2
+    },
+    {
+      "active": [
+        "p@b19_p1@L19-20:line:partial_privilege"
+      ],
+      "before": [
+        [
+          "p@b19_p1@L18-19:line:partial_privilege",
+          [
+            3,
+            4
+          ]
+        ]
+      ],
+      "body": 19,
+      "checked": [
+        4,
+        5
+      ],
+      "drawn": [
+        4,
+        5
+      ],
+      "extra_analysis": 0,
+      "fork": {
+        "along": [
+          5,
+          4
+        ],
+        "at": 3,
+        "entering": false,
+        "failure_only": false,
+        "kind": "If",
+        "source": [
+          699,
+          722
+        ]
+      },
+      "gap": 4,
+      "idle": [],
+      "mark": "p@b19_p1@L19-20:line:partial_privilege",
+      "model_row": 19,
+      "paths": [
+        [
+          3,
+          5,
+          6
+        ],
+        [
+          3,
+          4,
+          6
+        ]
+      ],
+      "point": {
+        "Before": 30
+      },
+      "position": [
+        6,
+        2
+      ],
+      "program": "rv3_part_loan_titles",
+      "sections": [
+        [
+          19,
+          20
+        ]
+      ],
+      "selected": [
+        4,
+        5
+      ],
+      "slot": 2
+    }
+  ]
+}

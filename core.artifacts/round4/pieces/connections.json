@@ -1,0 +1,66 @@
+{
+  "base and branch/different arms": [
+    1896,
+    959
+  ],
+  "base and branch/different ink": [
+    2,
+    2
+  ],
+  "base and branch/different proof": [
+    5,
+    3
+  ],
+  "base and branch/one equal at fork": [
+    1934,
+    979
+  ],
+  "base and branch/one to one": [
+    1,
+    1
+  ],
+  "base and branch/same arms": [
+    47,
+    38
+  ],
+  "base and branch/several equal at fork": [
+    1,
+    1
+  ],
+  "interactive": [
+    80370,
+    4679
+  ],
+  "same kind/different arms": [
+    278,
+    164
+  ],
+  "same kind/different ink": [
+    55,
+    43
+  ],
+  "same kind/different proof": [
+    7,
+    6
+  ],
+  "same kind/one equal at fork": [
+    258,
+    152
+  ],
+  "same kind/one to one": [
+    48,
+    40
+  ],
+  "same kind/same arms": [
+    92,
+    66
+  ],
+  "same kind/several equal at fork": [
+    2,
+    1
+  ],
+  "silent": [
+    16720,
+    2359
+  ]
+}

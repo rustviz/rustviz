@@ -1,0 +1,19 @@
+{
+  "counts": {
+    "approaches": 12,
+    "departures": 1416,
+    "different inputs": 1540,
+    "first opening": 3,
+    "joined gap": 594,
+    "meetings": 1690,
+    "part of a join": 6323,
+    "partial status changes at union": 4,
+    "reach gap": 18,
+    "reject premature union": 3,
+    "separate arrivals": 3550,
+    "shared tails": 192,
+    "whole inputs": 6276
+  },
+  "files": 4706,
+  "issues": {}
+}

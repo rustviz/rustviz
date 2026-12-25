@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "core.artifacts/tools/reader_followup.py", line 167, in <module>
+    assert not unfamiliar, unfamiliar
+           ^^^^^^^^^^^^^^
+AssertionError: {('borrow_end_nll_call_deref', 19), ('p4_owner_segments_review', 32), ('borrow_end_nll', 32), ('borrow_end_nll_call_deref', 31), ('rv3_release_occurrences', 32), ('rv3_facts_holds', 52), ('borrow_end_nll', 44), ('ref_swap_keeps_borrow', 17)}

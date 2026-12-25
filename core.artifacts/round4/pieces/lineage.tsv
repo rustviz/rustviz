@@ -1,0 +1,28 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/plan.rs	290	288	0	2	0	31	319
+page/src/render.rs	71	70	0	1	0	6	76
+page/src/svg/closure_inline.rs	43	29	0	14	0	20	49
+page/src/svg/mod.rs	13	13	0	0	0	1	14
+page/src/svg/page_texts.rs	141	136	0	5	0	16	152
+page/src/svg/pieces.rs	0	0	0	0	0	118	118
+page/src/svg/rv_attrs.rs	585	584	0	1	0	10	594
+page/src/svg/single.rs	159	158	0	1	0	7	165
+page/src/svg/single/graph_page.rs	195	193	0	2	0	43	236
+page/src/svg/single/render.rs	130	121	0	9	0	25	146
+page/src/width.rs	88	88	0	0	0	12	100
+src/checker/calls.rs	190	187	0	3	0	32	219
+src/checker/events.rs	400	382	0	18	0	44	426
+src/checker/inventory/borders.rs	177	173	0	4	0	4	177
+src/checker/mod.rs	121	117	0	4	0	10	127
+src/checker/places.rs	557	543	0	14	0	54	597
+src/checker/source.rs	1546	1537	2	7	0	74	1611
+src/checker/tests/boundaries.rs	3240	3238	0	2	1	114	3353
+src/drawing/events.rs	422	421	0	1	0	13	434
+src/drawing/ledger.rs	243	242	0	1	0	38	280
+src/drawing/plan.rs	594	594	0	0	1	29	624
+src/plugin.rs	338	335	0	3	0	3	338
+words/src/callee.rs	92	92	0	0	0	6	98
+words/src/claim.rs	513	512	0	1	0	19	531
+words/src/lib.rs	185	184	0	1	0	1	185
+words/src/say.rs	265	239	0	26	0	104	343
+changed files	10598	10476	2	120	2	834	11312

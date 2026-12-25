@@ -1,0 +1,19 @@
+Checked 67 pages in 34.92s (static 0.60s; types=762, copy=272, 1.3/1.4=50, 5.x=84, pred=1223/1230 [7 skipped]) -> 122 findings
+      64  agree_fn_arrow_mismatch
+      23  agree_column_subject
+      14  hover_duplicate_sentence
+       4  geom_timeline_gap
+       4  story_after_scope_end
+       3  source_phantom_column
+       3  hover_contradict_drop
+       3  type_rustc_mismatch
+       2  agree_call_dot_mismatch
+       1  source_missing_method_call
+       1  story_until_no_end
+
+Prediction disagreement rate by kind of place (excl. ref_not_mut | incl. ref_not_mut):
+  straight  :    0/  979 ( 0.00%) | incl ref_not_mut:    0/  979 ( 0.00%)
+  branch    :    0/   77 ( 0.00%) | incl ref_not_mut:    0/   77 ( 0.00%)
+  loop      :    0/   70 ( 0.00%) | incl ref_not_mut:    0/   70 ( 0.00%)
+  match_arm :    0/   38 ( 0.00%) | incl ref_not_mut:    0/   38 ( 0.00%)
+  closure   :    0/   59 ( 0.00%) | incl ref_not_mut:    0/   59 ( 0.00%)
