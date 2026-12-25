@@ -33,3 +33,18 @@ The general pairing registers the header, line and call for `ORIGIN₂.y` as thr
 The frozen judge's [raw objections](names/truth-all.json) fell by one to 12,603 on 2,782 programs. The matched count is 10,814 on 2,354 and the frozen count is 10,214 on 2,205. The [six-rule](names/review6.json) and [nine-rule](names/review9.json) counts each fell by one to 8,679 on 1,995 and 5,818 on 1,613. It now recognizes the endpoints of the copy from `OTHER` into `NAME`. [The other changes](names/strict-changes.json) leave 312,317 confirmations and 2,351 undecided questions. Still 842 unread and one unchecked program. All 27,719 trials were detected. All 320 active library tests passed with three ignored.
 
 The [cross-column reader](names/neighbours.json) now sees **one more silent lender in each repository set**. The `COUNT` that `r` or `b` borrows now has the same name on both columns. There are 599 main findings on 300 pages, including 17 silent lenders on 15 pages, and 14 on seven additional pages, including one silent lender. The controls went from 25 to 27. No other cross-column finding changed.
+
+## What the compiler forbids
+
+[Fourteen probes](before/permissions.json) insert one access while the holder still has a later use. The [probe program](../../tools/shared_probes.py) checks the diagnostic code and its primary byte span. All 14 agreed. The test uses the pinned compiler to emit metadata and never links or runs any of these examples.
+
+| Place | Extra access | rustc |
+| --- | --- | --- |
+| Local or field reached through `&mut` | Read during a mutable borrow | E0503 |
+| Local or field reached through `&mut` | Write during a shared borrow | E0506 |
+| Field reached through `&` or immutable static | Read or take a shared reference | Accepted |
+| Field reached through `&` or immutable static | Write | E0594 |
+| Mutable static, outside an unsafe block | Read or write | E0133 |
+| Mutable static, inside an unsafe block | Read during a mutable borrow or write during a shared borrow | Accepted by the checker |
+
+Acceptance of the unsafe expressions tells us nothing about whether running them would be valid. The settled wording for a mutable loan on a line says the reader cannot use the lender. That restriction is absent from the compiler evidence for `ref_static_lender_mut`. Its borrow dot and arrow remain. I asked the coordinator about wording in the progress log.
