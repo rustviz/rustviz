@@ -282,6 +282,16 @@ impl Table {
             after.tenure!=Tenure::Within && after.state.blocked.is_empty()
     }
 
+    /// A loop's test makes this loan and loses it on its own way out.
+    /// The code behind the loop never sees such a loan.
+    pub fn ends_in_its_test(&self,i:usize)->bool {
+        let r=&self.relations.ends[i];
+        let test=|n:Point|self.source.sites[n].test_of;
+        let (Some(e),Some(made))=(r.edge,self.graph.id(self.borrows[r.loan].made)) else {return false};
+        let here=test(self.graph.edges[e].from);
+        here.is_some() && here==test(made)
+    }
+
     /// StorageLive precedes evaluation of an initializer. An early
     /// exit may free that storage without ever entering the binding.
     /// A declaration without an initializer creates its name at once.

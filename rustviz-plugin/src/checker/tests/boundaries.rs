@@ -2844,6 +2844,26 @@ fn a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it() {
 }
 
 #[test]
+fn a_loan_of_a_loops_test_ends_on_the_row_of_the_test() {
+    for (file,body,test,close,says) in [
+        ("learner/y45","main",3,9,"last_mut borrows v mutably. The mutable borrow of v may end here."),
+        ("learner/iter_peek_break","main",4,9,"peek borrows chars mutably. The mutable borrow of chars may end here."),
+        // The iterator's loan comes from before the loop and leaves it.
+        ("loop_var_name_reuse","main",0,59,"The immutable borrow of q may end here."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let told=|row|p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
+                .filter(|(d,_)|d.row==row).map(|(_,m)|m.text().words()).collect::<Vec<_>>();
+            if test>0 {
+                assert!(told(test).iter().any(|s|s==says),"{file} {:?}",told(test));
+                assert!(!told(close).iter().any(|s|s.contains("borrow")),"{file} {:?}",told(close));
+            } else {assert!(told(close).iter().any(|s|s.contains(says)),"{file} {:?}",told(close));}
+        });
+    }
+}
+
+#[test]
 fn an_arm_keeps_its_entrance_when_the_drawing_absorbs_the_edge() {
     use rustviz_words::{Stretch,State};
     use crate::drawing::graph_lines::strokes::stretches;

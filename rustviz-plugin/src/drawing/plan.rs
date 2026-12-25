@@ -219,7 +219,8 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
     for p in ledger.pins() {
         if let Some(c) = column[p.slot] {
             let departure=match (p.tag,p.why.fact,p.why.way) {
-                ("gives",Key::End(i),Some(e))=>t.stops_at_choice(i,&intervals[c][e]).then(||t.graph.edges[e].from),
+                (tag,Key::End(i),Some(e))=>(tag=="gives" && t.stops_at_choice(i,&intervals[c][e]) || t.ends_in_its_test(i))
+                    .then(||t.graph.edges[e].from),
                 _=>None,
             };
             let node = departure.unwrap_or_else(||match (p.why.fact,p.why.way) {
@@ -642,6 +643,7 @@ impl Plan {
             Tip::Column(s,n) => {
                 let node=match (fact.fact,fact.way) {
                     (Key::Entry(_),_)=>self.graph.start,
+                    (Key::End(_),_)=>n,
                     (_,Some(e))=>self.graph.cuts[&e],
                     _=>n,
                 };
