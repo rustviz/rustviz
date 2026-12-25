@@ -1,0 +1,130 @@
+{
+  "missed": [],
+  "rejected": {
+    "missing exit": 100,
+    "missing incoming edge": 100,
+    "missing pin": 100,
+    "missing predecessor at join": 6,
+    "missing step": 100,
+    "predecessor after use": 100,
+    "unearned exit": 100,
+    "unintended duplicate": 100,
+    "unreachable repeat": 100,
+    "wrong jump": 100,
+    "wrong storage": 100
+  },
+  "witnesses": {
+    "missing exit": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      2,
+      "operation exit",
+      [
+        "operation exit"
+      ]
+    ],
+    "missing incoming edge": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      2,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "missing pin": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      2,
+      "pins changed before layout",
+      [
+        "pins changed before layout",
+        "repeated or empty operation"
+      ]
+    ],
+    "missing predecessor at join": [
+      "argument_of_failing_operation.json.gz",
+      6,
+      0,
+      1,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "missing step": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      8,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "predecessor after use": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      8,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ],
+    "unearned exit": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      8,
+      "operation exit",
+      [
+        "operation exit"
+      ]
+    ],
+    "unintended duplicate": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      2,
+      "pins changed before layout",
+      [
+        "pins changed before layout"
+      ]
+    ],
+    "unreachable repeat": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      8,
+      "repeated or empty operation",
+      [
+        "pins changed before layout",
+        "repeated or empty operation"
+      ]
+    ],
+    "wrong jump": [
+      "arm_value_after_early_exit_1501.json.gz",
+      3,
+      0,
+      21,
+      "unknown visit",
+      [
+        "unknown visit"
+      ]
+    ],
+    "wrong storage": [
+      "aggregate_hold_end_1941.json.gz",
+      4,
+      0,
+      2,
+      "operation input",
+      [
+        "operation input"
+      ]
+    ]
+  }
+}

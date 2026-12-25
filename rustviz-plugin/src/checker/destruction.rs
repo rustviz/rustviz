@@ -443,41 +443,85 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,g:&Graph,source:&
     effects
 }
 
-/// Combine the checker occurrences of one scope end. A destructor
-/// ladder may contain a drop, a skip due to a move, or both. A
-/// StorageDead alone contributes no drop. A preceding Drop on the
-/// same way already supplies that information.
+/// Distinct compiler outcomes of a single written scope boundary.
+/// A bare StorageDead after a Drop supplies no second outcome.
 #[derive(Default)]
 pub(crate) struct ExitEffect {
-    dropped: Option<rustviz_words::TypeName>,
-    conditional: Option<rustviz_words::Fork>,
-    dropped_on:Option<Trail>,
-    skipped_on:Option<Trail>,
-    moved: BTreeSet<rustviz_words::Row>,
-    bare: bool,
+    explicit:BTreeMap<Point,(rustviz_words::ScopeDrop,Trail)>,
+    bare:Vec<(Point,Trail)>,
+}
+
+#[derive(Clone,Default)]
+pub(crate) struct ExitProof {
+    cases:BTreeMap<Point,rustviz_words::ScopeDrop>,
+    choices:BTreeMap<(Point,Point),rustviz_words::Fork>,
 }
 
 impl ExitEffect {
-    pub fn include(&mut self, effect:&rustviz_words::ScopeDrop, already_ended:bool,way:Trail) {
-        use rustviz_words::ScopeDrop::*;
-        match effect {
-            None => if !already_ended {self.bare=true; self.skipped_on.get_or_insert(way);},
-            Dropped { noun } => {self.dropped=Some(noun.clone());self.dropped_on.get_or_insert(way);}
-            IfPresent(f) => self.conditional=Some(*f),
-            Moved { lines } => {self.moved.extend(lines.as_slice()); self.skipped_on.get_or_insert(way);}
-        }
+    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail) {
+        if !matches!(effect,rustviz_words::ScopeDrop::None) {
+            self.explicit.insert(point,(effect.clone(),way));
+        } else if !already_ended {self.bare.push((point,way));}
     }
-    pub fn result(self,routes:&Trails<'_>)->rustviz_words::ScopeDrop {
+
+    pub fn prove(mut self,t:&Table,routes:&Trails<'_>)->Result<ExitProof,[Point;2]> {
+        use rustviz_words::ScopeDrop as E;
+        // A drop and the end of storage can be in different operations.
+        // An unqualified StorageDead represents a way of skipping the
+        // drop only if it can be reached without an explicit outcome.
+        if self.explicit.is_empty() {return Ok(ExitProof::default())}
+        for (point,way) in self.bare {
+            let mut bypass=false;
+            t.graph.visit([point],Direction::Backward,false,|n| {
+                if bypass || self.explicit.contains_key(&n) {return false;}
+                let before=&t.graph.nodes[n].before;
+                bypass=before.is_empty() || before.iter().any(|&e|t.graph.edges[e].again);
+                !bypass
+            });
+            if bypass {self.explicit.insert(point,(E::None,way));}
+        }
+        let mut proof=ExitProof::default();
+        let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::None))
+            .map(|(&p,(_,way))|(p,*way)).collect::<Vec<_>>();
+        for (n,(outcome,way)) in self.explicit {
+            if matches!(outcome,E::Dropped{..}) {
+                for &(m,other) in &skipped {
+                    let choice=routes.split(way,other).ok_or([n,m])?;
+                    proof.choices.insert((n,m),choice);
+                }
+            }
+            proof.cases.insert(n,outcome);
+        }
+        Ok(proof)
+    }
+}
+
+impl ExitProof {
+    /// As with a stretch between a split and a join, only the visits
+    /// passing through this graph node contribute. Separate branches
+    /// can end at separate nodes even at the very same closing brace.
+    pub fn on(&self,nodes:&BTreeSet<Point>)->rustviz_words::ScopeDrop {
         use rustviz_words::{NonEmpty,ScopeDrop as E};
-        if let Some(f)=self.conditional {return E::IfPresent(f);}
-        if let Some(noun)=self.dropped {
-            return if self.moved.is_empty() && !self.bare {E::Dropped{noun}}
-                   else {E::IfPresent(routes.split(self.dropped_on.unwrap(),self.skipped_on.unwrap()).unwrap())};
+        let mut dropped=None;
+        let mut skipped=None;
+        let mut moved=BTreeSet::new();
+        for (&n,effect) in &self.cases {
+            if !nodes.contains(&n) {continue;}
+            match effect {
+                E::IfPresent(_)=>return effect.clone(),
+                E::Dropped{..}=>dropped=Some((n,effect)),
+                E::None=>skipped=Some(n),
+                E::Moved{lines}=>{skipped.get_or_insert(n);moved.extend(lines.as_slice());}
+            }
         }
-        if !self.bare {
-            if let Some(lines)=NonEmpty::collect(self.moved) {return E::Moved {lines};}
+        if let Some((a,effect))=dropped {
+            return match skipped {
+                Some(b)=>E::IfPresent(self.choices[&(a,b)]),
+                None=>effect.clone(),
+            };
         }
-        E::None
+        if skipped.is_some_and(|n|matches!(self.cases[&n],E::None)) {return E::None;}
+        NonEmpty::collect(moved).map_or(E::None,|lines|E::Moved{lines})
     }
 }
 

@@ -218,7 +218,10 @@ pub(crate) fn project(t:&Table) -> Plan {
 }
 
 #[derive(Debug,Serialize)]
-pub(crate) struct MissingEndpoint { pub key:Key, pub tip:Tip }
+pub(crate) enum Incomplete {
+    Endpoint {key:Key,tip:Tip},
+    ScopeChoice([Point;2]),
+}
 
 impl Plan {
     /// In the interior of an expression the geometric piece carries
@@ -458,7 +461,7 @@ impl Plan {
             for &(m,jump) in &dot.marks {
                 let pin=&self.pins[c][m];
                 let row=ways.position(pin,dot.row,jump);
-                let reason=ways.place(t,pin.clone(),row,jump);
+                let reason=ways.place(t,pin.clone(),row,jump,&dot.nodes);
                 if let Key::End(i)=pin.fact {
                     if let Some(&choice)=self.departures.get(&i).filter(|_|self.graph.columns[c].marks[m].what=="gives") {
                         // Neither arm is the common continuation here.
@@ -496,12 +499,12 @@ impl Plan {
             if to.at==Tip::Caller)).map(Directed::reason).collect()
     }
 
-    pub fn draw(&self,t:&Table) -> Result<Picture,MissingEndpoint> {
+    pub fn draw(&self,t:&Table) -> Result<Picture,Incomplete> {
         self.observed(t,|_|{})
     }
 
     pub fn observed(&self,t:&Table,mut record:impl FnMut(&BTreeMap<usize,Vec<l::Visit>>))
-        -> Result<Picture,MissingEndpoint> {
+        -> Result<Picture,Incomplete> {
         let results=self.returns();
         let mut ways=Occurrences::evaluated(t,&results);
         let pass=super::graph_lines::rows::pass(&self.graph);
@@ -514,11 +517,11 @@ impl Plan {
         for (c,column) in self.graph.columns.iter().enumerate() {
             let groups=work.visits(column.marks.iter().map(|m|(m.node,m.exit)),|e|
                 self.intervals[c].get(e).map_or(column.given,|i|i.state.value.stored));
-            for steps in groups.values() {ways.operation(t,steps,&self.pins[c],Some(column));}
+            ways.column(t,&groups,&self.pins[c],Some(column))?;
             record(&groups);
         }
         let groups=work.visits(results.iter().map(|r|(r.at,l::Occurs::Every)),|_|true);
-        for steps in groups.values() {ways.operation(t,steps,&results,None);}
+        ways.column(t,&groups,&results,None)?;
         record(&groups);
 
         let (drawn,caller)=l::project(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>(),pass);
@@ -562,7 +565,7 @@ impl Plan {
                     _=>n,
                 };
                 self.column[s].and_then(|c|points.get(&(c,anchor(fact.fact,node),fact.jump)).copied())
-                    .ok_or(MissingEndpoint {key:fact.fact,tip})
+                    .ok_or(Incomplete::Endpoint {key:fact.fact,tip})
             }
             Tip::Call(n) => Ok(End::Call(n)),
             Tip::Caller => Ok(End::Caller),
@@ -576,9 +579,9 @@ impl Plan {
             let what=directed.what;
             let (&a,&b)=directed.transfer.ends();
             let visits=ways.transfers.get(&directed.site.fact)
-                .ok_or(MissingEndpoint {key:directed.site.fact,tip:a})?;
+                .ok_or(Incomplete::Endpoint {key:directed.site.fact,tip:a})?;
             for &(row,jump) in visits {
-                let fact=ways.place(t,directed.reason(),row,jump);
+                let fact=ways.place(t,directed.reason(),row,jump,&BTreeSet::new());
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
                 let via=match fact.fact {
                     Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),

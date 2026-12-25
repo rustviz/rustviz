@@ -204,7 +204,7 @@ pub(super) struct Occurrences {
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     drops:BTreeMap<Point,BTreeSet<ModelRow>>,
     pub possible:BTreeMap<(Key,Option<Point>),rustviz_words::Fork>,
-    exits:BTreeMap<(Key,Option<Point>),ScopeDrop>,
+    exits:BTreeMap<(Key,Option<Point>),std::rc::Rc<ExitProof>>,
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
@@ -214,6 +214,39 @@ pub(super) struct Occurrences {
     /// The second key places the consequence directly after that write.
     pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
 }
+
+/// A scope ends at a written boundary, even when rustc emits the
+/// cleanup in distinct operands leading there. The jumping instruction
+/// identifies an early exit, including which of several ? operators.
+#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
+struct Boundary {
+    owner:Slot,
+    jump:Option<Point>,
+    end:u32,
+    case:Option<Case>,
+}
+
+impl Boundary {
+    fn of(t:&Table,r:&Reason,jump:Option<Point>,case:Option<Case>)->Self {
+        let owner=match r.fact {
+            Key::Scope(_,s)=>s,
+            Key::Access(i)=>t.operand(i).slot,
+            Key::Cleanup(i)=>t.cleanup[i].subject().0,
+            _=>unreachable!(),
+        };
+        // A zero-length StorageDead may follow a Drop whose span
+        // covers the entire delimiter. They share its ending byte.
+        let end=t.source.sites[jump.unwrap_or(r.at)].span.hi().0;
+        Self {owner,jump,end,case}
+    }
+}
+
+#[derive(Default)]
+struct Closing {
+    effect:ExitEffect,
+    facts:Vec<(Key,Option<Point>)>,
+}
+
 impl Occurrences {
     /// Several stores into the return place can implement one value.
     /// Prove this over the written operation before laying out any of
@@ -311,14 +344,27 @@ impl Occurrences {
         }
     }
 
-    pub fn operation(&mut self,t:&Table,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>) {
+    pub fn column(&mut self,t:&Table,groups:&BTreeMap<usize,Vec<Visit>>,pins:&[Reason],
+                  column:Option<&super::graph_lines::lines::Column>)->Result<(),super::Incomplete> {
+        let mut routes=Trails::new(t);
+        let mut exits=BTreeMap::<Boundary,Closing>::new();
+        for steps in groups.values() {
+            self.operation(t,steps,pins,column,&mut routes,&mut exits);
+        }
+        for end in exits.into_values() {
+            let result=std::rc::Rc::new(end.effect.prove(t,&routes).map_err(super::Incomplete::ScopeChoice)?);
+            for fact in end.facts {self.exits.insert(fact,result.clone());}
+        }
+        Ok(())
+    }
+
+    fn operation(&mut self,t:&Table,steps:&[Visit],pins:&[Reason],column:Option<&super::graph_lines::lines::Column>,
+                 routes:&mut Trails<'_>,exits:&mut BTreeMap<Boundary,Closing>) {
         let op=steps.iter().find_map(|s|t.source.sites.get(s.jump.unwrap_or(s.point))?.statement);
         let mut classes:Vec<(Meaning<'_>,Option<Case>)>=vec![];
         let mut occurrences=vec![];
         let mut at:Vec<Visits>=Vec::with_capacity(steps.len());
         let mut exits_by_kind=Outgoing::default();
-        let mut routes=Trails::new(t);
-        let mut exits=BTreeMap::<usize,ExitEffect>::new();
         let mut writes=BTreeMap::new();
         let mut replaced=BTreeSet::new();
         let mut prior=Vec::new();
@@ -327,7 +373,7 @@ impl Occurrences {
             let mut here=Visits::default();
             for &(prev,e,live) in &step.inputs {
                 let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:Some(Trail::default()),seen:None}, ..Visits::default()});
-                ways.along(&mut routes,e);
+                ways.along(routes,e);
                 if live {ways.present();}
                 if prev.is_some() {ways.any.cross(t,op,e);}
                 here.include(&ways);
@@ -382,7 +428,9 @@ impl Occurrences {
                 }
                 if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
                     let path=paths.different.get(&id).map_or(paths.path,|p|p.1);
-                    let effect=leaving.entry(id).or_insert((then,seen.contains(&Encounter::Event(id)),path));
+                    let end=Boundary::of(t,r,step.jump,lane);
+                    exits.entry(end).or_default().facts.push((r.fact,step.jump));
+                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path));
                     if !matches!(then,ScopeDrop::None) {effect.0=then;}
                 }
                 // Testing a payload can bypass destruction of that
@@ -391,11 +439,11 @@ impl Occurrences {
                 occurrences.push((r,step.jump,id));
             }
             for (key,(then,ended,path)) in leaving {
-                exits.entry(key).or_default().include(then,ended,path);
+                exits.get_mut(&key).unwrap().effect.include(step.point,then,ended,path);
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
-                if let Some(e)=exit {end.along(&mut routes,e);end.any.cross(t,op,e);}
+                if let Some(e)=exit {end.along(routes,e);end.any.cross(t,op,e);}
                 let fails=match exit {
                     None=>t.steps.get(step.point).is_some_and(|s|s.form==Form::Diverge),
                     Some(e)=>op.zip(t.graph.edges.get(e)).is_some_and(|(id,w)|
@@ -415,7 +463,7 @@ impl Occurrences {
         // Several writes can have one receipt. "If it does" is true
         // only if every write behind it drops that place for certain.
         let choices:Vec<_>=classes.iter().enumerate().map(|(id,(_,lane))|
-            exits_by_kind.possible(id,*lane,&routes)).collect();
+            exits_by_kind.possible(id,*lane,routes)).collect();
         let mut linked=BTreeSet::new();
         for (old,jump,write,place) in prior {
             let Some(&id)=writes.get(&write) else {continue};
@@ -425,11 +473,7 @@ impl Occurrences {
                 linked.insert(id);
             }
         }
-        let exits:BTreeMap<_,_>=exits.into_iter().map(|(id,e)|(id,e.result(&routes))).collect();
         for (r,jump,id) in occurrences {
-            if let Some(then)=exits.get(&id) {
-                self.exits.insert((r.fact,jump),then.clone());
-            }
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
             let Some(split)=choices[id] else {continue;};
             self.possible.insert((r.fact,jump),split);
@@ -449,12 +493,12 @@ impl Occurrences {
         row
     }
 
-    pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>)->Reason {
+    pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>,nodes:&BTreeSet<Point>)->Reason {
         let mut r=placed(r,t,jump);
         if self.receipts.contains_key(&r.fact) {r.site.row=row;}
         if let Fact::Event {may,what,..}=&mut r.data {
             if let Event::Leaves {then,..}=what {
-                *then=self.exits[&(r.site.fact,jump)].clone();
+                *then=self.exits[&(r.site.fact,jump)].on(nodes);
             }
             if let Some(&choice)=self.possible.get(&(r.site.fact,jump)) {
                 *may=rustviz_words::Certainty::Possible(choice);

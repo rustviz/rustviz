@@ -68,6 +68,7 @@ replay.stages = {
     "receipt": ["previous", "one result per evaluation"],
     "statement": ["previous", "events in one statement"],
     "evaluated": ["previous", "visits in the selected operation"],
+    "boundaries": ["previous", "one outcome per written scope"],
     "word": ["previous", "written operation"],
 }[step]
 

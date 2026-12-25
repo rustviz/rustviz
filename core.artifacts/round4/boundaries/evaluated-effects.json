@@ -1,0 +1,19 @@
+{
+  "axes": {
+    "claims": 38,
+    "timeline_panel": 38
+  },
+  "changed": 38,
+  "events": {
+    "effect Leaves Dot": [
+      161,
+      38
+    ],
+    "new evidence Leaves Dot": [
+      145,
+      35
+    ]
+  },
+  "pages": 4706,
+  "unresolved": {}
+}

@@ -274,7 +274,7 @@ pub(crate) fn render_crate(
       let mut visits=Vec::new();
       let graph=plan.observed(&t,|steps| {
         if checking {visits.push(plan.evaluated(steps));}
-      }).unwrap_or_else(|e|panic!("missing endpoint in {func}: {e:?}"));
+      }).unwrap_or_else(|e|panic!("incomplete graph in {func}: {e:?}"));
       if checking {
         let mut witness=checker::inventory::witnesses(&t);
         witness["gap_table"]=plan.inspected_gaps(&t);

@@ -2925,3 +2925,95 @@ fn a_guard_inside_a_macro_still_has_a_written_fork() {
         assert!(forks>0);
     });
 }
+
+#[test]
+fn the_outcome_of_one_scope_end_includes_both_entrances() {
+    use crate::drawing::graph_lines::lines::Falls;
+    use rustviz_words::{Event,Fact,ForkKind,ScopeDrop};
+    for name in ["success","failure"] {
+        in_body("rare/two_ways_out",name,move |t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let mut exits=BTreeSet::new();
+            let mut endings=vec![];
+            for c in &page.columns {
+                if t.vars[c.slot].storage!=Storage::Temporary {continue}
+                for m in &c.dots {
+                    for r in &m.causes {
+                        let rustviz_page::plan::Key::Cleanup(i)=r.fact else {continue};
+                        let Fact::Event{what:Event::Leaves{then,..},..}=&r.data else {continue};
+                        exits.insert(t.cleanup[i].at);
+                        if name=="success" {
+                            // The two branches have separate dots at
+                            // the brace. Each has just its own inputs.
+                            match t.cleanup[i].frequency {
+                                Frequency::Always=>{
+                                    assert!(matches!(then,ScopeDrop::Dropped{..}));
+                                    assert_eq!(m.drops(false),(Falls::Always,Falls::Never));
+                                }
+                                Frequency::Never=>{
+                                    assert!(matches!(then,ScopeDrop::Moved{..}));
+                                    assert_eq!(m.drops(false),(Falls::Never,Falls::Never));
+                                }
+                                Frequency::Sometimes=>panic!("a single path has a definite outcome"),
+                            }
+                        } else {
+                            // On the shared dot both inputs require
+                            // the same proof of the conditional drop.
+                            let ScopeDrop::IfPresent(f)=then else {panic!("{name} {then:?}")};
+                            assert_eq!(f.kind,ForkKind::If);
+                            assert_ne!(f.along[0],f.along[1]);
+                            assert_eq!(m.drops(false),(Falls::Sometimes,Falls::Never));
+                            endings.push(*f);
+                        }
+                    }
+                }
+            }
+            assert_eq!(exits.len(),2,"{name}: {exits:?}");
+            assert_eq!(endings.len(),if name=="success" {0} else {2});
+            assert!(endings.windows(2).all(|w|w[0]==w[1]));
+        });
+    }
+    // Rustc emits no actual drop of the scrutinee if matching
+    // removes every possible payload. In particular None needs
+    // no drop on the edge bypassing a move out of Some.
+    for (name,count,moves) in [("optional",2,1),("either",1,0)] {
+        in_body("rare/two_ways_out",name,move |t|{
+            let s=t.steps.iter().find(|q|q.invocation().is_some()).unwrap().dest().unwrap();
+            let ends=t.cleanup.iter().filter(|c|c.subject().0==s).collect::<Vec<_>>();
+            assert_eq!(ends.len(),count);
+            assert_eq!(ends.iter().filter(|c|!c.lost.is_empty()).count(),moves);
+            assert!(ends.iter().all(|c|c.frequency==Frequency::Never && t.destruction[&c.at].frequency==Frequency::Never));
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            for m in page.columns.iter().filter(|c|c.slot==s).flat_map(|c|&c.dots) {
+                assert_eq!(m.drops(false),(Falls::Never,Falls::Never));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_return_keeps_its_own_outcome_when_it_shares_the_cleanup() {
+    use rustviz_words::{Event,Fact,ScopeDrop};
+    for (name,owner) in [("explicit","x"),("residual","b")] {
+        in_body("rare/two_ways_out",name,move |t|{
+            let page=crate::drawing::project(t).draw(t).unwrap();
+            let col=page.columns.iter().find(|c|c.slot==var(t,owner)).unwrap();
+            let mut dropped=BTreeSet::new();
+            let mut moved=BTreeSet::new();
+            for r in col.dots.iter().flat_map(|m|&m.causes) {
+                let Fact::Event{what:Event::Leaves{then,..},..}=&r.data else {continue};
+                match then {
+                    ScopeDrop::Dropped{..}=>{dropped.insert(r.jump);}
+                    ScopeDrop::Moved{..}=>{moved.insert(r.jump);}
+                    ScopeDrop::IfPresent(_)=>panic!("{name} {r:?}"),
+                    ScopeDrop::None=>{}
+                }
+            }
+            assert_eq!(dropped.len(),1);
+            assert!(!dropped.contains(&None));
+            assert!(moved.contains(&None));
+            assert_eq!(moved.len(),if name=="residual"{2}else{1});
+            assert!(dropped.is_disjoint(&moved));
+        });
+    }
+}

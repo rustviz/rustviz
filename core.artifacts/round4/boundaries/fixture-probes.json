@@ -1,0 +1,1038 @@
+[
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "base",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first reached",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b {  /* probe */ let _ = &x; let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first transferred",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; /* probe */ let _ = &x;  sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        130,
+        132,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "other still here",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; /* probe */ let _ = &y;  sent } else { let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "second reached",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else {  /* probe */ let _ = &y; let sent = y; sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "second transferred",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; /* probe */ let _ = &y;  sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        158,
+        160,
+        "&y"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "first still here",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; /* probe */ let _ = &x;  sent }; }\n        return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "return before both",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n         /* probe */ let _ = (&x,&y); return;\n    };\n    drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = (&x,&y);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined first",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &x; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &x;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        196,
+        198,
+        "&x"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined second",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &y; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &y;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        196,
+        198,
+        "&y"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two breaks above two moves",
+    "tall": false,
+    "point": "joined v",
+    "source": "fn run(a: bool, b: bool, x: String, y: String) {\n    let v = loop {\n        if a { break if b { let sent = x; sent } else { let sent = y; sent }; }\n        return;\n    };\n     /* probe */ let _ = &v; drop(v);\n}\n",
+    "inserted": "/* probe */ let _ = &v;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "after either of two writes",
+    "tall": false,
+    "point": "base",
+    "source": "fn main() {\n    let mut s = String::from(\"rust\");\n    let s2 = s;\n    'blk: {\n        if true { break 'blk; }\n        s = String::from(\"rust\");\n    }\n    if true { } else { s = String::new(); if true { s = String::from(\"hey\"); } else { } }\n}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "after either of two writes",
+    "tall": false,
+    "point": "before first",
+    "source": "fn main() {\n    let mut s = String::from(\"rust\");\n    let s2 = s;\n    'blk: {\n        if true { break 'blk; }\n        s = String::from(\"rust\");\n    }\n    if true { } else {  /* probe */ let _ = &s; s = String::new(); if true { s = String::from(\"hey\"); } else { } }\n}\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        194,
+        196,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "after either of two writes",
+    "tall": false,
+    "point": "between",
+    "source": "fn main() {\n    let mut s = String::from(\"rust\");\n    let s2 = s;\n    'blk: {\n        if true { break 'blk; }\n        s = String::from(\"rust\");\n    }\n    if true { } else { s = String::new(); /* probe */ let _ = &s;  if true { s = String::from(\"hey\"); } else { } }\n}\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "after either of two writes",
+    "tall": false,
+    "point": "before second",
+    "source": "fn main() {\n    let mut s = String::from(\"rust\");\n    let s2 = s;\n    'blk: {\n        if true { break 'blk; }\n        s = String::from(\"rust\");\n    }\n    if true { } else { s = String::new(); if true {  /* probe */ let _ = &s; s = String::from(\"hey\"); } else { } }\n}\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "after either of two writes",
+    "tall": false,
+    "point": "after second",
+    "source": "fn main() {\n    let mut s = String::from(\"rust\");\n    let s2 = s;\n    'blk: {\n        if true { break 'blk; }\n        s = String::from(\"rust\");\n    }\n    if true { } else { s = String::new(); if true { s = String::from(\"hey\"); /* probe */ let _ = &s;  } else { } }\n}\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "replacement after let chain",
+    "tall": false,
+    "point": "base",
+    "source": "fn consume(s: String) -> bool { !s.is_empty() }\n\npub fn chain(input: Option<String>, stop: bool) {\n    let mut s = String::from(\"old\");\n    if let Some(()) = Some(()) && consume(s) && let Some(x) = input && { s = x; !s.is_empty() } {\n        println!(\"consumed\");\n    } else {\n        println!(\"end\");\n    }\n    let _ = stop && { s = String::new(); true };\n}\n\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "replacement after let chain",
+    "tall": false,
+    "point": "selected and restored",
+    "source": "fn consume(s: String) -> bool { !s.is_empty() }\n\npub fn chain(input: Option<String>, stop: bool) {\n    let mut s = String::from(\"old\");\n    if let Some(()) = Some(()) && consume(s) && let Some(x) = input && { s = x; /* probe */ let _ = &s;  !s.is_empty() } {\n        println!(\"consumed\");\n    } else {\n        println!(\"end\");\n    }\n    let _ = stop && { s = String::new(); true };\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "replacement after let chain",
+    "tall": false,
+    "point": "at replacement",
+    "source": "fn consume(s: String) -> bool { !s.is_empty() }\n\npub fn chain(input: Option<String>, stop: bool) {\n    let mut s = String::from(\"old\");\n    if let Some(()) = Some(()) && consume(s) && let Some(x) = input && { s = x; !s.is_empty() } {\n        println!(\"consumed\");\n    } else {\n        println!(\"end\");\n    }\n    let _ = stop && {  /* probe */ let _ = &s; s = String::new(); true };\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        351,
+        353,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "replacement after let chain",
+    "tall": false,
+    "point": "after replacement",
+    "source": "fn consume(s: String) -> bool { !s.is_empty() }\n\npub fn chain(input: Option<String>, stop: bool) {\n    let mut s = String::from(\"old\");\n    if let Some(()) = Some(()) && consume(s) && let Some(x) = input && { s = x; !s.is_empty() } {\n        println!(\"consumed\");\n    } else {\n        println!(\"end\");\n    }\n    let _ = stop && { s = String::new(); /* probe */ let _ = &s;  true };\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "replacement after let chain",
+    "tall": false,
+    "point": "paths meet",
+    "source": "fn consume(s: String) -> bool { !s.is_empty() }\n\npub fn chain(input: Option<String>, stop: bool) {\n    let mut s = String::from(\"old\");\n    if let Some(()) = Some(()) && consume(s) && let Some(x) = input && { s = x; !s.is_empty() } {\n        println!(\"consumed\");\n    } else {\n        println!(\"end\");\n    }\n    let _ = stop && { s = String::new(); true }; /* probe */ let _ = &s; \n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        377,
+        379,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "return before move",
+    "tall": false,
+    "point": "base",
+    "source": "fn first(c: bool) -> usize {\n    let s = String::from(\"hi\");\n    let r = &s;\n    let t = if c {\n        if r.is_empty() { return 1; }\n        s\n    } else {\n        String::new()\n    };\n    t.len()\n}\n\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "return before move",
+    "tall": false,
+    "point": "inside return",
+    "source": "fn first(c: bool) -> usize {\n    let s = String::from(\"hi\");\n    let r = &s;\n    let t = if c {\n        if r.is_empty() {  /* probe */ let _ = s.len(); return 1; }\n        s\n    } else {\n        String::new()\n    };\n    t.len()\n}\n\n",
+    "inserted": "/* probe */ let _ = s.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "return before move",
+    "tall": false,
+    "point": "before return on other path",
+    "source": "fn first(c: bool) -> usize {\n    let s = String::from(\"hi\");\n    let r = &s;\n    let t = if c {\n        if r.is_empty() { return 1; }\n        s\n    } else {\n        String::new()\n    };\n     /* probe */ let _ = s.len(); t.len()\n}\n\n",
+    "inserted": "/* probe */ let _ = s.len();",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        211,
+        212,
+        "s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "return before move",
+    "tall": false,
+    "point": "holder on other path",
+    "source": "fn first(c: bool) -> usize {\n    let s = String::from(\"hi\");\n    let r = &s;\n    let t = if c {\n        if r.is_empty() { return 1; }\n        s\n    } else {\n        String::new()\n    };\n     /* probe */ let _ = t.len(); t.len()\n}\n\n",
+    "inserted": "/* probe */ let _ = t.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two exits",
+    "tall": false,
+    "point": "base",
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two exits",
+    "tall": false,
+    "point": "before last read",
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { /* probe */ s.clear();  read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "inserted": "/* probe */ s.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `s` as mutable because it is also borrowed as immutable",
+        312,
+        321,
+        "s.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two exits",
+    "tall": false,
+    "point": "earlier exit",
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop {  /* probe */ let _ = &value; read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two exits",
+    "tall": false,
+    "point": "after last read",
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r);  /* probe */ s.clear(); return; } read(r);\n    } else {\n        s.clear();\n    }\n    s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "inserted": "/* probe */ s.clear();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two exits",
+    "tall": false,
+    "point": "continuing exit",
+    "source": "// The Option's storage is released on both exits. The clear makes\n// reading the Option illegal, but does not end its lexical scope.\nfn read(_: &String) {}\nfn stop_after_read(mut s: String, keep: bool, stop: bool) {\n    let value = keep.then_some(&s);\n    if let Some(r) = value {\n        if stop { read(r); return; } read(r);\n    } else {\n        s.clear();\n    }\n /* probe */ s.push_str(\"!\");     s.clear();\n}\n\nstruct Guard<'a>(&'a mut String);\nimpl Drop for Guard<'_> {\n    fn drop(&mut self) { self.0.clear(); }\n}\n\n// The closing brace belongs to the arm with the binding on\n// either side of the decision.\nfn earlier(flag: bool, mut value: String) -> String {\n    if flag {\n        let _guard = Guard(&mut value);\n    } else {\n        value.push('A');\n    }\n    value\n}\nfn later(flag: bool, mut value: String) -> String {\n    if flag {\n        value.push('A');\n    } else {\n        let _guard = Guard(&mut value);\n    }\n    value\n}\n\nfn main() {}\n",
+    "inserted": "/* probe */ s.push_str(\"!\");",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two loans until the value is read",
+    "tall": false,
+    "point": "base",
+    "source": "fn if_let_ref_default() {\n    let mut s2 = String::from(\"hi\");\n    let d2 = &s2;\n    let o2: Option<&String> = Some(&s2);\n    let r2 = if let Some(x2) = o2 { x2 } else { d2 };\n    println!(\"{}\", r2);\n}\n\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two loans until the value is read",
+    "tall": false,
+    "point": "selected x2",
+    "source": "fn if_let_ref_default() {\n    let mut s2 = String::from(\"hi\");\n    let d2 = &s2;\n    let o2: Option<&String> = Some(&s2);\n    let r2 = if let Some(x2) = o2 { /* probe */ s2.clear();  x2 } else { d2 };\n    println!(\"{}\", r2);\n}\n\n",
+    "inserted": "/* probe */ s2.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `s2` as mutable because it is also borrowed as immutable",
+        170,
+        180,
+        "s2.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two loans until the value is read",
+    "tall": false,
+    "point": "selected d2",
+    "source": "fn if_let_ref_default() {\n    let mut s2 = String::from(\"hi\");\n    let d2 = &s2;\n    let o2: Option<&String> = Some(&s2);\n    let r2 = if let Some(x2) = o2 { x2 } else { /* probe */ s2.clear();  d2 };\n    println!(\"{}\", r2);\n}\n\n",
+    "inserted": "/* probe */ s2.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `s2` as mutable because it is also borrowed as immutable",
+        182,
+        192,
+        "s2.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two loans until the value is read",
+    "tall": false,
+    "point": "at join",
+    "source": "fn if_let_ref_default() {\n    let mut s2 = String::from(\"hi\");\n    let d2 = &s2;\n    let o2: Option<&String> = Some(&s2);\n    let r2 = if let Some(x2) = o2 { x2 } else { d2 };\n     /* probe */ s2.clear(); println!(\"{}\", r2);\n}\n\n",
+    "inserted": "/* probe */ s2.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `s2` as mutable because it is also borrowed as immutable",
+        193,
+        203,
+        "s2.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two loans until the value is read",
+    "tall": false,
+    "point": "after read",
+    "source": "fn if_let_ref_default() {\n    let mut s2 = String::from(\"hi\");\n    let d2 = &s2;\n    let o2: Option<&String> = Some(&s2);\n    let r2 = if let Some(x2) = o2 { x2 } else { d2 };\n    println!(\"{}\", r2); /* probe */ s2.clear(); \n}\n\n",
+    "inserted": "/* probe */ s2.clear();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "base",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { x > 0 }\n            && let Some(x) = c => { drop(x); },\n        _ => { drop(x); },\n    }\n}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "before choice",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { /* probe */ let _ = &a;  x > 0 }\n            && let Some(x) = c => { drop(x); },\n        _ => { drop(x); },\n    }\n}\n",
+    "inserted": "/* probe */ let _ = &a;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "success",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { x > 0 }\n            && let Some(x) = c => { /* probe */ let _ = &a;  drop(x); },\n        _ => { drop(x); },\n    }\n}\n",
+    "inserted": "/* probe */ let _ = &a;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `a`",
+        195,
+        197,
+        "&a"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "check copied x",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { x > 0 }\n            && let Some(x) = c => { /* probe */ let _: i32 = x;  drop(x); },\n        _ => { drop(x); },\n    }\n}\n",
+    "inserted": "/* probe */ let _: i32 = x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "fallthrough",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { x > 0 }\n            && let Some(x) = c => { drop(x); },\n        _ => { /* probe */ let _ = &a;  drop(x); },\n    }\n}\n",
+    "inserted": "/* probe */ let _ = &a;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "move after successful guard",
+    "tall": false,
+    "point": "outer x",
+    "source": "fn f(x: u32, a: Option<String>, b: Option<u8>, c: Option<i32>) {\n    match a {\n        Some(x) if let Some(x) = b\n            && { x > 0 }\n            && let Some(x) = c => { drop(x); },\n        _ => { /* probe */ let _: u32 = x;  drop(x); },\n    }\n}\n",
+    "inserted": "/* probe */ let _: u32 = x;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "copy in nested choice",
+    "tall": false,
+    "point": "base",
+    "source": "fn sink(_: u8, _: u8) {}\npub fn f(a: bool, b: bool, x: u8, y: u8) {\n    if a { if b { sink(x, y); } }\n}\n\n// Accepted. NLL bb2[2] copies x (L3 col 24) into _8, bb2[4] copies y\n// (col 27) into _9. bb2[5] calls sink(move _8, move _9) in that order.\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "copy in nested choice",
+    "tall": false,
+    "point": "before",
+    "source": "fn sink(_: u8, _: u8) {}\npub fn f(a: bool, b: bool, x: u8, y: u8) {\n    if a { if b {  /* probe */ let _: (u8,u8) = (x,y); sink(x, y); } }\n}\n\n// Accepted. NLL bb2[2] copies x (L3 col 24) into _8, bb2[4] copies y\n// (col 27) into _9. bb2[5] calls sink(move _8, move _9) in that order.\n",
+    "inserted": "/* probe */ let _: (u8,u8) = (x,y);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "copy in nested choice",
+    "tall": false,
+    "point": "after",
+    "source": "fn sink(_: u8, _: u8) {}\npub fn f(a: bool, b: bool, x: u8, y: u8) {\n    if a { if b { sink(x, y); /* probe */ let _: (u8,u8) = (x,y);  } }\n}\n\n// Accepted. NLL bb2[2] copies x (L3 col 24) into _8, bb2[4] copies y\n// (col 27) into _9. bb2[5] calls sink(move _8, move _9) in that order.\n",
+    "inserted": "/* probe */ let _: (u8,u8) = (x,y);",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "base",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok { drop(s); panic!(\"rejected\"); }\n    drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s);\n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); ok });\n}\n\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "on failure",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok {  /* probe */ let _ = &s; drop(s); panic!(\"rejected\"); }\n    drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s);\n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); ok });\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "after failure operand",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok { drop(s);  /* probe */ let _ = &s; panic!(\"rejected\"); }\n    drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s);\n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); ok });\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        82,
+        84,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "on continuation",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok { drop(s); panic!(\"rejected\"); }\n     /* probe */ let _ = &s; drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s);\n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); ok });\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "after formatted operand",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok { drop(s); panic!(\"rejected\"); }\n    drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s); /* probe */ let _ = &s; \n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); ok });\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "macro versus braced false path",
+    "tall": false,
+    "point": "in debug argument",
+    "source": "pub fn explicit(ok: bool, s: String) {\n    if !ok { drop(s); panic!(\"rejected\"); }\n    drop(s);\n}\npub fn separate(ok: bool, s: String) {\n    if !ok {\n        drop(s);\n        panic!(\"rejected\");\n    }\n    drop(s);\n}\npub fn message(ok: bool, s: String) {\n    assert!(ok, \"{}\", s);\n    drop(s);\n}\npub fn debug(ok: bool, s: String) {\n    debug_assert!({ drop(s); /* probe */ let _ = &s;  ok });\n}\n\n",
+    "inserted": "/* probe */ let _ = &s;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `s`",
+        380,
+        382,
+        "&s"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "base",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Ok(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "before choice",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x);  /* probe */ let _ = &value; if let Ok(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "payload transferred",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Ok(item) = value {  /* probe */ let _ = &value; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        117,
+        123,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "payload owned",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Ok(item) = value {  /* probe */ let _ = &item; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &item;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "other variant",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Ok(item) = value { drop(item); } else { /* other */ /* probe */ let _ = &value;  } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Ok",
+    "tall": false,
+    "point": "after choice",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Ok(item) = value { drop(item); } else { /* other */ } /* join */ /* probe */ let _ = &value;  }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        162,
+        168,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "base",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Err(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "before choice",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x);  /* probe */ let _ = &value; if let Err(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "payload transferred",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Err(item) = value {  /* probe */ let _ = &value; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        118,
+        124,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "payload owned",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Err(item) = value {  /* probe */ let _ = &item; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &item;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "other variant",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Err(item) = value { drop(item); } else { /* other */ /* probe */ let _ = &value;  } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Err",
+    "tall": false,
+    "point": "after choice",
+    "source": "fn f(x: Result<String,String>) { let value = std::hint::black_box(x); if let Err(item) = value { drop(item); } else { /* other */ } /* join */ /* probe */ let _ = &value;  }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        163,
+        169,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "base",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x); if let Some(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "before choice",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x);  /* probe */ let _ = &value; if let Some(item) = value { drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "payload transferred",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x); if let Some(item) = value {  /* probe */ let _ = &value; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        112,
+        118,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "payload owned",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x); if let Some(item) = value {  /* probe */ let _ = &item; drop(item); } else { /* other */ } /* join */ }",
+    "inserted": "/* probe */ let _ = &item;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "other variant",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x); if let Some(item) = value { drop(item); } else { /* other */ /* probe */ let _ = &value;  } /* join */ }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "scrutinee Some",
+    "tall": false,
+    "point": "after choice",
+    "source": "fn f(x: Option<String>) { let value = std::hint::black_box(x); if let Some(item) = value { drop(item); } else { /* other */ } /* join */ /* probe */ let _ = &value;  }",
+    "inserted": "/* probe */ let _ = &value;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `value`",
+        157,
+        163,
+        "&value"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "different early exits",
+    "tall": false,
+    "point": "base",
+    "source": "fn f(a: Option<()>, b: Option<String>) -> Option<()> { a?; b?; Some(()) }",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "different early exits",
+    "tall": false,
+    "point": "before first",
+    "source": "fn f(a: Option<()>, b: Option<String>) -> Option<()> {  /* probe */ let _ = &b; a?; b?; Some(()) }",
+    "inserted": "/* probe */ let _ = &b;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "different early exits",
+    "tall": false,
+    "point": "before second",
+    "source": "fn f(a: Option<()>, b: Option<String>) -> Option<()> { a?;  /* probe */ let _ = &b; b?; Some(()) }",
+    "inserted": "/* probe */ let _ = &b;",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "different early exits",
+    "tall": false,
+    "point": "after second",
+    "source": "fn f(a: Option<()>, b: Option<String>) -> Option<()> { a?; b?; /* probe */ let _ = &b;  Some(()) }",
+    "inserted": "/* probe */ let _ = &b;",
+    "expected": "E0382",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `b`",
+        83,
+        85,
+        "&b"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "test and selected arm",
+    "tall": false,
+    "point": "base",
+    "source": "// The scrutinee has the same written end on success and on failure.\nfn success(x: Result<String, String>) {\n    if let Ok(s) = std::hint::black_box(x) {\n        drop(s);\n    }\n}\nfn failure(x: Result<String, String>) {\n    if let Err(s) = std::hint::black_box(x) { drop(s); }\n}\nfn optional(x: Option<String>) {\n    if let Some(s) = std::hint::black_box(x) { drop(s); }\n}\nfn either(x: Result<String, String>) {\n    match std::hint::black_box(x) {\n        Ok(s) => drop(s),\n        Err(s) => drop(s),\n    }\n}\nfn explicit(x: String, stop: bool) {\n    if stop { return; }\n    drop(x);\n}\nfn residual(a: Option<()>, b: Option<String>) -> Option<()> {\n    a?; b?;\n    Some(())\n}\nfn reserve(seats: &mut Vec<Vec<bool>>, i: usize) -> bool {\n    let line = &mut seats[i];\n    if line[i] { return false; }\n    line[i] = true;\n    true\n}\nfn main() {}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "test and selected arm",
+    "tall": false,
+    "point": "before test",
+    "source": "// The scrutinee has the same written end on success and on failure.\nfn success(x: Result<String, String>) {\n    if let Ok(s) = std::hint::black_box(x) {\n        drop(s);\n    }\n}\nfn failure(x: Result<String, String>) {\n    if let Err(s) = std::hint::black_box(x) { drop(s); }\n}\nfn optional(x: Option<String>) {\n    if let Some(s) = std::hint::black_box(x) { drop(s); }\n}\nfn either(x: Result<String, String>) {\n    match std::hint::black_box(x) {\n        Ok(s) => drop(s),\n        Err(s) => drop(s),\n    }\n}\nfn explicit(x: String, stop: bool) {\n    if stop { return; }\n    drop(x);\n}\nfn residual(a: Option<()>, b: Option<String>) -> Option<()> {\n    a?; b?;\n    Some(())\n}\nfn reserve(seats: &mut Vec<Vec<bool>>, i: usize) -> bool {\n    let line = &mut seats[i];\n     /* probe */ let _ = seats.len(); if line[i] { return false; }\n    line[i] = true;\n    true\n}\nfn main() {}\n",
+    "inserted": "/* probe */ let _ = seats.len();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `*seats` as immutable because it is also borrowed as mutable",
+        786,
+        791,
+        "seats"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "test and selected arm",
+    "tall": false,
+    "point": "true edge",
+    "source": "// The scrutinee has the same written end on success and on failure.\nfn success(x: Result<String, String>) {\n    if let Ok(s) = std::hint::black_box(x) {\n        drop(s);\n    }\n}\nfn failure(x: Result<String, String>) {\n    if let Err(s) = std::hint::black_box(x) { drop(s); }\n}\nfn optional(x: Option<String>) {\n    if let Some(s) = std::hint::black_box(x) { drop(s); }\n}\nfn either(x: Result<String, String>) {\n    match std::hint::black_box(x) {\n        Ok(s) => drop(s),\n        Err(s) => drop(s),\n    }\n}\nfn explicit(x: String, stop: bool) {\n    if stop { return; }\n    drop(x);\n}\nfn residual(a: Option<()>, b: Option<String>) -> Option<()> {\n    a?; b?;\n    Some(())\n}\nfn reserve(seats: &mut Vec<Vec<bool>>, i: usize) -> bool {\n    let line = &mut seats[i];\n    if line[i] {  /* probe */ let _ = seats.len(); return false; }\n    line[i] = true;\n    true\n}\nfn main() {}\n",
+    "inserted": "/* probe */ let _ = seats.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "test and selected arm",
+    "tall": false,
+    "point": "false edge",
+    "source": "// The scrutinee has the same written end on success and on failure.\nfn success(x: Result<String, String>) {\n    if let Ok(s) = std::hint::black_box(x) {\n        drop(s);\n    }\n}\nfn failure(x: Result<String, String>) {\n    if let Err(s) = std::hint::black_box(x) { drop(s); }\n}\nfn optional(x: Option<String>) {\n    if let Some(s) = std::hint::black_box(x) { drop(s); }\n}\nfn either(x: Result<String, String>) {\n    match std::hint::black_box(x) {\n        Ok(s) => drop(s),\n        Err(s) => drop(s),\n    }\n}\nfn explicit(x: String, stop: bool) {\n    if stop { return; }\n    drop(x);\n}\nfn residual(a: Option<()>, b: Option<String>) -> Option<()> {\n    a?; b?;\n    Some(())\n}\nfn reserve(seats: &mut Vec<Vec<bool>>, i: usize) -> bool {\n    let line = &mut seats[i];\n    if line[i] { return false; }\n     /* probe */ let _ = seats.len(); line[i] = true;\n    true\n}\nfn main() {}\n",
+    "inserted": "/* probe */ let _ = seats.len();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `*seats` as immutable because it is also borrowed as mutable",
+        819,
+        824,
+        "seats"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "test and selected arm",
+    "tall": false,
+    "point": "after last use",
+    "source": "// The scrutinee has the same written end on success and on failure.\nfn success(x: Result<String, String>) {\n    if let Ok(s) = std::hint::black_box(x) {\n        drop(s);\n    }\n}\nfn failure(x: Result<String, String>) {\n    if let Err(s) = std::hint::black_box(x) { drop(s); }\n}\nfn optional(x: Option<String>) {\n    if let Some(s) = std::hint::black_box(x) { drop(s); }\n}\nfn either(x: Result<String, String>) {\n    match std::hint::black_box(x) {\n        Ok(s) => drop(s),\n        Err(s) => drop(s),\n    }\n}\nfn explicit(x: String, stop: bool) {\n    if stop { return; }\n    drop(x);\n}\nfn residual(a: Option<()>, b: Option<String>) -> Option<()> {\n    a?; b?;\n    Some(())\n}\nfn reserve(seats: &mut Vec<Vec<bool>>, i: usize) -> bool {\n    let line = &mut seats[i];\n    if line[i] { return false; }\n    line[i] = true; /* probe */ let _ = seats.len(); \n    true\n}\nfn main() {}\n",
+    "inserted": "/* probe */ let _ = seats.len();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two loans of tracks on the test",
+    "tall": false,
+    "point": "base",
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "inserted": "",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two loans of tracks on the test",
+    "tall": false,
+    "point": "before comparison",
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n     /* probe */ tracks.clear(); if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "inserted": "/* probe */ tracks.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `tracks` as mutable because it is also borrowed as immutable",
+        512,
+        526,
+        "tracks.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two loans of tracks on the test",
+    "tall": false,
+    "point": "before reassignment",
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n         /* probe */ tracks.clear(); best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "inserted": "/* probe */ tracks.clear();",
+    "expected": null,
+    "observed": [],
+    "ok": true
+  },
+  {
+    "case": "two loans of tracks on the test",
+    "tall": false,
+    "point": "after reassignment",
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1]; /* probe */ tracks.clear(); \n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "inserted": "/* probe */ tracks.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `tracks` as mutable because it is also borrowed as immutable",
+        576,
+        590,
+        "tracks.clear()"
+      ]
+    ],
+    "ok": true
+  },
+  {
+    "case": "two loans of tracks on the test",
+    "tall": false,
+    "point": "after both ways meet",
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n     /* probe */ tracks.clear(); println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "inserted": "/* probe */ tracks.clear();",
+    "expected": "E0502",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `tracks` as mutable because it is also borrowed as immutable",
+        587,
+        601,
+        "tracks.clear()"
+      ]
+    ],
+    "ok": true
+  }
+]

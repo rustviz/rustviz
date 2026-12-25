@@ -106,6 +106,54 @@ def samples():
         ("in debug argument", "{ drop(s); ok }", "let _ = &s;", True, "E0382"),
     ]
 
+    for ty, pat in [
+        ("Result<String,String>", "Ok"),
+        ("Result<String,String>", "Err"),
+        ("Option<String>", "Some"),
+    ]:
+        r = (
+            "fn f(x: "
+            + ty
+            + ") { let value = std::hint::black_box(x); if let "
+            + pat
+            + "(item) = value { drop(item); } else { /* other */ } /* join */ }"
+        )
+        yield "scrutinee " + pat, r, [
+            ("before choice", "if let", "let _ = &value;", False, None),
+            ("payload transferred", "drop(item);", "let _ = &value;", False, "E0382"),
+            ("payload owned", "drop(item);", "let _ = &item;", False, None),
+            ("other variant", "/* other */", "let _ = &value;", True, None),
+            ("after choice", "/* join */", "let _ = &value;", True, "E0382"),
+        ]
+    yield "different early exits", "fn f(a: Option<()>, b: Option<String>) -> Option<()> { a?; b?; Some(()) }", [
+        ("before first", "a?;", "let _ = &b;", False, None),
+        ("before second", "b?;", "let _ = &b;", False, None),
+        ("after second", "b?;", "let _ = &b;", True, "E0382"),
+    ]
+    r = source("rare/two_ways_out")
+    yield "test and selected arm", r, [
+        ("before test", "if line[i]", "let _ = seats.len();", False, "E0502"),
+        ("true edge", "return false;", "let _ = seats.len();", False, None),
+        ("false edge", "line[i] = true;", "let _ = seats.len();", False, "E0502"),
+        ("after last use", "line[i] = true;", "let _ = seats.len();", True, None),
+    ]
+
+    r = source("field_until_new_target").replace(
+        "let tracks = vec!", "let mut tracks = vec!"
+    )
+    yield "two loans of tracks on the test", r, [
+        ("before comparison", "if tracks[1]", "tracks.clear();", False, "E0502"),
+        ("before reassignment", "best = &tracks[1];", "tracks.clear();", False, None),
+        ("after reassignment", "best = &tracks[1];", "tracks.clear();", True, "E0502"),
+        (
+            "after both ways meet",
+            'println!("{} {}",',
+            "tracks.clear();",
+            False,
+            "E0502",
+        ),
+    ]
+
 
 def jobs():
     for case, text, probes in samples():
