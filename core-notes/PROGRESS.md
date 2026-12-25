@@ -8358,3 +8358,8 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T09:03:01Z Name the fields lost on every path and keep their own move lines
 2026-12-25T09:03:02Z cb7a42a60c25003b2e9f41843812f25047a52c5c Name the fields lost on every path and keep their own move lines
 2026-12-25T09:06:23Z Match each move index to its own operand occurrence
+2026-12-25T09:06:23Z 935ed366792ed699119e55dadf96a51ef4091147 Match each move index to its own operand occurrence
+2026-12-25T22:52:22Z Resumed. Brought cx/cx-rv3-core forward through e1b2b7e2e and cc420b831. Taking the combined work as baseline, checking tests up to a83bc085b and adapting #127.3 for P8. I will start with the repository gaps in #148 since j9432-g2 is on strict and move_lines. Unseen programs stay closed.
+2026-12-25T23:04:06Z 356 unit tests on combined. Unfinished #127.3 first trial clears 584 potentially misleading paths, loses 106 known positive routes too. Strengthening proof around projected reborrows and exchanged fields before taking. #149 reproduced. #150 applied to both.
+2026-12-25T23:06:24Z #151 proposed parameters and a question on const and static in outbox/wordings151.md. #127.3 13 unsupported removals down to 1 in focus set, improving.
+2026-12-25T23:11:55Z Record the combined core and test baseline with its outstanding checks

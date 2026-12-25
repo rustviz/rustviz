@@ -78,6 +78,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Moving a Box or its contents on different paths](core.artifacts/round4/box-owners/README.md) removes three false drop triangles. One further dot names the String that can still drop. The ordinary and checked graphs agree on all four outcomes. Of 591,939 marks on 4,779 programs, only these four changed. All 336 active unit tests passed. Unread fragments rose from 904 to 907. The ninth review stayed at 5,721 on 1,585 programs.
 
+[The combined baseline](core.artifacts/round5/README.md) includes the fixes for headers, holders, moves and loan ends and the port of the repository tests. I reproduced 356 passing unit tests with three ignored. The integration failures in the [combining session's report](core.artifacts/combine-2/combine.md) still need individual checks.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

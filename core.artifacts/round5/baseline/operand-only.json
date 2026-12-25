@@ -1,0 +1,30 @@
+{
+ "counts": {
+  "all/all": 4641,
+  "assignment or line with lenders": 2831,
+  "carrier causes": 4165,
+  "carrier marks": 2831,
+  "container": 3131,
+  "missing/missing": 163,
+  "multiple": 895,
+  "opposite/opposite": 584,
+  "other": 3304,
+  "owner": 861,
+  "reference": 1034
+ },
+ "disputed": 141,
+ "inputs": 4706,
+ "pages": {
+  "all/all": 834,
+  "assignment or line with lenders": 890,
+  "carrier causes": 890,
+  "carrier marks": 890,
+  "container": 696,
+  "missing/missing": 34,
+  "multiple": 276,
+  "opposite/opposite": 110,
+  "other": 760,
+  "owner": 194,
+  "reference": 268
+ }
+}
