@@ -136,6 +136,8 @@ pub(crate) struct Arm {
 struct Pattern {
     span:Span,
     guard:Option<Span>,
+    body:Span,
+    direct:bool,
 }
 
 impl Arm {
@@ -476,7 +478,8 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
                 for (i,a) in arms.iter().enumerate() {
                     if let Some(g)=a.guard {self.boolean(g,[None,Some(start+i)]);}
                     self.arms[start+i].pattern=Some(Pattern {span:a.pat.span.source_callsite(),
-                        guard:a.guard.map(|g|g.span.source_callsite())});
+                        guard:a.guard.map(|g|g.span.source_callsite()),body:a.body.span.source_callsite(),
+                        direct:matches!(a.body.kind,E::Continue(_)|E::Break(_,None)|E::Ret(None))});
                 }
             }
             E::Match(test, arms, MatchSource::TryDesugar(_)) if arms.len() == 2 => {
@@ -501,7 +504,8 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
 }
 
 impl Surface<'_> {
-    fn site(&self, g: &Graph, steps: &[Step], n: Point) -> Site {
+    fn site(&self,map:&Lowering<'_,'_>,n:Point) -> Site {
+        let (g,steps)=(map.graph,map.steps);
         let q = &g.nodes[n];
         let at = q.span.source_callsite();
         let a = &steps[n];
@@ -522,7 +526,8 @@ impl Surface<'_> {
             q.after.iter().any(|&e| {
                 let dest = g.edges[e].to;
                 !contains(s,g.nodes[dest].span.source_callsite()) || g.edges[e].again
-            })).min_by_key(|&&(s,_,_)| size(s));
+            }) && (position==Position::Code || map.entered(&self.arms,s,n))
+        ).min_by_key(|&&(s,_,_)| size(s));
         let jump=exit.map(|a|a.1);
         let target=exit.and_then(|a|a.2);
         let generated=Written::at(q.span);
@@ -705,7 +710,8 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         let field=*syntax.forwarded.get(&step.dest()?)?;
         step.inputs().any(|u|u.slot==field && matches!(u.op,Operation::Move|Operation::Copy)).then_some(n)
     }).collect();
-    let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(g,steps,n)).collect();
+    let map=Lowering::new(tcx,b,g,steps,vars,&bindings,&syntax.ops);
+    let mut sites: Vec<_> = (0..steps.len()).map(|n| syntax.site(&map,n)).collect();
     for (n,step) in steps.iter().enumerate() {
         for u in &step.uses {
             if u.op==Operation::Begin && bindings.get(&u.slot).is_some_and(|b| b.uninitialized) {
@@ -813,7 +819,6 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     for (n,site) in sites.iter().enumerate() {
         if site.jump.is_some() {tail(&sites,n,&mut tails);}
     }
-    let map=Lowering::new(tcx,b,g,steps,vars,&bindings,&syntax.ops);
     syntax.ops.entries(&map,&mut sites,&syntax.arms);
     syntax.ops.block_ends(&map,&mut sites);
     syntax.ops.empty_statements(&map,&sites,&syntax.arms,&edges,&selection,&syntax.jumps,&tails);
@@ -822,6 +827,18 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     // points straight at the cleanup. Keep the jump's written position
     // and its own tail, just as for a jump with an instruction.
     let mut transfers=BTreeMap::new();
+    // An unbraced arm consisting of a direct jump has no block gap.
+    // It has the very same selection and binding boundary as a block.
+    for (id,a) in syntax.arms.iter().enumerate() {
+        let Some(p)=a.pattern.filter(|p|p.direct) else {continue};
+        let Some(&(jump,kind,target))=syntax.jumps.iter().find(|(s,_,_)|*s==p.body) else {continue};
+        if sites.iter().any(|s|s.jump==Some(kind) && s.span==jump) {continue}
+        let ways=map.body_inputs(id,&syntax.arms,p.body,&edges,&sites,&selection);
+        for n in ways.iter().map(|&w|g.edges[w].to).collect::<BTreeSet<_>>() {
+            let unique=g.nodes[n].before.iter().all(|e|ways.contains(e));
+            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target,Some(id))));
+        }
+    }
     for stmt in &syntax.ops.written {
         if !stmt.points.is_empty() {continue;}
         let Some(&(jump,kind,target))=syntax.jumps.iter().find(|(s,_,_)|contains(stmt.span,*s)) else {continue};
@@ -830,13 +847,14 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
             // An unrelated jump can enter the same cleanup. The
             // position belongs only to the edge established above.
             let unique=g.nodes[n].before.iter().all(|e|gap.ways.contains(e));
-            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target)));
+            transfers.entry(n).and_modify(|x|*x=None).or_insert(unique.then_some((jump,kind,target,None)));
         }
     }
     for (n,transfer) in transfers {
-        let Some((jump,kind,target))=transfer else {continue};
+        let Some((jump,kind,target,arm))=transfer else {continue};
         let site=&mut sites[n];
         if site.jump.is_some() || site.position==Position::Code {continue;}
+        if let Some(id)=arm {append(&mut site.arms,id);}
         site.row=syntax.start(jump);
         site.span=jump;
         site.position=Position::Code;
@@ -1261,6 +1279,57 @@ impl<'a,'tcx> Lowering<'a,'tcx> {
         result
     }
 
+    // Rustc stamps the cleanup of a failed guard with the last
+    // byte of the arm. A closing span can represent a jump in its
+    // body only after the guard's successful continuation.
+    fn entered(&self,arms:&[Arm],jump:Span,n:Point)->bool {
+        arms.iter().enumerate().all(|(id,arm)| {
+            let Some(p)=arm.pattern else {return true};
+            if p.guard.is_none() || !contains(p.body,jump) {return true}
+            let selected=self.selected(id,arms);
+            let mut bypass=false;
+            self.graph.through([n],Direction::Backward,|e|!selected.contains(&e),|q| {
+                bypass|=self.graph.nodes[q].before.is_empty();
+                !bypass
+            });
+            !bypass
+        })
+    }
+
+    fn body_inputs(&self,id:usize,arms:&[Arm],block:Span,edges:&[Vec<usize>],
+                   sites:&[Site],selection:&Selection)->BTreeSet<Way> {
+        let (graph,a)=(self.graph,&arms[id]);
+        let mut entries=self.selected(id,arms);
+        if entries.is_empty() {
+            entries.extend(selection.get(&id).into_iter().flatten().copied());
+        }
+        if entries.is_empty() {
+            entries.extend(edges.iter().enumerate().filter_map(|(w,path)| {
+                let from=graph.edges[w].from;
+                (path.contains(&id) && !sites[from].arms.contains(&id)).then_some(w)
+            }));
+        }
+        // Retire test temporaries and finish binding on each way in.
+        // An undecided pattern cannot yet be the entrance to its body.
+        let mut result=BTreeSet::new();
+        for mut w in entries {
+            loop {
+                let n=graph.edges[w].to;
+                if !self.before_body(a,block,n) {
+                    result.insert(w);
+                    break
+                }
+                let [e]=graph.nodes[n].after[..] else {break};
+                if graph.edges[e].again {break}
+                w=e;
+            }
+        }
+        if result.iter().any(|&w|contains(block,self.spans[graph.edges[w].to])) {
+            result.retain(|&w|contains(block,self.spans[graph.edges[w].to]));
+        }
+        result
+    }
+
     fn before_body(&self,a:&Arm,block:Span,n:Point)->bool {
         let s=self.spans[n];
         let at=self.graph.at(n);
@@ -1454,39 +1523,10 @@ impl Operations {
                 // last temporaries are retired before the arm is entered.
                 let arm=arms.iter().enumerate().filter(|(_,a)|contains(a.span,block))
                     .min_by_key(|(_,a)|size(a.span));
-                if let Some((id,a))=arm {
-                    let mut entries=map.selected(id,arms);
-                    if entries.is_empty() {
-                        entries.extend(selection.get(&id).into_iter().flatten().copied());
-                    }
-                    if entries.is_empty() {
-                        entries.extend(edges.iter().enumerate().filter_map(|(w,path)| {
-                            let from=graph.edges[w].from;
-                            (path.contains(&id) && !sites[from].arms.contains(&id)).then_some(w)
-                        }));
-                    }
+                if let Some((id,_))=arm {
                     let gap=&mut self.cuts[here];
-                    for mut w in entries {
-                        // Move through binding stores, test temporaries and
-                        // the common entrance of an or-pattern. Never stop
-                        // *on* a decision that has yet to select the arm.
-                        loop {
-                            let n=graph.edges[w].to;
-                            if map.before_body(a,block,n) {
-                                let [e]=graph.nodes[n].after[..] else {break};
-                                if graph.edges[e].again {break}
-                                w=e;
-                            } else {
-                                gap.points.insert(n);
-                                gap.ways.insert(w);
-                                break
-                            }
-                        }
-                    }
-                    if gap.points.iter().any(|&n|contains(block,spans[n])) {
-                        gap.points.retain(|&n|contains(block,spans[n]));
-                        gap.ways.retain(|&e|gap.points.contains(&graph.edges[e].to));
-                    }
+                    gap.ways=map.body_inputs(id,arms,block,edges,sites,selection);
+                    gap.points.extend(gap.ways.iter().map(|&w|graph.edges[w].to));
                 }
             }
         }

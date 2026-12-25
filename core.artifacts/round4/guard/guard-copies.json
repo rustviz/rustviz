@@ -1,0 +1,2320 @@
+{
+  "test_000_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        27,
+        0
+      ]
+    ],
+    "program": "exit_break_continue_drops",
+    "row": 17,
+    "span": [
+      504,
+      512
+    ]
+  },
+  "test_000_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      24,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        26,
+        1
+      ]
+    ],
+    "program": "exit_break_continue_drops",
+    "row": 17,
+    "span": [
+      536,
+      544
+    ]
+  },
+  "test_000_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        27,
+        0
+      ]
+    ],
+    "program": "exit_break_continue_drops",
+    "row": 17,
+    "span": [
+      502,
+      510
+    ]
+  },
+  "test_001_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        14,
+        0
+      ]
+    ],
+    "program": "exit_continue_in_match",
+    "row": 20,
+    "span": [
+      560,
+      568
+    ]
+  },
+  "test_001_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      8,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        10,
+        1
+      ]
+    ],
+    "program": "exit_continue_in_match",
+    "row": 20,
+    "span": [
+      592,
+      600
+    ]
+  },
+  "test_001_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        14,
+        0
+      ]
+    ],
+    "program": "exit_continue_in_match",
+    "row": 20,
+    "span": [
+      558,
+      566
+    ]
+  },
+  "test_002_braces": {
+    "before": "add",
+    "body": "g",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        10,
+        0
+      ]
+    ],
+    "program": "exit_loop_body_all_exit",
+    "row": 27,
+    "span": [
+      618,
+      626
+    ]
+  },
+  "test_002_explicit": {
+    "before": "add",
+    "body": "g",
+    "call": [
+      7,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        10,
+        1
+      ]
+    ],
+    "program": "exit_loop_body_all_exit",
+    "row": 27,
+    "span": [
+      650,
+      658
+    ]
+  },
+  "test_002_original": {
+    "before": "add",
+    "body": "g",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        10,
+        0
+      ]
+    ],
+    "program": "exit_loop_body_all_exit",
+    "row": 27,
+    "span": [
+      616,
+      624
+    ]
+  },
+  "test_003_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        57,
+        0
+      ]
+    ],
+    "program": "for_break_borrow_end",
+    "row": 22,
+    "span": [
+      646,
+      654
+    ]
+  },
+  "test_003_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      52,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        54,
+        1
+      ]
+    ],
+    "program": "for_break_borrow_end",
+    "row": 22,
+    "span": [
+      678,
+      686
+    ]
+  },
+  "test_003_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        57,
+        0
+      ]
+    ],
+    "program": "for_break_borrow_end",
+    "row": 22,
+    "span": [
+      644,
+      652
+    ]
+  },
+  "test_004_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__arm_occurrences_guard_restriction_precedes_same_row_release",
+    "row": 5,
+    "span": [
+      196,
+      204
+    ]
+  },
+  "test_004_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__arm_occurrences_guard_restriction_precedes_same_row_release",
+    "row": 5,
+    "span": [
+      228,
+      236
+    ]
+  },
+  "test_004_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        7
+      ]
+    ],
+    "program": "inline__arm_occurrences_guard_restriction_precedes_same_row_release",
+    "row": 5,
+    "span": [
+      194,
+      202
+    ]
+  },
+  "test_005_braces": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        19,
+        5
+      ]
+    ],
+    "program": "inline__break_track_break_track_from_a_guarded_arm",
+    "row": 9,
+    "span": [
+      259,
+      264
+    ]
+  },
+  "test_005_explicit": {
+    "before": "remove",
+    "body": "f",
+    "call": [
+      19,
+      6
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        21,
+        1
+      ]
+    ],
+    "program": "inline__break_track_break_track_from_a_guarded_arm",
+    "row": 9,
+    "span": [
+      291,
+      296
+    ]
+  },
+  "test_005_original": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        27,
+        1
+      ]
+    ],
+    "program": "inline__break_track_break_track_from_a_guarded_arm",
+    "row": 9,
+    "span": [
+      257,
+      262
+    ]
+  },
+  "test_006_braces": {
+    "before": "remove",
+    "body": "long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        16,
+        6
+      ]
+    ],
+    "program": "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+    "row": 5,
+    "span": [
+      176,
+      184
+    ]
+  },
+  "test_006_explicit": {
+    "before": "remove",
+    "body": "long",
+    "call": [
+      16,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        18,
+        1
+      ]
+    ],
+    "program": "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+    "row": 5,
+    "span": [
+      208,
+      216
+    ]
+  },
+  "test_006_original": {
+    "before": "remove",
+    "body": "long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        24,
+        1
+      ]
+    ],
+    "program": "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back",
+    "row": 5,
+    "span": [
+      174,
+      182
+    ]
+  },
+  "test_007_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+    "row": 6,
+    "span": [
+      237,
+      245
+    ]
+  },
+  "test_007_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+    "row": 6,
+    "span": [
+      269,
+      277
+    ]
+  },
+  "test_007_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        28,
+        1
+      ]
+    ],
+    "program": "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm",
+    "row": 6,
+    "span": [
+      235,
+      243
+    ]
+  },
+  "test_008_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        16,
+        6
+      ]
+    ],
+    "program": "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+    "row": 6,
+    "span": [
+      322,
+      330
+    ]
+  },
+  "test_008_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      16,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        18,
+        1
+      ]
+    ],
+    "program": "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+    "row": 6,
+    "span": [
+      354,
+      362
+    ]
+  },
+  "test_008_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        24,
+        1
+      ]
+    ],
+    "program": "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3",
+    "row": 6,
+    "span": [
+      320,
+      328
+    ]
+  },
+  "test_009_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        19,
+        6
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 6,
+    "span": [
+      334,
+      342
+    ]
+  },
+  "test_009_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      19,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        21,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 6,
+    "span": [
+      366,
+      374
+    ]
+  },
+  "test_009_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        19,
+        7
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 6,
+    "span": [
+      332,
+      340
+    ]
+  },
+  "test_010_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        22,
+        6
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 7,
+    "span": [
+      382,
+      390
+    ]
+  },
+  "test_010_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      22,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        24,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 7,
+    "span": [
+      414,
+      422
+    ]
+  },
+  "test_010_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        22,
+        7
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_after_two_guards",
+    "row": 7,
+    "span": [
+      380,
+      388
+    ]
+  },
+  "test_011_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_late_some_skips_previous_candidates",
+    "row": 7,
+    "span": [
+      364,
+      372
+    ]
+  },
+  "test_011_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_late_some_skips_previous_candidates",
+    "row": 7,
+    "span": [
+      396,
+      404
+    ]
+  },
+  "test_011_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        7
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_late_some_skips_previous_candidates",
+    "row": 7,
+    "span": [
+      362,
+      370
+    ]
+  },
+  "test_012_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        4
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan",
+    "row": 6,
+    "span": [
+      324,
+      332
+    ]
+  },
+  "test_012_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      5
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan",
+    "row": 6,
+    "span": [
+      356,
+      364
+    ]
+  },
+  "test_012_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        5
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan",
+    "row": 6,
+    "span": [
+      322,
+      330
+    ]
+  },
+  "test_013_braces": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        13,
+        5
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+    "row": 7,
+    "span": [
+      210,
+      215
+    ]
+  },
+  "test_013_explicit": {
+    "before": "remove",
+    "body": "f",
+    "call": [
+      13,
+      6
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        15,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+    "row": 7,
+    "span": [
+      242,
+      247
+    ]
+  },
+  "test_013_original": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_approach_shared_item_keeps_loan_2",
+    "row": 7,
+    "span": [
+      208,
+      213
+    ]
+  },
+  "test_014_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        4
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_borrowed_match",
+    "row": 6,
+    "span": [
+      323,
+      331
+    ]
+  },
+  "test_014_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      5
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_borrowed_match",
+    "row": 6,
+    "span": [
+      355,
+      363
+    ]
+  },
+  "test_014_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        5
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_borrowed_match",
+    "row": 6,
+    "span": [
+      321,
+      329
+    ]
+  },
+  "test_015_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Return",
+    "label": "braces",
+    "points": [
+      [
+        19,
+        6
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_immediate_copy",
+    "row": 6,
+    "span": [
+      334,
+      344
+    ]
+  },
+  "test_015_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      19,
+      7
+    ],
+    "errors": [],
+    "kind": "Return",
+    "label": "explicit",
+    "points": [
+      [
+        21,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_immediate_copy",
+    "row": 6,
+    "span": [
+      366,
+      376
+    ]
+  },
+  "test_015_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Return",
+    "label": "original",
+    "points": [
+      [
+        19,
+        8
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_immediate_copy",
+    "row": 6,
+    "span": [
+      332,
+      342
+    ]
+  },
+  "test_016_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        4
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_renamed_first_binding",
+    "row": 6,
+    "span": [
+      334,
+      342
+    ]
+  },
+  "test_016_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      5
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_renamed_first_binding",
+    "row": 6,
+    "span": [
+      366,
+      374
+    ]
+  },
+  "test_016_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        5
+      ]
+    ],
+    "program": "inline__geometry_routes_guard_rail_renamed_first_binding",
+    "row": 6,
+    "span": [
+      332,
+      340
+    ]
+  },
+  "test_017_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__geometry_routes_terminal_path_ref_empty",
+    "row": 6,
+    "span": [
+      323,
+      331
+    ]
+  },
+  "test_017_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_terminal_path_ref_empty",
+    "row": 6,
+    "span": [
+      355,
+      363
+    ]
+  },
+  "test_017_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        28,
+        1
+      ]
+    ],
+    "program": "inline__geometry_routes_terminal_path_ref_empty",
+    "row": 6,
+    "span": [
+      321,
+      329
+    ]
+  },
+  "test_018_braces": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        13,
+        6
+      ]
+    ],
+    "program": "inline__guard_cases_break_after_guard",
+    "row": 5,
+    "span": [
+      154,
+      159
+    ]
+  },
+  "test_018_explicit": {
+    "before": "remove",
+    "body": "f",
+    "call": [
+      13,
+      7
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        15,
+        1
+      ]
+    ],
+    "program": "inline__guard_cases_break_after_guard",
+    "row": 5,
+    "span": [
+      186,
+      191
+    ]
+  },
+  "test_018_original": {
+    "before": "remove",
+    "body": "f",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        16,
+        1
+      ]
+    ],
+    "program": "inline__guard_cases_break_after_guard",
+    "row": 5,
+    "span": [
+      152,
+      157
+    ]
+  },
+  "test_019_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        9,
+        7
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_break_with_value",
+    "row": 7,
+    "span": [
+      199,
+      211
+    ]
+  },
+  "test_019_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      9,
+      8
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        11,
+        1
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_break_with_value",
+    "row": 7,
+    "span": [
+      231,
+      243
+    ]
+  },
+  "test_019_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        9,
+        9
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_break_with_value",
+    "row": 7,
+    "span": [
+      197,
+      209
+    ]
+  },
+  "test_020_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        16,
+        6
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_chain_of_copies",
+    "row": 6,
+    "span": [
+      184,
+      192
+    ]
+  },
+  "test_020_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      16,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        18,
+        1
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_chain_of_copies",
+    "row": 6,
+    "span": [
+      216,
+      224
+    ]
+  },
+  "test_020_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        16,
+        7
+      ]
+    ],
+    "program": "inline__guard_line_guard_line_chain_of_copies",
+    "row": 6,
+    "span": [
+      182,
+      190
+    ]
+  },
+  "test_021_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__guard_retries_the_second_guard_names_its_own_take",
+    "row": 6,
+    "span": [
+      322,
+      330
+    ]
+  },
+  "test_021_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__guard_retries_the_second_guard_names_its_own_take",
+    "row": 6,
+    "span": [
+      354,
+      362
+    ]
+  },
+  "test_021_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        28,
+        1
+      ]
+    ],
+    "program": "inline__guard_retries_the_second_guard_names_its_own_take",
+    "row": 6,
+    "span": [
+      320,
+      328
+    ]
+  },
+  "test_022_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        6
+      ]
+    ],
+    "program": "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+    "row": 5,
+    "span": [
+      184,
+      192
+    ]
+  },
+  "test_022_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      17,
+      7
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+    "row": 5,
+    "span": [
+      216,
+      224
+    ]
+  },
+  "test_022_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        28,
+        1
+      ]
+    ],
+    "program": "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action",
+    "row": 5,
+    "span": [
+      182,
+      190
+    ]
+  },
+  "test_023_braces": {
+    "before": "remove",
+    "body": "next_long",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        12,
+        0
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 4,
+    "span": [
+      156,
+      172
+    ]
+  },
+  "test_023_explicit": {
+    "before": "remove",
+    "body": "next_long",
+    "call": [
+      10,
+      7
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        13,
+        0
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 4,
+    "span": [
+      188,
+      204
+    ]
+  },
+  "test_023_original": {
+    "before": "remove",
+    "body": "next_long",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        13,
+        1
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 4,
+    "span": [
+      154,
+      170
+    ]
+  },
+  "test_024_braces": {
+    "before": "add",
+    "body": "next_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        16,
+        0
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 5,
+    "span": [
+      197,
+      205
+    ]
+  },
+  "test_024_explicit": {
+    "before": "add",
+    "body": "next_long",
+    "call": [
+      8,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        14,
+        1
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 5,
+    "span": [
+      229,
+      237
+    ]
+  },
+  "test_024_original": {
+    "before": "add",
+    "body": "next_long",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        16,
+        0
+      ]
+    ],
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "row": 5,
+    "span": [
+      195,
+      203
+    ]
+  },
+  "test_025_braces": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Return",
+    "label": "braces",
+    "points": [
+      [
+        19,
+        6
+      ]
+    ],
+    "program": "inline__source_paint_waiting_bracket_on_a_guarded_loop_result",
+    "row": 5,
+    "span": [
+      196,
+      206
+    ]
+  },
+  "test_025_explicit": {
+    "before": "remove",
+    "body": "collect_long",
+    "call": [
+      19,
+      7
+    ],
+    "errors": [],
+    "kind": "Return",
+    "label": "explicit",
+    "points": [
+      [
+        21,
+        1
+      ]
+    ],
+    "program": "inline__source_paint_waiting_bracket_on_a_guarded_loop_result",
+    "row": 5,
+    "span": [
+      228,
+      238
+    ]
+  },
+  "test_025_original": {
+    "before": "remove",
+    "body": "collect_long",
+    "errors": [],
+    "kind": "Return",
+    "label": "original",
+    "points": [
+      [
+        19,
+        8
+      ]
+    ],
+    "program": "inline__source_paint_waiting_bracket_on_a_guarded_loop_result",
+    "row": 5,
+    "span": [
+      194,
+      204
+    ]
+  },
+  "test_026_braces": {
+    "before": "remove",
+    "body": "take_early",
+    "errors": [],
+    "kind": "Return",
+    "label": "braces",
+    "points": [
+      [
+        6,
+        5
+      ]
+    ],
+    "program": "inline__tracking_cut_guard_commit_follows_negation_and_never_qualifies_the_rea",
+    "row": 13,
+    "span": [
+      299,
+      307
+    ]
+  },
+  "test_026_explicit": {
+    "before": "remove",
+    "body": "take_early",
+    "call": [
+      6,
+      6
+    ],
+    "errors": [],
+    "kind": "Return",
+    "label": "explicit",
+    "points": [
+      [
+        7,
+        1
+      ]
+    ],
+    "program": "inline__tracking_cut_guard_commit_follows_negation_and_never_qualifies_the_rea",
+    "row": 13,
+    "span": [
+      331,
+      339
+    ]
+  },
+  "test_026_original": {
+    "before": "remove",
+    "body": "take_early",
+    "errors": [],
+    "kind": "Return",
+    "label": "original",
+    "points": [
+      [
+        9,
+        1
+      ]
+    ],
+    "program": "inline__tracking_cut_guard_commit_follows_negation_and_never_qualifies_the_rea",
+    "row": 13,
+    "span": [
+      297,
+      305
+    ]
+  },
+  "test_027_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        23,
+        7
+      ]
+    ],
+    "program": "learner__dyn_biggest_in_guard",
+    "row": 21,
+    "span": [
+      492,
+      500
+    ]
+  },
+  "test_027_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      23,
+      8
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        25,
+        1
+      ]
+    ],
+    "program": "learner__dyn_biggest_in_guard",
+    "row": 21,
+    "span": [
+      524,
+      532
+    ]
+  },
+  "test_027_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        23,
+        8
+      ]
+    ],
+    "program": "learner__dyn_biggest_in_guard",
+    "row": 21,
+    "span": [
+      490,
+      498
+    ]
+  },
+  "test_028_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        20,
+        6
+      ]
+    ],
+    "program": "learner__jumps_loop_as_argument",
+    "row": 9,
+    "span": [
+      262,
+      272
+    ]
+  },
+  "test_028_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      20,
+      7
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        22,
+        1
+      ]
+    ],
+    "program": "learner__jumps_loop_as_argument",
+    "row": 9,
+    "span": [
+      294,
+      304
+    ]
+  },
+  "test_028_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        27,
+        1
+      ]
+    ],
+    "program": "learner__jumps_loop_as_argument",
+    "row": 9,
+    "span": [
+      260,
+      270
+    ]
+  },
+  "test_029_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        15,
+        4
+      ]
+    ],
+    "program": "learner__jumps_match_guard_break",
+    "row": 8,
+    "span": [
+      270,
+      275
+    ]
+  },
+  "test_029_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      15,
+      5
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        17,
+        1
+      ]
+    ],
+    "program": "learner__jumps_match_guard_break",
+    "row": 8,
+    "span": [
+      302,
+      307
+    ]
+  },
+  "test_029_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        15,
+        6
+      ]
+    ],
+    "program": "learner__jumps_match_guard_break",
+    "row": 8,
+    "span": [
+      268,
+      273
+    ]
+  },
+  "test_030_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        11,
+        6
+      ]
+    ],
+    "program": "learner__jumps_retry_loop",
+    "row": 10,
+    "span": [
+      294,
+      323
+    ]
+  },
+  "test_030_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      11,
+      7
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        13,
+        1
+      ]
+    ],
+    "program": "learner__jumps_retry_loop",
+    "row": 10,
+    "span": [
+      326,
+      355
+    ]
+  },
+  "test_030_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        19,
+        1
+      ]
+    ],
+    "program": "learner__jumps_retry_loop",
+    "row": 10,
+    "span": [
+      292,
+      321
+    ]
+  },
+  "test_031_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        34,
+        0
+      ]
+    ],
+    "program": "learner__match_continue_value",
+    "row": 7,
+    "span": [
+      227,
+      235
+    ]
+  },
+  "test_031_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      21,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        24,
+        1
+      ]
+    ],
+    "program": "learner__match_continue_value",
+    "row": 7,
+    "span": [
+      259,
+      267
+    ]
+  },
+  "test_031_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        34,
+        0
+      ]
+    ],
+    "program": "learner__match_continue_value",
+    "row": 7,
+    "span": [
+      225,
+      233
+    ]
+  },
+  "test_032_braces": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "braces",
+    "points": [
+      [
+        12,
+        7
+      ]
+    ],
+    "program": "learner__match_guard_then_break_moves",
+    "row": 7,
+    "span": [
+      235,
+      249
+    ]
+  },
+  "test_032_explicit": {
+    "before": "remove",
+    "body": "main",
+    "call": [
+      12,
+      8
+    ],
+    "errors": [],
+    "kind": "Break",
+    "label": "explicit",
+    "points": [
+      [
+        14,
+        1
+      ]
+    ],
+    "program": "learner__match_guard_then_break_moves",
+    "row": 7,
+    "span": [
+      267,
+      281
+    ]
+  },
+  "test_032_original": {
+    "before": "remove",
+    "body": "main",
+    "errors": [],
+    "kind": "Break",
+    "label": "original",
+    "points": [
+      [
+        12,
+        9
+      ]
+    ],
+    "program": "learner__match_guard_then_break_moves",
+    "row": 7,
+    "span": [
+      233,
+      247
+    ]
+  },
+  "test_033_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        17,
+        0
+      ]
+    ],
+    "program": "learner__shadow_in_loop_value",
+    "row": 11,
+    "span": [
+      326,
+      334
+    ]
+  },
+  "test_033_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      14,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        16,
+        1
+      ]
+    ],
+    "program": "learner__shadow_in_loop_value",
+    "row": 11,
+    "span": [
+      358,
+      366
+    ]
+  },
+  "test_033_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        17,
+        0
+      ]
+    ],
+    "program": "learner__shadow_in_loop_value",
+    "row": 11,
+    "span": [
+      324,
+      332
+    ]
+  },
+  "test_034_braces": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        31,
+        0
+      ]
+    ],
+    "program": "learner__threads_try_recv",
+    "row": 13,
+    "span": [
+      358,
+      366
+    ]
+  },
+  "test_034_explicit": {
+    "before": "add",
+    "body": "main",
+    "call": [
+      24,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        30,
+        1
+      ]
+    ],
+    "program": "learner__threads_try_recv",
+    "row": 13,
+    "span": [
+      390,
+      398
+    ]
+  },
+  "test_034_original": {
+    "before": "add",
+    "body": "main",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        31,
+        0
+      ]
+    ],
+    "program": "learner__threads_try_recv",
+    "row": 13,
+    "span": [
+      356,
+      364
+    ]
+  },
+  "test_035_braces": {
+    "before": "add",
+    "body": "f",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        19,
+        0
+      ]
+    ],
+    "program": "let_temp_dropped_at_break",
+    "row": 12,
+    "span": [
+      455,
+      463
+    ]
+  },
+  "test_035_explicit": {
+    "before": "add",
+    "body": "f",
+    "call": [
+      13,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        15,
+        1
+      ]
+    ],
+    "program": "let_temp_dropped_at_break",
+    "row": 12,
+    "span": [
+      487,
+      495
+    ]
+  },
+  "test_035_original": {
+    "before": "add",
+    "body": "f",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        19,
+        0
+      ]
+    ],
+    "program": "let_temp_dropped_at_break",
+    "row": 12,
+    "span": [
+      453,
+      461
+    ]
+  },
+  "test_036_braces": {
+    "before": "add",
+    "body": "break_continue_match",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        8,
+        0
+      ]
+    ],
+    "program": "loop_break_join_1296",
+    "row": 29,
+    "span": [
+      810,
+      818
+    ]
+  },
+  "test_036_explicit": {
+    "before": "add",
+    "body": "break_continue_match",
+    "call": [
+      5,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        8,
+        1
+      ]
+    ],
+    "program": "loop_break_join_1296",
+    "row": 29,
+    "span": [
+      842,
+      850
+    ]
+  },
+  "test_036_original": {
+    "before": "add",
+    "body": "break_continue_match",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        8,
+        0
+      ]
+    ],
+    "program": "loop_break_join_1296",
+    "row": 29,
+    "span": [
+      808,
+      816
+    ]
+  },
+  "test_037_braces": {
+    "before": "add",
+    "body": "cont_match",
+    "errors": [],
+    "kind": "Continue",
+    "label": "braces",
+    "points": [
+      [
+        15,
+        0
+      ]
+    ],
+    "program": "one_line_diverging_arm_1295",
+    "row": 20,
+    "span": [
+      714,
+      722
+    ]
+  },
+  "test_037_explicit": {
+    "before": "add",
+    "body": "cont_match",
+    "call": [
+      12,
+      1
+    ],
+    "errors": [],
+    "kind": "Continue",
+    "label": "explicit",
+    "points": [
+      [
+        13,
+        1
+      ]
+    ],
+    "program": "one_line_diverging_arm_1295",
+    "row": 20,
+    "span": [
+      746,
+      754
+    ]
+  },
+  "test_037_original": {
+    "before": "add",
+    "body": "cont_match",
+    "errors": [],
+    "kind": "Continue",
+    "label": "original",
+    "points": [
+      [
+        15,
+        0
+      ]
+    ],
+    "program": "one_line_diverging_arm_1295",
+    "row": 20,
+    "span": [
+      712,
+      720
+    ]
+  }
+}

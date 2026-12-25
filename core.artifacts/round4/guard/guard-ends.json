@@ -1,0 +1,314 @@
+[
+  {
+    "mark": "the_temporary_Result<String,_String>@L31:dot:no_drop+owner_go_out_of_scope",
+    "program": "c1__todo_result_remove",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@b14_p1@L76:dot:acquire+drop+owner_go_out_of_scope",
+    "program": "drop_exit_sites_1904",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "replacement@b14_p4@L76:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "drop_exit_sites_1904",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<Item,_String>@L28:dot:no_drop+owner_go_out_of_scope",
+    "program": "e3__cart_remove_item",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "a@L12:dot:no_drop+owner_go_out_of_scope",
+    "program": "edition2024__if_let_chain_no_else_move",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_(Option<String>,_String)@L10:dot:no_drop+owner_go_out_of_scope",
+    "program": "edition2024__scrutinee_temp_taken_chain_1367",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<String,_String>@b5_p0@L28:dot:no_drop+owner_go_out_of_scope",
+    "program": "edition2024__temporary_let_chain_partly_moved",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_(Option<String>,_Option<String>)@b3_p1@L6:dot:no_drop+owner_go_out_of_scope",
+    "program": "iflet_tuple_pattern",
+    "result": "conditional",
+    "unchanged_evidence": false
+  },
+  {
+    "mark": "p@L8:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__drop_glyphs_the_fields_of_a_moved_owner_end_plain_with_it",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_binding_ends_where_a_while_condition_fails",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_binding_ends_where_one_of_two_later_tests_fails",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@L8:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_binding_made_below_the_first_test",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_binding_of_a_while_with_one_later_test_ends_apart",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_binding_with_one_later_test_control",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L9:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__ends_tests_each_test_that_uses_the_binding_has_its_way_out",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "y@L2:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__historical_claims_conditional_and_unconditional_field_moves_finish_dif",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "ob@L5:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__historical_claims_the_first_try_enables_the_second_move",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Option<String>@L4:dot:move+no_drop+owner_go_out_of_scope+use",
+    "program": "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave",
+    "result": "rejected guard",
+    "unchanged_evidence": false
+  },
+  {
+    "mark": "s@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__paint_paths_when_the_condition_is_the_last_statement",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "y@L2:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__partial_rails_possible_first_and_definite_second_moves_leave_no_readab",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L6:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__review_paths_after_move_also_distinguishes_break_from_fallthrough",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L6:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__review_paths_after_move_also_distinguishes_break_from_fallthrough_2",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@L4:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__review_paths_after_move_also_distinguishes_break_from_fallthrough_3",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L6:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__scope_conditions_a_consumed_binding_has_no_common_live_drop",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "a@L3:dot:move+no_drop+owner_go_out_of_scope+test",
+    "program": "inline__scope_conditions_a_line_number_must_disambiguate_the_call",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L5:dot:no_drop+owner_go_out_of_scope",
+    "program": "inline__scope_conditions_empty_after_binding_and_testing",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "ob@L7:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__scope_conditions_exit_before_destructuring_assignment_keeps_the_uneval",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "y@L2:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__skipped_moves_a_question_mark_beside_a_move_keeps_one_dot",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@L2:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__slot_loans_both_written_questions_end_the_same_parameter",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "ob@L6:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "inline__tooltip_question_path_destructuring_waits_for_both_successes",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "c@b7_p2@L26:dot:no_drop+owner_go_out_of_scope",
+    "program": "issue_1909_review_closure",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<&mut_String,_String>@L19:dot:no_drop+owner_go_out_of_scope",
+    "program": "learner__generics_stack_limit",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "w@L7:dot:no_drop+owner_go_out_of_scope",
+    "program": "learner__lets_chain_drops_payload",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "task@L13:dot:no_drop+owner_go_out_of_scope",
+    "program": "learner__lets_chain_moves_payload",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<MutexGuard<'_,_Vec<i32>>,_PoisonError<MutexGuard<'_,_Vec<#7",
+    "program": "learner__mutex_while_let_temporary",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "k@L11:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "loop_break_several_locals",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "j@L11:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "loop_break_several_locals",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "b@L37:dot:no_drop+owner_go_out_of_scope",
+    "program": "loop_value_returned_1171",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "local@b16_p0@L103:dot:move+owner_go_out_of_scope",
+    "program": "p4_join_review",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "x@b13_p3@L62:dot:no_drop+owner_go_out_of_scope",
+    "program": "p4_loop_review",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "s@L8:dot:acquire+drop",
+    "program": "rv3_1916_same_row_assignment",
+    "result": "separate assignments",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Packet@b14_p0@L11:dot:no_drop+owner_go_out_of_scope",
+    "program": "rv3_projection_identity",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Packet@b14_p1@L14:dot:no_drop+owner_go_out_of_scope",
+    "program": "rv3_projection_identity",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "b@L38:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "rv3_review_value_results",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<String,_String>@b16_p1@L62:dot:no_drop+owner_go_out_of_scope",
+    "program": "scrutinee_temp_split_1386",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<String,_String>@b24_p5@L134:dot:no_drop+owner_go_out_of_scope",
+    "program": "scrutinee_temp_split_1386",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<String,_String>@L69:dot:acquire+move+no_drop+owner_go_out_of_scope+test",
+    "program": "temporary_let_else_update_matched_field",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_Result<String,_String>@b6_p1@L36:dot:no_drop+owner_go_out_of_scope",
+    "program": "temporary_scrutinee_partly_moved",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "b@L6:dot:move+no_drop+owner_go_out_of_scope",
+    "program": "try_two_operands_on_a_line",
+    "result": "separate jumps",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_(Option<String>,_String)@b7_p1@L12:dot:no_drop+owner_go_out_of_scope",
+    "program": "tuple_scrutinee_call_field_1350",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_(Option<String>,_String)@b4_p2@L20:dot:no_drop+owner_go_out_of_scope",
+    "program": "tuple_scrutinee_call_temp_942",
+    "result": "conditional",
+    "unchanged_evidence": true
+  },
+  {
+    "mark": "the_temporary_(Option<String>,_String)@b7_p2@L28:dot:no_drop+owner_go_out_of_scope",
+    "program": "tuple_scrutinee_var_field_977",
+    "result": "conditional",
+    "unchanged_evidence": true
+  }
+]

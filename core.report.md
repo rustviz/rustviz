@@ -6,7 +6,7 @@ The old `facts` and `account` trees are gone. The new checker and drawing cover 
 
 **The accuracy goal is still open.** Returning a short-circuit expression now gives the same answer on one or two rows. Reformatting a match can still change certainty. Some replacements have no account of the old value. The independent checks preserve their raw findings, including cases where the compiler proves a reader's objection wrong. The sections below are in order of work, with the most recent results at the end.
 
-[Scope ends](core.artifacts/round4/boundaries/README.md) now combine distinct drop outcomes at a shared dot, while separate branches keep their individual outcomes. The [nested enum check](core.artifacts/round4/nested/README.md) drew all 4,510 valid generated inputs. The 14 remaining inputs produced the same errors in a separate compiler invocation. All 204 active plugin unit tests passed and three helper tests were ignored.
+[Scope ends](core.artifacts/round4/boundaries/README.md) now combine distinct drop outcomes at a shared dot, while separate branches keep their individual outcomes. The [nested enum check](core.artifacts/round4/nested/README.md) drew all 4,510 valid generated inputs. The 14 remaining inputs produced the same errors in a separate compiler invocation. [The guarded jump check](core.artifacts/round4/guard/README.md) separates the move and the drop on the two ways out of a guard. All 206 active plugin unit tests passed and three helper tests were ignored.
 
 ## How to follow one mark
 

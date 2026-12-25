@@ -3065,3 +3065,69 @@ fn the_surviving_part_carries_its_choice_out_of_the_checker() {
         });
     }
 }
+
+#[test]
+fn rejecting_a_guard_does_not_take_the_jump_in_its_body() {
+    use rustviz_words::{Event,Fact,ScopeDrop};
+    use rustviz_page::plan::Key;
+    in_body("inline/loop_lanes_a_temporary_ends_in_the_arms_that_all_leave","next_long",|t|{
+        let jumps=t.source.sites.iter().filter_map(|s|s.jump.map(|j|(s.row,j))).collect::<Vec<_>>();
+        assert_eq!(jumps.len(),3,"{jumps:?}");
+        for at in [(4,Jump::Break),(5,Jump::Continue),(6,Jump::Break)] {
+            assert!(jumps.contains(&at),"{jumps:?}");
+        }
+        let [taken]=t.cleanup.iter().filter(|c|c.jump.is_some_and(|j|t.source.row(j)==4))
+            .collect::<Vec<_>>()[..] else {panic!("{:?}",t.cleanup)};
+        assert_eq!(taken.frequency,Frequency::Never);
+        assert_eq!(taken.lost.len(),1);
+        let owner=taken.subject().0;
+        let [untaken]=t.cleanup.iter().filter(|c|c.subject().0==owner && c.frequency==Frequency::Always)
+            .collect::<Vec<_>>()[..] else {panic!("{:?}",t.cleanup)};
+        let exit=untaken.jump.unwrap_or(untaken.at);
+        assert_eq!(t.source.sites[exit].jump,Some(Jump::Continue));
+        assert_eq!(t.source.row(exit),5);
+        let page=crate::drawing::project(t).draw(t).unwrap();
+        let column=page.columns.iter().find(|c|c.slot==owner).unwrap();
+        let mut seen=BTreeSet::new();
+        for (dot,mark) in column.drawn.dots.iter().zip(&column.dots) {
+            for r in &mark.causes {
+                let Key::Cleanup(_)=r.fact else {continue};
+                let Fact::Event{what:Event::Leaves{then,..},..}=&r.data else {continue};
+                // A shared cleanup retains the original closing brace
+                // as evidence. Its mark is on the jump that entered it.
+                let line=t.printed(dot.row).unwrap().number().get();
+                assert_eq!(dot.row,t.source.row(r.jump.unwrap_or(r.at)));
+                match then {
+                    ScopeDrop::Dropped{..}=>assert_eq!(line,5),
+                    ScopeDrop::Moved{..}=>assert_eq!(line,4),
+                    other=>panic!("{line} {other:?}"),
+                }
+                seen.insert(line);
+            }
+        }
+        assert_eq!(seen,BTreeSet::from([4,5]));
+    });
+}
+
+#[test]
+fn every_guarded_transfer_has_just_one_selected_entrance() {
+    use Jump::{Break,Continue,Return};
+    for (name,expected) in [
+        ("borrowed",vec![(6,Break),(7,Continue),(8,Break)]),
+        ("forward",vec![(16,Return),(17,Continue),(18,Return)]),
+        ("outer",vec![(26,Break),(27,Continue),(28,Break)]),
+        ("alternative",vec![(36,Break),(37,Continue),(38,Break)]),
+        ("bare",vec![(46,Return),(47,Continue),(48,Break)]),
+        ("braced",vec![(55,Return),(56,Continue),(57,Break)]),
+        ("single",vec![(63,Break),(63,Continue),(63,Break)]),
+        ("earlier",vec![(69,Return),(69,Break),(70,Continue),(71,Return)]),
+    ] {
+        in_body("rare/guard_exit_selection",name,move|t|{
+            let mut exits=t.source.sites.iter().filter_map(|s|s.jump.map(|j|(s.span.lo(),s.row,j))).collect::<Vec<_>>();
+            exits.sort_by_key(|e|e.0);
+            assert!(exits.windows(2).all(|pair|pair[0].0!=pair[1].0));
+            assert_eq!(exits.into_iter().map(|(_,n,j)|(n,j)).collect::<Vec<_>>(),expected,"{name}");
+            crate::drawing::project(t).draw(t).unwrap();
+        });
+    }
+}

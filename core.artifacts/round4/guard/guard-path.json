@@ -1,0 +1,95 @@
+{
+  "accepted": {
+    "blocks": [
+      10
+    ],
+    "instruction": "Move",
+    "location": [
+      10,
+      5
+    ],
+    "place": {
+      "local": 4,
+      "projection": [
+        {
+          "downcast": 1
+        },
+        {
+          "field": 0
+        }
+      ]
+    }
+  },
+  "after": [
+    [
+      4,
+      38,
+      {
+        "Moved": {
+          "lines": [
+            4
+          ]
+        }
+      }
+    ],
+    [
+      5,
+      39,
+      {
+        "Dropped": {
+          "noun": "Option<String>"
+        }
+      }
+    ]
+  ],
+  "before": [
+    [
+      4,
+      35,
+      {
+        "Moved": {
+          "lines": [
+            4
+          ]
+        }
+      }
+    ],
+    [
+      4,
+      35,
+      {
+        "Dropped": {
+          "noun": "Option<String>"
+        }
+      }
+    ]
+  ],
+  "guard_cleanup": [
+    11,
+    2
+  ],
+  "pattern": [
+    6,
+    0
+  ],
+  "rejected": {
+    "blocks": [
+      11,
+      6,
+      16
+    ],
+    "instruction": "DropSite",
+    "location": [
+      16,
+      0
+    ],
+    "place": {
+      "local": 4,
+      "projection": []
+    }
+  },
+  "test": [
+    9,
+    2
+  ]
+}

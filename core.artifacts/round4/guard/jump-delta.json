@@ -1,0 +1,1641 @@
+{
+  "exit_break_continue_drops": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 5,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 21,
+        "guard": null,
+        "inputs": [
+          [
+            23,
+            0
+          ]
+        ],
+        "jump": [
+          502,
+          510
+        ],
+        "kind": "Continue",
+        "location": [
+          27,
+          0
+        ],
+        "now": "Code",
+        "pattern": "3",
+        "point": 134,
+        "raw": [
+          595,
+          596
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 17,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "exit_continue_in_match": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 1,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 21,
+        "guard": null,
+        "inputs": [
+          [
+            5,
+            3
+          ]
+        ],
+        "jump": [
+          558,
+          566
+        ],
+        "kind": "Continue",
+        "location": [
+          14,
+          0
+        ],
+        "now": "Code",
+        "pattern": "Err(_)",
+        "point": 21,
+        "raw": [
+          577,
+          578
+        ],
+        "source": ";",
+        "switches": [],
+        "to_row": 20,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "exit_loop_body_all_exit": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 1,
+        "body": "g",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 29,
+        "guard": null,
+        "inputs": [
+          [
+            6,
+            2
+          ]
+        ],
+        "jump": [
+          616,
+          624
+        ],
+        "kind": "Continue",
+        "location": [
+          10,
+          0
+        ],
+        "now": "Code",
+        "pattern": "_",
+        "point": 24,
+        "raw": [
+          640,
+          641
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 27,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "for_break_borrow_end": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 11,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 24,
+        "guard": null,
+        "inputs": [
+          [
+            51,
+            0
+          ]
+        ],
+        "jump": [
+          644,
+          652
+        ],
+        "kind": "Continue",
+        "location": [
+          57,
+          0
+        ],
+        "now": "Code",
+        "pattern": "1",
+        "point": 289,
+        "raw": [
+          698,
+          699
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 22,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "inline__arm_occurrences_guard_restriction_precedes_same_row_release": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 5,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          194,
+          202
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 74,
+        "raw": [
+          201,
+          202
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 5,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__break_track_break_track_from_a_guarded_arm": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 2,
+        "body": "f",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 9,
+        "guard": "{                 if x.is_empty() {                     continue 'outer;                 }                 x == a       ",
+        "inputs": [
+          [
+            16,
+            3
+          ]
+        ],
+        "jump": [
+          257,
+          262
+        ],
+        "kind": "Break",
+        "location": [
+          16,
+          4
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(x)",
+        "point": 60,
+        "raw": [
+          261,
+          262
+        ],
+        "source": "k",
+        "switches": [
+          18
+        ],
+        "to_row": 9,
+        "was": "Code"
+      },
+      {
+        "arm": 2,
+        "body": "f",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 9,
+        "guard": "{                 if x.is_empty() {                     continue 'outer;                 }                 x == a       ",
+        "inputs": [
+          [
+            20,
+            0
+          ]
+        ],
+        "jump": [
+          257,
+          262
+        ],
+        "kind": "Break",
+        "location": [
+          20,
+          1
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(x)",
+        "point": 98,
+        "raw": [
+          261,
+          262
+        ],
+        "source": "k",
+        "switches": [
+          18
+        ],
+        "to_row": 9,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__break_track_continue_track_of_an_arm_that_shares_its_way_back": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 5,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            17,
+            1
+          ]
+        ],
+        "jump": [
+          174,
+          182
+        ],
+        "kind": "Continue",
+        "location": [
+          17,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          181,
+          182
+        ],
+        "source": "e",
+        "switches": [
+          15
+        ],
+        "to_row": 5,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__drop_glyphs_a_selected_continue_bypasses_the_move_in_the_other_arm": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          235,
+          243
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          242,
+          243
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__field_arms_failed_guard_releases_before_the_next_payload_move_3": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            17,
+            1
+          ]
+        ],
+        "jump": [
+          320,
+          328
+        ],
+        "kind": "Continue",
+        "location": [
+          17,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          327,
+          328
+        ],
+        "source": "e",
+        "switches": [
+          15
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_approach_after_two_guards": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() < 1",
+        "inputs": [
+          [
+            20,
+            1
+          ]
+        ],
+        "jump": [
+          332,
+          340
+        ],
+        "kind": "Continue",
+        "location": [
+          20,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 74,
+        "raw": [
+          339,
+          340
+        ],
+        "source": "e",
+        "switches": [
+          18
+        ],
+        "to_row": 6,
+        "was": "Code"
+      },
+      {
+        "arm": 3,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 7,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            23,
+            1
+          ]
+        ],
+        "jump": [
+          380,
+          388
+        ],
+        "kind": "Continue",
+        "location": [
+          23,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 100,
+        "raw": [
+          387,
+          388
+        ],
+        "source": "e",
+        "switches": [
+          21
+        ],
+        "to_row": 7,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_approach_late_some_skips_previous_candidates": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 3,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 7,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          362,
+          370
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 75,
+        "raw": [
+          369,
+          370
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 7,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_approach_shared_item_keeps_loan": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() <= 2",
+        "inputs": [
+          [
+            18,
+            2
+          ]
+        ],
+        "jump": [
+          322,
+          330
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 80,
+        "raw": [
+          329,
+          330
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_approach_shared_item_keeps_loan_2": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 2,
+        "body": "f",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 7,
+        "guard": "{                 if x.is_empty() { continue; }                 x.len() == 1             }",
+        "inputs": [
+          [
+            10,
+            3
+          ]
+        ],
+        "jump": [
+          208,
+          213
+        ],
+        "kind": "Break",
+        "location": [
+          10,
+          4
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(x)",
+        "point": 45,
+        "raw": [
+          212,
+          213
+        ],
+        "source": "k",
+        "switches": [
+          12
+        ],
+        "to_row": 7,
+        "was": "Code"
+      },
+      {
+        "arm": 2,
+        "body": "f",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 7,
+        "guard": "{                 if x.is_empty() { continue; }                 x.len() == 1             }",
+        "inputs": [
+          [
+            14,
+            0
+          ]
+        ],
+        "jump": [
+          208,
+          213
+        ],
+        "kind": "Break",
+        "location": [
+          14,
+          1
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(x)",
+        "point": 71,
+        "raw": [
+          212,
+          213
+        ],
+        "source": "k",
+        "switches": [
+          12
+        ],
+        "to_row": 7,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_guard_rail_borrowed_match": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() > 5",
+        "inputs": [
+          [
+            18,
+            2
+          ]
+        ],
+        "jump": [
+          321,
+          329
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 80,
+        "raw": [
+          328,
+          329
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_guard_rail_immediate_copy": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "return out",
+        "from_row": 6,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            20,
+            1
+          ]
+        ],
+        "jump": [
+          332,
+          342
+        ],
+        "kind": "Return",
+        "location": [
+          20,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 79,
+        "raw": [
+          341,
+          342
+        ],
+        "source": "t",
+        "switches": [
+          18
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_guard_rail_renamed_first_binding": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "wort.len() < 3",
+        "inputs": [
+          [
+            18,
+            2
+          ]
+        ],
+        "jump": [
+          332,
+          340
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(wort)",
+        "point": 80,
+        "raw": [
+          339,
+          340
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__geometry_routes_terminal_path_ref_empty": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() <= 2",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          321,
+          329
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          328,
+          329
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__guard_cases_break_after_guard": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "f",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 5,
+        "guard": "x.len() > 2",
+        "inputs": [
+          [
+            14,
+            1
+          ]
+        ],
+        "jump": [
+          152,
+          157
+        ],
+        "kind": "Break",
+        "location": [
+          14,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(x)",
+        "point": 50,
+        "raw": [
+          156,
+          157
+        ],
+        "source": "k",
+        "switches": [
+          12
+        ],
+        "to_row": 5,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__guard_line_guard_line_break_with_value": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 0,
+        "body": "main",
+        "change": "remove",
+        "expression": "break secret",
+        "from_row": 7,
+        "guard": "t == secret",
+        "inputs": [
+          [
+            10,
+            2
+          ]
+        ],
+        "jump": [
+          197,
+          209
+        ],
+        "kind": "Break",
+        "location": [
+          10,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(t)",
+        "point": 82,
+        "raw": [
+          208,
+          209
+        ],
+        "source": "t",
+        "switches": [
+          8
+        ],
+        "to_row": 7,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__guard_line_guard_line_chain_of_copies": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "main",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "p < 5",
+        "inputs": [
+          [
+            17,
+            1
+          ]
+        ],
+        "jump": [
+          182,
+          190
+        ],
+        "kind": "Continue",
+        "location": [
+          17,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(p)",
+        "point": 96,
+        "raw": [
+          189,
+          190
+        ],
+        "source": "e",
+        "switches": [
+          15
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__guard_retries_the_second_guard_names_its_own_take": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 6,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          320,
+          328
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          327,
+          328
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 6,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__inactive_paths_an_entire_continue_arm_can_have_no_drawn_action": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 5,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            18,
+            1
+          ]
+        ],
+        "jump": [
+          182,
+          190
+        ],
+        "kind": "Continue",
+        "location": [
+          18,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 73,
+        "raw": [
+          189,
+          190
+        ],
+        "source": "e",
+        "switches": [
+          16
+        ],
+        "to_row": 5,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__loop_lanes_a_temporary_ends_in_the_arms_that_all_leave": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 0,
+        "body": "next_long",
+        "change": "remove",
+        "expression": "break Some(word)",
+        "from_row": 4,
+        "guard": "word.len() > 4",
+        "inputs": [
+          [
+            11,
+            1
+          ]
+        ],
+        "jump": [
+          154,
+          170
+        ],
+        "kind": "Break",
+        "location": [
+          11,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(word)",
+        "point": 49,
+        "raw": [
+          169,
+          170
+        ],
+        "source": ")",
+        "switches": [
+          9
+        ],
+        "to_row": 4,
+        "was": "Code"
+      },
+      {
+        "arm": 1,
+        "body": "next_long",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 7,
+        "guard": null,
+        "inputs": [
+          [
+            6,
+            0
+          ]
+        ],
+        "jump": [
+          195,
+          203
+        ],
+        "kind": "Continue",
+        "location": [
+          16,
+          0
+        ],
+        "now": "Code",
+        "pattern": "Some(_)",
+        "point": 80,
+        "raw": [
+          245,
+          246
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 5,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "inline__source_paint_waiting_bracket_on_a_guarded_loop_result": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "collect_long",
+        "change": "remove",
+        "expression": "return out",
+        "from_row": 5,
+        "guard": "s.len() < 3",
+        "inputs": [
+          [
+            20,
+            1
+          ]
+        ],
+        "jump": [
+          194,
+          204
+        ],
+        "kind": "Return",
+        "location": [
+          20,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(s)",
+        "point": 79,
+        "raw": [
+          203,
+          204
+        ],
+        "source": "t",
+        "switches": [
+          18
+        ],
+        "to_row": 5,
+        "was": "Code"
+      }
+    ]
+  },
+  "inline__tracking_cut_guard_commit_follows_negation_and_never_qualifies_the_rea": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 0,
+        "body": "take_early",
+        "change": "remove",
+        "expression": "return s",
+        "from_row": 13,
+        "guard": "!s.is_empty()",
+        "inputs": [
+          [
+            5,
+            1
+          ]
+        ],
+        "jump": [
+          297,
+          305
+        ],
+        "kind": "Return",
+        "location": [
+          5,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "(_, s)",
+        "point": 13,
+        "raw": [
+          304,
+          305
+        ],
+        "source": "s",
+        "switches": [
+          4
+        ],
+        "to_row": 13,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__dyn_biggest_in_guard": {
+    "changed": [
+      "timeline_panel"
+    ],
+    "records": [
+      {
+        "arm": 2,
+        "body": "main",
+        "change": "remove",
+        "expression": "continue",
+        "from_row": 21,
+        "guard": "b.area() >= shape.area()",
+        "inputs": [
+          [
+            24,
+            2
+          ]
+        ],
+        "jump": [
+          490,
+          498
+        ],
+        "kind": "Continue",
+        "location": [
+          24,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(b)",
+        "point": 174,
+        "raw": [
+          497,
+          498
+        ],
+        "source": "e",
+        "switches": [
+          22
+        ],
+        "to_row": 21,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__jumps_loop_as_argument": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 0,
+        "body": "main",
+        "change": "remove",
+        "expression": "break name",
+        "from_row": 9,
+        "guard": "name.len() == 2",
+        "inputs": [
+          [
+            21,
+            1
+          ]
+        ],
+        "jump": [
+          260,
+          270
+        ],
+        "kind": "Break",
+        "location": [
+          21,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(name)",
+        "point": 61,
+        "raw": [
+          269,
+          270
+        ],
+        "source": "e",
+        "switches": [
+          19
+        ],
+        "to_row": 9,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__jumps_match_guard_break": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 2,
+        "body": "main",
+        "change": "remove",
+        "expression": "break",
+        "from_row": 8,
+        "guard": "*amount > budget",
+        "inputs": [
+          [
+            16,
+            3
+          ]
+        ],
+        "jump": [
+          268,
+          273
+        ],
+        "kind": "Break",
+        "location": [
+          16,
+          4
+        ],
+        "now": "ScopeEnd",
+        "pattern": "(_, amount)",
+        "point": 125,
+        "raw": [
+          272,
+          273
+        ],
+        "source": "k",
+        "switches": [
+          14
+        ],
+        "to_row": 8,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__jumps_retry_loop": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 1,
+        "body": "main",
+        "change": "remove",
+        "expression": "break String::from(\"gave up\")",
+        "from_row": 10,
+        "guard": "code > 5",
+        "inputs": [
+          [
+            12,
+            1
+          ]
+        ],
+        "jump": [
+          292,
+          321
+        ],
+        "kind": "Break",
+        "location": [
+          12,
+          2
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Err(code)",
+        "point": 43,
+        "raw": [
+          320,
+          321
+        ],
+        "source": ")",
+        "switches": [
+          9
+        ],
+        "to_row": 10,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__match_continue_value": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 3,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 12,
+        "guard": null,
+        "inputs": [
+          [
+            17,
+            5
+          ]
+        ],
+        "jump": [
+          225,
+          233
+        ],
+        "kind": "Continue",
+        "location": [
+          34,
+          0
+        ],
+        "now": "Code",
+        "pattern": "None",
+        "point": 66,
+        "raw": [
+          362,
+          363
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 7,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "learner__match_guard_then_break_moves": {
+    "changed": [],
+    "records": [
+      {
+        "arm": 0,
+        "body": "main",
+        "change": "remove",
+        "expression": "break password",
+        "from_row": 7,
+        "guard": "text == password",
+        "inputs": [
+          [
+            13,
+            2
+          ]
+        ],
+        "jump": [
+          233,
+          247
+        ],
+        "kind": "Break",
+        "location": [
+          13,
+          3
+        ],
+        "now": "ScopeEnd",
+        "pattern": "Some(text)",
+        "point": 71,
+        "raw": [
+          246,
+          247
+        ],
+        "source": "d",
+        "switches": [
+          11
+        ],
+        "to_row": 7,
+        "was": "Code"
+      }
+    ]
+  },
+  "learner__shadow_in_loop_value": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 3,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 12,
+        "guard": null,
+        "inputs": [
+          [
+            11,
+            3
+          ]
+        ],
+        "jump": [
+          324,
+          332
+        ],
+        "kind": "Continue",
+        "location": [
+          17,
+          0
+        ],
+        "now": "Code",
+        "pattern": "Err(_)",
+        "point": 72,
+        "raw": [
+          343,
+          344
+        ],
+        "source": ";",
+        "switches": [],
+        "to_row": 11,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "learner__threads_try_recv": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 3,
+        "body": "main",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 15,
+        "guard": null,
+        "inputs": [
+          [
+            22,
+            0
+          ]
+        ],
+        "jump": [
+          356,
+          364
+        ],
+        "kind": "Continue",
+        "location": [
+          31,
+          0
+        ],
+        "now": "Code",
+        "pattern": "Err(TryRecvError::Empty)",
+        "point": 127,
+        "raw": [
+          428,
+          429
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 13,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "let_temp_dropped_at_break": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 3,
+        "body": "f",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 14,
+        "guard": null,
+        "inputs": [
+          [
+            12,
+            0
+          ]
+        ],
+        "jump": [
+          453,
+          461
+        ],
+        "kind": "Continue",
+        "location": [
+          19,
+          0
+        ],
+        "now": "Code",
+        "pattern": "1",
+        "point": 61,
+        "raw": [
+          491,
+          492
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 12,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "loop_break_join_1296": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 1,
+        "body": "break_continue_match",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 31,
+        "guard": null,
+        "inputs": [
+          [
+            4,
+            2
+          ]
+        ],
+        "jump": [
+          808,
+          816
+        ],
+        "kind": "Continue",
+        "location": [
+          8,
+          0
+        ],
+        "now": "Code",
+        "pattern": "_",
+        "point": 14,
+        "raw": [
+          832,
+          833
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 29,
+        "was": "ScopeEnd"
+      }
+    ]
+  },
+  "one_line_diverging_arm_1295": {
+    "changed": [
+      "timeline_panel",
+      "claims"
+    ],
+    "records": [
+      {
+        "arm": 2,
+        "body": "cont_match",
+        "change": "add",
+        "expression": "continue",
+        "from_row": 23,
+        "guard": null,
+        "inputs": [
+          [
+            11,
+            0
+          ]
+        ],
+        "jump": [
+          712,
+          720
+        ],
+        "kind": "Continue",
+        "location": [
+          15,
+          0
+        ],
+        "now": "Code",
+        "pattern": "0",
+        "point": 68,
+        "raw": [
+          772,
+          773
+        ],
+        "source": "}",
+        "switches": [],
+        "to_row": 20,
+        "was": "ScopeEnd"
+      }
+    ]
+  }
+}
