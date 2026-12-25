@@ -1,0 +1,68 @@
+{
+  "checked": [
+    [
+      "async_capture_name",
+      4,
+      "main::{closure#0}",
+      {
+        "callsite": [
+          117,
+          122
+        ],
+        "line": 4,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          117,
+          122
+        ]
+      },
+      [
+        "fn main::{closure#0}(_1: Pin<&mut {async block@async_capture_name.rs:4:15: 4:20}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "await_sign",
+      5,
+      "plus::{closure#0}",
+      {
+        "callsite": [
+          116,
+          172
+        ],
+        "line": 2,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          116,
+          172
+        ]
+      },
+      [
+        "fn plus::{closure#0}(_1: Pin<&mut {async fn body of plus()}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "await_sign",
+      6,
+      "plus::{closure#0}::{closure#0}",
+      {
+        "callsite": [
+          132,
+          137
+        ],
+        "line": 3,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          132,
+          137
+        ]
+      },
+      [
+        "fn plus::{closure#0}::{closure#0}(_1: Pin<&mut {async block@await_sign.rs:3:15: 3:20}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ]
+  ],
+  "failures": []
+}

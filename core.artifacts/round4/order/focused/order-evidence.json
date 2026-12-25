@@ -1,0 +1,62 @@
+{
+  "arm statement": [
+    599,
+    151
+  ],
+  "binding": [
+    578,
+    120
+  ],
+  "borrowed argument": [
+    1030,
+    236
+  ],
+  "checked captions": [
+    181124,
+    1559
+  ],
+  "checked marks": [
+    234920,
+    1559
+  ],
+  "earlier pass": [
+    5,
+    2
+  ],
+  "entrance": [
+    1176,
+    217
+  ],
+  "pages": [
+    1559,
+    1559
+  ],
+  "paired BorrowMade": [
+    1064,
+    425
+  ],
+  "paired Reserved": [
+    5,
+    3
+  ],
+  "path arm statement": [
+    414,
+    151
+  ],
+  "path binding": [
+    411,
+    120
+  ],
+  "path borrowed argument": [
+    515,
+    236
+  ],
+  "path entrance": [
+    793,
+    217
+  ],
+  "until drop": [
+    19,
+    12
+  ]
+}

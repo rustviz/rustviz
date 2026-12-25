@@ -150,7 +150,7 @@ impl Caption {
 /// A fixed introduction stands once before the facts to which it applies.
 /// Simultaneous endings with one last holder form a single list.
 pub fn caption<'a,A:Clone+'a>(facts:impl IntoIterator<Item=&'a Fact<A>>) -> Caption {
-    with_limits(facts.into_iter().map(|f|(f,None)))
+    with_limits(facts.into_iter().map(|f|((), f, None)))
 }
 
 /// One introduction can cover more than one event. A limit belongs
@@ -189,6 +189,20 @@ impl Statement {
         }
     }
 
+    /// On separate expressions the same words can refer to
+    /// different loans. Keep each end with its own loan.
+    fn same_claims(&self, other: &Self) -> bool {
+        let same = |a: &Explanation, b: &Explanation| {
+            a.consequence == b.consequence && a.sentence == b.sentence && a.also == b.also
+        };
+        same(&self.first, &other.first) &&
+            match (&self.outcome, &other.outcome) {
+                (None, None) => true,
+                (Some(a), Some(b)) => same(a,b),
+                _ => false,
+            }
+    }
+
     fn merge(&mut self, other:Self) {
         self.first.merge(other.first);
         if let (Some(a),Some(b))=(&mut self.outcome,other.outcome) { a.merge(b); }
@@ -211,8 +225,11 @@ impl Explanation {
 
     fn merge(&mut self,other:Self) {
         for i in other.inputs {self.include(i);}
-        let claim=other.sentence.claim;
-        if self.sentence.claim!=claim && !self.also.contains(&claim) {self.also.push(claim);}
+        for claim in std::iter::once(other.sentence.claim).chain(other.also) {
+            if self.sentence.claim != claim && !self.also.contains(&claim) {
+                self.also.push(claim);
+            }
+        }
     }
 }
 impl Group {
@@ -272,28 +289,53 @@ fn outcome<A>(fact:&Fact<A>) -> Option<Sentence> {
     Some(Sentence {when:*when,may:may.possible(),claim})
 }
 
-pub fn with_limits<'a,A:Clone+'a>(
-    facts:impl Iterator<Item=(&'a Fact<A>,Option<&'a Lending>)>
+/// The input order is the order of the pieces supplied by the
+/// drawing. Only simultaneous ends can share a list of lenders.
+/// The same claim on several pieces still has just one bullet.
+pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
+    facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>)>
 ) -> Caption {
-    let mut groups:Vec<Group>=vec![];
-    for (index,(fact,limit)) in facts.enumerate() {
-        let Some(sentence)=say(fact) else {continue};
-        let n=groups.iter().position(|g|g.facts[0].first.sentence.when==sentence.when)
-            .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
+    let mut groups = Vec::<(P, Group)>::new();
+    for (index, (piece, fact, limit)) in facts.enumerate() {
+        let Some(sentence) = say(fact) else { continue };
+        if groups.last().is_none_or(|(at,g)| *at != piece ||
+            g.facts[0].first.sentence.when != sentence.when) {
+            groups.push((piece, Group::default()));
+        }
+        let group = &mut groups.last_mut().unwrap().1;
         if let Some(then)=outcome(fact) {
-            groups[n].facts.push(Statement {
+            group.facts.push(Statement {
                 first:Explanation::of(sentence,index,false),
                 outcome:Some(Explanation::of(then,index,true)),
             });
         } else {
-            groups[n].add(sentence,limit,index);
+            group.add(sentence,limit,index);
         }
     }
-    let mut ordered=Vec::<Statement>::new();
-    for item in groups.into_iter().flat_map(Group::ordered) {
-        if let Some(s)=ordered.iter_mut().find(|s|s.same_wording(&item)) {
-            s.merge(item);
-        } else {ordered.push(item);}
+    let mut ordered = Vec::<Statement>::new();
+    let mut previous = None;
+    for (_, group) in groups {
+        let mut here = Vec::<Statement>::new();
+        for item in group.ordered() {
+            if let Some(s) = here.iter_mut().find(|s| s.same_wording(&item)) {
+                s.merge(item);
+            } else {
+                here.push(item);
+            }
+        }
+        for item in here {
+            // Alternative ends with a shared continuing restriction
+            // are one statement. Distinct issues of a loan can have
+            // the same words but an intervening action separates them.
+            if let Some((_,s)) = ordered.iter_mut().enumerate().find(|(i,s)|
+                s.same_claims(&item) || (Some(*i)==previous && item.first.sentence.may
+                    && s.same_wording(&item))) {
+                s.merge(item);
+            } else {
+                if !item.first.consequence { previous = Some(ordered.len()); }
+                ordered.push(item);
+            }
+        }
     }
     Caption(ordered.into_iter().flat_map(|s|std::iter::once(s.first).chain(s.outcome)).collect())
 }
@@ -334,6 +376,39 @@ mod tests {
             assert_eq!(claim["of"].as_array().unwrap().len(),1);
         }
     }
+    #[test]
+    fn endings_with_distinct_subjects_share_a_list_only_on_their_own_piece() {
+        let end = |name: &str| Fact::<()>::Event {
+            what: Event::End {
+                last: None, loan: Loan::of_a_test(name, How::Shared), branch: false,
+            },
+            when: None,
+            may: Certainty::Certain,
+        };
+        let (x, y) = (end("x"), end("y"));
+        let separate = with_limits([(1,&x,None), (2,&y,None), (3,&x,None)].into_iter());
+        assert_eq!(separate.words(), "The immutable borrow of x ends here. The immutable borrow of y ends here.");
+        let bullets = separate.bullets();
+        assert_eq!(bullets[0].inputs, [0,2]);
+        assert_eq!(bullets[1].inputs, [1]);
+        let together = with_limits([(1,&x,None), (1,&y,None)].into_iter());
+        assert_eq!(together.words(), "The immutable borrow of x and y ends here.");
+    }
+    #[test]
+    fn two_separate_issues_of_a_loan_name_their_own_ends() {
+        let lend = |n| Loan::record("s".into(), How::Shared, Some(n));
+        let end = |n| Fact::<()>::Event {
+            what: Event::End { last: None, loan: lend(n), branch: false },
+            when: None, may: Certainty::Certain,
+        };
+        let (x, y) = (end(3), end(7));
+        let captions = with_limits([(1, &x, None), (2, &y, None)].into_iter());
+        let bullets = captions.bullets();
+        assert_eq!(bullets.len(), 2);
+        assert_eq!(bullets[0].inputs, [0]);
+        assert_eq!(bullets[1].inputs, [1]);
+    }
+
     #[test]
     fn two_passes_of_one_variable_preserve_each_loan_on_one_sentence() {
         let lend = |id| Fact::Event {

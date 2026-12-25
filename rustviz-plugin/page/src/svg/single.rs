@@ -124,7 +124,7 @@ mod tests {
             let body=test_body(index,name);
             use rustviz_words::{Fact,Event,Passage,Method,Located,To};
             let site=drawing::Evidence { fact:drawing::Key::Access(crate::plan::Input {at:0,index:0}),
-                at:0,way:None,arms:vec![],row:1,jump:None,piece:None,sign:None,interval:None };
+                at:0,way:None,arms:vec![],row:1,jump:None,piece:None,entering:false,sign:None,interval:None };
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:rustviz_words::Certainty::Certain,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
                     to:Located::new(drawing::Tip::Call(0),To::Into(rustviz_words::Callee::written("drop",0..4).unwrap())),method:Method::Move})}};

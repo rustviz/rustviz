@@ -1,0 +1,20 @@
+---- checker::tests::boundaries::a_selected_replacement_can_still_find_no_old_value stdout ----
+
+thread 'rustc' (8188) panicked at rustviz-plugin/src/checker/tests/boundaries.rs:1633:9:
+assertion `left == right` failed
+  left: "String::new moves a String into s. If s still owns a String, that is dropped here."
+ right: "If s still owns a String, that is dropped here. String::new moves a String into s."
+---- checker::tests::boundaries::two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment stdout ----
+
+thread 'rustc' (10799) panicked at rustviz-plugin/src/checker/tests/boundaries.rs:1660:9:
+assertion `left == right` failed
+  left: "String::new moves a String into s. If s still owns a String, that is dropped here. String::from moves a String into s. The String that s owned is dropped here."
+ right: "If s still owns a String, that is dropped here. String::new moves a String into s. The String that s owned is dropped here. String::from moves a String into s."
+test result: FAILED. 219 passed; 2 failed; 3 ignored; 0 measured; 0 filtered out; finished in 5.68s
+
+error: test failed, to rerun pass `-p rustviz-plugin --lib`
+error: 1 target failed:
+    `-p rustviz-plugin --lib`
+test checker::tests::boundaries::a_selected_replacement_can_still_find_no_old_value ... FAILED
+test checker::tests::boundaries::two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 223 filtered out; finished in 1.91s

@@ -1,0 +1,42 @@
+{
+  "after paired BorrowMade": [
+    28,
+    14
+  ],
+  "after statements": [
+    5304,
+    69
+  ],
+  "before paired BorrowMade": [
+    28,
+    14
+  ],
+  "before reversed BorrowMade": [
+    13,
+    5
+  ],
+  "before statements": [
+    5297,
+    69
+  ],
+  "changed evidence": [
+    16,
+    16
+  ],
+  "checked": [
+    5837,
+    69
+  ],
+  "pages": [
+    69,
+    69
+  ],
+  "regrouped": [
+    7,
+    4
+  ],
+  "reordered": [
+    36,
+    20
+  ]
+}

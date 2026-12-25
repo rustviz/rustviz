@@ -1,0 +1,29 @@
+error: let chains are only allowed in Rust 2024 or later
+ --> WORKTREE/rustviz-plugin/tests/known_bugs/1686_nested_chain.rs:6:8
+  |
+6 |     if let Some(_) = v.first() && v.len() > 1 && let Some(_) = v.last() {
+  |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: let chains are only allowed in Rust 2024 or later
+ --> WORKTREE/rustviz-plugin/tests/known_bugs/1686_nested_chain.rs:6:50
+  |
+6 |     if let Some(_) = v.first() && v.len() > 1 && let Some(_) = v.last() {
+  |                                                  ^^^^^^^^^^^^^^^^^^^^^^
+
+error: let chains are only allowed in Rust 2024 or later
+ --> WORKTREE/rustviz-plugin/tests/known_bugs/1686_nested_chain.rs:7:12
+  |
+7 |         if let Some(x2) = v.first() && v.len() > 1 && let Some(y2) = v.last() {
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: let chains are only allowed in Rust 2024 or later
+ --> WORKTREE/rustviz-plugin/tests/known_bugs/1686_nested_chain.rs:7:55
+  |
+7 |         if let Some(x2) = v.first() && v.len() > 1 && let Some(y2) = v.last() {
+  |                                                       ^^^^^^^^^^^^^^^^^^^^^^^
+
+test result: FAILED. 227 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 5.80s
+
+error: test failed, to rerun pass `-p rustviz-plugin --lib`
+test render_ctx_tests::identical_end_words_stay_with_their_respective_loans ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 230 filtered out; finished in 1.90s

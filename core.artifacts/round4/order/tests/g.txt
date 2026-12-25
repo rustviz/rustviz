@@ -1,0 +1,13 @@
+---- checker::tests::boundaries::a_shared_end_dot_uses_the_common_gap_after_both_alternatives stdout ----
+
+thread 'rustc' (8205) panicked at rustviz-plugin/src/checker/tests/boundaries.rs:1138:9:
+assertion `left == right` failed
+  left: "The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably. The immutable borrow of s2 may end here."
+ right: "The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably."
+test result: FAILED. 223 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 5.66s
+
+error: test failed, to rerun pass `-p rustviz-plugin --lib`
+error: 1 target failed:
+    `-p rustviz-plugin --lib`
+test checker::tests::boundaries::a_shared_end_dot_uses_the_common_gap_after_both_alternatives ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 226 filtered out; finished in 1.94s

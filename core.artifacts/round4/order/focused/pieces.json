@@ -1,0 +1,106 @@
+{
+  "arrow": [
+    20276,
+    1553
+  ],
+  "bracket": [
+    4180,
+    852
+  ],
+  "branch_line": [
+    5090,
+    841
+  ],
+  "call": [
+    8074,
+    1401
+  ],
+  "closure_frame": [
+    873,
+    551
+  ],
+  "directives or XML pictures": [
+    8,
+    5
+  ],
+  "dot": [
+    45588,
+    1559
+  ],
+  "equal at endpoint": [
+    371,
+    224
+  ],
+  "fn": [
+    7754,
+    1403
+  ],
+  "header": [
+    14580,
+    1558
+  ],
+  "items": [
+    159175,
+    1559
+  ],
+  "line": [
+    28719,
+    1554
+  ],
+  "now causes": [
+    210763,
+    1559
+  ],
+  "now lines": [
+    40687,
+    1555
+  ],
+  "pieces": [
+    143085,
+    1559
+  ],
+  "possible Back": [
+    1110,
+    329
+  ],
+  "possible End": [
+    157,
+    109
+  ],
+  "possible Give": [
+    11,
+    4
+  ],
+  "possible Inspect": [
+    16,
+    16
+  ],
+  "possible Leaves": [
+    4,
+    2
+  ],
+  "possible Lend": [
+    24,
+    8
+  ],
+  "possible Store": [
+    3,
+    3
+  ],
+  "previous causes": [
+    210763,
+    1559
+  ],
+  "previous lines": [
+    40687,
+    1555
+  ],
+  "skipped source rows": [
+    13,
+    8
+  ],
+  "triggers": [
+    135134,
+    1559
+  ]
+}

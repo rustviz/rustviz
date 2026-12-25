@@ -1,0 +1,50 @@
+{
+  "arm statement": [
+    3,
+    1
+  ],
+  "binding": [
+    18,
+    3
+  ],
+  "borrowed argument": [
+    20,
+    9
+  ],
+  "checked captions": [
+    5837,
+    69
+  ],
+  "checked marks": [
+    7415,
+    69
+  ],
+  "entrance": [
+    25,
+    5
+  ],
+  "pages": [
+    69,
+    69
+  ],
+  "paired BorrowMade": [
+    28,
+    14
+  ],
+  "path arm statement": [
+    2,
+    1
+  ],
+  "path binding": [
+    12,
+    3
+  ],
+  "path borrowed argument": [
+    10,
+    9
+  ],
+  "path entrance": [
+    17,
+    5
+  ]
+}

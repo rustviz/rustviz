@@ -122,6 +122,7 @@ pub(crate) struct Arm {
     #[serde(skip)] pub span: Span,
     #[serde(skip)] pub decision: Span,
     #[serde(skip)] declaration: Option<Span>,
+    #[serde(skip)] first_statement: Option<Span>,
     pub row: usize,
     pub group: usize,
     pub first: usize,
@@ -172,6 +173,7 @@ pub(crate) struct Closure {
 pub(crate) struct BodySource {
     file:std::sync::Arc<rustc_span::SourceFile>,
     fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    initializers: BTreeMap<BytePos, (Span, Span)>,
     pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
     pub frame: Option<Closure>,
@@ -266,6 +268,21 @@ impl BodySource {
             Some((i,Phase::Binding))=>self.arms[i].pattern.unwrap().span,
             _=>site.span,
         }
+    }
+
+    /// In `let p: T = e` the pattern and type are written first.
+    /// A loan created in e can last through the store, FakeRead
+    /// or type check of p, with the span of p or T.
+    /// Its end concerns the whole binding. Keep the exact MIR
+    /// point and exclude an unrelated let-else body or arm.
+    pub fn release_operand(&self, n: Point, made: Option<Point>) -> Span {
+        let at = self.sites[n].span;
+        if let Some((_, &(binding, init))) = self.initializers.range(..=at.lo()).next_back() {
+            if contains(binding, at) && made.is_some_and(|m| contains(init, self.sites[m].span)) {
+                return binding.to(init);
+            }
+        }
+        self.operand(n)
     }
 
     pub fn region(&self,n:Point,jump:Option<Point>)->Region {
@@ -384,23 +401,41 @@ impl BodySource {
     /// A transition can have a place of its own even when the first
     /// instruction at its destination has no mark. An unwritten arm
     /// has only the decision itself as a place to show its events.
+    fn entered(&self, g: &Graph, way: Way) -> Option<&Arm> {
+        let from = &self.sites[g.edges[way].from].arms;
+        self.edges[way].iter().rev().find(|id| !from.contains(id)).map(|&id| &self.arms[id])
+    }
+
     pub fn entrance(&self,g:&Graph,way:Way) -> usize {
         let Edge {from,to,..}=g.edges[way];
-        let test=&self.sites[from];
-        let target=&self.sites[to];
-        let arm=self.edges[way].iter().rev().find(|&&id|!test.arms.contains(&id));
-        let Some(&id)=arm else {return test.row};
-        let a=&self.arms[id];
+        let Some(a)=self.entered(g,way) else {return self.sites[from].row};
         let at=g.nodes[to].span.source_callsite();
         if a.span.is_empty() {a.row}
-        else if contains(a.span,at) {target.row}
+        else if contains(a.span,at) {self.sites[to].row}
         else {a.first}
+    }
+
+    /// The destination can be a compiler check with the span of a
+    /// subexpression of the condition. A release on the incoming
+    /// edge is already effective at the start of the alternative.
+    pub fn entrance_piece(&self, g: &Graph, way: Way) -> Option<rustviz_page::plan::Piece> {
+        let arm = self.entered(g, way)?;
+        if arm.span.is_empty() || arm.lane.is_some() { return None; }
+        let to = g.edges[way].to;
+        let target = self.operand(to);
+        let piece = if contains(arm.span, target) && self.sites[to].position != Position::ScopeEnd {
+            target
+        } else {
+            arm.first_statement.or(arm.pattern.map(|p| p.span)).unwrap_or(arm.span)
+        };
+        self.piece(piece, false)
     }
 }
 
 pub(super) struct Surface<'tcx> {
     pub(super) captures:Vec<Capture>,
     fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    initializers: BTreeMap<BytePos, (Span, Span)>,
     choices:forks::Choices,
     /// Anonymous constants can belong to a struct or enum in the HIR.
     /// The body being drawn owns their type results, not the enclosing item.
@@ -453,7 +488,7 @@ impl Surface<'_> {
         let row=self.start(decision);
         let group=self.arms.len();
         for (span,lane) in options {
-            self.arms.push(Arm {group,pattern:None,declaration:None,span:span.source_callsite(),decision:decision.source_callsite(),
+            self.arms.push(Arm {group,pattern:None,declaration:None,first_statement:None,span:span.source_callsite(),decision:decision.source_callsite(),
                 row,first:self.start(span),last:self.end(span),end:self.end(decision),lane});
         }
     }
@@ -466,6 +501,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
         if l.els.is_some() {self.choices.insert(l.span,l.pat.span,ForkKind::LetElse);}
+        if let Some(init) = l.init { self.initializer(l.pat.span, init.span); }
         let prev = self.local.replace(l);
         // The successful arm of a refutable binding is the pattern
         // store. It has no block of its own. Its other arm diverges,
@@ -501,6 +537,7 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         let expr=e.span.source_callsite();
         let key=|i|(expr.lo(),expr.hi(),i);
         match e.kind {
+            E::Let(l) => self.initializer(l.pat.span, l.init.span),
             E::Struct(_,fields,_)=>for field in fields {
                 if let Some(index)=self.types.opt_field_index(field.hir_id) {
                     self.fields.insert(key(index.index()),field.span.source_callsite());
@@ -566,6 +603,13 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
 }
 
 impl Surface<'_> {
+    fn initializer(&mut self, pat: Span, init: Span) {
+        let (pat, init) = (pat.source_callsite(), init.source_callsite());
+        if pat.hi() <= init.lo() && !pat.is_empty() && !init.is_empty() {
+            self.initializers.insert(pat.lo(), (pat.until(init), init));
+        }
+    }
+
     fn site(&self,map:&Lowering<'_,'_>,n:Point) -> Site {
         let (g,steps)=(map.graph,map.steps);
         let q = &g.nodes[n];
@@ -738,16 +782,20 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {captures:vec![],fields:Default::default(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {captures:vec![],fields:Default::default(),initializers:BTreeMap::new(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],lets:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     // A gap reaching from the opening brace to a statement has
     // that statement at its right edge. A selection may lead first
     // to compiler cleanup whose span is still in the condition.
-    let starts=syntax.ops.cuts.iter().filter(|c|c.left.is_none() && c.right.is_some())
-        .map(|c|((c.block.lo(),c.block.hi()),c.last)).collect::<BTreeMap<_,_>>();
+    let starts=syntax.ops.cuts.iter().filter(|c| c.left.is_none())
+        .filter_map(|c| Some(((c.block.lo(),c.block.hi()), (c.last, syntax.ops.written[c.right?.0].span))))
+        .collect::<BTreeMap<_,_>>();
     for arm in &mut syntax.arms {
-        if let Some(&row)=starts.get(&(arm.span.lo(),arm.span.hi())) {arm.first=row;}
+        if let Some(&(row, span))=starts.get(&(arm.span.lo(),arm.span.hi())) {
+            arm.first = row;
+            arm.first_statement = Some(span);
+        }
     }
     syntax
 }
@@ -970,7 +1018,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,fields:syntax.fields,forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

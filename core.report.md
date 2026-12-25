@@ -24,6 +24,8 @@ The [compiler copies](core.artifacts/round4/pieces/README.md#which-uses-keep-the
 
 [Separate closure borders](core.artifacts/round4/borders/README.md) now distinguish closures even when their bodies share a row. The closure made by `later!` has a border, too. The spelling check parsed all 326,749 hovers on 4,706 main pages and 4,215 on 69 extra pages. Parenthesized dereferences show `*`. The source comparison still found 255 reports of pieces out of order across both sets.
 
+The [order of the underlined pieces](core.artifacts/round4/order/README.md) is now the order of the bullets on the [guarded arm](core.artifacts/round4/order/pictures/some.png). The main set went from 936 apparent reversals of a loan and its end to nine. All nine concern an earlier pass through a loop. The check of which lenders belong to each bullet agreed on all 21,847 main and 263 rare end groups. Chromium found one covered arrow in the full run on 4,775 pages. Whether the old loan is certain on the first pass through the loop still needs checking.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

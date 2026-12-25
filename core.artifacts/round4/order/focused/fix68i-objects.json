@@ -1,0 +1,25 @@
+{
+  "mode": "objects",
+  "counts": {
+    "pages": 20,
+    "triggers": 1933,
+    "header": 233,
+    "pieces": 2189,
+    "items": 2522,
+    "line": 365,
+    "bracket": 65,
+    "arrow": 343,
+    "dot": 633,
+    "bullets": 409,
+    "numbered": 178,
+    "call": 123,
+    "closure_frame": 24,
+    "fn": 126,
+    "headings": 49,
+    "branch_line": 21,
+    "sample covered": 1,
+    "grid witnesses": 1
+  },
+  "issues": {},
+  "failures": []
+}

@@ -1,0 +1,46 @@
+{
+  "mode": "wrapper",
+  "counts": {
+    "pages": 4775,
+    "triggers": 330964,
+    "header": 36083,
+    "pieces": 348657,
+    "items": 387949,
+    "bullets": 44459,
+    "line": 70948,
+    "bracket": 10125,
+    "arrow": 48898,
+    "headings": 6015,
+    "dot": 113144,
+    "numbered": 13708,
+    "call": 21097,
+    "fn": 19409,
+    "sample thin": 14,
+    "grid witnesses": 18,
+    "closure_frame": 868,
+    "branch_line": 10392,
+    "sample covered": 5
+  },
+  "issues": {
+    "covered": 1
+  },
+  "failures": [
+    [
+      "rare__nested_guard_bindings",
+      "covered",
+      "a>x@L8:arrow:move",
+      [
+        "a>x@L8:arrow:move#3",
+        "a@L8-10:branch_line:full_privilege_gray",
+        "a>x@L8:arrow:move#4",
+        "a>y@L8:arrow:move#4",
+        "a>x@L8:arrow:move#2",
+        "x@L8:call:pass_by_static_reference",
+        "a@L8:dot:move",
+        "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+        "a>y@L8:arrow:move#3",
+        "a>y@L8:arrow:move"
+      ]
+    ]
+  ]
+}

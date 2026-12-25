@@ -99,6 +99,9 @@ pub struct Sign {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Evidence {
     pub piece:Option<Piece>,
+    /// The transfer occurs on the edge into this written alternative.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub entering: bool,
     /// The exact rows justified by this compiler position, even
     /// when one visible stretch crosses several statement boundaries.
     #[serde(skip_serializing_if="Option::is_none")]
@@ -241,16 +244,33 @@ impl Mark {
         (main,exit)
     }
     pub(crate) fn explained(&self) -> impl Iterator<Item=&Reason> {
-        // The reader follows the written pieces. Preserve the execution
-        // order of the evidence itself and of facts on the same piece.
-        let mut facts:Vec<_>=self.causes.iter()
-            .filter(|r| !self.omitted.contains(&r.fact) && explanation(r)).collect();
-        // Leaving through a written jump happens at its end, after
-        // evaluating any operand inside it.
-        facts.sort_by_key(|r|r.piece.map_or(usize::MAX,|p|match r.data {
-            Fact::Event {what:rustviz_words::Event::Leaves {..},..} => p.1,
-            _=>p.0,
-        }));
+        // Keep the evidence in its original order. Read independent
+        // pieces left to right, and complete nested expressions from
+        // inside out. Leave a scope after evaluating the exit operand.
+        use rustviz_words::{Destruction, Duration, Event, Passage};
+        use std::cmp::Reverse;
+        let mut facts: Vec<_> = self.causes.iter()
+            .filter(|r| !self.omitted.contains(&r.fact) && explanation(r))
+            .collect();
+        facts.sort_by_key(|r| {
+            let Some(Piece(lo, hi)) = r.piece else { return (usize::MAX, 0, Reverse(0)) };
+            let Fact::Event { what, .. } = &r.data else { return (lo, 0, Reverse(0)) };
+            match what {
+                // The old value precedes the write. A two-phase loan
+                // is reserved at the method, before its arguments.
+                Event::Destruction(Destruction::Old { .. }) => (lo, 0, Reverse(0)),
+                Event::Transfer(Passage::Lend { duration: Duration::Reserved, .. }) => {
+                    let method = r.sign.as_ref().and_then(|s| s.token)
+                        .filter(|p| lo <= p.0 && p.1 <= hi);
+                    (method.map_or(lo, |p| p.0), 0, Reverse(lo))
+                }
+                Event::End { .. } | Event::Transfer(Passage::Back { .. }) if r.entering =>
+                    (lo, 0, Reverse(lo)),
+                Event::End { .. } | Event::Transfer(Passage::Back { .. }) => (hi, 1, Reverse(lo)),
+                Event::Leaves { .. } => (hi, 2, Reverse(lo)),
+                _ => (hi, 0, Reverse(lo)),
+            }
+        });
         facts.into_iter()
     }
     pub fn text(&self) -> Caption {
@@ -263,7 +283,7 @@ impl Mark {
                         Key::End(i) => m.following.get(&i).map(|f| &f.limit),
                         _ => None,
                     };
-                    (&r.data, limit)
+                    (r.piece, &r.data, limit)
                 })
         }))
     }

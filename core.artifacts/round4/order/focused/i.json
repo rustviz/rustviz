@@ -1,0 +1,54 @@
+{
+  "after paired BorrowMade": [
+    1064,
+    425
+  ],
+  "after paired Reserved": [
+    5,
+    3
+  ],
+  "after reversed BorrowMade": [
+    5,
+    2
+  ],
+  "after statements": [
+    166481,
+    1559
+  ],
+  "before paired BorrowMade": [
+    1064,
+    425
+  ],
+  "before paired Reserved": [
+    5,
+    3
+  ],
+  "before reversed BorrowMade": [
+    499,
+    201
+  ],
+  "before statements": [
+    166271,
+    1559
+  ],
+  "changed evidence": [
+    565,
+    565
+  ],
+  "checked": [
+    181124,
+    1559
+  ],
+  "pages": [
+    1559,
+    1559
+  ],
+  "regrouped": [
+    178,
+    101
+  ],
+  "reordered": [
+    1027,
+    426
+  ]
+}

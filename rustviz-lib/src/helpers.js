@@ -137,6 +137,13 @@ function showClaims(tooltip, details) {
             list = multiple ? document.createElement('ul') : tooltip;
             if (multiple) {
                 list.style.cssText = 'margin: 0.15em 0; padding-inline-start: 1.25em; list-style: disc;';
+                // Set grouped facts apart from any unqualified
+                // bullet that follows, without changing its words.
+                if (heading) {
+                    list.style.borderInlineStart = '2px solid rgba(255,255,255,0.5)';
+                    list.style.paddingInlineStart = '1.5em';
+                    list.style.marginBlockEnd = '0.45em';
+                }
                 tooltip.append(list);
             }
         }

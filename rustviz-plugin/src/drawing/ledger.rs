@@ -27,6 +27,11 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
             (field.unwrap_or(site.span),false)
         }
         _ if site.position==Position::ScopeEnd=>(site.span,true),
+        Key::End(i) => {
+            let loan = &t.borrows[t.relations.ends[i].loan];
+            let made = t.graph.id(loan.made);
+            (src.release_operand(n, made), false)
+        }
         _=>(src.operand(n),false),
     };
     src.piece(span,end)
@@ -34,11 +39,16 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
 
 pub(super) fn evidence(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Evidence {
     let (row,arms)=t.source.event(at,way);
-    Evidence {piece:written(t,fact,at),sign:None,interval:None,fact,at,way,arms,row,jump:None}
+    Evidence {piece:written(t,fact,at),entering:false,sign:None,interval:None,fact,at,way,arms,row,jump:None}
 }
 pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
-    Evidence {row:t.source.entrance(&t.graph,way),
-          ..evidence(t,fact,t.graph.edges[way].to,Some(way))}
+    let mut site = evidence(t, fact, t.graph.edges[way].to, Some(way));
+    site.row = t.source.entrance(&t.graph, way);
+    if let Some(piece) = t.source.entrance_piece(&t.graph, way) {
+        site.entering = true;
+        site.piece = Some(piece);
+    }
+    site
 }
 pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
     // The point of the call identifies the result. The occurrence
@@ -54,9 +64,19 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
             Tip::Call(n)=>t.steps[*n].invocation(),_=>None
         }) {
             let (name,span)=call.spelling();
-            site.sign=Some(rustviz_page::plan::Sign {name:name.to_owned(),
-                token:t.source.piece(span,false)});
-            site.piece=t.source.piece(call.expression,false);
+            let token = t.source.piece(span, false);
+            site.sign = Some(rustviz_page::plan::Sign { name: name.to_owned(), token });
+            let expression = t.source.piece(call.expression, false);
+            // A borrow in an argument can already be live, or even
+            // end, before the call is reached. Its written operand
+            // stays the source. A loan limited to the invocation
+            // itself belongs to the call as a whole.
+            use rustviz_words::{Duration, Then};
+            let argument = matches!(p, Passage::Lend {
+                duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
+            }) && token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
+                call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1);
+            if !argument { site.piece = expression; }
         }
     }
     let when=t.source.lane(&site.arms,site.at);
@@ -76,6 +96,7 @@ pub(super) enum Appearance<'a> {
 pub(super) fn placed(mut r:Reason,t:&Table,jump:Option<Point>) -> Reason {
     r.site.jump=jump;
     if let Some(n)=jump {
+        r.site.entering = false;
         r.site.piece=t.source.piece(t.source.sites[n].span,false);
     }
     if let Fact::Event {when,..}=&mut r.data {

@@ -79,10 +79,14 @@ impl Written<'_> {
 
     pub(super) fn explain(&self,mark:&Mark,caption:&Caption)->(String,Details) {
         let mut details=Details::default();
-        let mut reasons=mark.reason.parts.iter().flat_map(|(_,m)|m.explained());
+        let reasons=mark.reason.parts.iter().flat_map(|(_,m)|m.explained());
         if matches!(mark.kind, MarkKind::Call | MarkKind::Function) {
             let mut names=Vec::new();
-            for sign in reasons.filter_map(|r| r.site.sign.as_ref()) {
+            // The little ƒ stands for the written token. Nested calls
+            // can finish in a different order from their signs.
+            let mut signs: Vec<_> = reasons.filter_map(|r| r.site.sign.as_ref()).collect();
+            signs.sort_by_key(|s| s.token);
+            for sign in signs {
                 let text=sign.name.as_str();
                 let index=sign.token.and_then(|p|details.include(self.segments(p)));
                 if let Some(item)=details.items.iter_mut().find(|b|b.text==text) {
@@ -94,13 +98,20 @@ impl Written<'_> {
             }
             return (names.join("\n"),details);
         }
-        let inputs:Vec<_>=reasons.by_ref().map(|r|r.site.piece).collect();
-        for bullet in caption.bullets() {
-            let mut pieces=Vec::new();
-            for i in bullet.inputs {
-                if let Some(n)=inputs[i].and_then(|p| details.include(self.segments(p)))
-                        .filter(|n|!pieces.contains(n)) {pieces.push(n);}
-            }
+        // Number the written inputs before attaching them to the
+        // claims. A bullet repeated later may own numbers 1 and 3.
+        let bullets = caption.bullets();
+        let inputs: Vec<_> = reasons.map(|r| r.site.piece).collect();
+        let mut numbers = vec![None; inputs.len()];
+        let used: std::collections::BTreeSet<_> = bullets.iter()
+            .flat_map(|b| b.inputs.iter().copied()).collect();
+        for i in used {
+            numbers[i] = inputs[i].and_then(|p| details.include(self.segments(p)));
+        }
+        for bullet in bullets {
+            let mut pieces: Vec<_> = bullet.inputs.iter().filter_map(|&i| numbers[i]).collect();
+            pieces.sort_unstable();
+            pieces.dedup();
             details.items.push(Item {heading:bullet.heading,text:bullet.text,pieces});
         }
         (caption.words(),details)

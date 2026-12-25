@@ -1,0 +1,3 @@
+["inline__converted_argument_no_shortcut_from_a_binding_or_across_a_merge","error reversed","y@L11:dot:borrow+return",5,[null]]
+["known_bugs__1823_shared_ref_of_mut_siblings","error reversed","a17@L151:dot:borrow+return",24,[null]]
+["known_bugs__1823_shared_ref_of_mut_siblings","error reversed","r17@L151:dot:acquire+return",24,[null]]

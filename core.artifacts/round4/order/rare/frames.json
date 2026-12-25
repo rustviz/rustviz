@@ -1,0 +1,42 @@
+{
+  "borders": [
+    24,
+    16
+  ],
+  "capture entries": [
+    28,
+    15
+  ],
+  "capture subjects": [
+    29,
+    15
+  ],
+  "compared": [
+    69,
+    69
+  ],
+  "empty capture list": [
+    1,
+    1
+  ],
+  "no frame for closure": [
+    3,
+    2
+  ],
+  "other mark changed": [
+    95,
+    30
+  ],
+  "pages": [
+    69,
+    69
+  ],
+  "previous borders": [
+    24,
+    16
+  ],
+  "previous reasons": [
+    53,
+    16
+  ]
+}

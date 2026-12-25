@@ -8307,3 +8307,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T04:20:25Z Check paired signs, source spans and conflicting reference uses across all 4,773 drawings
 2026-12-25T04:20:25Z 965f76d57f0ccd05faa0dec59e0f0d68679080ef Check paired signs, source spans and conflicting reference uses across all 4,773 drawings
 2026-12-25T04:37:47Z Give each inline closure a border and find unary signs inside parentheses
+2026-12-25T04:37:47Z 82c1cc78371ede283117a28a9d406531d5d58b04 Give each inline closure a border and find unary signs inside parentheses
+2026-12-25T04:51:49Z 68i all 4,706 and 69, exact compiler proof checked. 936 end-before-borrow leads down to 12 including 9 loops. 68j includes type checks at bindings for the other 3, 229 tests green. Next #121. If available please give path to the 15k suite for a direct comparison. I have progen.py and the smaller sets.
+2026-12-25T04:55:28Z Keep each numbered explanation with the written expression, borrow and outcome it describes
