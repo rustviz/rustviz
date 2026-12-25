@@ -58,6 +58,8 @@ The [replacement census](core.artifacts/round4/replacements/README.md) matched a
 
 [Assignments through unnamed references](core.artifacts/round4/replacements/README.md#giving-the-destination-its-name) now explain all 51 remaining replacements and both additional cases. The comparison accounts for 582,739 old main marks, 103 additions and no removals. All 58 paired compiler probes agreed. The frozen judge has 22 fewer confirmations, 186 more undecided questions and 12 more contradictions, leaving 5,819 disputes after nine rules. Those 12 objections concern four writes with compiler evidence in the report. The [drawing comparison](core.artifacts/round4/replacements/README.md#remaining-drawing-findings) also records 15 silent headers, three arrows that double back and an arrow too close to a dot.
 
+[Repeated static addresses](core.artifacts/round4/shared/README.md#one-spelling-per-item) now keep the same name. All 18 changed main marks and five additional marks matched the original facts after this spelling correction. One fewer contradiction leaves 5,818 disputes in the ninth review. The cross-column reader now sees another silent lender in both sets.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

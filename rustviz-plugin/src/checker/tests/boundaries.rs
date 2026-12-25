@@ -3824,3 +3824,24 @@ fn forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer() {
         assert_eq!(p.columns[i].dots[j].text().words(), "The Option that what a.borrow_mut() points to owned is dropped here. What a.borrow_mut() points to is assigned an Option.");
     });
 }
+
+#[test]
+fn a_fresh_address_of_one_static_keeps_the_name_of_the_item() {
+    with("static_column",|t| {
+        for label in ["COUNT","ORIGIN"] {
+            let items=t.vars.iter().filter(|v|v.static_item() && v.label==label).collect::<Vec<_>>();
+            assert_eq!(items.len(),2);
+            assert_eq!(items[0].static_def,items[1].static_def);
+            assert_ne!(items[0].key,items[1].key);
+            assert!(items.iter().all(|v|v.name.text==label));
+        }
+        let y=t.vars.iter().find(|v|v.label=="ORIGIN.y").unwrap();
+        assert_eq!(y.name.text,"ORIGIN.y");
+    });
+    with("identity_static_columns",|t| {
+        let items=t.vars.iter().filter(|v|v.static_item()).collect::<Vec<_>>();
+        assert_eq!(items.len(),2);
+        assert_ne!(items[0].static_def,items[1].static_def);
+        assert_eq!(items.iter().map(|v|v.name.text.as_str()).collect::<BTreeSet<_>>(),BTreeSet::from(["VALUE","VALUE₂"]));
+    });
+}

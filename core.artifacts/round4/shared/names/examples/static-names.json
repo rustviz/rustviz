@@ -1,0 +1,25 @@
+{
+ "counts": {
+  "item headers": 25,
+  "addresses on headers": 28,
+  "matched": 13,
+  "renamed IDs": 0
+ },
+ "changes": [
+  [
+   "statics",
+   13,
+   {
+    "13": {
+     "SOURCE₂": "SOURCE"
+    },
+    "6": {
+     "SOURCE₂": "SOURCE"
+    },
+    "7": {
+     "SOURCE₂": "SOURCE"
+    }
+   }
+  ]
+ ]
+}

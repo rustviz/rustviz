@@ -1,0 +1,19 @@
+{
+ "counts": {
+  "item headers": 1,
+  "addresses on headers": 2,
+  "matched": 5,
+  "renamed IDs": 0
+ },
+ "changes": [
+  [
+   "static_addresses",
+   5,
+   {
+    "4": {
+     "COUNT₂": "COUNT"
+    }
+   }
+  ]
+ ]
+}

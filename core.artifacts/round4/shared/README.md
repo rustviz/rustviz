@@ -14,3 +14,22 @@
 | [Four controls](before/examples.json) | 25 | 28 | 3 | 24 |
 
 The [controls](controls/) cover repeated and overlapping borrows, copying a holder, rebinding the holder or the lender, a never-used borrow, an optional holder, different and identical lenders on the two arms of a choice, an opaque call, and a mutable static. Compile to metadata only.
+
+## One spelling per item
+
+The checker now assigns names to the compiler's static definitions in source order. It still distinguishes two identically spelled definitions and keeps every original MIR place. See [a repeated access](names/pic-0.png), [two fields](names/pic-1.png), [a genuinely different item](names/pic-2.png) and the [smallest repeated example](names/rare-0.png).
+
+[The name check](names/static-names.json) matched all 74 addresses on the 67 main headers and both addresses on the [one additional header](names/extra/static-names.json). It requires the right definition on every projected place. The only permitted substitution in its mark comparison is the spurious number on a repeated address. It then compares all IDs, marks, reasons, claims and rendered captions with multiplicity.
+
+| Set | Marks | Identical | Changed spelling | Of those, changed ID |
+| --- | ---: | ---: | ---: | ---: |
+| [4,706 main](names/mark-pairs.json) | 582,842 | 582,824 | 18 | 4 |
+| [73 additional](names/extra/mark-pairs.json) | 9,053 | 9,048 | 5 | 0 |
+| [14 reported](names/focus/mark-pairs.json) | 3,789 | 3,789 | 0 | 0 |
+| [Four controls](names/examples/mark-pairs.json) | 928 | 915 | 13 | 0 |
+
+The general pairing registers the header, line and call for `ORIGIN₂.y` as three removals and three additions. It pairs the renamed dot by its place. All four have the same compiler sites, and the [name comparison](../../tools/static_addresses.py) matches the three remaining pairs. In `rv3_return_provenance` the two borrows of `GLOBAL` are distinct operands on line 23. Both bullets retain their own pieces.
+
+The frozen judge's [raw objections](names/truth-all.json) fell by one to 12,603 on 2,782 programs. The matched count is 10,814 on 2,354 and the frozen count is 10,214 on 2,205. The [six-rule](names/review6.json) and [nine-rule](names/review9.json) counts each fell by one to 8,679 on 1,995 and 5,818 on 1,613. It now recognizes the endpoints of the copy from `OTHER` into `NAME`. [The other changes](names/strict-changes.json) leave 312,317 confirmations and 2,351 undecided questions. Still 842 unread and one unchecked program. All 27,719 trials were detected. All 320 active library tests passed with three ignored.
+
+The [cross-column reader](names/neighbours.json) now sees **one more silent lender in each repository set**. The `COUNT` that `r` or `b` borrows now has the same name on both columns. There are 599 main findings on 300 pages, including 17 silent lenders on 15 pages, and 14 on seven additional pages, including one silent lender. The controls went from 25 to 27. No other cross-column finding changed.

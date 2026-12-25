@@ -1,0 +1,41 @@
+{
+ "counts": {
+  "item headers": 67,
+  "addresses on headers": 74,
+  "matched": 18,
+  "renamed IDs": 3
+ },
+ "changes": [
+  [
+   "rv3_return_provenance",
+   1,
+   {
+    "19": {
+     "GLOBAL₂": "GLOBAL"
+    }
+   }
+  ],
+  [
+   "static_column",
+   9,
+   {
+    "17": {
+     "COUNT₂": "COUNT",
+     "ORIGIN₂": "ORIGIN"
+    }
+   }
+  ],
+  [
+   "static_mut_ref_assign_1162",
+   8,
+   {
+    "7": {
+     "NAME₄": "NAME",
+     "NAME₂": "NAME",
+     "NAME₃": "NAME",
+     "NUMS₂": "NUMS"
+    }
+   }
+  ]
+ ]
+}

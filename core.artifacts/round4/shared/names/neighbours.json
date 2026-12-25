@@ -1,0 +1,118 @@
+{
+ "main": {
+  "before": {
+   "total": 598,
+   "pages": 299,
+   "rules": {
+    "certainty_borrow_end_mismatch": 525,
+    "certainty_borrow_state_mismatch": 5,
+    "move_both_owners": 39,
+    "borrow_unacknowledged_by_lender": 16,
+    "move_neither_owner": 2,
+    "borrow_lender_holder_not_live": 10,
+    "borrow_end_holder_still_active": 1
+   }
+  },
+  "after": {
+   "total": 599,
+   "pages": 300,
+   "rules": {
+    "certainty_borrow_end_mismatch": 525,
+    "certainty_borrow_state_mismatch": 5,
+    "move_both_owners": 39,
+    "borrow_unacknowledged_by_lender": 17,
+    "move_neither_owner": 2,
+    "borrow_lender_holder_not_live": 10,
+    "borrow_end_holder_still_active": 1
+   }
+  },
+  "removed": [],
+  "added": [
+   {
+    "program": "static_column",
+    "rule": "borrow_unacknowledged_by_lender",
+    "line": 23,
+    "body": "17",
+    "col_a": "r",
+    "sentence_a": "r is an immutable reference to COUNT.",
+    "col_b": "COUNT",
+    "sentence_b": "COUNT holds an i32.",
+    "why": "On L23-L24, 'r' claims to be a immutable reference to 'COUNT', yet 'COUNT' claims unrestricted ownership/holding (not borrowed)."
+   }
+  ]
+ },
+ "extra": {
+  "before": {
+   "total": 13,
+   "pages": 6,
+   "rules": {
+    "certainty_borrow_end_mismatch": 11,
+    "move_both_owners": 2
+   }
+  },
+  "after": {
+   "total": 14,
+   "pages": 7,
+   "rules": {
+    "certainty_borrow_end_mismatch": 11,
+    "borrow_unacknowledged_by_lender": 1,
+    "move_both_owners": 2
+   }
+  },
+  "removed": [],
+  "added": [
+   {
+    "program": "static_addresses",
+    "rule": "borrow_unacknowledged_by_lender",
+    "line": 7,
+    "body": "4",
+    "col_a": "b",
+    "sentence_a": "b is an immutable reference to COUNT.",
+    "col_b": "COUNT",
+    "sentence_b": "COUNT holds an i32.",
+    "why": "On L7-L8, 'b' claims to be a immutable reference to 'COUNT', yet 'COUNT' claims unrestricted ownership/holding (not borrowed)."
+   }
+  ]
+ },
+ "examples": {
+  "before": {
+   "total": 25,
+   "pages": 4,
+   "rules": {
+    "borrow_unacknowledged_by_lender": 25
+   }
+  },
+  "after": {
+   "total": 27,
+   "pages": 4,
+   "rules": {
+    "borrow_unacknowledged_by_lender": 27
+   }
+  },
+  "removed": [],
+  "added": [
+   {
+    "program": "statics",
+    "rule": "borrow_unacknowledged_by_lender",
+    "line": 7,
+    "body": "6",
+    "col_a": "b",
+    "sentence_a": "b is an immutable reference to SOURCE.",
+    "col_b": "SOURCE",
+    "sentence_b": "SOURCE owns a String.",
+    "why": "On L7-L8, 'b' claims to be a immutable reference to 'SOURCE', yet 'SOURCE' claims unrestricted ownership/holding (not borrowed)."
+   },
+   {
+    "program": "statics",
+    "rule": "borrow_unacknowledged_by_lender",
+    "line": 12,
+    "body": "7",
+    "col_a": "b",
+    "sentence_a": "b is an immutable reference to SOURCE.",
+    "col_b": "SOURCE",
+    "sentence_b": "SOURCE owns a String.",
+    "why": "On L12-L13, 'b' claims to be a immutable reference to 'SOURCE', yet 'SOURCE' claims unrestricted ownership/holding (not borrowed)."
+   }
+  ]
+ }
+}

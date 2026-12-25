@@ -744,8 +744,15 @@ impl Surface<'_> {
         }).collect();
         order.sort_unstable();
         let mut used=BTreeSet::new();
+        let mut items=std::collections::HashMap::<_,String>::new();
         for (_,_,s) in order {
             let v=&mut vars[s];
+            // Each access can have a fresh MIR address. Only a distinct
+            // item shadows the name, even for fields of the static.
+            if let Some(name)=v.static_def.and_then(|id|items.get(&id)) {
+                v.name.text=name.clone();
+                continue;
+            }
             let base=match self.named.get(&s) {
                 Some(b)=>display_text(&cache.binding_name(&self.tcx,b.id)),
                 None=>v.name.text.clone(),
@@ -756,6 +763,7 @@ impl Surface<'_> {
                 n+=1;
                 spelling=numbered_name(written_name(&base),n);
             }
+            if let Some(id)=v.static_def {items.insert(id,spelling.clone());}
             v.name.text=spelling;
         }
     }

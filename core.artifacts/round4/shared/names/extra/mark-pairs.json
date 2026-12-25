@@ -1,0 +1,58 @@
+{
+ "after": [
+  9053,
+  73
+ ],
+ "before": [
+  9053,
+  73
+ ],
+ "changed timeline_panel": [
+  1,
+  1
+ ],
+ "identical": [
+  9048,
+  73
+ ],
+ "pages": [
+  73,
+  73
+ ],
+ "paired": [
+  5,
+  1
+ ],
+ "paired Arrow": [
+  1,
+  1
+ ],
+ "paired Bracket": [
+  1,
+  1
+ ],
+ "paired Dot": [
+  2,
+  1
+ ],
+ "paired Line": [
+  1,
+  1
+ ],
+ "paired claims": [
+  5,
+  1
+ ],
+ "paired labels": [
+  5,
+  1
+ ],
+ "paired reason": [
+  5,
+  1
+ ],
+ "renamed": [
+  0,
+  0
+ ]
+}
