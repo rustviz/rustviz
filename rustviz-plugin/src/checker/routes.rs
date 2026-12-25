@@ -276,7 +276,6 @@ impl Index<'_> {
         if wrapped {path.insert(0,Part::Deref);}
         Some(input)
     }
-
 }
 
 pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
@@ -398,5 +397,21 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             }
         }
     }
+    // Every way into `at` must pass a named supplier; otherwise naming only
+    // some ways says too much, and `InPlace` speaks for all of them.
+    supplied.retain(|&(at, _), list| {
+        let stop: BTreeSet<Point> = list.iter().map(|s| match *s {
+            Supplier::Call(n) | Supplier::Literal(n) | Supplier::Reference(n) => n,
+            Supplier::Operand(i) => i.at,
+            Supplier::InPlace => at,
+        }).collect();
+        let mut uncovered = false;
+        g.visit([at], Direction::Backward, true, |q| {
+            if stop.contains(&q) { return false; }
+            if q == 0 { uncovered = true; return false; }
+            true
+        });
+        !uncovered
+    });
     Routes { uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

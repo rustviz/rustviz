@@ -4499,3 +4499,21 @@ fn interior_stretches_use_the_called_instructions_state() {
         });
     }
 }
+
+#[test]
+fn a_mixed_branch_assignment_uses_a_general_sentence_when_not_every_way_is_named() {
+    in_body("learner/mem_replace_state", "publish", |t| {
+        let state = var(t, "state");
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let col = pic.columns.iter().find(|c| c.slot == state).unwrap();
+        let dot = col.dots.iter().find(|m| m.text().words().contains("owned is dropped here.")).unwrap();
+        let bullets = dot.text().bullets();
+        let texts: Vec<_> = bullets.iter().map(|b| b.text.as_str()).collect();
+        assert!(texts.contains(&"What state points to is assigned a State."), "{texts:?}");
+        assert!(!texts.contains(&"other moves into what state points to."), "{texts:?}");
+        // `other` still tells its own move on its own arm's piece (L13).
+        let other = var(t, "other");
+        let other_col = pic.columns.iter().find(|c| c.slot == other).unwrap();
+        assert!(other_col.dots.iter().any(|m| m.text().words().contains("other moves into what state points to.")));
+    });
+}
