@@ -1,0 +1,178 @@
+[
+ {
+  "program": "d__option_08_as_ref_as_mut",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 6,
+  "body": "5",
+  "col_a": "nickname",
+  "sentence_a": "nickname holds an Option that borrows account.nickname.",
+  "col_b": "account.nickname",
+  "sentence_b": "account.nickname owns an Option.",
+  "why": "On L6-L7, 'nickname' says it borrows 'account.nickname', yet 'account.nickname' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "field_read_through_ref",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 59,
+  "body": "22",
+  "col_a": "n",
+  "sentence_a": "n is an immutable reference to p.name.",
+  "col_b": "p.name",
+  "sentence_b": "p.name owns a String.",
+  "why": "On L59-L60, 'n' claims to be a immutable reference to 'p.name', yet 'p.name' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "field_through_box_2025",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 10,
+  "body": "9",
+  "col_a": "l",
+  "sentence_a": "l is an immutable reference to b.s.",
+  "col_b": "b.s",
+  "sentence_b": "b.s owns a String.",
+  "why": "On L10-L11, 'l' claims to be a immutable reference to 'b.s', yet 'b.s' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "field_value_borrow_find_closure_1100",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 48,
+  "body": "14",
+  "col_a": "r",
+  "sentence_a": "r is an immutable reference to p.n.",
+  "col_b": "p.n",
+  "sentence_b": "p.n holds a usize.",
+  "why": "On L48-L49, 'r' claims to be a immutable reference to 'p.n', yet 'p.n' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "identity_static_columns",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 4,
+  "body": "3",
+  "col_a": "reference",
+  "sentence_a": "reference is an immutable reference to VALUE.",
+  "col_b": "VALUE",
+  "sentence_b": "VALUE holds an i32.",
+  "why": "On L4-L5, 'reference' claims to be a immutable reference to 'VALUE', yet 'VALUE' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "identity_static_columns",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 9,
+  "body": "3",
+  "col_a": "reference\u2082",
+  "sentence_a": "reference\u2082 is an immutable reference to VALUE\u2082.",
+  "col_b": "VALUE\u2082",
+  "sentence_b": "VALUE\u2082 holds an i32.",
+  "why": "On L9-L10, 'reference\u2082' claims to be a immutable reference to 'VALUE\u2082', yet 'VALUE\u2082' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "inline__geometry_routes_invalidated_conditional_or_independent_holder",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 3,
+  "body": "4",
+  "col_a": "choice",
+  "sentence_a": "choice holds an Option that borrows fallback and DATA.",
+  "col_b": "DATA",
+  "sentence_b": "DATA owns an OnceLock.",
+  "why": "On L3-L4, 'choice' says it borrows 'DATA', yet 'DATA' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "inline__geometry_routes_invalidated_conditional_or_independent_holder_2",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 3,
+  "body": "4",
+  "col_a": "choice",
+  "sentence_a": "choice holds an Option that borrows fallback and DATA.",
+  "col_b": "DATA",
+  "sentence_b": "DATA owns an OnceLock.",
+  "why": "On L3-L4, 'choice' says it borrows 'DATA', yet 'DATA' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "inline__geometry_routes_invalidated_conditional_or_independent_holder_3",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 3,
+  "body": "4",
+  "col_a": "choice",
+  "sentence_a": "choice holds an Option that borrows DATA.",
+  "col_b": "DATA",
+  "sentence_b": "DATA owns an OnceLock.",
+  "why": "On L3-L4, 'choice' says it borrows 'DATA', yet 'DATA' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "learner__closures_make_closures",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 4,
+  "body": "4",
+  "col_a": "currency\u2082",
+  "sentence_a": "currency\u2082 is an immutable reference to currency.",
+  "col_b": "currency",
+  "sentence_b": "currency is borrowed immutably by the closure. You can only read currency or borrow it immutably here.",
+  "why": "On L4-L5, 'currency\u2082' claims to be a immutable reference to 'currency', yet 'currency' lists only the closure as borrowers (not 'currency\u2082')."
+ },
+ {
+  "program": "learner__threads_scope_move_in_loop",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 8,
+  "body": "5",
+  "col_a": "greeting\u2082",
+  "sentence_a": "greeting\u2082 is an immutable reference to greeting.",
+  "col_b": "greeting",
+  "sentence_b": "greeting is borrowed immutably by the closure. You can only read greeting or borrow it immutably here.",
+  "why": "On L8-L9, 'greeting\u2082' claims to be a immutable reference to 'greeting', yet 'greeting' lists only the closure as borrowers (not 'greeting\u2082')."
+ },
+ {
+  "program": "p4_direct_holders",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 123,
+  "body": "23",
+  "col_a": "r",
+  "sentence_a": "r is an immutable reference to pair.0.",
+  "col_b": "pair.0",
+  "sentence_b": "pair.0 owns a String.",
+  "why": "On L123-L124, 'r' claims to be a immutable reference to 'pair.0', yet 'pair.0' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "ref_static_lender",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 13,
+  "body": "7",
+  "col_a": "g",
+  "sentence_a": "g is an immutable reference to COUNT.",
+  "col_b": "COUNT",
+  "sentence_b": "COUNT holds an i32.",
+  "why": "On L13-L14, 'g' claims to be a immutable reference to 'COUNT', yet 'COUNT' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "ref_static_lender_mut",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 8,
+  "body": "4",
+  "col_a": "r",
+  "sentence_a": "r is a mutable reference to COUNTER.",
+  "col_b": "COUNTER",
+  "sentence_b": "COUNTER holds an i32.",
+  "why": "On L8-L9, 'r' claims to be a mutable reference to 'COUNTER', yet 'COUNTER' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "shapes__v13_s39_big150",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 43,
+  "body": "12",
+  "col_a": "best",
+  "sentence_a": "best holds an Option that borrows self.items.",
+  "col_b": "self.items",
+  "sentence_b": "self.items owns a Vec.",
+  "why": "On L43-L44, 'best' says it borrows 'self.items', yet 'self.items' claims unrestricted ownership/holding (not borrowed)."
+ },
+ {
+  "program": "shapes__v13_s39_big150",
+  "rule": "borrow_unacknowledged_by_lender",
+  "line": 112,
+  "body": "18",
+  "col_a": "names",
+  "sentence_a": "names owns a Vec that borrows store.items.",
+  "col_b": "store.items",
+  "sentence_b": "store.items owns a Vec.",
+  "why": "On L112-L113, 'names' says it borrows 'store.items', yet 'store.items' claims unrestricted ownership/holding (not borrowed)."
+ }
+]

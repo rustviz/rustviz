@@ -1,0 +1,111 @@
+{
+ "counts": {
+  "field Shared": 32,
+  "items": 8,
+  "addresses": 8,
+  "repeated": 0,
+  "static Shared": 6,
+  "static Mut { kind: Default }": 1
+ },
+ "pages": {
+  "field Shared": 7,
+  "items": 6,
+  "addresses": 6,
+  "static Shared": 5,
+  "static Mut { kind: Default }": 1
+ },
+ "bodies": [
+  [
+   "identity_static_columns",
+   3,
+   [
+    [
+     4,
+     "main::VALUE",
+     [
+      3
+     ]
+    ],
+    [
+     5,
+     "main::VALUE",
+     [
+      24
+     ]
+    ]
+   ]
+  ],
+  [
+   "inline__geometry_routes_invalidated_conditional_or_independent_holder",
+   4,
+   [
+    [
+     3,
+     "DATA",
+     [
+      7
+     ]
+    ]
+   ]
+  ],
+  [
+   "inline__geometry_routes_invalidated_conditional_or_independent_holder_2",
+   4,
+   [
+    [
+     3,
+     "DATA",
+     [
+      7
+     ]
+    ]
+   ]
+  ],
+  [
+   "inline__geometry_routes_invalidated_conditional_or_independent_holder_3",
+   4,
+   [
+    [
+     3,
+     "DATA",
+     [
+      6
+     ]
+    ]
+   ]
+  ],
+  [
+   "ref_static_lender",
+   7,
+   [
+    [
+     4,
+     "COUNT",
+     [
+      6
+     ]
+    ],
+    [
+     3,
+     "GREETING",
+     [
+      8
+     ]
+    ]
+   ]
+  ],
+  [
+   "ref_static_lender_mut",
+   4,
+   [
+    [
+     3,
+     "COUNTER",
+     [
+      3
+     ]
+    ]
+   ]
+  ]
+ ]
+}

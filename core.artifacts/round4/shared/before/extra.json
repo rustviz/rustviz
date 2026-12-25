@@ -1,0 +1,32 @@
+{
+ "counts": {
+  "field Shared": 1,
+  "items": 1,
+  "addresses": 2,
+  "repeated": 1,
+  "static Shared": 1
+ },
+ "pages": {
+  "field Shared": 1,
+  "items": 1,
+  "addresses": 1,
+  "repeated": 1,
+  "static Shared": 1
+ },
+ "bodies": [
+  [
+   "static_addresses",
+   4,
+   [
+    [
+     3,
+     "COUNT",
+     [
+      2,
+      4
+     ]
+    ]
+   ]
+  ]
+ ]
+}
