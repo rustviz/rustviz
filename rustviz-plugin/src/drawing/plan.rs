@@ -219,7 +219,8 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
     for p in ledger.pins() {
         if let Some(c) = column[p.slot] {
             let departure=match (p.tag,p.why.fact,p.why.way) {
-                ("gives",Key::End(i),Some(e))=>t.stops_at_choice(i,&intervals[c][e]).then(||t.graph.edges[e].from),
+                (tag,Key::End(i),Some(e))=>(tag=="gives" && t.stops_at_choice(i,&intervals[c][e]) || t.ends_in_its_test(i))
+                    .then(||t.graph.edges[e].from),
                 _=>None,
             };
             let node = departure.unwrap_or_else(||match (p.why.fact,p.why.way) {
@@ -545,6 +546,15 @@ impl Plan {
                 };
                 (rank,0,false,field)
             });
+            mark.during=mark.causes.iter().filter(|r|!r.data.possible()).filter_map(|r| {
+                let Key::End(i)=r.fact else {return None};
+                let loan=t.relations.ends[i].loan;
+                let another=r.way.is_some() && t.made_again(loan,r.at);
+                Some((r.fact,mark.causes.iter().map(|q|(q.fact,q.at)).filter(|&(fact,at)|match fact {
+                    Key::End(other)=>other!=i && t.relations.ends[other].loan==loan,
+                    _=>!another && t.flow.loans(At::Before(t.takes_effect(at))).iter().any(|l|l.id==loan),
+                }).map(|(fact,_)|fact).collect()))
+            }).collect();
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
@@ -643,6 +653,7 @@ impl Plan {
             Tip::Column(s,n) => {
                 let node=match (fact.fact,fact.way) {
                     (Key::Entry(_),_)=>self.graph.start,
+                    (Key::End(_),_)=>n,
                     (_,Some(e))=>self.graph.cuts[&e],
                     _=>n,
                 };

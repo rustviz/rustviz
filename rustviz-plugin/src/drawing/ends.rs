@@ -88,8 +88,14 @@ impl Question<'_> {
         let of=parts(self.row);
         let here=of[self.releases[0].step];
         // A row where the arm is still being chosen is not only the arm's.
-        let lane=lane.filter(|&a|t.source.arms[a].lane.is_some() || !self.row.iter().zip(&of).any(|(s,&k)|
-            k==here && t.source.sites.get(s.point).is_some_and(|q|!q.arms.contains(&a))));
+        // The code behind the arm can share the row, and chooses nothing.
+        let mut before=vec![false;self.row.len()];
+        for r in &self.releases {before[r.step]=true;}
+        for (k,step) in self.row.iter().enumerate().rev() {
+            if before[k] {for i in step.inputs.iter().filter_map(|&(i,..)|i) {before[i]=true;}}
+        }
+        let lane=lane.filter(|&a|t.source.arms[a].lane.is_some() || !self.row.iter().zip(&before).any(|(s,&b)|
+            b && t.source.sites.get(s.point).is_some_and(|q|!q.arms.contains(&a))));
         let inside=|n:Point,e:Option<Way>|lane.is_none_or(|a|
             t.source.sites.get(n).is_some_and(|s|s.arms.contains(&a)) ||
             e.and_then(|e|t.source.edges.get(e)).is_some_and(|arms|arms.contains(&a)));
@@ -103,11 +109,19 @@ impl Question<'_> {
             .flat_map(move |q|if after {&q.after} else {&q.before}).copied();
         let mut at=Vec::<Carried>::with_capacity(self.row.len());
         let mut left=[None;2];
+        let mut leave=|onward:Carried,exit:Option<Way>,trails:&mut Trails<'_>| {
+            for (left,way) in left.iter_mut().zip(onward.ways()) {
+                if left.is_none() {*left=way.map(|w|exit.map_or(w,|e|trails.cross(w,e)));}
+            }
+        };
         for (k,step) in self.row.iter().enumerate() {
             let mut ways=Carried::default();
             if of[k]==here {
                 for &(prev,e,_) in &step.inputs {
                     let from=prev.map_or(Carried {earlier:Some(Trail::default()),fresh:None},|i|at[i]);
+                    // Behind the arm a way has left its lane.
+                    if alive(e) && prev.is_some_and(|i|inside(self.row[i].point,Some(e))) && !inside(step.point,None) &&
+                        t.source.sites.get(step.point).is_some() {leave(from,Some(e),trails);}
                     // The step at a release still knows its own way in.
                     if !alive(e) && !step.pins.is_empty() && self.releases.iter().any(|r|
                         r.step==k && t.relations.ends[r.id].edge==Some(e)) || alive(e) {
@@ -134,11 +148,7 @@ impl Question<'_> {
                     None=>t.relations.returned.contains(&loan),
                 };
                 if !leaves {continue}
-                for (i,way) in onward.ways().into_iter().enumerate() {
-                    if left[i].is_none() {
-                        left[i]=way.map(|w|exit.map_or(w,|e|trails.cross(w,e)));
-                    }
-                }
+                leave(onward,exit,trails);
             }
         }
         for r in &self.releases {

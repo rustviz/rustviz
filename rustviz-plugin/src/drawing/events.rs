@@ -319,10 +319,7 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
     let edge=r.edge.filter(|_|!r.certain);
     let mut site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
-    // The same code makes this borrow again further on. Another pass
-    // made the one that ends here.
-    let to=t.graph.at(site.at);
-    site.entering|=edge.is_some() && to.block==b.made.block && to.statement_index<b.made.statement_index;
+    site.entering|=edge.is_some() && t.made_again(b.id,site.at);
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
     let ending=match t.limits.ends[i].last.as_slice() {

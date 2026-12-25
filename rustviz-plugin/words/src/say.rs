@@ -337,16 +337,9 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
     facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>)>
 ) -> Caption {
     let mut groups = Vec::<(P, Group)>::new();
-    let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit))|Some((i,piece,fact,limit,say(fact)?))).collect::<Vec<_>>();
-    // A loan ends once on a row, whatever pieces of it take part. It is
-    // over for certain only behind the last of them, but always before
-    // a value leaves its scope.
-    let mut waiting = Vec::<(Sentence, usize)>::new();
-    let later = facts.iter().enumerate().map(|(k,f)|!f.4.may && facts[k+1..].iter()
-        .take_while(|g|!matches!(g.2,Fact::Event {what:Event::Leaves {..}|Event::Destruction(_),..}))
-        .any(|g|g.1!=f.1 && g.4.ends_too(&f.4))).collect::<Vec<_>>();
-    for ((index, piece, fact, limit, sentence), later) in facts.into_iter().zip(later) {
-        if later { waiting.push((sentence,index)); continue; }
+    // A loan ends once on a row, whatever pieces of it take part.
+    let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit))|Some((i,piece,fact,limit,say(fact)?)));
+    for (index, piece, fact, limit, sentence) in facts {
         let told = groups.iter().position(|(_,g)|g.ends(&sentence));
         if told.is_none() && groups.last().is_none_or(|(at,g)| *at != piece ||
             g.facts[0].first.sentence.when != sentence.when) {
@@ -360,11 +353,6 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
                 outcome:Some(Explanation::of(then,index,true)),
             });
         } else {
-            waiting.retain(|(s,i)|{
-                let here=sentence.ends_too(s);
-                if here {group.add(s.clone(),None,*i);}
-                !here
-            });
             group.add(sentence,limit,index);
             if let Fact::State(Stretch::Here(State::Moved{also,may,whole,until_new,..}))=fact {
                 for parts in also {
@@ -481,25 +469,12 @@ mod tests {
         };
         let (x, y) = (end("x"), end("y"));
         let separate = with_limits([(1,&x,None), (2,&y,None), (3,&x,None)].into_iter());
-        assert_eq!(separate.words(), "The immutable borrow of y ends here. The immutable borrow of x ends here.");
+        assert_eq!(separate.words(), "The immutable borrow of x ends here. The immutable borrow of y ends here.");
         let bullets = separate.bullets();
-        assert_eq!(bullets[0].inputs, [1]);
-        assert_eq!(bullets[1].inputs, [0,2]);
+        assert_eq!(bullets[0].inputs, [0,2]);
+        assert_eq!(bullets[1].inputs, [1]);
         let together = with_limits([(1,&x,None), (1,&y,None)].into_iter());
         assert_eq!(together.words(), "The immutable borrow of x and y ends here.");
-    }
-    #[test]
-    fn a_certain_end_is_told_behind_the_last_piece_which_takes_part() {
-        let end = Fact::<()>::Event {
-            what: Event::End { cause: Some(EndCause::Every), loan: Loan::of_a_test("x", How::Shared) },
-            when: None, may: Certainty::Certain,
-        };
-        let read = Fact::<()>::Event {
-            what: Event::Inspect { what: "r".into(), discriminant: false }, when: None, may: Certainty::Certain,
-        };
-        let told = with_limits([(1,&end,None), (2,&read,None), (3,&end,None)].into_iter());
-        assert_eq!(told.words(), "r is read. The immutable borrow of x ends here.");
-        assert_eq!(told.bullets()[1].inputs, [0,2]);
     }
     #[test]
     fn two_separate_issues_of_a_loan_name_their_own_ends() {
