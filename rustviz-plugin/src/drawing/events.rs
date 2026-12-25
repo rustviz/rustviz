@@ -212,6 +212,8 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
                 from: Tip::Expression, to: Located::new(Tip::Caller, receipt(t,s,Supplier::InPlace)), method,
             }));
         }
+    } else if v.storage==Storage::Indirect {
+        received(t,e);
     } else if v.behind_ref.is_some() {
         let base=&t.vars[v.root()];
         let address=t.referent(v.root(),At::Before(n)).one();

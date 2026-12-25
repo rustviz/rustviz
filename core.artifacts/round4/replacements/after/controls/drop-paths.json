@@ -1,0 +1,246 @@
+{
+  "cases": {
+    "occurrences": [
+      35,
+      6
+    ],
+    "confirmed by second compiler dump": [
+      33,
+      6
+    ],
+    "confirmed through lowered pointer": [
+      2,
+      1
+    ]
+  },
+  "examples": {
+    "occurrences": [
+      "bases",
+      "s.slots@b7_p2@L13:dot:acquire+borrow+drop+parameter",
+      7,
+      0,
+      {
+        "at": 7,
+        "blocks": [
+          1
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 7
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 3,
+          "projection": [
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 3,
+          "projection": [
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 3,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s.slots[0]",
+            "var": "s.slots"
+          }
+        }
+      }
+    ],
+    "confirmed by second compiler dump": [
+      "bases",
+      "s.slots@b7_p2@L13:dot:acquire+borrow+drop+parameter",
+      7,
+      0,
+      {
+        "at": 7,
+        "blocks": [
+          1
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 7
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 3,
+          "projection": [
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 3,
+          "projection": [
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 3,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "s.slots[0]",
+            "var": "s.slots"
+          }
+        }
+      }
+    ],
+    "confirmed through lowered pointer": [
+      "references",
+      "v@b3_p0@L2:dot:acquire+borrow+drop+return",
+      3,
+      0,
+      {
+        "at": 7,
+        "blocks": [
+          1
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 7
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 5,
+          "projection": [
+            "deref",
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 5,
+          "projection": [
+            "deref",
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 5,
+              "projection": [
+                "deref",
+                "deref"
+              ]
+            },
+            "text": "what v[0] points to",
+            "var": "v"
+          }
+        }
+      }
+    ]
+  }
+}

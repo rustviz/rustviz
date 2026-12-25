@@ -106,7 +106,7 @@ pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
     loop {
         let v=&t.vars[s];
         if let Some(bound)=v.written {s=bound;continue;}
-        if v.field || v.static_item() || v.captured==Some(s) {return s;}
+        if v.field || v.static_item() || v.captured==Some(s) || v.storage==Storage::Indirect {return s;}
         let Some(parent)=v.parent else {return s;};
         s=parent;
     }
@@ -114,6 +114,7 @@ pub(super) fn owner(t:&Table,mut s:Slot) -> Slot {
 
 pub(crate) fn family(t:&Table,s:Slot) -> Slot {
     let v=&t.vars[s];
+    if v.storage==Storage::Indirect {return s;}
     if v.static_def.is_some() {
         let mut item=s;
         while !t.vars[item].static_item() {
@@ -190,6 +191,10 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
         let on = t.intervals(s);
         let waiting=t.source.bindings.get(&s).is_some_and(|b| b.uninitialized);
         let mut states:Vec<_> = on.iter().map(|i|state(i,waiting)).collect();
+        // An opaque call can choose between several arguments. Its
+        // written destination exists only at the write, without a
+        // binding whose state could be followed across a gap.
+        if v.storage==Storage::Indirect {states.fill(l::State::NOTHING);}
         let mut idle=BTreeSet::new();
         let mut stopped=BTreeSet::new();
         for (e,i) in on.iter().enumerate() {

@@ -1,0 +1,27 @@
+{
+ "main": {
+  "before": 598,
+  "after": 598,
+  "removed": [],
+  "added": [],
+  "counts": {
+   "certainty_borrow_end_mismatch": 525,
+   "certainty_borrow_state_mismatch": 5,
+   "move_both_owners": 39,
+   "borrow_unacknowledged_by_lender": 16,
+   "move_neither_owner": 2,
+   "borrow_lender_holder_not_live": 10,
+   "borrow_end_holder_still_active": 1
+  }
+ },
+ "rare": {
+  "before": 13,
+  "after": 13,
+  "removed": [],
+  "added": [],
+  "counts": {
+   "certainty_borrow_end_mismatch": 11,
+   "move_both_owners": 2
+  }
+ }
+}

@@ -18,6 +18,9 @@ pub(crate) struct DrawingColumns {
 struct Column {
     timeline: Timeline,
     places: Vec<PlaceId>,
+    // Written destinations share this column. They do not participate
+    // in the identity of the binding or the ancestry of its fields.
+    destinations: Vec<PlaceId>,
     item: Option<DefId>,
 }
 
@@ -57,7 +60,7 @@ impl DrawingColumns {
                 id,
                 (
                     col.timeline.start.body,
-                    col.places.iter().map(PlaceId::source).collect(),
+                    col.places.iter().chain(&col.destinations).map(PlaceId::source).collect(),
                 ),
             );
             out.timelines.insert(id, col.timeline);
@@ -151,10 +154,15 @@ pub(crate) fn register(
         .zip(&parents)
         .filter_map(|(&s, &p)| (s != p).then_some(p))
         .collect();
-    let mut guards = BTreeMap::<_, Vec<_>>::new();
+    let mut aliases = BTreeMap::<_, Vec<_>>::new();
+    let mut destinations = BTreeMap::<_, Vec<_>>::new();
     for v in &t.vars {
         if let Some(s) = v.written {
-            guards.entry(s).or_default().push(&v.key);
+            if v.storage == Storage::Indirect {
+                destinations.entry(s).or_default().push(v.key.clone());
+            } else {
+                aliases.entry(s).or_default().push(&v.key);
+            }
         }
     }
     let mut allocate = || {
@@ -206,7 +214,7 @@ pub(crate) fn register(
             group,
         };
         let mut places = vec![v.key.clone()];
-        places.extend(guards.remove(&s).into_iter().flatten().cloned());
+        places.extend(aliases.remove(&s).into_iter().flatten().cloned());
         drawing.columns.insert(
             hash,
             Column {
@@ -216,6 +224,7 @@ pub(crate) fn register(
                     header,
                 },
                 places,
+                destinations: destinations.remove(&s).unwrap_or_default(),
                 item,
             },
         );

@@ -1,0 +1,5427 @@
+{
+ "counts": {
+  "normal": 14001,
+  "other, same status": 13950,
+  "explained": 51,
+  "shared column": 36,
+  "lowered address": 2,
+  "with heading": 2,
+  "arrows": 50,
+  "through aggregate": 3,
+  "from extracted field": 0,
+  "no arrow": 1,
+  "expression column": 15,
+  "other, changed evidence": 3,
+  "programs changed": 37,
+  "distinct dots": 48
+ },
+ "issues": [
+  [
+   "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+   "changed evidence",
+   [
+    4,
+    2,
+    "Drop",
+    2,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "argument",
+    "said",
+    [
+     [
+      3,
+      "exact",
+      "said",
+      [
+       "v@b4_p1@L2:dot:borrow+owner_go_out_of_scope+parameter+return"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   [
+    4,
+    2,
+    "Drop",
+    2,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "argument",
+    "said",
+    [
+     [
+      3,
+      "exact",
+      "said",
+      [
+       "v@b4_p1@L2:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ]
+  ],
+  [
+   "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+   "changed evidence",
+   [
+    16,
+    2,
+    "Drop",
+    13,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "argument",
+    "said",
+    [
+     [
+      3,
+      "exact",
+      "said",
+      [
+       "w@L13:dot:borrow+owner_go_out_of_scope+parameter+return"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ],
+   [
+    16,
+    2,
+    "Drop",
+    13,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "argument",
+    "said",
+    [
+     [
+      3,
+      "exact",
+      "said",
+      [
+       "w@L13:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return"
+      ],
+      "Always",
+      null
+     ]
+    ]
+   ]
+  ],
+  [
+   "try_reassign_1151",
+   "changed evidence",
+   [
+    10,
+    9,
+    "Drop",
+    46,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      5,
+      "exact",
+      "said",
+      [
+       "v@L43:dot:borrow+owner_go_out_of_scope+return"
+      ],
+      "Always",
+      33
+     ]
+    ]
+   ],
+   [
+    10,
+    9,
+    "Drop",
+    46,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "said",
+    [
+     [
+      5,
+      "exact",
+      "said",
+      [
+       "v@L43:dot:acquire+borrow+drop+owner_go_out_of_scope+return"
+      ],
+      "Always",
+      33
+     ]
+    ]
+   ]
+  ]
+ ],
+ "records": {
+  "assign_unmodelled_place": [
+   {
+    "body": 8,
+    "block": 11,
+    "row": 28,
+    "place": {
+     "local": 15,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     15,
+     1
+    ],
+    "store": [
+     16,
+     0
+    ],
+    "cleanup": 5,
+    "dot": "v@L28:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "c>v@L28:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         14,
+         2
+        ],
+        {
+         "local": 14,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         16,
+         0
+        ],
+        {
+         "local": 15,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 12,
+    "primary": {
+     "local": 9,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     760,
+     768
+    ],
+    "assignment": "v[0] = c",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 13,
+         "projection": []
+        },
+        "text": "c",
+        "var": "c"
+       },
+       "what": {
+        "place": {
+         "local": 15,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "copy_write_contract_1966": [
+   {
+    "body": 6,
+    "block": 12,
+    "row": 18,
+    "place": {
+     "local": 17,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     17,
+     1
+    ],
+    "store": [
+     18,
+     0
+    ],
+    "cleanup": 6,
+    "dot": "xs@L18:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>xs@L18:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         15,
+         6
+        ],
+        {
+         "local": 16,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         18,
+         0
+        ],
+        {
+         "local": 17,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 13,
+    "primary": {
+     "local": 15,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[0]",
+    "noun": "String",
+    "left": "xs[0]",
+    "piece": [
+     517,
+     552
+    ],
+    "assignment": "xs[0] = String::from(\"replacement\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 17,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[0]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "edition2024__rv3_1969_00002": [
+   {
+    "body": 5,
+    "block": 24,
+    "row": 17,
+    "place": {
+     "local": 55,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     24,
+     1
+    ],
+    "store": [
+     25,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "v@L17:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>v@L17:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         22,
+         7
+        ],
+        {
+         "local": 54,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         25,
+         0
+        ],
+        {
+         "local": 55,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 9,
+    "primary": {
+     "local": 38,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     414,
+     438
+    ],
+    "assignment": "v[0] = String::from(\"x\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 55,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "element_write_in_arm": [
+   {
+    "body": 3,
+    "block": 23,
+    "row": 21,
+    "place": {
+     "local": 31,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     28,
+     1
+    ],
+    "store": [
+     29,
+     0
+    ],
+    "cleanup": 4,
+    "dot": "w@L21:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>w@L21:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         26,
+         1
+        ],
+        {
+         "local": 30,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         29,
+         0
+        ],
+        {
+         "local": 31,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "w",
+    "column_hash": 4,
+    "primary": {
+     "local": 23,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "w[0]",
+    "noun": "String",
+    "left": "w[0]",
+    "piece": [
+     632,
+     656
+    ],
+    "assignment": "w[0] = String::from(\"z\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 31,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "w[0]",
+        "var": "w"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 36,
+    "row": 29,
+    "place": {
+     "local": 45,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     45,
+     1
+    ],
+    "store": [
+     46,
+     0
+    ],
+    "cleanup": 9,
+    "dot": "u@L29:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>u@L29:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         43,
+         1
+        ],
+        {
+         "local": 44,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         46,
+         0
+        ],
+        {
+         "local": 45,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "u",
+    "column_hash": 5,
+    "primary": {
+     "local": 37,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "u[0]",
+    "noun": "String",
+    "left": "u[0]",
+    "piece": [
+     903,
+     927
+    ],
+    "assignment": "u[0] = String::from(\"z\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 45,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "u[0]",
+        "var": "u"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 41,
+    "row": 31,
+    "place": {
+     "local": 48,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     51,
+     1
+    ],
+    "store": [
+     52,
+     0
+    ],
+    "cleanup": 10,
+    "dot": "u@L31:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>u@L31:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         49,
+         1
+        ],
+        {
+         "local": 47,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         52,
+         0
+        ],
+        {
+         "local": 48,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "u",
+    "column_hash": 5,
+    "primary": {
+     "local": 37,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "u[1]",
+    "noun": "String",
+    "left": "u[1]",
+    "piece": [
+     950,
+     974
+    ],
+    "assignment": "u[1] = String::from(\"y\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 48,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "u[1]",
+        "var": "u"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "field_of_method_result_assign": [
+   {
+    "body": 9,
+    "block": 10,
+    "row": 8,
+    "place": {
+     "local": 14,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     13,
+     1
+    ],
+    "store": [
+     14,
+     0
+    ],
+    "cleanup": 3,
+    "dot": "v.last_mut().unwrap().s@L8:dot:acquire+drop",
+    "arrows": [
+     "t>v.last_mut().unwrap().s@L8:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         10,
+         2
+        ],
+        {
+         "local": 13,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         14,
+         0
+        ],
+        {
+         "local": 14,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v.last_mut().unwrap().s",
+    "column_hash": 7,
+    "primary": {
+     "local": 14,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "v.last_mut().unwrap().s",
+    "noun": "String",
+    "left": "v.last_mut().unwrap().s",
+    "piece": [
+     229,
+     256
+    ],
+    "assignment": "v.last_mut().unwrap().s = t",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 12,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       },
+       "what": {
+        "place": {
+         "local": 14,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "v.last_mut().unwrap().s"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "get_mut_write_861": [
+   {
+    "body": 6,
+    "block": 36,
+    "row": 22,
+    "place": {
+     "local": 55,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     43,
+     1
+    ],
+    "store": [
+     44,
+     0
+    ],
+    "cleanup": 4,
+    "dot": "what_names.get_mut(0).unwrap()_points_to@L22:dot:acquire+drop",
+    "arrows": [
+     "String::from>what_names.get_mut(0).unwrap()_points_to@L22:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         39,
+         3
+        ],
+        {
+         "local": 54,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         44,
+         0
+        ],
+        {
+         "local": 55,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "what names.get_mut(0).unwrap() points to",
+    "column_hash": 8,
+    "primary": {
+     "local": 55,
+     "projection": [
+      "deref"
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "what names.get_mut(0).unwrap() points to",
+    "noun": "String",
+    "left": "*names.get_mut(0).unwrap()",
+    "piece": [
+     482,
+     528
+    ],
+    "assignment": "*names.get_mut(0).unwrap() = String::from(\"c\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 55,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what names.get_mut(0).unwrap() points to"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "index_assign": [
+   {
+    "body": 5,
+    "block": 13,
+    "row": 19,
+    "place": {
+     "local": 26,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     16,
+     1
+    ],
+    "store": [
+     17,
+     0
+    ],
+    "cleanup": 3,
+    "dot": "names@L19:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>names@L19:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         15,
+         2
+        ],
+        {
+         "local": 25,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         17,
+         0
+        ],
+        {
+         "local": 26,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "names",
+    "column_hash": 5,
+    "primary": {
+     "local": 20,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "names[0]",
+    "noun": "String",
+    "left": "names[0]",
+    "piece": [
+     517,
+     529
+    ],
+    "assignment": "names[0] = s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 24,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 26,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "names[0]",
+        "var": "names"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 5,
+    "block": 17,
+    "row": 20,
+    "place": {
+     "local": 29,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     21,
+     1
+    ],
+    "store": [
+     22,
+     0
+    ],
+    "cleanup": 5,
+    "dot": "names@L20:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>names@L20:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         19,
+         3
+        ],
+        {
+         "local": 28,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         22,
+         0
+        ],
+        {
+         "local": 29,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "names",
+    "column_hash": 5,
+    "primary": {
+     "local": 20,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "names[0]",
+    "noun": "String",
+    "left": "names[0]",
+    "piece": [
+     535,
+     563
+    ],
+    "assignment": "names[0] = String::from(\"y\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 29,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "names[0]",
+        "var": "names"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 5,
+    "block": 45,
+    "row": 30,
+    "place": {
+     "local": 77,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     59,
+     1
+    ],
+    "store": [
+     60,
+     0
+    ],
+    "cleanup": 16,
+    "dot": "rows@L30:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>rows@L30:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         56,
+         3
+        ],
+        {
+         "local": 76,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         60,
+         0
+        ],
+        {
+         "local": 77,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "rows",
+    "column_hash": 10,
+    "primary": {
+     "local": 69,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "rows[0][0]",
+    "noun": "String",
+    "left": "rows[0][0]",
+    "piece": [
+     810,
+     840
+    ],
+    "assignment": "rows[0][0] = String::from(\"q\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 77,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "rows[0][0]",
+        "var": "rows"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 5,
+    "block": 52,
+    "row": 33,
+    "place": {
+     "local": 89,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     71,
+     1
+    ],
+    "store": [
+     72,
+     0
+    ],
+    "cleanup": 22,
+    "dot": "ps@L33:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "p>ps@L33:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         70,
+         3
+        ],
+        {
+         "local": 88,
+         "projection": []
+        },
+        "Use",
+        "P"
+       ],
+       [
+        [
+         72,
+         0
+        ],
+        {
+         "local": 89,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "P"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "ps",
+    "column_hash": 11,
+    "primary": {
+     "local": 81,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "ps[0]",
+    "noun": "P",
+    "left": "ps[0]",
+    "piece": [
+     939,
+     948
+    ],
+    "assignment": "ps[0] = p",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 86,
+         "projection": []
+        },
+        "text": "p",
+        "var": "p"
+       },
+       "what": {
+        "place": {
+         "local": 89,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "ps[0]",
+        "var": "ps"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "index_assign_through_ref": [
+   {
+    "body": 4,
+    "block": 1,
+    "row": 13,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "dst@L13:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>dst@L13:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "dst",
+    "column_hash": 7,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "dst[0]",
+    "noun": "String",
+    "left": "dst[0]",
+    "piece": [
+     413,
+     423
+    ],
+    "assignment": "dst[0] = s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "dst[0]",
+        "var": "dst"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 5,
+    "block": 8,
+    "row": 22,
+    "place": {
+     "local": 16,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     10,
+     1
+    ],
+    "store": [
+     11,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "r@L22:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>r@L22:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         8,
+         8
+        ],
+        {
+         "local": 15,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         11,
+         0
+        ],
+        {
+         "local": 16,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "r",
+    "column_hash": 12,
+    "primary": {
+     "local": 14,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "r[0]",
+    "noun": "String",
+    "left": "r[0]",
+    "piece": [
+     585,
+     609
+    ],
+    "assignment": "r[0] = String::from(\"y\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 16,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "r[0]",
+        "var": "r"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__arm_occurrences_temporary_end_follows_success": [
+   {
+    "body": 4,
+    "block": 20,
+    "row": 7,
+    "place": {
+     "local": 26,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     23,
+     1
+    ],
+    "store": [
+     24,
+     0
+    ],
+    "cleanup": 3,
+    "dot": "what_a.borrow_mut()_points_to@L7:dot:acquire+drop",
+    "arrows": [
+     "String::from>what_a.borrow_mut()_points_to@L7:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         17,
+         5
+        ],
+        {
+         "local": 25,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         20,
+         0
+        ],
+        {
+         "local": 24,
+         "projection": []
+        },
+        "Aggregate",
+        "std::option::Option<std::string::String>"
+       ],
+       [
+        [
+         24,
+         0
+        ],
+        {
+         "local": 26,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::option::Option<std::string::String>"
+       ]
+      ],
+      "constructors": [
+       {
+        "adt": "Option",
+        "arity": 1,
+        "constants": [],
+        "destructor": false,
+        "fields": [
+         "0"
+        ],
+        "glue": true,
+        "kind": "enum",
+        "name": "Some",
+        "variant": 1
+       }
+      ],
+      "extracted": []
+     }
+    ],
+    "column": "what a.borrow_mut() points to",
+    "column_hash": 7,
+    "primary": {
+     "local": 26,
+     "projection": [
+      "deref"
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "what a.borrow_mut() points to",
+    "noun": "Option",
+    "left": "*a.borrow_mut()",
+    "piece": [
+     235,
+     280
+    ],
+    "assignment": "*a.borrow_mut() = Some(String::from(\"reset\"))",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Option",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 26,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what a.borrow_mut() points to"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution": [
+   {
+    "body": 5,
+    "block": 2,
+    "row": 3,
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "at": [
+     2,
+     1
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "target(c).0@L3:dot:acquire+drop",
+    "arrows": [
+     "T::default>target(c).0@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 2,
+         "projection": []
+        },
+        "Call",
+        "T"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 3,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "Use",
+        "T"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "target(c).0",
+    "column_hash": 3,
+    "primary": {
+     "local": 3,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "target(c).0",
+    "noun": "value",
+    "left": "target(c).0",
+    "piece": [
+     101,
+     127
+    ],
+    "assignment": "target(c).0 = T::default()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "value",
+       "supply": {
+        "Produced": "T::default"
+       },
+       "what": {
+        "place": {
+         "local": 3,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "target(c).0"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_a_nested_projection_is_not_a_single_field": [
+   {
+    "body": 4,
+    "block": 2,
+    "row": 3,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "at": [
+     2,
+     1
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "slot(&mut_a).1.0@L3:dot:acquire+drop",
+    "arrows": [
+     "the_call>slot(&mut_a).1.0@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         3
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "slot(&mut a).1.0",
+    "column_hash": 4,
+    "primary": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "slot(&mut a).1.0",
+    "noun": "String",
+    "left": "slot(&mut a).1.0",
+    "piece": [
+     153,
+     178
+    ],
+    "assignment": "slot(&mut a).1.0 = make()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "the call"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          },
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "slot(&mut a).1.0"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_a_reassigned_source_cannot_name_the_first_call": [
+   {
+    "body": 4,
+    "block": 2,
+    "row": 3,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     2,
+     1
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "slot(&mut_a).1@L3:dot:acquire+drop",
+    "arrows": [
+     "the_call>slot(&mut_a).1@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         3
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "slot(&mut a).1",
+    "column_hash": 4,
+    "primary": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "slot(&mut a).1",
+    "noun": "String",
+    "left": "slot(&mut a).1",
+    "piece": [
+     123,
+     146
+    ],
+    "assignment": "slot(&mut a).1 = make()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "the call"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "slot(&mut a).1"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_a_returned_reference_does_not_identify_either_argument": [
+   {
+    "body": 5,
+    "block": 1,
+    "row": 3,
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     1,
+     3
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "choose(c,_d,_yes).1@L3:dot:acquire+drop",
+    "arrows": [
+     "next>choose(c,_d,_yes).1@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 5,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 6,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "choose(c, d, yes).1",
+    "column_hash": 8,
+    "primary": {
+     "local": 6,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "choose(c, d, yes).1",
+    "noun": "String",
+    "left": "choose(c, d, yes).1",
+    "piece": [
+     231,
+     257
+    ],
+    "assignment": "choose(c, d, yes).1 = next",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "next",
+        "var": "next"
+       },
+       "what": {
+        "place": {
+         "local": 6,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "choose(c, d, yes).1"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue": [
+   {
+    "body": 5,
+    "block": 1,
+    "row": 3,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "get(c).1@L3:dot:acquire+drop",
+    "arrows": [
+     "next>get(c).1@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "T"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "T"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "get(c).1",
+    "column_hash": 4,
+    "primary": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "get(c).1",
+    "noun": "value",
+    "left": "get(c).1",
+    "piece": [
+     92,
+     107
+    ],
+    "assignment": "get(c).1 = next",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "next",
+        "var": "next"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "get(c).1"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself": [
+   {
+    "body": 4,
+    "block": 2,
+    "row": 3,
+    "place": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     2,
+     1
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "what_give(x)_points_to@L3:dot:acquire+drop",
+    "arrows": [
+     "String::new>what_give(x)_points_to@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 2,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 3,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "what give(x) points to",
+    "column_hash": 3,
+    "primary": {
+     "local": 3,
+     "projection": [
+      "deref"
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "what give(x) points to",
+    "noun": "String",
+    "left": "*give(x)",
+    "piece": [
+     78,
+     102
+    ],
+    "assignment": "*give(x) = String::new()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::new"
+       },
+       "what": {
+        "place": {
+         "local": 3,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what give(x) points to"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_early_exit_destroys_the_rhs_temporary": [
+   {
+    "body": 4,
+    "block": 5,
+    "row": 5,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     6,
+     4
+    ],
+    "store": [
+     9,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "fetch(c,_flag)?.1@L5:dot:acquire+drop",
+    "arrows": [
+     "the_temporary_String>fetch(c,_flag)?.1@L5:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         9,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "fetch(c, flag)?.1",
+    "column_hash": 7,
+    "primary": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "fetch(c, flag)?.1",
+    "noun": "String",
+    "left": "fetch(c, flag)?.1",
+    "piece": [
+     185,
+     218
+    ],
+    "assignment": "fetch(c, flag)?.1 = String::new()",
+    "when": "When ? succeeds",
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "fetch(c, flag)?.1"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_replacing_a_box_field_names_the_old_box": [
+   {
+    "body": 4,
+    "block": 3,
+    "row": 3,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     3,
+     1
+    ],
+    "store": [
+     4,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "pair(c).1@L3:dot:acquire+drop",
+    "arrows": [
+     "Box::new>pair(c).1@L3:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         1,
+         0
+        ],
+        {
+         "local": 2,
+         "projection": []
+        },
+        "Call",
+        "std::boxed::Box<std::string::String>"
+       ],
+       [
+        [
+         4,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::boxed::Box<std::string::String>"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "pair(c).1",
+    "column_hash": 3,
+    "primary": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "pair(c).1",
+    "noun": "Box",
+    "left": "pair(c).1",
+    "piece": [
+     117,
+     152
+    ],
+    "assignment": "pair(c).1 = Box::new(String::new())",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Box",
+       "supply": {
+        "Produced": "Box::new"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "pair(c).1"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__drop_order_returned_reference_can_select_either_caller_place": [
+   {
+    "body": 5,
+    "block": 2,
+    "row": 4,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "at": [
+     2,
+     3
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "whichever(one,_two,_c).0@L4:dot:acquire+drop",
+    "arrows": [
+     "String::new>whichever(one,_two,_c).0@L4:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 4,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "whichever(one, two, c).0",
+    "column_hash": 7,
+    "primary": {
+     "local": 5,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "whichever(one, two, c).0",
+    "noun": "String",
+    "left": "whichever(one, two, c).0",
+    "piece": [
+     229,
+     269
+    ],
+    "assignment": "whichever(one, two, c).0 = String::new()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::new"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "whichever(one, two, c).0"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__index_result_index_mut_receipts_follow_their_arm_in_both_styles": [
+   {
+    "body": 3,
+    "block": 2,
+    "row": 2,
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     2,
+     1
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "v@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>v@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         1,
+         1
+        ],
+        {
+         "local": 5,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     55,
+     61
+    ],
+    "assignment": "v[0]=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 6,
+    "row": 2,
+    "place": {
+     "local": 9,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     7,
+     1
+    ],
+    "store": [
+     8,
+     0
+    ],
+    "cleanup": 1,
+    "dot": "v@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>v@L2:arrow:move#2"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         6,
+         1
+        ],
+        {
+         "local": 8,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         8,
+         0
+        ],
+        {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[1]",
+    "noun": "String",
+    "left": "v[1]",
+    "piece": [
+     70,
+     76
+    ],
+    "assignment": "v[1]=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[1]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__index_result_only_the_element_store_gets_an_index_mut_result": [
+   {
+    "body": 3,
+    "block": 3,
+    "row": 1,
+    "place": {
+     "local": 8,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     3,
+     1
+    ],
+    "store": [
+     4,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "v@b3_p0@L1:dot:acquire+borrow+drop+parameter+return",
+    "arrows": [
+     "s@b3_p0>v@b3_p0@L1:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         2,
+         4
+        ],
+        {
+         "local": 7,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         4,
+         0
+        ],
+        {
+         "local": 8,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[1]",
+    "noun": "String",
+    "left": "v[1]",
+    "piece": [
+     56,
+     62
+    ],
+    "assignment": "v[1]=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 8,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[1]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 4,
+    "block": 1,
+    "row": 2,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref",
+      {
+       "field": 1
+      }
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "v@b4_p1@L2:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return",
+    "arrows": [
+     "s@b4_p1>v@b4_p1@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 6,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0].1",
+    "noun": "String",
+    "left": "v[0].1",
+    "piece": [
+     131,
+     139
+    ],
+    "assignment": "v[0].1=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref",
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "v[0].1",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 16,
+    "block": 1,
+    "row": 13,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "w@L13:dot:acquire+borrow+drop+owner_go_out_of_scope+parameter+return",
+    "arrows": [
+     "s@b16_p2>w@L13:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "w",
+    "column_hash": 14,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "w[1]",
+    "noun": "String",
+    "left": "w[1]",
+    "piece": [
+     572,
+     578
+    ],
+    "assignment": "w[1]=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "w[1]",
+        "var": "w"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__index_result_same_subscript_in_different_collections_keeps_its_owner": [
+   {
+    "body": 3,
+    "block": 1,
+    "row": 2,
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "b@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>b@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 5,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "b",
+    "column_hash": 2,
+    "primary": {
+     "local": 2,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "b[0]",
+    "noun": "String",
+    "left": "b[0]",
+    "piece": [
+     69,
+     75
+    ],
+    "assignment": "b[0]=s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "b[0]",
+        "var": "b"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 4,
+    "row": 2,
+    "place": {
+     "local": 9,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     5,
+     1
+    ],
+    "store": [
+     6,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "a@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "t>a@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         4,
+         3
+        ],
+        {
+         "local": 8,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         6,
+         0
+        ],
+        {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "a",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "a[0]",
+    "noun": "String",
+    "left": "a[0]",
+    "piece": [
+     77,
+     83
+    ],
+    "assignment": "a[0]=t",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 4,
+         "projection": []
+        },
+        "text": "t",
+        "var": "t"
+       },
+       "what": {
+        "place": {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "a[0]",
+        "var": "a"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__indexed_places_one_dot_needs_one_order_for_the_writes_and_their_releas_4": [
+   {
+    "body": 3,
+    "block": 3,
+    "row": 2,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     3,
+     1
+    ],
+    "store": [
+     4,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "slots@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "Box::new>slots@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         1,
+         4
+        ],
+        {
+         "local": 4,
+         "projection": []
+        },
+        "Call",
+        "std::boxed::Box<i32>"
+       ],
+       [
+        [
+         4,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::boxed::Box<i32>"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "slots",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "slots[0]",
+    "noun": "Box",
+    "left": "slots[0]",
+    "piece": [
+     68,
+     90
+    ],
+    "assignment": "slots[0] = Box::new(0)",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Box",
+       "supply": {
+        "Produced": "Box::new"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "slots[0]",
+        "var": "slots"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__indexed_places_replacement_distinguishes_the_two_inputs_on_a_row": [
+   {
+    "body": 3,
+    "block": 1,
+    "row": 2,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "xs@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "new>xs@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[0]",
+    "noun": "String",
+    "left": "xs[0]",
+    "piece": [
+     50,
+     61
+    ],
+    "assignment": "xs[0] = new",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "new",
+        "var": "new"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[0]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 5,
+    "row": 2,
+    "place": {
+     "local": 7,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     6,
+     1
+    ],
+    "store": [
+     7,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "xs@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>xs@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         4,
+         3
+        ],
+        {
+         "local": 6,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         7,
+         0
+        ],
+        {
+         "local": 7,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[1]",
+    "noun": "String",
+    "left": "xs[1]",
+    "piece": [
+     63,
+     92
+    ],
+    "assignment": "xs[1] = String::from(\"other\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 7,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[1]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous": [
+   {
+    "body": 3,
+    "block": 2,
+    "row": 2,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     2,
+     2
+    ],
+    "store": [
+     3,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "xs@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>xs@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         3,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[i]",
+    "noun": "String",
+    "left": "xs[i]",
+    "piece": [
+     45,
+     80
+    ],
+    "assignment": "xs[i] = String::from(\"replacement\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[i]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_2": [
+   {
+    "body": 3,
+    "block": 1,
+    "row": 2,
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     2
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "xs@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "x>xs@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 5,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[i]",
+    "noun": "String",
+    "left": "xs[i]",
+    "piece": [
+     73,
+     82
+    ],
+    "assignment": "xs[i] = x",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "x",
+        "var": "x"
+       },
+       "what": {
+        "place": {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[i]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 3,
+    "block": 5,
+    "row": 2,
+    "place": {
+     "local": 11,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     6,
+     2
+    ],
+    "store": [
+     7,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "xs@L2:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "y>xs@L2:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         5,
+         2
+        ],
+        {
+         "local": 10,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         7,
+         0
+        ],
+        {
+         "local": 11,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[i]",
+    "noun": "String",
+    "left": "xs[i]",
+    "piece": [
+     92,
+     101
+    ],
+    "assignment": "xs[i] = y",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 4,
+         "projection": []
+        },
+        "text": "y",
+        "var": "y"
+       },
+       "what": {
+        "place": {
+         "local": 11,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[i]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3": [
+   {
+    "body": 11,
+    "block": 1,
+    "row": 9,
+    "place": {
+     "local": 4,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     1
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "xs@L9:dot:acquire+borrow+drop+parameter+return",
+    "arrows": [
+     "new>xs@L9:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 3,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "xs",
+    "column_hash": 9,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "xs[1]",
+    "noun": "String",
+    "left": "xs[1]",
+    "piece": [
+     362,
+     373
+    ],
+    "assignment": "xs[1] = new",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 2,
+         "projection": []
+        },
+        "text": "new",
+        "var": "new"
+       },
+       "what": {
+        "place": {
+         "local": 4,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "xs[1]",
+        "var": "xs"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__opt_take_seat": [
+   {
+    "body": 3,
+    "block": 20,
+    "row": 14,
+    "place": {
+     "local": 37,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     29,
+     2
+    ],
+    "store": [
+     30,
+     0
+    ],
+    "cleanup": 6,
+    "dot": "seats@L14:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "guest>seats@L14:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         27,
+         4
+        ],
+        {
+         "local": 36,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         27,
+         5
+        ],
+        {
+         "local": 35,
+         "projection": []
+        },
+        "Aggregate",
+        "std::option::Option<std::string::String>"
+       ],
+       [
+        [
+         30,
+         0
+        ],
+        {
+         "local": 37,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::option::Option<std::string::String>"
+       ]
+      ],
+      "constructors": [
+       {
+        "adt": "Option",
+        "arity": 1,
+        "constants": [],
+        "destructor": false,
+        "fields": [
+         "0"
+        ],
+        "glue": true,
+        "kind": "enum",
+        "name": "Some",
+        "variant": 1
+       }
+      ],
+      "extracted": []
+     }
+    ],
+    "column": "seats",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "seats[number₂]",
+    "noun": "Option",
+    "left": "seats[number]",
+    "piece": [
+     354,
+     381
+    ],
+    "assignment": "seats[number] = Some(guest)",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Option",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 37,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "seats[number₂]",
+        "var": "seats"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "inline__tooltip_indexed_replacement_drops_the_old_resource": [
+   {
+    "body": 3,
+    "block": 5,
+    "row": 4,
+    "place": {
+     "local": 7,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     7,
+     1
+    ],
+    "store": [
+     8,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "v@L4:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "new>v@L4:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         6,
+         2
+        ],
+        {
+         "local": 6,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         8,
+         0
+        ],
+        {
+         "local": 7,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     89,
+     97
+    ],
+    "assignment": "v[0]=new",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 5,
+         "projection": []
+        },
+        "text": "new",
+        "var": "new"
+       },
+       "what": {
+        "place": {
+         "local": 7,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "known_bugs__1642_projected_branch_writes": [
+   {
+    "body": 5,
+    "block": 30,
+    "row": 26,
+    "place": {
+     "local": 43,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     42,
+     1
+    ],
+    "store": [
+     43,
+     0
+    ],
+    "cleanup": 10,
+    "dot": "values@L26:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>values@L26:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         38,
+         2
+        ],
+        {
+         "local": 42,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         43,
+         0
+        ],
+        {
+         "local": 43,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "values",
+    "column_hash": 4,
+    "primary": {
+     "local": 29,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "values[0]",
+    "noun": "String",
+    "left": "values[0]",
+    "piece": [
+     722,
+     758
+    ],
+    "assignment": "values[0] = String::from(\"fallback\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 43,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "values[0]",
+        "var": "values"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 5,
+    "block": 26,
+    "row": 24,
+    "place": {
+     "local": 40,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     33,
+     1
+    ],
+    "store": [
+     34,
+     0
+    ],
+    "cleanup": 8,
+    "dot": "values@L24:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "value>values@L24:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         32,
+         3
+        ],
+        {
+         "local": 39,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         34,
+         0
+        ],
+        {
+         "local": 40,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "values",
+    "column_hash": 4,
+    "primary": {
+     "local": 29,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "values[0]",
+    "noun": "String",
+    "left": "values[0]",
+    "piece": [
+     682,
+     699
+    ],
+    "assignment": "values[0] = value",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 38,
+         "projection": []
+        },
+        "text": "value",
+        "var": "value"
+       },
+       "what": {
+        "place": {
+         "local": 40,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "values[0]",
+        "var": "values"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "known_bugs__1686_pattern_else_lender": [
+   {
+    "body": 3,
+    "block": 13,
+    "row": 12,
+    "place": {
+     "local": 21,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     16,
+     1
+    ],
+    "store": [
+     17,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "v@L12:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>v@L12:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         15,
+         6
+        ],
+        {
+         "local": 20,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         17,
+         0
+        ],
+        {
+         "local": 21,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v",
+    "column_hash": 1,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     411,
+     419
+    ],
+    "assignment": "v[0] = s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 5,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 21,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "learner__rc_weak_parent": [
+   {
+    "body": 10,
+    "block": 8,
+    "row": 15,
+    "place": {
+     "local": 10,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     10,
+     1
+    ],
+    "store": [
+     11,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "what_child.parent.borrow_mut()_points_to@L15:dot:acquire+drop",
+    "arrows": [
+     "Rc::downgrade>what_child.parent.borrow_mut()_points_to@L15:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         7,
+         7
+        ],
+        {
+         "local": 7,
+         "projection": []
+        },
+        "Call",
+        "std::rc::Weak<std::string::String>"
+       ],
+       [
+        [
+         11,
+         0
+        ],
+        {
+         "local": 10,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::rc::Weak<std::string::String>"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "what child.parent.borrow_mut() points to",
+    "column_hash": 7,
+    "primary": {
+     "local": 10,
+     "projection": [
+      "deref"
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "what child.parent.borrow_mut() points to",
+    "noun": "Weak",
+    "left": "*child.parent.borrow_mut()",
+    "piece": [
+     295,
+     346
+    ],
+    "assignment": "*child.parent.borrow_mut() = Rc::downgrade(&parent)",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Weak",
+       "supply": {
+        "Produced": "Rc::downgrade"
+       },
+       "what": {
+        "place": {
+         "local": 10,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what child.parent.borrow_mut() points to"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "place_without_column": [
+   {
+    "body": 5,
+    "block": 11,
+    "row": 17,
+    "place": {
+     "local": 12,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "at": [
+     16,
+     1
+    ],
+    "store": [
+     17,
+     0
+    ],
+    "cleanup": 6,
+    "dot": "v.last_mut().unwrap().name@L17:dot:acquire+drop",
+    "arrows": [
+     "String::from>v.last_mut().unwrap().name@L17:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         12,
+         3
+        ],
+        {
+         "local": 11,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         17,
+         0
+        ],
+        {
+         "local": 12,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "v.last_mut().unwrap().name",
+    "column_hash": 7,
+    "primary": {
+     "local": 12,
+     "projection": [
+      "deref",
+      {
+       "field": 0
+      }
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "v.last_mut().unwrap().name",
+    "noun": "String",
+    "left": "v.last_mut().unwrap().name",
+    "piece": [
+     562,
+     608
+    ],
+    "assignment": "v.last_mut().unwrap().name = String::from(\"b\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 12,
+         "projection": [
+          "deref",
+          {
+           "field": 0
+          }
+         ]
+        },
+        "text": "v.last_mut().unwrap().name"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "refcell_deref_assign_move": [
+   {
+    "body": 4,
+    "block": 5,
+    "row": 6,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     5,
+     1
+    ],
+    "store": [
+     6,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "what_cell.borrow_mut()_points_to@L6:dot:acquire+drop",
+    "arrows": [
+     "v>what_cell.borrow_mut()_points_to@L6:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         3,
+         2
+        ],
+        {
+         "local": 4,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         6,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "what cell.borrow_mut() points to",
+    "column_hash": 3,
+    "primary": {
+     "local": 5,
+     "projection": [
+      "deref"
+     ]
+    },
+    "shared": false,
+    "pointer": false,
+    "name": "what cell.borrow_mut() points to",
+    "noun": "String",
+    "left": "*cell.borrow_mut()",
+    "piece": [
+     120,
+     142
+    ],
+    "assignment": "*cell.borrow_mut() = v",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "v",
+        "var": "v"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "what cell.borrow_mut() points to"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "rv3_1969_review": [
+   {
+    "body": 6,
+    "block": 1,
+    "row": 20,
+    "place": {
+     "local": 5,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     2
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "q@L20:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s@b6_p0>q@L20:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         0,
+         1
+        ],
+        {
+         "local": 4,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         2,
+         0
+        ],
+        {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "q",
+    "column_hash": 9,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "q[i]",
+    "noun": "String",
+    "left": "q[i]",
+    "piece": [
+     424,
+     432
+    ],
+    "assignment": "q[i] = s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 3,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 5,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "q[i]",
+        "var": "q"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "struct_literal_moves_1143": [
+   {
+    "body": 35,
+    "block": 5,
+    "row": 111,
+    "place": {
+     "local": 9,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     9,
+     1
+    ],
+    "store": [
+     10,
+     0
+    ],
+    "cleanup": 4,
+    "dot": "v16@L111:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "a16>v16@L111:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         7,
+         4
+        ],
+        {
+         "local": 8,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         7,
+         5
+        ],
+        {
+         "local": 7,
+         "projection": []
+        },
+        "Aggregate",
+        "B"
+       ],
+       [
+        [
+         10,
+         0
+        ],
+        {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "B"
+       ]
+      ],
+      "constructors": [
+       {
+        "adt": "B",
+        "arity": 1,
+        "constants": [],
+        "destructor": false,
+        "fields": [
+         "name"
+        ],
+        "glue": true,
+        "kind": "struct",
+        "name": "B",
+        "variant": 0
+       }
+      ],
+      "extracted": []
+     }
+    ],
+    "column": "v16",
+    "column_hash": 71,
+    "primary": {
+     "local": 2,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v16[0]",
+    "noun": "B",
+    "left": "v16[0]",
+    "piece": [
+     2357,
+     2381
+    ],
+    "assignment": "v16[0] = B { name: a16 }",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "B",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 9,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v16[0]",
+        "var": "v16"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "try_reassign_1151": [
+   {
+    "body": 10,
+    "block": 10,
+    "row": 43,
+    "place": {
+     "local": 13,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     14,
+     1
+    ],
+    "store": [
+     15,
+     0
+    ],
+    "cleanup": 4,
+    "dot": "v@L43:dot:acquire+borrow+drop+owner_go_out_of_scope+return",
+    "arrows": [],
+    "routes": [],
+    "column": "v",
+    "column_hash": 18,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "v[0]",
+    "noun": "String",
+    "left": "v[0]",
+    "piece": [
+     924,
+     939
+    ],
+    "assignment": "v[0] = maybe()?",
+    "when": "When ? succeeds",
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 13,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "v[0]",
+        "var": "v"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "write_through_element_ref": [
+   {
+    "body": 6,
+    "block": 14,
+    "row": 23,
+    "place": {
+     "local": 37,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "at": [
+     16,
+     1
+    ],
+    "store": [
+     17,
+     0
+    ],
+    "cleanup": 2,
+    "dot": "names@L23:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "s>names@L23:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         15,
+         2
+        ],
+        {
+         "local": 36,
+         "projection": []
+        },
+        "Use",
+        "std::string::String"
+       ],
+       [
+        [
+         17,
+         0
+        ],
+        {
+         "local": 37,
+         "projection": [
+          "deref",
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "names",
+    "column_hash": 7,
+    "primary": {
+     "local": 31,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": true,
+    "name": "what names[0] points to",
+    "noun": "String",
+    "left": "*names[0]",
+    "piece": [
+     709,
+     722
+    ],
+    "assignment": "*names[0] = s",
+    "when": null,
+    "receipt": [
+     {
+      "Moved": {
+       "from": {
+        "place": {
+         "local": 35,
+         "projection": []
+        },
+        "text": "s",
+        "var": "s"
+       },
+       "what": {
+        "place": {
+         "local": 37,
+         "projection": [
+          "deref",
+          "deref"
+         ]
+        },
+        "text": "what names[0] points to",
+        "var": "names"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   },
+   {
+    "body": 6,
+    "block": 18,
+    "row": 24,
+    "place": {
+     "local": 40,
+     "projection": [
+      "deref",
+      "deref"
+     ]
+    },
+    "at": [
+     21,
+     1
+    ],
+    "store": [
+     22,
+     0
+    ],
+    "cleanup": 4,
+    "dot": "names@L24:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::from>names@L24:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         19,
+         3
+        ],
+        {
+         "local": 39,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         22,
+         0
+        ],
+        {
+         "local": 40,
+         "projection": [
+          "deref",
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "names",
+    "column_hash": 7,
+    "primary": {
+     "local": 31,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": true,
+    "name": "what names[0] points to",
+    "noun": "String",
+    "left": "*names[0]",
+    "piece": [
+     728,
+     757
+    ],
+    "assignment": "*names[0] = String::from(\"d\")",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::from"
+       },
+       "what": {
+        "place": {
+         "local": 40,
+         "projection": [
+          "deref",
+          "deref"
+         ]
+        },
+        "text": "what names[0] points to",
+        "var": "names"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ]
+ }
+}

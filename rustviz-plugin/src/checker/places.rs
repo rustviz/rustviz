@@ -23,7 +23,12 @@ impl PlaceId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) enum Storage { Binding, Argument, Temporary, Generated, Static, Return, Capture }
+pub(crate) enum Storage {
+    Binding, Argument, Temporary, Generated, Static, Return, Capture,
+    /// A written destination reached through an unnamed address.
+    /// It has an assignment, but no binding or lifetime of its own.
+    Indirect,
+}
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Type {
     pub noun: Option<TypeName>,
@@ -52,7 +57,9 @@ pub(crate) struct Variable {
     /// The same written binding can have two places: the arm local
     /// and the pointee of rustc's reference while checking the guard.
     /// Keep the MIR place for dataflow and the common source identity
-    /// for the column. The pointer itself is compiler storage.
+    /// for the column. The pointer itself is compiler storage. A
+    /// projected assignment also shares its written base's column,
+    /// without making the base the target of the store.
     pub written:Option<Slot>,
     /// On the pointer itself, the local for which rustc made it.
     #[serde(skip)] pub guard_of:Option<Local>,

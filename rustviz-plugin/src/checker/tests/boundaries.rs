@@ -3738,3 +3738,89 @@ fn moving_an_enum_does_not_establish_a_move_from_one_variant() {
         });
     }
 }
+
+#[test]
+fn the_old_element_and_its_replacement_share_the_indexed_column() {
+    use crate::drawing::{project, End, What};
+    use rustviz_page::graph_lines::lines::Falls;
+    use rustviz_words::{Destruction, Event, Fact, Frequency};
+    with("assign_unmodelled_place", |t| {
+        let (v, c) = (var(t, "v"), var(t, "c"));
+        let p = project(t).draw(t).unwrap();
+        let event = p.arrows.iter().find(|a| a.what == What::Move &&
+            matches!(a.from, End::Dot(i, _) if p.columns[i].slot == c)).unwrap();
+        let End::Dot(i, j) = event.to else { panic!("missing recipient") };
+        let col = &p.columns[i];
+        assert_eq!(col.slot, v);
+        let dot = &col.dots[j];
+        assert_eq!(dot.drops(false), (Falls::Always, Falls::Never));
+        let (at, old) = dot.causes.iter().find_map(|r| match &r.data {
+            Fact::Event { what: Event::Destruction(Destruction::Old {
+                of, frequency: Frequency::Always, ..
+            }), .. } => Some((r.at, of)),
+            _ => None,
+        }).unwrap();
+        let s = t.destruction[&at].place;
+        assert_eq!(old.place, Some(t.vars[s].key.source()));
+        assert_eq!(old.text, "v[0]");
+        assert_ne!(s, v);
+        assert_eq!(t.vars[s].written, Some(v));
+        let [edge] = t.graph.nodes[at].after[..] else { panic!("replacement exit") };
+        assert_eq!(t.steps[t.graph.edges[edge].to].dest(), Some(s));
+        assert!(!p.columns.iter().any(|x| x.slot == s || x.slot == t.vars[s].root()));
+        assert_eq!(event.mark.text().words(), "c moves into v[0].");
+        assert_eq!(dot.text().words(), "The String that v[0] owned is dropped here. [] borrows v mutably. The mutable borrow of v ends here. c moves into v[0].");
+    });
+}
+
+#[test]
+fn two_subscripts_on_one_row_have_different_addresses_and_old_values() {
+    use rustviz_words::{Destruction, Event, Fact};
+    in_body("inline/indexed_places_replacement_distinguishes_the_two_inputs_on_a_row", "f", |t| {
+        let p = crate::drawing::project(t).draw(t).unwrap();
+        let col = p.columns.iter().find(|c| c.slot == var(t, "xs")).unwrap();
+        let mut writes = col.dots.iter().flat_map(|d| &d.causes).filter_map(|r| {
+            let Fact::Event { what: Event::Destruction(Destruction::Old { of, .. }), .. } = &r.data
+                else { return None; };
+            Some((r.piece.unwrap(), of))
+        }).collect::<Vec<_>>();
+        writes.sort_by_key(|&(piece, _)| piece);
+        let [(first, one), (second, two)] = writes[..] else { panic!("{writes:?}") };
+        assert!(first.1 < second.0);
+        assert_ne!(one.place, two.place);
+        assert_eq!((one.text.as_str(), two.text.as_str()), ("xs[0]", "xs[1]"));
+    });
+}
+
+#[test]
+fn a_call_that_can_choose_either_input_gets_its_own_destination() {
+    use crate::drawing::{project, End, What};
+    in_body("inline/drop_order_a_returned_reference_does_not_identify_either_argument", "f", |t| {
+        let p = project(t).draw(t).unwrap();
+        let next = var(t, "next");
+        let event = p.arrows.iter().find(|a| a.what == What::Move &&
+            matches!(a.from, End::Dot(i, _) if p.columns[i].slot == next)).unwrap();
+        let End::Dot(i, j) = event.to else { panic!("missing recipient") };
+        let col = &p.columns[i];
+        let v = &t.vars[col.slot];
+        assert_eq!(v.storage, Storage::Indirect);
+        assert!(v.written.is_none());
+        assert!(col.lines.iter().all(Vec::is_empty));
+        assert_eq!(col.dots[j].text().words(), "The String that choose(c, d, yes).1 owned is dropped here. next moves into choose(c, d, yes).1.");
+    });
+}
+
+#[test]
+fn forwarding_an_aggregate_does_not_make_a_field_supplier_its_producer() {
+    use crate::drawing::{project, End};
+    in_body("inline/arm_occurrences_temporary_end_follows_success", "check_both", |t| {
+        let p = project(t).draw(t).unwrap();
+        let made = t.steps.iter().position(|s| s.call.as_ref().is_some_and(|f| f.name.ends_with("from"))).unwrap();
+        let Some(Sink::Component { at, of }) = t.routes.result[made] else { panic!("lost aggregate") };
+        assert_eq!(t.steps[at].dest(), Some(of));
+        let arrow = p.arrows.iter().find(|a| a.from == End::Call(made)).unwrap();
+        let End::Dot(i, j) = arrow.to else { panic!("lost assignment") };
+        assert_eq!(p.columns[i].slot, of);
+        assert_eq!(p.columns[i].dots[j].text().words(), "The Option that what a.borrow_mut() points to owned is dropped here. What a.borrow_mut() points to is assigned an Option.");
+    });
+}

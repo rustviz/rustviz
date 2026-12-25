@@ -176,7 +176,16 @@ impl Index<'_> {
             }
             if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
             if dst==0 {return Sink::Caller;}
-            let Some(next)=self.channel(n,dst,&mut path) else {return self.component(dst,&path).unwrap_or_else(||self.stored(dst))};
+            let Some(next)=self.channel(n,dst,&mut path) else {
+                if let Some(field)=self.component(dst,&path) {return field;}
+                // A forwarded aggregate can be stored whole through
+                // an address. An input still inside one of its fields
+                // did not itself supply the entire destination.
+                if self.vars[dst].storage==Storage::Indirect && path.iter().any(|p|matches!(p,Part::Field(_))) {
+                    return Sink::Component {at:n,of:dst};
+                }
+                return self.stored(dst);
+            };
             if via.contains(&next) {return Sink::Place(dst);}
             input=next;
         }

@@ -144,7 +144,7 @@ pub(crate) fn dump(tcx:TyCtxt<'_>,verbose:bool,table:bool)->Json {
         }).map(|(n,_)|n).collect();
         let mut evidence=Json::Null;
         let written=table.then(|| {
-            let src=source::read(surface,d,body,&graph,&p.vars,&steps,&sources.names);
+            let src=source::read(surface,d,body,&graph,&mut p.vars,&steps,&sources.names);
             let region=|i:source::StatementId|area(src.ops.written[i.0].span);
             let statements=src.ops.written.iter().map(|s| {
                 let exits=s.exits.iter().map(|&e| {

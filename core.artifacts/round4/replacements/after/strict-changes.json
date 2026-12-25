@@ -1,0 +1,30 @@
+{
+ "paired dot IDs": 33,
+ "identical after pairing": 327071,
+ "before": {
+  "confirmed": 312339,
+  "contradicted": 12592,
+  "undecided": 2165
+ },
+ "after": {
+  "confirmed": 312317,
+  "contradicted": 12604,
+  "undecided": 2351
+ },
+ "removed": {
+  "confirmed/move/building/": 23,
+  "confirmed/when/building/": 1,
+  "confirmed/when/lend/": 1
+ },
+ "added": {
+  "confirmed/move/building/": 2,
+  "confirmed/when/lend/": 1,
+  "contradicted/move/newvalue/act": 12,
+  "undecided/drop/old/": 49,
+  "undecided/move/moves/": 72,
+  "undecided/move/newvalue/": 59,
+  "undecided/when/moves/": 2,
+  "undecided/when/newvalue/": 2,
+  "undecided/when/old/": 2
+ }
+}

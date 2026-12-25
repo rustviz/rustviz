@@ -4,6 +4,7 @@ use super::*;
 use rustc_hir::{self as hir, ExprKind as E, MatchSource, PatKind, intravisit::{self,Visitor}};
 use rustc_span::DesugaringKind;
 use rustviz_words::{Case,ForkKind};
+mod destinations;
 mod forks;
 pub(crate) use forks::{Forks,Trail,Trails};
 
@@ -817,7 +818,7 @@ pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
 }
 
 pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>,
-                          g: &Graph, vars: &[Variable], steps: &[Step], names:&super::names::BindingNameCache) -> BodySource {
+                          g: &Graph, vars: &mut [Variable], steps: &[Step], names:&super::names::BindingNameCache) -> BodySource {
     let tcx=syntax.tcx;
     let body=tcx.hir_body_owned_by(d);
     let closure = tcx.is_closure_like(d.to_def_id());
@@ -1004,6 +1005,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         tail(&sites,n,&mut tails);
     }
     let next=syntax.ops.first_gaps(g);
+    let mut targets=destinations::Targets::default();
     for (n,site) in sites.iter_mut().enumerate() {
         // A call consumes the completed arguments. In a method
         // chain the start of the MIR span can be the receiver of the
@@ -1021,9 +1023,10 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         // and other assignments, each with its own place.
         if steps[n].form==Form::Replace {
             let scope=b.source_info(g.at(n)).scope;
-            if let Some(assignment)=map.assignment[scope.index()] {
+            if let Some((assignment,left))=map.assignment[scope.index()] {
                 site.span=assignment;
                 site.row=syntax.end(assignment);
+                targets.record(&map,n,left);
             }
         }
         // The span of an enclosing scope can start at the declaration
@@ -1033,6 +1036,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
+    targets.name(&syntax,vars,&bindings);
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
     let mut source=BodySource {file,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
@@ -1300,7 +1304,7 @@ struct Lowering<'a,'tcx> {
     candidates:BTreeMap<BytePos,Vec<mir::BasicBlock>>,
     scopes:Vec<Vec<StatementId>>,
     transfer:Vec<Option<(Span,Option<Span>)>>,
-    assignment:Vec<Option<Span>>,
+    assignment:Vec<Option<(Span,&'tcx hir::Expr<'tcx>)>>,
     own:Vec<Option<Vec<StatementId>>>,
 }
 impl<'a,'tcx> Lowering<'a,'tcx> {
@@ -1333,8 +1337,8 @@ impl<'a,'tcx> Lowering<'a,'tcx> {
             for h in std::iter::once(id).chain(tcx.hir_parent_id_iter(id)) {
                 if let Some(&stmt)=ops.origins.get(&h) {scopes[scope.index()].push(stmt);}
                 let hir::Node::Expr(e)=tcx.hir_node(h) else {continue};
-                if matches!(e.kind,E::Assign(..)|E::AssignOp(..)) {
-                    assignment[scope.index()].get_or_insert(e.span.source_callsite());
+                if let E::Assign(left,..)|E::AssignOp(_,left,_)=e.kind {
+                    assignment[scope.index()].get_or_insert((e.span.source_callsite(),left));
                 }
                 if transfer[scope.index()].is_some(){continue}
                 let target=match e.kind {

@@ -1,0 +1,13 @@
+{
+ "counts": {
+  "same meaning, column metadata": 277,
+  "same transfer, named target": 31,
+  "existing dot with replacement": 27,
+  "proved arrow": 35,
+  "sign of proved arrow": 2,
+  "expression header": 4,
+  "expression dot": 4,
+  "same transfers, distinct named targets": 1
+ },
+ "errors": []
+}

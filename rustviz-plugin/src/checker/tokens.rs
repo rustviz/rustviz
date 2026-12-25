@@ -34,7 +34,7 @@ impl Access {
         self.fields.push(index);
         self
     }
-    fn expression(tc: &ty::TypeckResults<'_>, expr: &Expr<'_>) -> Option<Self> {
+    pub(super) fn expression(tc: &ty::TypeckResults<'_>, expr: &Expr<'_>) -> Option<Self> {
         match expr.kind {
             E::Path(QPath::Resolved(_, p)) => match p.res {
                 Res::Local(id) => Some(Self::local(id)),
@@ -79,6 +79,41 @@ pub(super) struct Tokens {
     captures: BTreeMap<Slot, Access>,
 }
 impl Tokens {
+    /// Resolve a binding, capture or static and its fields once by
+    /// identity. The code panel and written destinations use the same
+    /// keys even if a second binding has the same spelling.
+    fn access(&self, vars: &[Variable], bindings: &BTreeMap<Slot, Binding>, s: Slot) -> Option<Access> {
+        let v = &vars[s];
+        let root = v.captured.unwrap_or_else(|| v.root());
+        let mut access = if let Some(c) = self.captures.get(&root) {
+            c.clone()
+        } else if let Some(b) = bindings.get(&root) {
+            Access::local(b.id)
+        } else {
+            Access { root: Root::Static(vars[root].static_def?), fields: vec![] }
+        };
+        for p in v.key.projection.get(vars[root].key.projection.len()..)? {
+            if let Part::Field(i) = p {
+                access.fields.push(*i)
+            }
+        }
+        Some(access)
+    }
+
+    pub(super) fn destinations(&self, vars: &[Variable], bindings: &BTreeMap<Slot, Binding>)
+        -> HashMap<Access, Slot>
+    {
+        let mut slots = HashMap::new();
+        for (s, v) in vars.iter().enumerate() {
+            if v.written.is_some() || v.static_address() || v.temporary() { continue; }
+            if v.parent.is_some() && !v.field && !v.static_item() && v.captured != Some(s) { continue; }
+            if let Some(place) = self.access(vars, bindings, s) {
+                slots.entry(place).or_insert(s);
+            }
+        }
+        slots
+    }
+
     pub(super) fn capture(&mut self, s: Slot, root: HirId, fields: Vec<usize>) {
         self.captures.insert(
             s,
@@ -262,27 +297,9 @@ impl Links {
             let v = &t.vars[s];
             let root = v.captured.unwrap_or_else(|| v.root());
             let binding = t.source.bindings.get(&root);
-            let mut access = if let Some(c) = tokens.captures.get(&root) {
-                c.clone()
-            } else if let Some(b) = binding {
-                Access::local(b.id)
-            } else if let Some(d) = t.vars[root].static_def {
-                Access {
-                    root: Root::Static(d),
-                    fields: vec![],
-                }
-            } else {
+            let Some(access) = tokens.access(&t.vars, &t.source.bindings, s) else {
                 continue;
             };
-            let base = t.vars[root].key.projection.len();
-            let Some(parts) = v.key.projection.get(base..) else {
-                continue;
-            };
-            for p in parts {
-                if let Part::Field(i) = p {
-                    access.fields.push(*i)
-                }
-            }
             if matches!(access.root,Root::Static(d) if d==t.def) {
                 self.roots.insert(access.clone(), col.hash);
             } else if binding.is_some() || matches!(access.root, Root::Static(_)) {

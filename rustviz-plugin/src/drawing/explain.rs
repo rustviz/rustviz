@@ -18,7 +18,7 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     let v = &t.vars[s];
     let what = &v.name;
     let mut rules = Vec::new();
-    if !v.temporary() && v.storage!=Storage::Static {
+    if !v.temporary() && !matches!(v.storage,Storage::Static|Storage::Indirect) {
         let binding = v.binding;
         if v.ty.reference==Some(How::Mutable) {
             rules.push(Rule::PassingMutable {what:what.clone(),binding});

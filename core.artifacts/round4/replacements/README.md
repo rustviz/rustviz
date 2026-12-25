@@ -33,3 +33,56 @@ To repeat the drop counts, use `pages.py --checks` and run `python3 -IB core.art
 The saved 935ed3667 driver drew [all seven](before/controls/summary.json). Of [43 normal drops](before/controls/drop-census.json), seven had explanations, 35 replacements had none, and one hidden drop belongs to the iterator introduced by `for`. No control was run.
 
 [Mark comparison](../../tools/mark_pairs.py) accepts two complete snapshots with the same program keys and source bytes. It checks the raw compiler evidence and each rendered mark, reason, claim and browser caption. It preserves both sides of every difference. A newly added action changes the ID of a dot. Such dots are paired only if body, row interval and primary place agree uniquely. Unlabelled code tokens are paired by body, row, token extent and primary place after subtracting exact matches. The [verdict comparison](../../tools/strict_changes.py) counts repetitions, including separate questions for each endpoint and each sign. It accounts for changed dot IDs using only those pairs. Neither comparison changes the judge.
+
+## Giving the destination its name
+
+All 51 missing main explanations and both additional ones now have a dot, an old-value sentence, an assignment and the right source bytes. That accounts for the original 63. See [a subscript](after/pic-0.png), [a function choosing a reference](after/pic-1.png), [two writes on one row](after/pic-2.png), [an early return](after/pic-3.png) and [a write through an element reference](after/pic-4.png).
+
+The [checker](../../../rustviz-plugin/src/checker/source/destinations.rs) identifies the same place on both sides of a replacement in borrow-check MIR. The normal successor must write it. Both spans must match the left side in the enclosing HIR assignment. A hidden mutable address stays hidden. Its destination has the written name and the original projected MIR identity. The drop itself still comes from elaborated MIR. A projection can use its written base's column without making the whole base the object of the drop. When a call chooses an address, its destination gets a dot on a separate column without a made-up lifetime or a guess about which input was chosen.
+
+[The reverse check](../../tools/replacements.py) follows each normal drop back to its replacement site, forward to its store, then checks the cleanup key, receipt, frequency, triangle, source bytes, column and any transfer into it. It follows single-definition temporaries, constructors and tuple projections. Three main inputs go through a constructor. For example, `String::from` supplies a field of `Some`. The destination receives an Option. The first trial attributed the whole Option to the String constructor and had six more contradictions. The checker now keeps the component when the constructed value is forwarded into such a destination.
+
+| Set | Drops recognized before → after | Changed pages | Writes | Dots | On a base column | Separate | Arrows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Main](after/replacements.json) | 13,180 → 13,231 of 14,001 | 37 | 51 | 48 | 36 | 15 | 50 |
+| [Additional](after/rare/replacements.json) | 234 → 236 of 272 | 2 | 2 | 2 | 2 | 0 | 1 |
+| [Controls](after/controls/replacements.json) | 7 → 42 of 43 | 6 | 35 | 31 | 31 | 4 | 35 |
+
+Every other block kept its status. The three changes of supporting evidence in the main file are renamed dots, checked by [replaying the pairing](../../tools/replacement_review.py). The two receipts without an arrow come from `maybe()?` on success and the constant `None`. In the opposite direction [903 main](after/drop-paths.json), [36 additional](after/rare/drop-paths.json) and [35 control](after/controls/drop-paths.json) destruction occurrences passed. The [main](after/replacement-probes.json) and [control](after/controls/replacement-probes.json) tests with [one extra read](../../tools/replacement_probes.py) accepted 26 and 32 reads before the assignment and rejected the same reads afterwards with E0382 pointing to the movement. One unnamed temporary in each set has no binding to read. All compiles used metadata only.
+
+## Comparing all marks
+
+| Set | Before | Identical | Changed metadata only | Changed reasons | Added | Removed | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Main](after/mark-pairs.json) | 582,739 | 582,221 | 461 | 57 | 103 | 0 | 582,842 |
+| [Additional](after/rare/mark-pairs.json) | 9,051 | 9,016 | 33 | 2 | 2 | 0 | 9,053 |
+| [Controls](after/controls/mark-pairs.json) | 992 | 656 | 277 | 59 | 45 | 0 | 1,037 |
+
+The [reason comparison](../../tools/replacement_marks.py) checks every changed record, including [both sides of changes](after/mark-pairs.jsonl.gz). In the [main set](after/replacement-marks.json), 33 existing dots gain receipts and drops. Another 24 dots give a destination to a previously anonymous transfer. One of those had two arms with different destinations. The additions are 50 arrows, 23 function signs, 15 headers and 15 dots. No unrelated reason changed in any of the three sets. The [other pages](after/rare/replacement-marks.json) and [controls](after/controls/replacement-marks.json) have their own comparisons. The compiler data matched after normalizing paths.
+
+## Frozen judge after the change
+
+| Main set | Questions | Programs | Change in questions |
+| --- | ---: | ---: | ---: |
+| [Confirmed](after/truth-all.json) | 312,317 | 4,705 | −22 |
+| Undecided | 2,351 | 975 | +186 |
+| Raw contradictions | 12,604 | 2,783 | +12 |
+| Matched review | 10,815 | 2,355 | +12 |
+| Frozen review | 10,215 | 2,206 | +12 |
+| [Six rules](after/review6.json) | 8,680 | 1,996 | +12 |
+| [Nine rules](after/review9.json) | 5,819 | 1,614 | +12 |
+
+[327,071 verdicts](after/strict-changes.json) match after pairing. Of the changes, 25 confirmations went away and three arrived. The judge left 51 old-value and 135 transfer questions undecided in addition to its earlier cases. The same program remains unchecked, 842 questions unread, and [the replay](after/trace-replay.json) agrees. All 27,719 deliberate changes in the ninth review were detected.
+
+Each of the [12 additional contradictions](after/strict-changes.jsonl.gz) is one of three marks for four assignments. [The join](after/replacement-review.json) keeps all 201 new verdicts, their marks and the compiler blocks that account for them. On a dot with several matching causes the file retains all candidates. These objections stay in the totals.
+
+- In `get_mut_write_861`, `place_without_column` and `learner/rc_weak_parent`, the judge sees no write to the expression. The raw call result reaches an assignment of String, String and Weak respectively, through the very address that had a drop.
+- In `inline/arm_occurrences_temporary_end_follows_success`, the judge takes the caller's argument on line 3 for the result on line 7. The trace on line 7 constructs `Some(String::from("reset"))` and writes that Option through the mutable borrow.
+
+## Remaining drawing findings
+
+All 4,706 main, 73 additional and seven control pages drew. The library tests passed 245 plugin, 55 page and 19 words tests, with three plugin tests ignored. Both drawing damage tests passed. Chromium checked [3,121 groups on 39 changed programs](after/focus.browser.json) and [725 on the controls](after/examples.browser.json) with no mismatch. The [comparison across columns](after/neighbours.json) has the same 598 main and 13 additional findings, including 16 current reports of a silent lender on 14 main pages.
+
+The [drawing rules](after/geometry.json) still find problems. On the 39 pages, 15 new expression headers have no text. Saying the learner could move a non-Copy value through that reference would be wrong. Three arrows double back. One arrow on `edition2024__rv3_1969_00002` runs six pixels from the center of a dot on the preceding row, triggering two rules. Reports of a broken way fell by four. The controls add four silent headers, two backtracks and one repeated expression label, and lose one report of an unexplained move. The two uses of `get_mut` have different identities and the same spelling. No arrow or sign was omitted. The two rule sets and all raw issues are saved for both versions.
+
+To repeat the comparison, run [mark_pairs.py](../../tools/mark_pairs.py) and [replacements.py](../../tools/replacements.py) with the before folder, after folder and output folder after the two censuses. Run [replacement_marks.py](../../tools/replacement_marks.py) on that output. With the verdict differences available, [replacement_review.py](../../tools/replacement_review.py) can also be run directly on this directory's `after` folder.

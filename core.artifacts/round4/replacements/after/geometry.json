@@ -1,0 +1,521 @@
+{
+ "focus drawing": {
+  "before": {
+   "pages": 20,
+   "arrows": 342,
+   "hops": 6,
+   "issues": {
+    "line-loose": 27,
+    "bracket-loose": 3,
+    "pointer-misses": 71,
+    "mark-without-text": 83,
+    "fork-without-dot": 27,
+    "same-head": 1,
+    "state-misdrawn": 22,
+    "move-unsaid": 5,
+    "borrow-unsaid": 4
+   }
+  },
+  "after": {
+   "pages": 32,
+   "arrows": 448,
+   "hops": 6,
+   "issues": {
+    "line-loose": 27,
+    "bracket-loose": 3,
+    "pointer-misses": 71,
+    "arrow-through-dot": 1,
+    "arrow-too-close-to-mark": 1,
+    "mark-without-text": 98,
+    "fork-without-dot": 27,
+    "same-head": 1,
+    "arrow-backtracks": 3,
+    "state-misdrawn": 22,
+    "move-unsaid": 5,
+    "borrow-unsaid": 4
+   }
+  },
+  "removed": [
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "child.name@L17-19:branch_line:full_privilege_gray",
+    "2 lines part at (400.0, 575.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "child.name@L18-20:line:full_privilege_gray",
+    "2 lines meet at (400.0, 665.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "found@L18-20:line:full_privilege_gray",
+    "2 lines meet at (1110.0, 665.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.name@L17-18:line:partial_privilege",
+    "found along [], drawn along [(400.0, 575.0), (400.0, 605.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.name@L19-20:branch_line:partial_privilege",
+    "found along [], drawn along [(425.0, 635.0), (425.0, 655.0), (400.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L17-18:line:partial_privilege",
+    "found along [], drawn along [(283.0, 575.0), (283.0, 605.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L18-19:line:partial_privilege",
+    "found along [], drawn along [(283.0, 605.0), (283.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L19-20:line:partial_privilege",
+    "found along [], drawn along [(283.0, 635.0), (283.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L17-18:line:partial_privilege",
+    "found along [], drawn along [(140.0, 575.0), (140.0, 605.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L18-19:line:partial_privilege",
+    "found along [], drawn along [(140.0, 605.0), (140.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L19-20:line:partial_privilege",
+    "found along [], drawn along [(140.0, 635.0), (140.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "found@L17-18:line:partial_privilege",
+    "found along [], drawn along [(1110.0, 575.0), (1110.0, 605.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "found@L19-20:branch_line:partial_privilege",
+    "found along [], drawn along [(1135.0, 635.0), (1135.0, 655.0), (1110.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L17-18:line:partial_privilege",
+    "found along [], drawn along [(70.0, 575.0), (70.0, 605.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L18-19:line:partial_privilege",
+    "found along [], drawn along [(70.0, 605.0), (70.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L19-20:line:partial_privilege",
+    "found along [], drawn along [(70.0, 635.0), (70.0, 665.0)]"
+   ]
+  ],
+  "added": [
+   [
+    "edition2024__rv3_1969_00002",
+    "arrow-through-dot",
+    "s@b5_p1>c@L18:arrow:static_borrow",
+    "through v@L17:dot:acquire+borrow+drop+return"
+   ],
+   [
+    "edition2024__rv3_1969_00002",
+    "arrow-too-close-to-mark",
+    "s@b5_p1>c@L18:arrow:static_borrow",
+    "too close to dot v@L17:dot:acquire+borrow+drop+return (shaft=6.0, head=57.6)"
+   ],
+   [
+    "field_of_method_result_assign",
+    "mark-without-text",
+    "header",
+    "hdr:v.last_mut().unwrap().s"
+   ],
+   [
+    "get_mut_write_861",
+    "mark-without-text",
+    "header",
+    "hdr:what_names.get_mut(0).unwrap()_points_to"
+   ],
+   [
+    "inline__arm_occurrences_temporary_end_follows_success",
+    "mark-without-text",
+    "header",
+    "hdr:what_a.borrow_mut()_points_to"
+   ],
+   [
+    "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution",
+    "mark-without-text",
+    "header",
+    "hdr:target(c).0"
+   ],
+   [
+    "inline__drop_order_a_nested_projection_is_not_a_single_field",
+    "mark-without-text",
+    "header",
+    "hdr:slot(&mut_a).1.0"
+   ],
+   [
+    "inline__drop_order_a_reassigned_source_cannot_name_the_first_call",
+    "mark-without-text",
+    "header",
+    "hdr:slot(&mut_a).1"
+   ],
+   [
+    "inline__drop_order_a_returned_reference_does_not_identify_either_argument",
+    "mark-without-text",
+    "header",
+    "hdr:choose(c,_d,_yes).1"
+   ],
+   [
+    "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue",
+    "mark-without-text",
+    "header",
+    "hdr:get(c).1"
+   ],
+   [
+    "inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself",
+    "mark-without-text",
+    "header",
+    "hdr:what_give(x)_points_to"
+   ],
+   [
+    "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+    "mark-without-text",
+    "header",
+    "hdr:fetch(c,_flag)?.1"
+   ],
+   [
+    "inline__drop_order_replacing_a_box_field_names_the_old_box",
+    "mark-without-text",
+    "header",
+    "hdr:pair(c).1"
+   ],
+   [
+    "inline__drop_order_returned_reference_can_select_either_caller_place",
+    "mark-without-text",
+    "header",
+    "hdr:whichever(one,_two,_c).0"
+   ],
+   [
+    "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+    "arrow-backtracks",
+    "s@b3_p0>v@b3_p0@L1:arrow:move",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_2",
+    "arrow-backtracks",
+    "y>xs@L2:arrow:move",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+    "arrow-backtracks",
+    "new>xs@L9:arrow:move",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "child.name@L17-19:branch_line:full_privilege_gray",
+    "2 lines part at (400.0, 605.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "child.name@L18-20:line:full_privilege_gray",
+    "2 lines meet at (400.0, 695.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "fork-without-dot",
+    "found@L18-20:line:full_privilege_gray",
+    "2 lines meet at (1617.0, 695.0)"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "mark-without-text",
+    "header",
+    "hdr:what_child.parent.borrow_mut()_points_to"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.name@L17-18:line:partial_privilege",
+    "found along [], drawn along [(400.0, 605.0), (400.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.name@L19-20:branch_line:partial_privilege",
+    "found along [], drawn along [(425.0, 665.0), (425.0, 685.0), (400.0, 695.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L17-18:line:partial_privilege",
+    "found along [], drawn along [(283.0, 605.0), (283.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L18-19:line:partial_privilege",
+    "found along [], drawn along [(283.0, 635.0), (283.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child.parent@L19-20:line:partial_privilege",
+    "found along [], drawn along [(283.0, 665.0), (283.0, 695.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L17-18:line:partial_privilege",
+    "found along [], drawn along [(140.0, 605.0), (140.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L18-19:line:partial_privilege",
+    "found along [], drawn along [(140.0, 635.0), (140.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "child@L19-20:line:partial_privilege",
+    "found along [], drawn along [(140.0, 665.0), (140.0, 695.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "found@L17-18:line:partial_privilege",
+    "found along [], drawn along [(1617.0, 605.0), (1617.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "found@L19-20:branch_line:partial_privilege",
+    "found along [], drawn along [(1642.0, 665.0), (1642.0, 685.0), (1617.0, 695.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L17-18:line:partial_privilege",
+    "found along [], drawn along [(70.0, 605.0), (70.0, 635.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L18-19:line:partial_privilege",
+    "found along [], drawn along [(70.0, 635.0), (70.0, 665.0)]"
+   ],
+   [
+    "learner__rc_weak_parent",
+    "pointer-misses",
+    "parent@L19-20:line:partial_privilege",
+    "found along [], drawn along [(70.0, 665.0), (70.0, 695.0)]"
+   ],
+   [
+    "place_without_column",
+    "mark-without-text",
+    "header",
+    "hdr:v.last_mut().unwrap().name"
+   ],
+   [
+    "refcell_deref_assign_move",
+    "mark-without-text",
+    "header",
+    "hdr:what_cell.borrow_mut()_points_to"
+   ]
+  ]
+ },
+ "focus drawing_routes": {
+  "before": {
+   "pages": 32,
+   "arrows": 387,
+   "hops": 5,
+   "issues": {
+    "event-without-dot": 33,
+    "dot-on-another-row": 87,
+    "triangle-false": 5,
+    "way-broken": 16,
+    "way-impossible": 19,
+    "gone-looks-alive": 4,
+    "dot-without-event": 30,
+    "partly-wrong": 1,
+    "value-not-drawn": 1,
+    "triangle-missing": 1
+   }
+  },
+  "after": {
+   "pages": 32,
+   "arrows": 425,
+   "hops": 7,
+   "issues": {
+    "event-without-dot": 33,
+    "dot-on-another-row": 87,
+    "triangle-false": 5,
+    "way-broken": 12,
+    "way-impossible": 19,
+    "gone-looks-alive": 4,
+    "dot-without-event": 30,
+    "partly-wrong": 1,
+    "value-not-drawn": 1,
+    "triangle-missing": 1
+   }
+  },
+  "removed": [
+   [
+    "element_write_in_arm",
+    "way-broken",
+    "u@L27-30:line:full_privilege",
+    "runs on to u@L30-32:branch_line:full_privilege"
+   ],
+   [
+    "element_write_in_arm",
+    "way-broken",
+    "w@L19-22:line:full_privilege",
+    "runs on to w@L22-24:branch_line:full_privilege"
+   ],
+   [
+    "known_bugs__1642_projected_branch_writes",
+    "way-broken",
+    "values@L22-25:line:full_privilege",
+    "runs on to values@L23-25:branch_line:full_privilege_gray"
+   ],
+   [
+    "known_bugs__1686_pattern_else_lender",
+    "way-broken",
+    "v@L4-9:line:full_privilege",
+    "runs on to v@L6-9:branch_line:full_privilege_gray"
+   ]
+  ],
+  "added": []
+ },
+ "examples drawing": {
+  "before": {
+   "pages": 5,
+   "arrows": 78,
+   "hops": 2,
+   "issues": {
+    "line-loose": 6,
+    "bracket-loose": 2,
+    "pointer-misses": 13,
+    "mark-without-text": 14,
+    "move-unsaid": 1
+   }
+  },
+  "after": {
+   "pages": 5,
+   "arrows": 107,
+   "hops": 2,
+   "issues": {
+    "line-loose": 6,
+    "bracket-loose": 2,
+    "pointer-misses": 13,
+    "arrow-backtracks": 2,
+    "mark-without-text": 18,
+    "same-head": 1
+   }
+  },
+  "removed": [
+   [
+    "forms",
+    "move-unsaid",
+    "into a variable",
+    "x@b6_p1@L8:dot:acquire+move+no_drop+owner_go_out_of_scope: for x in values { v[0] = x; }"
+   ]
+  ],
+  "added": [
+   [
+    "choices",
+    "arrow-backtracks",
+    "b@b7_p2>v@b7_p2@L15:arrow:move",
+    "reverses X (opposite-side arrival)"
+   ],
+   [
+    "choices",
+    "arrow-backtracks",
+    "v@b6_p1>the_temporary_&mut_Vec<String>@L12:arrow:mutable_borrow",
+    "reverses X (opposite-side departure)"
+   ],
+   [
+    "choices",
+    "mark-without-text",
+    "header",
+    "hdr:what_(if_a_{_x_}_else_{_y_})_points_to"
+   ],
+   [
+    "references",
+    "mark-without-text",
+    "header",
+    "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p0"
+   ],
+   [
+    "references",
+    "mark-without-text",
+    "header",
+    "hdr:what_v.get_mut(i).unwrap()_points_to@b6_p1"
+   ],
+   [
+    "references",
+    "same-head",
+    "what v.get_mut(i).unwrap() points to",
+    "2 times"
+   ],
+   [
+    "unicode",
+    "mark-without-text",
+    "header",
+    "hdr:slot(a,_\"/*literal*/_&_<_>\").0"
+   ]
+  ]
+ },
+ "examples drawing_routes": {
+  "before": {
+   "pages": 7,
+   "arrows": 97,
+   "hops": 2,
+   "issues": {
+    "event-without-dot": 4,
+    "dot-on-another-row": 68,
+    "way-impossible": 5
+   }
+  },
+  "after": {
+   "pages": 7,
+   "arrows": 132,
+   "hops": 2,
+   "issues": {
+    "event-without-dot": 4,
+    "dot-on-another-row": 68,
+    "way-impossible": 5
+   }
+  },
+  "removed": [],
+  "added": []
+ }
+}

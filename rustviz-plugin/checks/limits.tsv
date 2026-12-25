@@ -62,6 +62,7 @@ src/checker/rows.rs	0	0
 src/checker/session.rs	0	1
 src/checker/signature.rs	0	0
 src/checker/source.rs	0	0
+src/checker/source/destinations.rs	0	0
 src/checker/source/forks.rs	0	0
 src/checker/temporaries.rs	0	0
 src/checker/tokens.rs	0	0

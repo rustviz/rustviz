@@ -1,0 +1,62 @@
+{
+ "all Drop": [
+  99,
+  7
+ ],
+ "unwind Drop": [
+  56,
+  7
+ ],
+ "normal Drop": [
+  43,
+  6
+ ],
+ "said": [
+  42,
+  6
+ ],
+ "rejected empty claim": [
+  42,
+  6
+ ],
+ "rejected empty hover": [
+  42,
+  6
+ ],
+ "rejected other place": [
+  42,
+  6
+ ],
+ "place temporary": [
+  36,
+  6
+ ],
+ "said / temporary": [
+  36,
+  6
+ ],
+ "place argument": [
+  4,
+  3
+ ],
+ "said / argument": [
+  4,
+  3
+ ],
+ "place local": [
+  3,
+  2
+ ],
+ "said / local": [
+  2,
+  1
+ ],
+ "hidden Desugaring(ForLoop)": [
+  1,
+  1
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  1,
+  1
+ ]
+}
