@@ -448,10 +448,11 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             // Replacing a Box and leaving its scope both release the
             // allocation. The payload can already have moved in either case.
             for (&owner,method) in &drop.destructors {
-                if method.frequency==Frequency::Never || !incoming(owner).all(|v|v.present && !v.absent) {continue}
+                if method.frequency==Frequency::Never || !incoming(owner).any(|v|v.present) {continue}
                 let Some(slot)=drop.payload(&pointees,owner) else {continue};
                 if incoming(slot).any(|v|v.partial) {
-                    if t.separate_fields(drop,slot,&inputs) {opened.insert(owner);}
+                    if incoming(owner).all(|v|v.present && !v.absent) &&
+                        t.separate_fields(drop,slot,&inputs) {opened.insert(owner);}
                 } else if let Some(contents)=t.remaining(drop,slot,&inputs) {
                     payloads.insert(owner,contents);
                 }
@@ -499,7 +500,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                         }
                     }
                 }
-                let contents=if frequency==Frequency::Always {payloads.remove(&s)} else {None};
+                let contents=if frequency==Frequency::Never {None} else {payloads.remove(&s)};
                 effects.push(DropSite {at:n,place:s,jump,inputs:inputs.clone(),frequency,lost,contents,
                     variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
@@ -777,7 +778,10 @@ impl Table {
         if !values().any(|v|v.absent) {return None}
         if !values().any(|v|v.present) {
             let moved=self.whole_moves(slot,inputs);
-            if moved.is_empty() || moved.iter().any(|m|m.operand!=slot) {return None}
+            // Moving the Box itself also takes its contents. Require
+            // a direct move on at least one path to distinguish an
+            // emptied Box from a binding moved whole on every path.
+            if !moved.iter().any(|m|m.operand==slot) {return None}
             return Some(Contents {slot,frequency:Frequency::Never,moved});
         }
         // To say the value may be dropped, there must be a drop

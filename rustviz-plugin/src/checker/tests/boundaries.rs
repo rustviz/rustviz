@@ -4133,3 +4133,23 @@ fn a_named_sibling_keeps_a_conditional_variant_from_standing_for_the_record() {
         assert_eq!(scope_words(t,var(t,"f")),["f goes out of scope. The String that f.other owned is dropped here."]);
     });
 }
+
+#[test]
+fn moving_a_replacement_also_takes_its_payload_to_the_caller() {
+    for (fixture,body) in [
+        ("rv3_issues/1787_box_emptied_return_if","returns_other"),
+        ("rv3_issues/1743_return_if_rebox","f"),
+    ] {
+        in_body(fixture,body,|t| {
+            let b=var(t,"b");
+            let c=t.cleanup.iter().find(|c|c.place==b && c.frequency==Frequency::Sometimes &&
+                !t.destruction[&c.at].replaced).unwrap();
+            let v=c.contents_of(b).unwrap();
+            assert_eq!(v.frequency,Frequency::Never);
+            assert!(v.moved.iter().any(|m|m.operand==b));
+            assert!(v.moved.iter().any(|m|m.operand==v.slot));
+            let words=scope_words(t,b);
+            assert!(words.iter().any(|x|x.contains("The value inside b moved on L3 or L5, so it owns nothing to drop.")),"{words:?}");
+        });
+    }
+}

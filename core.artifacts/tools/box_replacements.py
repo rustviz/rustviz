@@ -127,20 +127,22 @@ def inspect(q, calls, stats):
             assert len(shown) == len(marked)
             shape = ("Always" if any(e["frequency"] == "Always" for e in marked) else
                      "Sometimes" if marked else "Never")
-            # On a one-line return the scope also ends on that dot.
-            # Keep that independent positive and require its own
-            # compiler site, listing it separately for follow-up.
+            # Combined return dots also have a scope end. Require a
+            # separate cleanup and the movement proof for its payload.
             ends = [(r, r["data"]["Event"]["what"]["Leaves"])
                     for name, r in hits if name == mid and "Cleanup" in r["fact"]
                     and "Leaves" in r["data"].get("Event", {}).get("what", {})]
             if ends and shape == "Never":
-                assert all(value["then"] == "IfPresent" and w["locations"][r["at"]] != at
-                           and not w["cleanup"][r["fact"]["Cleanup"]]["replaced"] for r, value in ends)
-                assert all(r.get("forks") for r, _ in ends)
-                assert any("DroppedIfThere" in z["claim"] for z in claims)
-                assert all("dropped" not in line["text"] for line in bullets if "out of scope" not in line["text"])
-                assert shapes[mid] == dots[mid]["falls"] == "Sometimes"
-                stats["separate scope triangle to review"] += 1
+                for r, value in ends:
+                    exit_site = w["cleanup"][r["fact"]["Cleanup"]]
+                    assert w["locations"][r["at"]] != at and not exit_site["replaced"]
+                    assert exit_site["contents"]["frequency"] == "Never" and not r.get("forks")
+                    assert "Moved" in value["then"] and value["part"]["place"] == exit_site["contents"]["place"]
+                    assert any(z["claim"].get("PartMoved") == dict(what=value["part"], **value["then"]["Moved"])
+                               for z in claims)
+                assert all("dropped" not in line["text"] for line in bullets)
+                assert "dropped" not in text and shapes[mid] == dots[mid]["falls"] == "Never"
+                stats["separate empty scope"] += 1
             else:
                 assert shapes[mid] == dots[mid]["falls"] == shape, (mid, shape, shapes[mid], text)
                 if not marked:

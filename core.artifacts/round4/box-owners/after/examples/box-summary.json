@@ -1,0 +1,63 @@
+{
+ "programs": 1,
+ "calls": 11,
+ "states": {
+  "payload absent": 6,
+  "owner may be absent": 4,
+  "payload conditional": 1
+ },
+ "owners": {
+  "argument": 10,
+  "local": 1
+ },
+ "split": [
+  [
+   [
+    "owner may be absent",
+    "no payload drop",
+    "replacement"
+   ],
+   1
+  ],
+  [
+   [
+    "owner may be absent",
+    "no payload drop",
+    "scope"
+   ],
+   1
+  ],
+  [
+   [
+    "owner may be absent",
+    "payload drop",
+    "scope"
+   ],
+   2
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "replacement"
+   ],
+   5
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "scope"
+   ],
+   1
+  ],
+  [
+   [
+    "payload conditional",
+    "payload drop",
+    "scope"
+   ],
+   1
+  ]
+ ]
+}

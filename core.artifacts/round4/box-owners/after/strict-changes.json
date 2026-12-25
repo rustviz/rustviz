@@ -1,0 +1,22 @@
+{
+ "paired dot IDs": 3,
+ "identical after pairing": 327353,
+ "before": {
+  "confirmed": 312363,
+  "contradicted": 12379,
+  "undecided": 2615
+ },
+ "after": {
+  "confirmed": 312363,
+  "contradicted": 12379,
+  "undecided": 2615
+ },
+ "removed": {
+  "confirmed/drop/stillmaybe/": 1,
+  "undecided/drop/stillmaybe/": 3
+ },
+ "added": {
+  "confirmed/drop/stillmaybe/": 1,
+  "undecided/unread//": 3
+ }
+}

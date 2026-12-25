@@ -1,0 +1,181 @@
+{
+  "counts": {
+    "avoiding path": [
+      4,
+      1
+    ],
+    "certain sign on companion": [
+      16,
+      1
+    ],
+    "change of join True to False": [
+      22,
+      1
+    ],
+    "evaluation bindings checked before projection": [
+      17,
+      1
+    ],
+    "evaluation no avoiding path": [
+      64,
+      1
+    ],
+    "evaluation operation with joined inputs": [
+      2,
+      1
+    ],
+    "evaluation several instructions False": [
+      11,
+      1
+    ],
+    "evaluation visits checked against the compiler": [
+      64,
+      1
+    ],
+    "from row True to operation False": [
+      4,
+      1
+    ],
+    "no avoiding path": [
+      60,
+      1
+    ],
+    "rejected added may": [
+      126,
+      1
+    ],
+    "several instructions False": [
+      11,
+      1
+    ],
+    "unprojected scope": [
+      31,
+      1
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "owners",
+        [
+          1,
+          17,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}",
+              "{\"Into\":\"drop\"}",
+              "Move"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "change of join True to False": [
+      [
+        "owners",
+        [
+          [
+            "{\"Access\":{\"at\":2,\"index\":1}}",
+            null
+          ],
+          2,
+          2
+        ]
+      ]
+    ],
+    "evaluation no avoiding path": [
+      [
+        "owners",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation several instructions False": [
+      [
+        "owners",
+        [
+          1,
+          24,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "from row True to operation False": [
+      [
+        "owners",
+        [
+          [
+            "{\"Access\":{\"at\":5,\"index\":1}}",
+            null
+          ],
+          17,
+          5
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "owners",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "owners",
+        [
+          1,
+          8,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "owners",
+        [
+          "b@b3_p0@L8:dot:no_drop+owner_go_out_of_scope",
+          [
+            "{\"Scope\":[19,1]}",
+            null
+          ],
+          "b goes out of scope. The value inside b moved on L2 or L5, so it owns nothing to drop.",
+          8
+        ]
+      ]
+    ]
+  },
+  "files": 1
+}
