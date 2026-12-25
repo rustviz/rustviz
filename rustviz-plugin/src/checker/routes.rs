@@ -101,16 +101,19 @@ struct Index<'a> {
     fields:BTreeMap<PlaceId,Slot>,
 }
 
-/// Follow the definition, including subplaces split out of aggregates.
-/// This is the same frontier for an operand, a loan and a call receipt.
+/// Follow the definition, including projected stores into hidden temporaries
+/// and subplaces split out of aggregates. This is the same frontier for an
+/// operand, a loan and a call receipt.
 fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],temps:&Temporaries,uses:&[Uses])
     -> (Vec<Vec<Input>>,BTreeMap<Point,Vec<Way>>) {
     let mut readers=vec![vec![];steps.len()];
     let mut pending=BTreeMap::<Point,Vec<Way>>::new();
     for (s,access) in uses.iter().enumerate() {
-        if !temps.hidden(&vars[s]) || access.inputs.is_empty() {continue}
+        if !temps.hidden(&vars[s]) || vars[s].guard_of.is_some() || access.inputs.is_empty() {continue}
         for &n in &access.stores {
-            if steps[n].dest()!=Some(s) {continue}
+            let Some(dst)=steps[n].dest() else {continue};
+            if vars[dst].root()!=s || !temps.hidden(&vars[dst]) {continue}
+            let written=&vars[dst].key.projection;
             // Reaching a gap ends a leg. The two kinds of independent
             // temporary (drop or sole holder) have already stopped the
             // route at the store. A pending operand with no column of
@@ -126,12 +129,15 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
                 let mut stop=false;
                 for (index,u) in steps[q].uses.iter().enumerate() {
                     if vars[u.slot].root()!=s {continue}
+                    let proj=&vars[u.slot].key.projection;
+                    let covers=written.starts_with(proj);
                     match u.op {
-                        Operation::Begin|Operation::Close|Operation::Store if u.slot==s=>stop=true,
-                        Operation::Drop if access.drops.contains(&q)=>stop=true,
-                        Operation::Copy|Operation::Move|Operation::Borrow=>{
+                        Operation::Begin|Operation::Close if u.slot==s => stop=true,
+                        Operation::Store if covers => stop=true,
+                        Operation::Drop if access.drops.contains(&q) => stop=true,
+                        Operation::Copy|Operation::Move|Operation::Borrow => {
                             readers[n].push(Input {at:q,index});
-                            stop|=u.op==Operation::Move && u.slot==s;
+                            stop|=u.op==Operation::Move && covers;
                         }
                         _=>{}
                     }
@@ -313,11 +319,16 @@ impl Index<'_> {
 
     fn channel(&self,store:Point,slot:Slot,track:&mut Track) -> Option<Input> {
         let v=&self.vars[slot];
-        if !self.temporaries.hidden(v) || v.parent.is_some() || v.guard_of.is_some() {return None;}
+        if !self.temporaries.hidden(v) || self.vars[v.root()].guard_of.is_some() {return None;}
+        // Combine the store's own projection inside `root` with `track`
+        // so stores into a projected hidden place (e.g. `(*_box).1.0.0`)
+        // match subsequent reads of the enclosing hidden place.
+        let mut combined=track.clone();
+        combined.prepend(&self.vars[slot].key.projection);
         // Looking at a discriminant or a length does not consume a
         // component. Follow its unique transfer, including a reborrow
         // of a projection through an intermediate reference.
-        let path=track.parts();
+        let path=combined.parts();
         let mut take=None;
         for &input in &self.readers[store] {
             let op=self.steps[input.at].uses[input.index];
@@ -334,7 +345,8 @@ impl Index<'_> {
             if take.replace((input,consumed,wrapped)).is_some() {return None}
         }
         let (input,consumed,wrapped)=take?;
-        track.advance(consumed,wrapped);
+        combined.advance(consumed,wrapped);
+        *track=combined;
         Some(input)
     }
 }

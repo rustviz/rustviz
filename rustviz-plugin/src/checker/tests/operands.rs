@@ -117,3 +117,47 @@ fn repeat_array_routes_to_destination() {
             && matches!(a.what, What::Copy)));
     });
 }
+
+#[test]
+fn projected_hidden_temp_store_routes_to_call() {
+    use crate::drawing::{End, What};
+    with("vec_macro_moves", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for name in ["s", "t", "w", "m"] {
+            let col = pic.columns.iter().position(|c| c.slot == var(t, name)).unwrap();
+            let arrow = pic.arrows.iter().find(|a| matches!(a.from, End::Dot(c, _) if c == col)
+                && matches!(a.to, End::Call(_))
+                && matches!(a.what, What::Move));
+            assert!(arrow.is_some(), "missing move arrow to vec! for {name}");
+            let text = arrow.unwrap().mark.text().words();
+            assert!(text.contains("vec!"), "{name}: {text}");
+        }
+    });
+    in_body("vec_macro_moves", "wrap", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let q = pic.columns.iter().position(|c| c.slot == var(t, "q")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == q)
+            && matches!(a.to, End::Call(_))
+            && matches!(a.what, What::Move)));
+    });
+    with("assign_branch_holder_1455", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let r = pic.columns.iter().position(|c| c.slot == var(t, "r")).unwrap();
+        let b = pic.columns.iter().position(|c| c.slot == var(t, "b")).unwrap();
+        for (name, col) in [("r", r), ("b", b)] {
+            let has = pic.columns[col].dots.iter().any(|d| d.causes.iter().any(|c|
+                c.sign.as_ref().is_some_and(|s| s.name == "vec!")));
+            assert!(has, "missing vec! borrow sign for {name}");
+        }
+    });
+    // Captured bindings live at projections of the hidden closure environment `_1`,
+    // so stores into them must stop at the visible capture rather than routing through `_1`.
+    in_body("learner/threads_scope_two_readers", "main::{closure#0}::{closure#1}", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let n = pic.columns.iter().position(|c| c.slot == var(t, "n")).unwrap();
+        let best = pic.columns.iter().position(|c| c.slot == var(t, "best")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == n)
+            && matches!(a.to, End::Dot(c, _) if c == best)
+            && matches!(a.what, What::Copy)));
+    });
+}
