@@ -30,10 +30,12 @@ def endings(m):
             if "End" in what:
                 end = what["End"]
                 last = end["last"]
+                branch = end["branch"]
                 loan = end["loan"]
             elif "Back" in what.get("Transfer", {}):
                 end = what["Transfer"]["Back"]
-                last = end["from"]["value"]
+                cause = end["from"]["value"]
+                last, branch = (cause["last"], cause["branch"]) if isinstance(cause, dict) and "last" in cause else (cause, end["branch"])
                 loan = end["to"]["value"]
             else:
                 continue
@@ -43,7 +45,7 @@ def endings(m):
                 may,
                 loan["how"],
                 encode(None if may else last),
-                not may and end["branch"],
+                not may and branch,
             )
             rows[(key, loan.get("loan"))].update(
                 encode(x) for x in [loan["what"], *loan.get("also", [])]

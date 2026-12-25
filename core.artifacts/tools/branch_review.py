@@ -53,7 +53,8 @@ def compare(mark, page, body, key):
             entry = dict(point=n, locations=w["locations"][n], mark=cause)
             if "End" in cause["fact"]:
                 back = cause["data"]["Event"]["what"]["Transfer"]["Back"]
-                assert back["branch"]
+                val = back["from"]["value"]
+                assert val["branch"] if isinstance(val, dict) and "branch" in val else back["branch"]
                 place = back["to"]["value"]
                 loan = place["loan"]
                 e = cause["way"]

@@ -27,7 +27,10 @@ def back_no_reason(r):
     loans=[]
     for b,c in cases(r):
         a=c['data'].get('Event',{}).get('what',{}).get('Transfer',{}).get('Back')
-        if not a or a['from']['value'] is not None:return
+        if not a:return
+        val=a['from']['value']
+        last=val['last'] if isinstance(val,dict) and 'last' in val else val
+        if last is not None:return
         src,dst=a['from']['at'],a['to']['at']
         if not ('Column' in src and 'Column' in dst):return
         loans.append([b,c['fact'],src,dst])

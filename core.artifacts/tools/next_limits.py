@@ -30,6 +30,11 @@ class Gaps:
         }
         self.loans = {(s, key(at)): group for s, at, label, group, *_ in t["states"]}
         self.slots = t["slots"]
+        self.leaving = defaultdict(list)
+        for s, _joins, paths in w.get("joins", ()):
+            for path in paths:
+                for a, _b, what, at, _ in path[-1]:
+                    self.leaving[s, a].append(key(at) if what == "here" else None)
         incoming = defaultdict(set)
         self.next = defaultdict(list)
         self.pred = incoming
@@ -86,11 +91,14 @@ class Gaps:
         row = row if self.positioned else None
         r = self.w["releases"][i]
         s, place = self.slots[i]
-        stops = self.first(r["edge"])
-        if not stops:
-            return "no gap", [], None
         if s is None:
-            return "no column", stops, None
+            return "no column", [], None
+        stretches = self.leaving.get((s, row))
+        if not stretches:
+            return "no stretch", [], None
+        if any(at is None for at in stretches):
+            return "away or inside", [], None
+        stops = sorted(set(stretches))
         if any((s, at, row) not in self.states for at in stops):
             return "error unaccounted gap", stops, None
         labels = [self.states[s, at, row] for at in stops]
@@ -105,10 +113,9 @@ class Gaps:
         loans = {l for at in stops for l in self.loans[s, at]}
         if c["loan"] not in loans:
             return "error missing active loan", stops, None
-        if r["loan"] in loans:
-            return "same loan on other way", stops, None
-        if any(not self.continues(r["edge"], at, loan) for loan in loans for at in stops):
-            return "no common way", stops, None
+        continuing = set(r["cause"]["continuing"])
+        if any(not continuing.intersection(self.loans[s, at]) for at in stops):
+            return "no continuing loan", stops, None
         return "limit", stops, (words, said)
 
 
@@ -130,8 +137,8 @@ def is_end(event, claim):
     if "Transfer" in event:
         back=event["Transfer"]["Back"]
         loan=back["to"]["value"]
-        last=back["from"]["value"]
-        branch=back["branch"]
+        cause=back["from"]["value"]
+        last,branch=(cause["last"],cause["branch"]) if isinstance(cause,dict) and "last" in cause else (cause,back["branch"])
     else:
         loan=event["End"]["loan"]
         last=event["End"]["last"]
