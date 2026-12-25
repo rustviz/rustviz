@@ -211,6 +211,16 @@ impl Table {
         std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
+    /// The enclosing place whose tenure bounds a projected field's tenure.
+    /// Captures inside a closure body and static items are their own roots.
+    fn enclosing_owner(&self, slot: Slot) -> Option<Slot> {
+        let v = &self.vars[slot];
+        if v.captured == Some(slot) || v.static_item() || v.storage == Storage::Indirect {
+            return None;
+        }
+        v.parent
+    }
+
     pub fn live(&self,slot:Slot,n:Point)->bool {
         self.flow.local_live(slot,n) && !self.relations.cleanup_only.contains(&(n,slot))
     }
@@ -297,6 +307,11 @@ impl Table {
         // after which to retire this parameter's line.
         let incoming=v.storage==Storage::Argument && v.parent.is_none() &&
             self.routes.uses[slot].inputs.is_empty() && self.routes.uses[slot].stores.is_empty();
+        // A join with a spent incoming edge is itself spent, even if the
+        // other arm never stored a tracked reference in `history.references`.
+        let spent_join: Vec<bool> = g.nodes.iter().map(|node| {
+            node.before.len() > 1 && node.before.iter().any(|&e| intervals[e].state.spent())
+        }).collect();
         for (i,edge) in g.edges.iter().enumerate() {
             let future = &future[edge.to];
             let a = &mut intervals[i];
@@ -306,12 +321,27 @@ impl Table {
             let in_use = incoming || live || !a.state.limits.is_empty();
             a.needed = in_use || future.store && !a.state.value.whole();
             a.tenure=if a.state.spent() ||
-                (!in_use && future.expires && !a.state.carries.is_empty() && a.state.value.whole()) {
+                (a.state.value.whole() &&
+                    (spent_join[edge.to] || !in_use && future.expires && !a.state.carries.is_empty())) {
                 Tenure::Spent
             } else if !a.needed && v.ty.reference.is_some() { Tenure::AfterUse }
             else { Tenure::Within };
             a.until_new = !a.state.value.whole() && future.assigned;
             a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref()).cloned();
+        }
+        // A projected field cannot outlive an enclosing reference's last
+        // use or an enclosing borrow-carrying holder's invalidation.
+        if let Some(parent) = self.enclosing_owner(slot) {
+            let outer = self.intervals(parent);
+            for (a, p) in intervals.iter_mut().zip(&outer) {
+                if a.tenure == Tenure::Within {
+                    match p.tenure {
+                        Tenure::Spent => a.tenure = Tenure::Spent,
+                        Tenure::AfterUse if a.mode().is_none() => a.tenure = Tenure::AfterUse,
+                        _ => {}
+                    }
+                }
+            }
         }
         intervals
     }

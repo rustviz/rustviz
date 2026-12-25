@@ -61,6 +61,9 @@ pub(crate) struct Relations {
     /// What a fresh store receives, also when no further use keeps it
     /// live. The destination can have a different type from the source.
     pub assigned: Vec<Vec<usize>>,
+    /// Locals whose type contains an origin reachable from this tracked
+    /// loan's origin in rustc's outlives constraints.
+    pub loan_holders: Vec<Vec<Local>>,
 }
 
 impl Relations {
@@ -141,7 +144,7 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
                       steps: &[Step], loans: &[Borrow], flow: &Flow) -> Relations {
     let size = g.nodes.len();
     let mut rel = Relations { kills: vec![vec![]; size], invalidates: vec![vec![]; size], kept: vec![vec![]; size], tied: vec![vec![]; size],
-        assigned: vec![vec![]; size], ..Default::default() };
+        assigned: vec![vec![]; size], loan_holders: vec![vec![]; loans.len()], ..Default::default() };
     let (Some(input), Some(table)) = (raw.input_facts.as_deref(), raw.location_table.as_ref()) else { return rel };
     if loans.is_empty() { return rel; }
     // Add labels only for reference values outside rustc's conflict set.
@@ -184,6 +187,17 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     // hand, are required to have the same lifetime.
     let sccs=raw.region_inference_context.constraint_sccs();
     let class=|r|sccs.scc(Origin::from_usize(r).into());
+    for loan in loans {
+        if !loan.tracked || loan.how.is_none() { continue; }
+        let reaches = constraints.from(loan.region);
+        let mut holders = BTreeSet::new();
+        for &(local, origin) in &input.use_of_var_derefs_origin {
+            if reaches.contains_key(&origin.index()) {
+                holders.insert(local);
+            }
+        }
+        rel.loan_holders[loan.id] = holders.into_iter().collect();
+    }
     // Rustc's local liveness includes Drop of a struct with a String
     // field. Polonius distinguishes a later read of that struct from
     // the specific lifetimes needed to destroy it.

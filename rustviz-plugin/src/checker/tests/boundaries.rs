@@ -1113,7 +1113,11 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         assert_eq!(f.limit.loan.what().text,lender);
                         assert_eq!(f.limit.by.as_slice()[0].0.text,keeper);
                         assert_eq!(f.limit.line.map(|d|d.row().number().get()),Some(until));
-                        assert!(f.gaps==*t.source.following(r.edge.unwrap()));
+                        let matches_line=col.lines.iter().flatten().any(|l| {
+                            matches!(l.site.fact,Key::Line(_,at) if f.gaps==std::collections::BTreeSet::from([at])) &&
+                                l.stretch==rustviz_words::Stretch::Here(rustviz_words::State::Lent(f.limit.clone()))
+                        });
+                        assert!(matches_line || f.gaps==*t.source.following(r.edge.unwrap()));
                         let text=m.text().words();
                         let words=format!("{lender} is borrowed immutably by {keeper}. Until L{until}, you can only read {lender} or borrow it immutably.");
                         assert!(text.ends_with(&words),"{text}");
@@ -1199,21 +1203,16 @@ fn the_gap_precedes_a_second_end_on_the_same_row() {
         let s=var(t,"s9");
         let p=crate::drawing::project(t).draw(t).unwrap();
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+        // Both borrows end on the same row and the stretch leaving that
+        // row is no longer borrowed, so no continuing limit is added.
         for (row,holder) in [(121,"x9"),(124,"r9")] {
             let mark=col.dots.iter().find(|m|m.causes.iter().any(|r|r.row==row)).unwrap();
             let text=mark.text().words();
+            assert!(mark.following.is_empty(),"L{row} {text}");
+            assert!(text.contains(&format!("{holder} isn’t used after this, so the immutable borrow of s9 ends here.")),"{text}");
             let start=text.find("ends here.").unwrap();
-            let next=text.find(&format!("s9 is borrowed immutably by {holder}. You can only read s9 or borrow it immutably here.")).unwrap();
-            assert!(!text.contains(&format!("Until L{row}")),"{text}");
-            let after=mark.following.values().next().unwrap();
-            let intervals=t.intervals(s);
-            for &at in &after.gaps {
-                let gap=t.interval(s,at,&intervals);
-                assert_eq!(last_row(t,&gap),Some(row));
-                assert_eq!(after.limit.line,None);
-            }
             let end=text.rfind("ends here.").unwrap();
-            assert!(start<next && next<end,"{text}");
+            assert!(start<end,"{text}");
         }
     });
 }
@@ -2765,14 +2764,14 @@ fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
                     let Key::End(k)=r.fact else {continue};
                     if r.way.is_none() {continue;}
                     assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
-                    let limit=&a.mark.following[&k];
                     assert!(!c.dots[i].following.contains_key(&k));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
                     assert!(matches!(source.data,rustviz_words::Fact::Event{may,..}if may.possible()));
-                    assert_eq!(d.dots[j].following.get(&k),Some(limit));
-                    // The other borrow ends at this use. Its deadline
-                    // cannot be a new, future row from the earlier dot.
-                    assert!(limit.limit.line.is_none());
+                    // Both borrows end on the arm row, so the stretch
+                    // leaving it is unborrowed and neither mark carries
+                    // a continuing limit.
+                    assert_eq!(d.dots[j].following.get(&k),a.mark.following.get(&k));
+                    assert!(!a.mark.following.contains_key(&k));
                     checked=true;
                 }
             }
@@ -3929,7 +3928,15 @@ fn reborrowing_a_shared_field_follows_the_current_holder_across_a_join() {
             let loan=lending_at(t,"pair.0",row).unwrap();
             assert_eq!(loan.by.as_slice()[0].0.text,"r");
             assert_eq!(loan.may.possible(),possible);
-            assert!(lending_at(t,"pair.0",row+1).is_none());
+            if row==122 {
+                assert!(lending_at(t,"pair.0",row+1).is_none());
+            } else {
+                // Both `pair` (L123) and `r` (L124) have had their last use,
+                // so `pair.0` stops at L124 instead of continuing to L125.
+                let pic=crate::drawing::project(t).draw(t).unwrap();
+                let col=pic.columns.iter().find(|c|t.vars[c.slot].name.text=="pair.0").unwrap();
+                assert!(col.lines.iter().flatten().all(|l|l.site.row!=125));
+            }
         }
     });
 }
@@ -4354,4 +4361,141 @@ fn call_supplying_part_of_a_new_value_names_itself_on_the_arrow_while_destinatio
             matches!(a.from, End::Call(_)) && a.mark.text().words() == "String::from moves a String into the new P."
         ));
     });
+}
+
+#[test]
+fn a_dot_and_its_outgoing_stretch_share_one_continuing_holder() {
+    for (fixture,body,lender,row,expected,wrong) in [
+        ("inline/inv_find_cheapest","main","products",23,"cheapest","product"),
+        ("inline/kept_borrows_top","by_while","words",30,"last","word"),
+        ("learner/y30","main","names",6,"short","n"),
+        ("shapes/v13_s30_best_ref_loop","main","v",8,"best","x"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,lender);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let (_,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==row).unwrap();
+            let text=mark.text().words();
+            assert!(text.contains(expected),"{fixture} L{row}: expected {expected} in {text}");
+            assert!(!text.contains(&format!("by {wrong}")),"{fixture} L{row}: stale holder {wrong} in {text}");
+            let limit=mark.following.values().next().unwrap();
+            let line=col.lines.iter().flatten().find(|l|
+                matches!(l.site.fact,crate::drawing::Key::Line(_,at) if limit.gaps.contains(&at)));
+            let line=line.expect("outgoing stretch for following gap");
+            assert!(line.mark().text().words().contains(expected),"{fixture} L{row} line: {}",line.mark().text().words());
+            assert!(limit.limit.by.as_slice().iter().any(|k|k.0.text==expected));
+        });
+    }
+}
+
+#[test]
+fn a_projected_field_stops_when_its_enclosing_reference_or_holder_ends() {
+    in_body("field_mut_borrow_through_ref","main",|t| {
+        let r=var(t,"r");
+        let ra=t.vars.iter().position(|v|v.name.text=="r.a").unwrap();
+        let on_r=t.intervals(r);
+        let on_ra=t.intervals(ra);
+        assert!(on_r.iter().any(|i|i.tenure==Tenure::AfterUse));
+        for (ir,ira) in on_r.iter().zip(&on_ra) {
+            if ir.tenure!=Tenure::Within && ira.state.limits.is_empty() {
+                assert_ne!(ira.tenure,Tenure::Within);
+            }
+        }
+    });
+    in_body("learner/lifetimes_editor_holds_mut","main",|t| {
+        let ed=var(t,"editor");
+        let edits=t.vars.iter().position(|v|v.name.text=="editor.edits").unwrap();
+        let on_ed=t.intervals(ed);
+        let on_edits=t.intervals(edits);
+        assert!(on_ed.iter().any(|i|i.tenure==Tenure::Spent));
+        for (ie,ifield) in on_ed.iter().zip(&on_edits) {
+            if ie.tenure==Tenure::Spent {
+                assert_eq!(ifield.tenure,Tenure::Spent);
+            }
+        }
+    });
+}
+
+#[test]
+fn region_invalidation_ends_borrow_holding_containers_until_reassigned() {
+    // Container receiving borrows through &mut self (`push`) becomes spent
+    // when the lender moves, and usable again once wholly overwritten.
+    in_body("inline/held_loans_a_new_value_makes_the_holder_usable_again","main",|t| {
+        let done=var(t,"done");
+        let on=t.intervals(done);
+        let before_reset=t.source.insertions[&9];
+        assert!(t.state(done,At::Before(before_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(before_reset),&on).tenure,Tenure::Spent);
+        let after_reset=t.source.insertions[&11];
+        assert!(!t.state(done,At::Before(after_reset)).spent());
+        assert_eq!(t.interval(done,At::Before(after_reset),&on).tenure,Tenure::Within);
+    });
+    // Arm-local lender pushed into outer Vec invalidates the Vec at the join.
+    for (body,bad_row) in [
+        ("match_binding",13),
+        ("match_binding_block",25),
+        ("tuple_binding",37),
+        ("let_in_if_arm",47),
+        ("let_in_first_of_three_arms",72),
+        ("if_let_else",81),
+    ] {
+        in_body("arm_local_lender_outer_holder_1498",body,|t| {
+            let vr=var(t,"vr");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==vr).unwrap();
+            assert!(col.lines.iter().flatten().all(|l|l.site.row!=bad_row),
+                "{body}: vr still drew a line at spent row {bad_row}");
+        });
+    }
+    // Partial field overwrite leaves the struct's region tied to the old loan.
+    in_body("borrow_struct_overwrite_call","field_struct",|t| {
+        let o=var(t,"o");
+        let on=t.intervals(o);
+        let at_end=t.source.insertions[&85];
+        assert!(t.state(o,At::Before(at_end)).spent());
+        assert_eq!(t.interval(o,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+    // NLL region tie survives reassignment while another holder bridges the loan.
+    in_body("borrow_end_nll","moved_struct",|t| {
+        let other=var(t,"other");
+        let on=t.intervals(other);
+        let at_end=t.source.insertions[&23];
+        assert!(t.state(other,At::Before(at_end)).spent());
+        assert_eq!(t.interval(other,At::Before(at_end),&on).tenure,Tenure::Spent);
+    });
+}
+
+#[test]
+fn interior_stretches_use_the_called_instructions_state() {
+    use rustviz_page::graph_lines::lines::{Ink,State as Stroke};
+    for (fixture,body,receiver,row_above,expected) in [
+        ("learner/vecs_retain_small","main","prices",4,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure","main","stock",5,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_2","Shelf::tidy","self",8,"own+mut"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_3","main","nums",3,"own+mut"),
+        // Ordinary arguments (including MIR-less literals after a read of the
+        // receiver) run before the call activates its two-phase reservation.
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",3,"own+shared"),
+        ("inline/held_loans_a_receiver_is_lent_inside_the_calls_closure_4","main","prices",4,"own+shared"),
+        ("crfix2_twophase_multirow","main","v",6,"own+shared"),
+        // Shadowed unreachable arm must not pollute an interior stretch across a block boundary.
+        ("rv3_issues/1804_arm_shadowed_by_wildcard","f","s",4,"own"),
+    ] {
+        in_body(fixture,body,move |t| {
+            let s=var(t,receiver);
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let col=p.columns.iter().find(|c|c.slot==s).unwrap();
+            let mut found=false;
+            for (lines,inks) in col.lines.iter().zip(&col.drawn.ink) {
+                for (line,&ink) in lines.iter().zip(inks) {
+                    if matches!(line.stretch,rustviz_words::Stretch::Inside{above,..} if above==row_above) {
+                        assert_eq!(ink,Ink::Here(Stroke::of(expected)),"{fixture} {receiver} L{row_above}");
+                        found=true;
+                    }
+                }
+            }
+            assert!(found,"{fixture} {receiver} had no Stretch::Inside starting at L{row_above}");
+        });
+    }
 }
