@@ -1,0 +1,217 @@
+{
+  "counts": {
+    "avoiding path": [
+      5,
+      1
+    ],
+    "certain sign on companion": [
+      7,
+      1
+    ],
+    "change of join True to False": [
+      5,
+      1
+    ],
+    "evaluation bindings checked before projection": [
+      17,
+      1
+    ],
+    "evaluation no avoiding path": [
+      53,
+      1
+    ],
+    "evaluation operation with joined inputs": [
+      3,
+      1
+    ],
+    "evaluation several instructions False": [
+      18,
+      1
+    ],
+    "evaluation visits checked against the compiler": [
+      48,
+      1
+    ],
+    "from row True to operation False": [
+      10,
+      1
+    ],
+    "member destruction": [
+      4,
+      1
+    ],
+    "no avoiding path": [
+      48,
+      1
+    ],
+    "rejected added may": [
+      89,
+      1
+    ],
+    "several instructions False": [
+      15,
+      1
+    ],
+    "several instructions True": [
+      3,
+      1
+    ],
+    "unprojected scope": [
+      49,
+      1
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "hidden",
+        [
+          1,
+          29,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "change of join True to False": [
+      [
+        "hidden",
+        [
+          [
+            "{\"Access\":{\"at\":2,\"index\":1}}",
+            null
+          ],
+          5,
+          2
+        ]
+      ]
+    ],
+    "evaluation no avoiding path": [
+      [
+        "hidden",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation several instructions False": [
+      [
+        "hidden",
+        [
+          1,
+          7,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "from row True to operation False": [
+      [
+        "hidden",
+        [
+          [
+            "{\"Cleanup\":2}",
+            4
+          ],
+          29,
+          3
+        ]
+      ]
+    ],
+    "member destruction": [
+      [
+        "hidden",
+        [
+          "b@b9_p0@L7:dot:owner_go_out_of_scope",
+          [
+            "{\"Member\":1}",
+            null
+          ],
+          "The String it owns is dropped here. b goes out of scope.",
+          7
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "hidden",
+        [
+          1,
+          4,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "hidden",
+        [
+          1,
+          7,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions True": [
+      [
+        "hidden",
+        [
+          1,
+          29,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "hidden",
+        [
+          "which@L26:dot:owner_go_out_of_scope",
+          [
+            "{\"Scope\":[15,2]}",
+            null
+          ],
+          "which goes out of scope.",
+          26
+        ]
+      ]
+    ]
+  },
+  "files": 1
+}

@@ -1,0 +1,46 @@
+{
+ "all Drop": [
+  27,
+  1
+ ],
+ "mark without explanation": [
+  17,
+  1
+ ],
+ "unwind Drop": [
+  14,
+  1
+ ],
+ "normal Drop": [
+  13,
+  1
+ ],
+ "place projection": [
+  13,
+  1
+ ],
+ "mark without explanation / projection": [
+  13,
+  1
+ ],
+ "all Box": [
+  10,
+  1
+ ],
+ "unwind Box": [
+  6,
+  1
+ ],
+ "normal Box": [
+  4,
+  1
+ ],
+ "place argument": [
+  4,
+  1
+ ],
+ "mark without explanation / argument": [
+  4,
+  1
+ ]
+}

@@ -1,0 +1,76 @@
+    Finished `test` profile [unoptimized] target(s) in 0.21s
+     Running tests/drawing.rs (target/debug/deps/drawing-3212fa9920a7f9b5)
+
+running 1 test
+same-head              130 times on 46 programs  a column has another's name
+id-wrong               138 times on 46 programs  two marks of one id
+id-wrong               138 times on 46 programs  a dot that tells something doesn't name its event
+colour-missing         136 times on 46 programs  a column has a number without a colour
+colour-fixed           138 times on 46 programs  a dot is always red
+size-negative          138 times on 46 programs  a dot of a size below nothing
+texts-withheld          46 times on 46 programs  the texts of the code panel couldn't be checked
+inner-name             138 times on 46 programs  a text says `Anonymous resource`
+mark-unlisted          138 times on 46 programs  a dot, a line or an arrow is drawn that no list has
+mark-omitted           134 times on 46 programs  an arrow is omitted from the painted timeline
+mark-omitted           122 times on 45 programs  a function call sign is omitted from the painted timeline
+state-misdrawn         115 times on 41 programs  a line of a value that is there is dashed as if it couldn't be used
+state-misdrawn          95 times on 38 programs  a line of a value that is gone looks alive
+wrong-height           138 times on 46 programs  a dot is drawn half a row too low
+wrong-height           138 times on 46 programs  a line is drawn one row too low
+row-misnumbered        138 times on 46 programs  a dot is on the row after the one it is listed on
+arrow-elsewhere         98 times on 42 programs  an arrow is drawn the wrong way round
+unknown-shape          137 times on 46 programs  a hollow stroke loses a rail
+unknown-shape          137 times on 46 programs  the sides of a hollow stroke lie too far apart
+unknown-shape            8 times on  4 programs  an incoming leg belongs to another variable
+unknown-shape            4 times on  3 programs  the last pen on a waiting line loses its dashes
+unknown-shape          138 times on 46 programs  a line in a style of its own
+unknown-shape          138 times on 46 programs  a dot is a square
+unknown-shape          138 times on 46 programs  a dot is moved by a transform
+line-loose             136 times on 46 programs  the dot at a line's end is missing
+fork-without-dot        42 times on 23 programs  the dot where a line parts is missing
+fork-without-dot        10 times on  6 programs  the dot where lines meet is missing
+lines-on-one-another   135 times on 46 programs  a line is on the column beside its own
+dots-on-one-spot       138 times on 46 programs  a dot is drawn twice
+tick-loose              18 times on  9 programs  a tick is half a row too low
+bracket-loose           61 times on 28 programs  a bracket ends between two rows
+pointer-misses           8 times on  4 programs  a pointer path leaves out a leg at a join
+pointer-misses          78 times on 31 programs  a pointer path cuts a corner
+pointer-misses         138 times on 46 programs  the last polyline is displaced
+pointer-misses         138 times on 46 programs  the last polyline is lost
+pointer-misses         137 times on 46 programs  the pointer finds a line beside where it is
+pointer-misses         137 times on 46 programs  the pointer finds nothing
+off-the-page            46 times on 46 programs  the figure is too narrow
+arrow-end-loose        126 times on 46 programs  an arrow is drawn between two rows
+arrow-through-dot       91 times on 36 programs  a dot is in the way of an arrow
+arrow-over-sign         91 times on 36 programs  a call sign is in the way of an arrow
+arrow-along-line       134 times on 46 programs  an arrow is laid along a line
+arrow-steep-at-dot      90 times on 42 programs  an arrow leaves its dot at 10° along its own column line
+arrows-too-close        91 times on 36 programs  two parallel shafts run 7 px apart (less than one shaft width of background)
+arrow-heads-overlap    134 times on 46 programs  two arrowheads pile onto one dot from nearly the same direction
+arrow-too-close-to-mark  90 times on 35 programs  a call sign stands only 3.5 px from an arrow shaft
+arrow-too-close-to-mark  91 times on 36 programs  a column header stands only 3.5 px from an arrow shaft
+arrow-bend-on-shaft     90 times on 35 programs  an arrow bends right on another arrow's shaft
+arrow-bend-on-shaft    100 times on 40 programs  an arrow crosses another shaft at a shallow 10° angle
+arrow-over-head        133 times on 45 programs  an arrow's shaft runs straight across another arrow's head
+arrow-over-head        134 times on 46 programs  two arrowheads touch within 0.5 px of each other
+arrow-backtracks       104 times on 42 programs  an arrow makes a pointless right-then-left hook mid-flight
+arrow-short-end-piece   78 times on 38 programs  an arrow bends 1 px behind its arrowhead base
+arrow-tour             120 times on 45 programs  an arrow detours past an outside column and back
+arrow-in-later-row     134 times on 46 programs  an arrow bends down over the next row
+arrows-on-one-shaft     91 times on 36 programs  an arrow is drawn twice
+arrows-read-as-one     119 times on 45 programs  an arrow starts right behind another's head
+tick-in-the-way         18 times on  9 programs  a call sign stands where a tick ends
+tick-in-the-way          4 times on  4 programs  a tick is on the side of its dot that an arrow uses
+sign-covered           118 times on 45 programs  a call sign beside a column is on its dot
+sign-covered           110 times on 44 programs  a raised call sign sits only 0.5 px clear of its dot
+sign-covered           132 times on 46 programs  two call signs are on one spot
+names-overlap          129 times on 46 programs  two columns are too close for their names
+move-unsaid             83 times on 39 programs  the arrow of a move is missing
+borrow-unsaid          113 times on 44 programs  the arrow or the call sign of a loan is missing
+mark-without-text      137 times on 46 programs  a line has lost its text
+mark-without-text      138 times on 46 programs  a dot has lost its text
+mark-without-text      134 times on 46 programs  an arrow has lost its text
+at most 654 MB of memory, 16 workers
+test each_rule_notices_its_damage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 27.76s
