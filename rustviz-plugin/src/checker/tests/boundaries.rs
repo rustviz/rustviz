@@ -3543,3 +3543,69 @@ fn the_sign_of_a_nested_operator_skips_comments_and_parens() {
         ]);
     });
 }
+
+#[test]
+fn an_intact_enum_field_is_one_value_on_the_selected_exit() {
+    use rustviz_words::Frequency as Rate;
+    for (name,blocks) in [("field",1),("capture::{closure#0}",1),("two_parts::{closure#0}",2),
+                          ("separate::{closure#0}",1),("nested::{closure#0}",1)] {
+        in_body("rare/intact_drop_fields",name,move|t|{
+            let glue=t.cleanup.iter().filter(|c|c.intact.is_some()).collect::<Vec<_>>();
+            assert_eq!(glue.len(),blocks,"{name} {:?}",t.cleanup);
+            let s=glue[0].intact.unwrap();
+            let member=&t.vars[s];
+            assert!(serde_json::to_value(&member.ty.spelling).unwrap().as_str().unwrap().starts_with("Option"),"{name} {member:?}");
+            assert_ne!(s,member.root());
+            assert_eq!(glue.iter().filter(|c|c.member).count(),1);
+            for c in glue {
+                assert_eq!(c.intact,Some(s));
+                assert!(c.jump.is_some() && c.in_parts);
+                assert_eq!(c.frequency,Frequency::Sometimes);
+                assert!(c.tested.iter().any(|(prefix,_,tags)|*prefix==s && tags.len()==2));
+                assert!(t.destruction[&c.at].parts.contains_key(&c.place));
+                assert!(member.key.contains(&t.vars[c.place].key));
+                assert!(!c.inputs.is_empty());
+                for &at in &c.inputs {assert!(t.flow.certainty(&t.graph,s,at).whole());}
+                match c.outcome.unwrap() {
+                    Outcome::InParts(Some(Rate::Always))=>assert!(c.member),
+                    Outcome::InParts(None)=>assert!(!c.member),
+                    other=>panic!("{name} {other:?}"),
+                }
+            }
+            crate::drawing::project(t).draw(t).unwrap();
+        });
+    }
+}
+
+#[test]
+fn an_untested_replacement_and_a_known_variant_part_at_a_written_fork() {
+    use rustviz_words::{ForkKind,Frequency as Rate};
+    for name in ["mixed","guarded"] {
+        in_body("rare/intact_drop_fields",name,move|t|{
+            let [c]=t.cleanup.iter().filter(|c|c.jump.is_none() && c.guarded && c.member &&
+                c.tested.len()==2).collect::<Vec<_>>()[..] else {panic!("{name} {:?}",t.cleanup)};
+            assert!(c.intact.is_none());
+            let Outcome::InParts(Some(Rate::Conditional(f)))=c.outcome.unwrap()
+                else {panic!("{name} {c:?}")};
+            assert!(matches!(f.kind,ForkKind::If|ForkKind::Guard|ForkKind::Match),"{f:?}");
+            assert_ne!(f.along[0],f.along[1]);
+            for to in f.along {assert!(t.source.forks.incoming[to].contains(&f.at));}
+            crate::drawing::project(t).draw(t).unwrap();
+        });
+    }
+}
+
+#[test]
+fn the_known_arm_keeps_only_its_surviving_field() {
+    use rustviz_words::Frequency as Rate;
+    in_body("rare/intact_drop_fields","selected",|t|{
+        let item=var(t,"item");
+        let [c]=t.cleanup.iter().filter(|c|c.jump.is_none() && c.subject().0==item && c.member)
+            .collect::<Vec<_>>()[..] else {panic!("{:?}",t.cleanup)};
+        assert_eq!(c.variants,Some(BTreeSet::from([0])));
+        assert!(c.intact.is_none());
+        assert!(matches!(c.outcome,Ok(Outcome::InParts(Some(Rate::Always)))));
+        assert_eq!(t.vars[c.place].key.projection,[Part::Downcast(0),Part::Field(1)]);
+        crate::drawing::project(t).draw(t).unwrap();
+    });
+}

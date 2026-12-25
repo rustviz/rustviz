@@ -1,0 +1,825 @@
+{
+ "control71t": {
+  "programs": 50,
+  "status": {
+   "compiler": 9,
+   "ok": 41
+  }
+ },
+ "control71a": {
+  "programs": 51,
+  "status": {
+   "compiler": 1,
+   "ok": 50
+  }
+ },
+ "control71e": {
+  "programs": 53,
+  "status": {
+   "ok": 53
+  },
+  "drops": {
+   "occurrences": [
+    59,
+    16
+   ],
+   "confirmed by second compiler dump": [
+    59,
+    16
+   ],
+   "destruction of field": [
+    49,
+    16
+   ],
+   "field": [
+    30,
+    10
+   ],
+   "exit Sometimes": [
+    27,
+    12
+   ],
+   "confirmed intact field": [
+    25,
+    12
+   ],
+   "on parent": [
+    25,
+    12
+   ],
+   "Sometimes to Always": [
+    8,
+    2
+   ],
+   "complete owner with internal glue": [
+    5,
+    1
+   ],
+   "exit Always": [
+    3,
+    3
+   ]
+  }
+ },
+ "targeted-71e": {
+  "programs": 177,
+  "status": {
+   "ok": 177
+  },
+  "drops": {
+   "occurrences": [
+    321,
+    129
+   ],
+   "confirmed by second compiler dump": [
+    309,
+    126
+   ],
+   "on parent": [
+    112,
+    54
+   ],
+   "destruction of field": [
+    91,
+    69
+   ],
+   "field": [
+    87,
+    65
+   ],
+   "confirmed through lowered pointer": [
+    10,
+    9
+   ],
+   "Sometimes to Always": [
+    3,
+    1
+   ],
+   "exit Sometimes": [
+    3,
+    3
+   ],
+   "exit Always": [
+    3,
+    3
+   ],
+   "confirmed intact field": [
+    2,
+    2
+   ],
+   "confirmed destructor call": [
+    2,
+    2
+   ]
+  }
+ },
+ "wideorig": {
+  "programs": 231,
+  "status": {
+   "compiler": 48,
+   "ok": 183
+  }
+ },
+ "wideb": {
+  "programs": 231,
+  "status": {
+   "compiler": 19,
+   "ok": 212
+  }
+ },
+ "widec": {
+  "programs": 231,
+  "status": {
+   "ok": 231
+  },
+  "drops": {
+   "occurrences": [
+    437,
+    197
+   ],
+   "confirmed by second compiler dump": [
+    437,
+    197
+   ],
+   "on parent": [
+    188,
+    119
+   ],
+   "destruction of field": [
+    155,
+    77
+   ],
+   "field": [
+    144,
+    77
+   ],
+   "Sometimes to Always": [
+    85,
+    71
+   ],
+   "confirmed intact field": [
+    72,
+    36
+   ],
+   "error replaced owner": [
+    72,
+    42
+   ],
+   "complete owner with internal glue": [
+    36,
+    21
+   ],
+   "exit Always": [
+    14,
+    14
+   ],
+   "exit Sometimes": [
+    13,
+    9
+   ]
+  }
+ },
+ "wided": {
+  "programs": 231,
+  "status": {
+   "ok": 231
+  },
+  "drops": {
+   "occurrences": [
+    437,
+    197
+   ],
+   "confirmed by second compiler dump": [
+    437,
+    197
+   ],
+   "on parent": [
+    188,
+    119
+   ],
+   "destruction of field": [
+    155,
+    77
+   ],
+   "field": [
+    144,
+    77
+   ],
+   "complete owner with internal glue": [
+    108,
+    63
+   ],
+   "Sometimes to Always": [
+    85,
+    71
+   ],
+   "confirmed intact field": [
+    72,
+    36
+   ],
+   "exit Always": [
+    14,
+    14
+   ],
+   "exit Sometimes": [
+    13,
+    9
+   ]
+  }
+ },
+ "widee": {
+  "programs": 231,
+  "status": {
+   "ok": 231
+  },
+  "drops": {
+   "occurrences": [
+    437,
+    197
+   ],
+   "confirmed by second compiler dump": [
+    437,
+    197
+   ],
+   "on parent": [
+    188,
+    119
+   ],
+   "destruction of field": [
+    155,
+    77
+   ],
+   "field": [
+    144,
+    77
+   ],
+   "complete owner with internal glue": [
+    108,
+    63
+   ],
+   "Sometimes to Always": [
+    85,
+    71
+   ],
+   "confirmed intact field": [
+    72,
+    36
+   ],
+   "exit Always": [
+    14,
+    14
+   ],
+   "exit Sometimes": [
+    13,
+    9
+   ]
+  }
+ },
+ "fixtures": {
+  "control71e": [
+   "case-000-0",
+   "case-000-1",
+   "case-000-2",
+   "case-000-3",
+   "case-000-4",
+   "case-001-0",
+   "case-001-1",
+   "case-001-2",
+   "case-001-3",
+   "case-001-4",
+   "case-010-0",
+   "case-010-1",
+   "case-010-2",
+   "case-010-3",
+   "case-010-4",
+   "case-011-0",
+   "case-011-1",
+   "case-011-2",
+   "case-011-3",
+   "case-011-4",
+   "case-100-0",
+   "case-100-1",
+   "case-100-2",
+   "case-100-3",
+   "case-100-4",
+   "case-101-0",
+   "case-101-1",
+   "case-101-2",
+   "case-101-3",
+   "case-101-4",
+   "case-110-0",
+   "case-110-1",
+   "case-110-2",
+   "case-110-3",
+   "case-110-4",
+   "case-111-0",
+   "case-111-1",
+   "case-111-2",
+   "case-111-3",
+   "case-111-4",
+   "intact_drop_fields",
+   "intact_fields",
+   "iter-00",
+   "iter-01",
+   "iter-02",
+   "iter-03",
+   "iter-04",
+   "iter-05",
+   "iter-07",
+   "iter-08",
+   "nested",
+   "p_003589",
+   "variant_members"
+  ],
+  "targeted-71e": [
+   "ctor_scrutinee_807",
+   "drop_exit_sites_1904",
+   "inline__closing_gaps_early_return_from_either_alternative",
+   "inline__drop_glyphs_a_field_matched_as_none_leaves_nothing_to_drop",
+   "inline__drop_glyphs_a_flag_on_a_pattern_field_is_conditional",
+   "inline__field_arms_failed_guard_releases_before_the_next_payload_move",
+   "inline__guarded_moves_a_whole_move_on_ok_does_not_erase_the_err_field_on_eithe",
+   "inline__mixed_arms_else_arm_does_not_inherit_one_inner_result",
+   "inline__mixed_arms_named_box_field_tracks_both_exits",
+   "inline__mixed_arms_returning_inner_arm_does_not_reach_the_join",
+   "inline__mixed_arms_tail_match_has_distinct_result_spans",
+   "inline__moved_tests_a_struct_with_no_part_left_goes_over_dashed",
+   "inline__retained_access_denied_arms",
+   "inline__scope_conditions_common_drop_on_both_paths_keeps_the_inner_variant_ope",
+   "inline__tooltip_competing_loan_ends_of_a_guard_belong_to_its_own_arm",
+   "inline__tooltip_component_certainty_first_let_in_chain",
+   "inline__tooltip_question_path_parsed_operand",
+   "inline__tooltip_scope_outcomes_or_pattern_assigns_the_same_local",
+   "known_bugs__1595_struct_arm_parts_moved",
+   "learner__match_pair_after_loop",
+   "learner__option_two_slots_swap_in_loop",
+   "match_tuple_literal_moves",
+   "nested_drop_choices",
+   "or_pattern_different_values",
+   "or_pattern_if_let_different_values_else",
+   "or_pattern_if_let_struct_different_places",
+   "or_pattern_if_let_tuple_scrutinee",
+   "or_pattern_let_else_struct_different_places",
+   "or_pattern_nested_if_let",
+   "or_pattern_tuple_scrutinee",
+   "p4_join_review",
+   "p_000112",
+   "p_000335",
+   "p_000454",
+   "p_000498",
+   "p_000532",
+   "p_000569",
+   "p_000678",
+   "p_000721",
+   "p_000766",
+   "p_001061",
+   "p_001541",
+   "p_001800",
+   "p_001812",
+   "p_001817",
+   "p_002030",
+   "p_002034",
+   "p_002143",
+   "p_002164",
+   "p_002331",
+   "p_002455",
+   "p_002584",
+   "p_002757",
+   "p_002807",
+   "p_002991",
+   "p_003204",
+   "p_003244",
+   "p_003435",
+   "p_003470",
+   "p_003589",
+   "p_003869",
+   "p_004107",
+   "p_004159",
+   "p_004423",
+   "p_004491",
+   "p_004523",
+   "p_004549",
+   "p_004686",
+   "p_004690",
+   "p_004875",
+   "p_005032",
+   "p_005277",
+   "p_005365",
+   "p_005615",
+   "p_005691",
+   "p_005707",
+   "p_005709",
+   "p_006103",
+   "p_006214",
+   "p_006471",
+   "p_006804",
+   "p_007094",
+   "p_007105",
+   "p_007193",
+   "p_007239",
+   "p_007471",
+   "p_007487",
+   "p_007573",
+   "p_007607",
+   "p_007619",
+   "p_007847",
+   "p_007866",
+   "p_008121",
+   "p_008839",
+   "p_009035",
+   "p_009090",
+   "p_009325",
+   "p_009350",
+   "p_009624",
+   "p_009647",
+   "p_009830",
+   "p_010250",
+   "p_010462",
+   "p_010831",
+   "p_010942",
+   "p_010951",
+   "p_011291",
+   "p_011450",
+   "p_011581",
+   "p_011625",
+   "p_011673",
+   "p_011819",
+   "p_011927",
+   "p_012047",
+   "p_012115",
+   "p_012123",
+   "p_012151",
+   "p_012496",
+   "p_012547",
+   "p_012827",
+   "p_012997",
+   "p_013419",
+   "p_013844",
+   "p_014039",
+   "p_014093",
+   "p_014157",
+   "p_014257",
+   "p_014273",
+   "p_014737",
+   "p_014784",
+   "p_014914",
+   "p_014958",
+   "p_015125",
+   "p_015147",
+   "p_015178",
+   "p_015237",
+   "p_015282",
+   "p_015374",
+   "p_015406",
+   "p_015546",
+   "p_015582",
+   "p_015730",
+   "p_016085",
+   "p_016324",
+   "p_016362",
+   "p_016533",
+   "p_016692",
+   "p_016923",
+   "p_016956",
+   "p_017003",
+   "rtfix1_rt06_match_or_pattern_move_and_ref",
+   "shapes__v13b_f07min_m4",
+   "stress__src__sb200_tuple_res_str_if_let_guard_ref_and_move_live_drop",
+   "stress__src__sb201_tuple_res_str_if_let_guard_ref_and_move_live_moved_in_arm",
+   "stress__src__sb202_tuple_res_str_if_let_guard_ref_and_move_live_reassigned",
+   "stress__src__sb203_tuple_res_str_if_let_guard_ref_and_move_in_loop",
+   "stress__src__sb212_tuple_res_str_guard_drop_local_ref_and_move_live_drop",
+   "stress__src__sb213_tuple_res_str_guard_drop_local_ref_and_move_live_moved_in_arm",
+   "stress__src__sb214_tuple_res_str_guard_drop_local_ref_and_move_live_reassigned",
+   "stress__src__sb215_tuple_res_str_guard_drop_local_ref_and_move_in_loop",
+   "stress__src__sb224_tuple_res_str_guard_mut_outer_ref_and_move_live_drop",
+   "stress__src__sb225_tuple_res_str_guard_mut_outer_ref_and_move_live_moved_in_arm",
+   "stress__src__sb226_tuple_res_str_guard_mut_outer_ref_and_move_live_reassigned",
+   "stress__src__sb227_tuple_res_str_guard_mut_outer_ref_and_move_in_loop",
+   "stress__src__sb236_tuple_res_str_guard_nested_match_ref_and_move_live_drop",
+   "stress__src__sb237_tuple_res_str_guard_nested_match_ref_and_move_live_moved_in_arm",
+   "stress__src__sb238_tuple_res_str_guard_nested_match_ref_and_move_live_reassigned",
+   "stress__src__sb239_tuple_res_str_guard_nested_match_ref_and_move_in_loop",
+   "stress__src__sb248_tuple_res_str_guard_short_circuit_ref_and_move_live_drop",
+   "stress__src__sb249_tuple_res_str_guard_short_circuit_ref_and_move_live_moved_in_arm",
+   "stress__src__sb250_tuple_res_str_guard_short_circuit_ref_and_move_live_reassigned",
+   "stress__src__sb251_tuple_res_str_guard_short_circuit_ref_and_move_in_loop",
+   "stress__src__sb260_tuple_res_str_guard_closure_ref_and_move_live_drop",
+   "stress__src__sb261_tuple_res_str_guard_closure_ref_and_move_live_moved_in_arm",
+   "stress__src__sb262_tuple_res_str_guard_closure_ref_and_move_live_reassigned",
+   "stress__src__sb263_tuple_res_str_guard_closure_ref_and_move_in_loop",
+   "tuple_scrutinee_drops"
+  ],
+  "widee": [
+   "closure_0_0",
+   "closure_0_1",
+   "closure_0_2",
+   "closure_0_3",
+   "closure_0_4",
+   "closure_0_5",
+   "closure_0_6",
+   "closure_0_7",
+   "closure_0_8",
+   "closure_1_0",
+   "closure_1_1",
+   "closure_1_2",
+   "closure_1_3",
+   "closure_1_4",
+   "closure_1_5",
+   "closure_1_6",
+   "closure_1_7",
+   "closure_1_8",
+   "closure_2_0",
+   "closure_2_1",
+   "closure_2_2",
+   "closure_2_3",
+   "closure_2_4",
+   "closure_2_5",
+   "closure_2_6",
+   "closure_2_8",
+   "closure_3_0",
+   "closure_3_1",
+   "closure_3_2",
+   "closure_3_3",
+   "closure_3_4",
+   "closure_3_5",
+   "closure_3_6",
+   "closure_3_8",
+   "closure_4_0",
+   "closure_4_1",
+   "closure_4_2",
+   "closure_4_3",
+   "closure_4_4",
+   "closure_4_5",
+   "closure_4_6",
+   "closure_4_7",
+   "closure_4_8",
+   "closure_5_0",
+   "closure_5_1",
+   "closure_5_2",
+   "closure_5_3",
+   "closure_5_4",
+   "closure_5_5",
+   "closure_5_6",
+   "closure_5_8",
+   "closure_6_0",
+   "closure_6_1",
+   "closure_6_2",
+   "closure_6_3",
+   "closure_6_4",
+   "closure_6_5",
+   "closure_6_6",
+   "closure_6_8",
+   "closure_7_0",
+   "closure_7_1",
+   "closure_7_2",
+   "closure_7_3",
+   "closure_7_4",
+   "closure_7_5",
+   "closure_7_6",
+   "closure_7_7",
+   "closure_7_8",
+   "closure_8_0",
+   "closure_8_1",
+   "closure_8_2",
+   "closure_8_3",
+   "closure_8_4",
+   "closure_8_5",
+   "closure_8_6",
+   "closure_8_7",
+   "closure_8_8",
+   "root_0_0",
+   "root_0_1",
+   "root_0_2",
+   "root_0_3",
+   "root_0_4",
+   "root_0_5",
+   "root_0_6",
+   "root_0_7",
+   "root_0_8",
+   "root_1_0",
+   "root_1_1",
+   "root_1_2",
+   "root_1_3",
+   "root_1_4",
+   "root_1_5",
+   "root_1_6",
+   "root_1_7",
+   "root_1_8",
+   "root_2_0",
+   "root_2_1",
+   "root_2_2",
+   "root_2_3",
+   "root_2_4",
+   "root_2_5",
+   "root_2_6",
+   "root_2_8",
+   "root_3_0",
+   "root_3_1",
+   "root_3_2",
+   "root_3_3",
+   "root_3_4",
+   "root_3_5",
+   "root_3_6",
+   "root_3_8",
+   "root_4_0",
+   "root_4_1",
+   "root_4_2",
+   "root_4_3",
+   "root_4_4",
+   "root_4_5",
+   "root_4_6",
+   "root_4_7",
+   "root_4_8",
+   "root_5_0",
+   "root_5_1",
+   "root_5_2",
+   "root_5_3",
+   "root_5_4",
+   "root_5_5",
+   "root_5_6",
+   "root_5_8",
+   "root_6_0",
+   "root_6_1",
+   "root_6_2",
+   "root_6_3",
+   "root_6_4",
+   "root_6_5",
+   "root_6_6",
+   "root_6_8",
+   "root_7_0",
+   "root_7_1",
+   "root_7_2",
+   "root_7_3",
+   "root_7_4",
+   "root_7_5",
+   "root_7_6",
+   "root_7_7",
+   "root_7_8",
+   "root_8_0",
+   "root_8_1",
+   "root_8_2",
+   "root_8_3",
+   "root_8_4",
+   "root_8_5",
+   "root_8_6",
+   "root_8_7",
+   "root_8_8",
+   "struct_0_0",
+   "struct_0_1",
+   "struct_0_2",
+   "struct_0_3",
+   "struct_0_4",
+   "struct_0_5",
+   "struct_0_6",
+   "struct_0_7",
+   "struct_0_8",
+   "struct_1_0",
+   "struct_1_1",
+   "struct_1_2",
+   "struct_1_3",
+   "struct_1_4",
+   "struct_1_5",
+   "struct_1_6",
+   "struct_1_7",
+   "struct_1_8",
+   "struct_2_0",
+   "struct_2_1",
+   "struct_2_2",
+   "struct_2_3",
+   "struct_2_4",
+   "struct_2_5",
+   "struct_2_6",
+   "struct_2_8",
+   "struct_3_0",
+   "struct_3_1",
+   "struct_3_2",
+   "struct_3_3",
+   "struct_3_4",
+   "struct_3_5",
+   "struct_3_6",
+   "struct_3_8",
+   "struct_4_0",
+   "struct_4_1",
+   "struct_4_2",
+   "struct_4_3",
+   "struct_4_4",
+   "struct_4_5",
+   "struct_4_6",
+   "struct_4_7",
+   "struct_4_8",
+   "struct_5_0",
+   "struct_5_1",
+   "struct_5_2",
+   "struct_5_3",
+   "struct_5_4",
+   "struct_5_5",
+   "struct_5_6",
+   "struct_5_8",
+   "struct_6_0",
+   "struct_6_1",
+   "struct_6_2",
+   "struct_6_3",
+   "struct_6_4",
+   "struct_6_5",
+   "struct_6_6",
+   "struct_6_8",
+   "struct_7_0",
+   "struct_7_1",
+   "struct_7_2",
+   "struct_7_3",
+   "struct_7_4",
+   "struct_7_5",
+   "struct_7_6",
+   "struct_7_7",
+   "struct_7_8",
+   "struct_8_0",
+   "struct_8_1",
+   "struct_8_2",
+   "struct_8_3",
+   "struct_8_4",
+   "struct_8_5",
+   "struct_8_6",
+   "struct_8_7",
+   "struct_8_8"
+  ]
+ },
+ "units": {
+  "71c": [
+   "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 232 filtered out; finished in 1.90s",
+   "test result: ok. 230 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 6.43s"
+  ],
+  "71d": [
+   "test checker::tests::boundaries::one_variant_that_survives_a_guard ... FAILED",
+   "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 234 filtered out; finished in 2.28s",
+   "  left: For",
+   " right: Match",
+   "test result: FAILED. 231 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 7.29s"
+  ],
+  "71e": [
+   "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 234 filtered out; finished in 2.11s",
+   "test result: ok. 232 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 6.07s"
+  ]
+ },
+ "probes": {
+  "count": 86,
+  "refused": 33,
+  "accepted": 53,
+  "wrong": 0
+ },
+ "delta": {
+  "p_000678": [
+   [
+    "claims",
+    "checks",
+    "timeline_panel"
+   ],
+   {
+    "p@b7_p1@L29:dot:owner_go_out_of_scope": [
+     null,
+     [
+      {
+       "claim": {
+        "ItsDropped": {
+         "noun": "Option"
+        }
+       }
+      }
+     ]
+    ]
+   }
+  ]
+ },
+ "untouched_and_mutated": {
+  "whole": [],
+  "sibling": [
+   "error incomplete field",
+   "error wrong member"
+  ],
+  "missing entry": [
+   "error incomplete field"
+  ],
+  "partial": [
+   "error incomplete field"
+  ],
+  "unsupported block": [
+   "error block remapping"
+  ],
+  "wrong field": [
+   "error wrong member"
+  ],
+  "payload frequency": [
+   "error member certainty"
+  ],
+  "old": [],
+  "partial owner": [
+   "error replaced owner"
+  ],
+  "different assignment": [
+   "error replaced owner"
+  ],
+  "raw absent": [
+   "error replaced owner"
+  ]
+ }
+}

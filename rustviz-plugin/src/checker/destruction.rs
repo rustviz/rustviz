@@ -304,6 +304,10 @@ pub(crate) struct DropSite {
     /// A field may also have its own dot. Every member still supplies
     /// evidence for the single outcome of its owner's scope.
     pub member: bool,
+    /// An intact enum field can have open drop glue for its payload.
+    /// Keep the compiler's destruction at `place` and name the field
+    /// whose whole value enters that glue on this exit.
+    pub intact:Option<Slot>,
     /// The owner leaves, but the remaining values have their own
     /// destruction. They do not constitute a drop of the whole owner.
     pub in_parts: bool,
@@ -351,7 +355,7 @@ impl DropSite {
         use rustviz_words::Frequency as F;
         let (place,frequency)=if self.in_parts {
             if !self.member {return Ok(Outcome::InParts(None));}
-            (self.place,self.frequency)
+            self.member_value()
         } else {self.subject()};
         let rate=match frequency {
             Frequency::Never=>None,
@@ -364,6 +368,10 @@ impl DropSite {
             }
         };
         Ok(if self.in_parts {Outcome::InParts(rate)} else {Outcome::Whole(rate)})
+    }
+
+    pub fn member_value(&self)->(Slot,Frequency) {
+        self.intact.map_or((self.place,self.frequency),|s|(s,Frequency::Always))
     }
 
     pub fn subject(&self)->(Slot,Frequency) {
@@ -387,13 +395,16 @@ fn alternatives(d:&Destruction,vars:&[Variable])->bool {
 
 pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table) -> Vec<Cleanup> {
     let (g,source,vars,flow,drops)=(&t.graph,&t.source,&t.vars,&t.flow,&t.destruction);
-    let tags=paths::incoming(tcx,b,g,source,vars,raw,drops);
+    let tags=paths::incoming(tcx,b,raw,t);
     let origins=&source.cleanup;
     let mut effects=vec![];
     for (&n,drop) in drops {
         let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
         let ways=origins.get(&n).unwrap_or(&single);
-        let alternatives=alternatives(drop,vars);
+        // On replacement the old value can be intact even when
+        // rustc dispatches to different instructions to destroy it.
+        // The incoming move paths decide that question.
+        let alternatives=!drop.replaced && alternatives(drop,vars);
         for (&jump,entries) in ways {
             let selection=tags.get(&(n,jump,vars[drop.place].root()));
             let variants=selection.map(|x|&x.possible);
@@ -416,7 +427,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                                 selected=Frequency::Never;
                             } else if test.possible.len()>1 && selected!=Frequency::Never {
                                 selected=Frequency::Sometimes;
-                                discriminant=test.split(b,source,*i).or(discriminant);
+                                discriminant=test.choices.get(i).copied().or(discriminant);
                             }
                         }
                     }
@@ -442,7 +453,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                     }
                 }
                 effects.push(DropSite {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
-                    variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,in_parts:false});
+                    variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
             // A surviving owner has a drop of its own even when its
@@ -479,14 +490,28 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let whole=incoming(root).all(Value::whole);
             let whole_missing=incoming(root).any(|v|v.absent);
             let environment=vars[root].storage==Storage::Capture;
-            let in_parts=environment || remaining && !whole && !whole_missing && !alternatives;
+            // The whole-value arm must still be reachable on this
+            // exit. A known variant can leave just its surviving fields.
+            let alternative=alternatives && parts.iter().any(|c|
+                c.place==drop.place && c.frequency!=Frequency::Never);
+            let in_parts=environment || remaining && !whole && !whole_missing && !alternative;
             let total=if !remaining {Frequency::Never}
                 else if whole {Frequency::Always}
                 else {Frequency::Sometimes};
+            let mut fields=BTreeSet::new();
             for part in parts {
                 part.in_parts=in_parts;
-                part.member=in_parts && part.place!=root && part.frequency!=Frequency::Never;
                 part.owner=Some((root,total));
+                if !in_parts || part.place==root || part.frequency==Frequency::Never {continue;}
+                // The same instruction can serve several exits. A move
+                // in one makes rustc open the enum in the others too.
+                // On a way that owns the field, a test choosing *how*
+                // to drop it is not a choice whether to drop it. An
+                // enclosing downcast would itself require a tag proof.
+                part.intact=part.tested.iter().rev().map(|x|x.0).find(|&s|
+                    s!=root && vars[s].key.projection.iter().all(|p|matches!(p,Part::Field(_))) &&
+                    incoming(s).all(Value::whole));
+                part.member=fields.insert(part.member_value().0);
             }
         }
     }
@@ -587,7 +612,8 @@ impl Table {
     pub fn common_fate(&self,columns:&BTreeSet<Slot>)->BTreeSet<usize> {
         let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
         for (id,c) in self.cleanup.iter().enumerate() {
-            if c.member && !columns.contains(&c.place) && self.vars[c.place].captured.is_none() &&
+            let (part,_)=c.member_value();
+            if c.member && !columns.contains(&part) && self.vars[part].captured.is_none() &&
                 self.vars[c.subject().0].storage!=Storage::Capture {
                 groups.entry((c.at,c.jump)).or_default().push(id);
             }
@@ -599,8 +625,8 @@ impl Table {
                 joint.insert(ids[0]);
                 continue;
             }
-            if ids.iter().any(|&id|self.cleanup[id].frequency!=Frequency::Sometimes) {continue;}
-            let slots=ids.iter().map(|&id|self.cleanup[id].place).collect::<Vec<_>>();
+            if ids.iter().any(|&id|self.cleanup[id].member_value().1!=Frequency::Sometimes) {continue;}
+            let slots=ids.iter().map(|&id|self.cleanup[id].member_value().0).collect::<Vec<_>>();
             if self.flow.together(&self.graph,&self.source,&slots,&first.inputs) {
                 joint.extend(ids);
             }
@@ -664,7 +690,7 @@ impl Table {
                 let v=&self.vars[s];
                 let member=ids.iter().copied().find(|&id| {
                     let c=&self.cleanup[id];
-                    c.member && c.place==s
+                    c.member && c.member_value().0==s
                 });
                 let mut fate=FieldFate::Scope;
                 if v.ty.needs_drop {
@@ -676,7 +702,7 @@ impl Table {
                         for &id in &ids {
                             let c=&self.cleanup[id];
                             let rate=match c.outcome {
-                                Ok(Outcome::InParts(x)) if self.vars[c.place].key.contains(&v.key)=>x,
+                                Ok(Outcome::InParts(x)) if self.vars[c.member_value().0].key.contains(&v.key)=>x,
                                 Ok(Outcome::Whole(x))=>x,
                                 _=>None,
                             };

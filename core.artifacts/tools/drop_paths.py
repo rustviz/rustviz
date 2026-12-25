@@ -10,6 +10,47 @@ import gzip,json,os,sys
 
 root=Path(sys.argv[1])
 
+def below(field,place):
+    return (field['local']==place['local'] and
+            place['projection'][:len(field['projection'])]==field['projection'])
+
+
+def intact_field(table,raw,index):
+    """A tested prefix with all its move paths initialized at this entrance."""
+    c=table['cleanup'][index]
+    item=c['intact']
+    field=item['place']
+    path=field['projection']
+    if (c['replaced'] or not c['in_parts'] or c['frequency']=='Never' or
+        not path or not all('field' in f for f in path) or not below(c['whole'],field) or
+        not below(field,c['place']) or c['place']==field or
+        not any(q==field and tag in possible and c['place']['projection'][len(path)]=={'downcast':tag}
+                for q,tag,possible in table['discriminants'][str(index)])):
+        return False
+    locations=table['locations']
+    at=locations[c['at']]
+    sites=[e for e in raw['events'] if e['k']=='DropSite' and e['place']==c['whole'] and
+           e['at']==at and not e['replace'] and e['tracked']]
+    if len(sites)!=1 or not item['inputs'] or [a for a,v in item['inputs']]!=[a for a,v in c['inputs']]:
+        return False
+    site=sites[0]
+    for start,v in item['inputs']:
+        if not v['present'] or v['partial'] or v['absent']:return False
+        # Use the other compiler dump's move paths. A shared tail can
+        # need a more specific answer than the one at the final join.
+        if field in site['initialized'] and not any(below(field,p) for p in site['absent']):
+            continue
+        if 'Along' not in start:return False
+        a,b=table['edges'][start['Along']]
+        left,right=locations[a][0],locations[b][0]
+        routes=[r for r in site['arrivals'] if r['via'][:2]==[left,right] and r['via'][-1]==at[0]]
+        if not routes:return False
+        for r in routes:
+            parts=[x for x in r['parts'] if below(field,x['place'])]
+            if not any(x['place']==field for x in parts) or any(x['absent'] or not x['init'] for x in parts):
+                return False
+    return True
+
 def audit(key):
     d=json.loads(gzip.decompress((root/'pages'/(key+'.json.gz')).read_bytes()))
     c=d['checks']
@@ -23,6 +64,12 @@ def audit(key):
         rec=[key,m,*extra]
         examples.setdefault(k,rec)
         if k.startswith('error '):errors.append([k,*rec])
+    for b,table in tables.items():
+        for i,w in enumerate(table['cleanup']):
+            if 'intact' not in w:continue
+            if not intact_field(table,raw[b],i):
+                report('error incomplete field',None,b,i,w)
+            else:report('confirmed intact field',None,b,i,w)
     for mid,j in marks['elements']:
         m=marks['list'][j]
         if m['kind']!='Dot':continue
@@ -67,15 +114,19 @@ def audit(key):
                                 not w['owner_inputs'] or
                                 not all(v['present'] and not v['absent'] and not v['partial'] for v in w['owner_inputs']) or
                                 not any(e['k']=='DropSite' and e['place']==owner and e['at']==table['locations'][r['at']]
+                                        and e['replace'] and e['tracked'] and owner in e['initialized']
+                                        and not any(below(owner,x) for x in e['absent'])
                                         for e in raw[b]['events']) or asserted!='Always'):
                                 note('error replaced owner')
                             else:note('complete owner with internal glue')
                         if old['frequency']!=('Always' if asserted=='Always' else 'Conditional'):note('error old')
                     elif kind=='Member':
                         p=effect['Part']
-                        if not w['member'] or not target['projection'] or p['of']['place']!=target:
+                        member=w['intact']['place'] if 'intact' in w else target
+                        if not w['member'] or not target['projection'] or p['of']['place']!=member:
                             note('error wrong member')
-                        if (p['frequency']=='Conditional')!=(mode=='Sometimes' or r['data']['Event']['may']):
+                        if (p['frequency']=='Conditional')!=(
+                            mode=='Sometimes' and 'intact' not in w or r['data']['Event']['may']):
                             note('error member certainty')
                         note('destruction of field')
                     elif (mode=='Sometimes')!=(effect=='IfPresent'):note('error conditional')
@@ -127,3 +178,4 @@ if __name__=='__main__':
     (root/'drop-paths.json').write_text(json.dumps(dict(cases=stats,examples=examples),indent=2,ensure_ascii=False)+'\n')
     print(root.name,'cleanup occurrences on',len(keys),'programs',sum(k.startswith('error')for k in stats),
           'error groups. Cases/programs',', '.join(f'{k} {n}/{p}'for k,(n,p)in stats.items()))
+    if any(k.startswith('error') for k in stats):sys.exit(1)

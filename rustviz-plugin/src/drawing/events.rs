@@ -247,7 +247,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
     } else {
         let then=match frequency {
             Some(Rate::Always)=>ScopeDrop::Dropped {
-                noun:if joint {t.vars[c.place].ty.spelling.clone()} else {noun(v)},
+                noun:if joint {t.vars[c.member_value().0].ty.spelling.clone()} else {noun(v)},
             },
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
             None if c.lost.is_empty()=>return e,
@@ -419,7 +419,7 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
         entries.push(destruction(t,id,c,outcome,joint));
         if joint || assigned.contains(&id) {continue;}
         if let Outcome::InParts(Some(frequency))=outcome {
-            let s=c.place;
+            let s=c.member_value().0;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
             let mut e=Entry::new(Key::Member(id),c.at,column);
             let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};

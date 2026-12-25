@@ -10,7 +10,8 @@ use serde::Serialize;
 pub(super) fn conditional_part(t:&Table,key:Key,column:Slot,possible:bool)->Option<Reason> {
     let Key::Member(i)=key else {return None};
     let c=&t.cleanup[i];
-    (c.place!=column && (possible || c.frequency==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
+    let (member,rate)=c.member_value();
+    (member!=column && (possible || rate==Frequency::Sometimes)).then_some(Reason::ConditionalPart)
 }
 
 pub(super) fn hidden(t:&Table,e:&Entry) -> Option<Reason> {

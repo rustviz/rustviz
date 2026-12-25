@@ -245,15 +245,21 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         let d=&t.destruction[&c.at];
         let part=d.destructors.get(&c.place).or_else(||d.parts.get(&c.place));
         let before=c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,c.place,at))).collect::<Vec<_>>();
-        json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
+        let owner=c.owner.map_or(t.vars[d.place].root(),|x|x.0);
+        let mut row=json!({"place":t.vars[c.place].key.source(),"whole":t.vars[d.place].key.source(),
             "inputs":before,"jump":c.jump,"at":c.at,"destructor":d.destructors.contains_key(&c.place),
             "replaced":d.replaced,"frequency":c.frequency,"ladder":d.frequency,
             "member":c.member,"in_parts":c.in_parts,
-            "owner_inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,t.vars[d.place].root(),at)).collect::<Vec<_>>(),
+            "owner_inputs":c.inputs.iter().map(|&at|t.flow.certainty(&t.graph,owner,at)).collect::<Vec<_>>(),
             "owner":c.owner.map(|(s,f)|(t.vars[s].key.source(),f)),"variants":c.variants,"guarded":c.guarded,
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
-            "blocks":part.map_or(&d.blocks,|p|&p.blocks)})
+            "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if let Some(s)=c.intact {
+            row["intact"]=json!({"place":t.vars[s].key.source(),
+                "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,s,at))).collect::<Vec<_>>()});
+        }
+        row
     }).collect::<Vec<_>>();
     // The page audit independently walks the normal edges from each
     // release, and checks the frontier of every multi-step operand route.
