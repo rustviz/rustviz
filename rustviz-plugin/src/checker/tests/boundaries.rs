@@ -4617,3 +4617,34 @@ fn settled_rows_keep_move_text_dots_and_step_order_in_sync() {
         assert_eq!(borrow_rows, vec![4]);
     });
 }
+
+#[test]
+fn conditional_call_argument_moves_keep_their_operand_piece() {
+    let src = include_str!("../../../tests/call_arg_branch_value_1174.rs");
+    in_body("call_arg_branch_value_1174", "main", move |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        for (name, expected_piece) in [
+            ("a", "a"),
+            ("b", "b"),
+            ("y", "y"),
+            ("d", "d"),
+            ("e", "e"),
+            ("f", "f"),
+            ("g", "g"),
+            ("h", "h"),
+        ] {
+            let s = var(t, name);
+            let col = pic.columns.iter().find(|c| c.slot == s).unwrap();
+            let pieces: Vec<_> = col.dots.iter()
+                .flat_map(|m| &m.causes)
+                .filter(|c| matches!(&c.data,
+                    rustviz_words::Fact::Event { what: rustviz_words::Event::Transfer(
+                        rustviz_words::Passage::Give { to, .. }
+                    ), .. } if matches!(to.at, rustviz_page::plan::Tip::Call(_))))
+                .filter_map(|c| c.site.piece.map(|p| &src[p.0..p.1]))
+                .collect();
+            assert_eq!(pieces, vec![expected_piece],
+                "conditional call arg {name} got pieces {pieces:?}");
+        }
+    });
+}

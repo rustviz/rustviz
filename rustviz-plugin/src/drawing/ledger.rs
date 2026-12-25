@@ -75,22 +75,30 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
     }
     if let Event::Transfer(p)=&what {
         let (from,to)=p.ends();
-        if let Some(call)=[from,to].into_iter().find_map(|tip|match tip {
-            Tip::Call(n)=>t.steps[*n].invocation(),_=>None
+        if let Some((call_at,call))=[from,to].into_iter().find_map(|tip|match tip {
+            Tip::Call(n)=>t.steps[*n].invocation().map(|c|(*n,c)),_=>None
         }) {
             let (name,span)=call.spelling();
             let token = t.source.piece(span, false);
             site.sign = Some(rustviz_page::plan::Sign { name: name.to_owned(), token });
             let expression = t.source.piece(call.expression, false);
             // A borrow in an argument can already be live, or even
-            // end, before the call is reached. Its written operand
-            // stays the source. A loan limited to the invocation
-            // itself belongs to the call as a whole.
+            // end, before the call is reached. A move or copy inside a
+            // branch of an argument likewise belongs to that arm;
+            // widening its piece to the outer call would cross out of
+            // the arm and overstate which paths move it.
             use rustviz_words::{Duration, Then};
-            let argument = matches!(p, Passage::Lend {
-                duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
-            }) && token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
-                call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1);
+            let argument = match p {
+                Passage::Lend {
+                    duration: Duration::Borrow { then: Then::Made | Then::For(_), .. }, ..
+                } => token.zip(site.piece).zip(expression).is_some_and(|((sign, arg), call)|
+                    call.0 <= sign.0 && sign.1 <= arg.0 && arg.1 <= call.1),
+                Passage::Give { .. } => site.arms.iter().any(|arm|
+                    !t.source.sites[call_at].arms.contains(arm))
+                    && site.piece.zip(expression).is_some_and(|(arg, call)|
+                        call.0 <= arg.0 && arg.1 <= call.1),
+                _ => false,
+            };
             if !argument { site.piece = expression; }
         }
     }
