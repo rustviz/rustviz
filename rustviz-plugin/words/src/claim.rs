@@ -25,6 +25,14 @@ impl Name {
     pub fn inside(&self) -> Self {
         Self { text: format!("the value inside {}", self.text), ..self.clone() }
     }
+
+    pub fn part_of(&self) -> Self {
+        Self { text: format!("part of {}", self.text), ..self.clone() }
+    }
+
+    pub fn slice_of(&self) -> Self {
+        Self { text: format!("a slice of {}", self.text), ..self.clone() }
+    }
 }
 impl From<String> for Name { fn from(text: String) -> Self { Self { text, place: None, var: None } } }
 impl From<&str> for Name { fn from(s: &str) -> Self { s.to_owned().into() } }
@@ -343,7 +351,7 @@ impl Claim {
 /// Capitalize a descriptive subject inside its own slot. A Rust
 /// identifier like `the` must keep its case even before a space.
 fn up(s: &str) -> String {
-    if ["the ", "what ", "a temporary ", "an element ", "a part ", "a slice ", "one of "].iter().any(|w| s.starts_with(w)) {
+    if ["the ", "what ", "a temporary ", "an element ", "a part ", "part of ", "a slice ", "one of "].iter().any(|w| s.starts_with(w)) {
         format!("{}{}", s[..1].to_uppercase(), &s[1..])
     } else { s.to_owned() }
 }
@@ -552,6 +560,8 @@ mod coverage {
         assert_eq!(leaves("the"), "the goes out of scope");
         assert_eq!(leaves("what the points to"), "What the points to goes out of scope");
         assert_eq!(leaves("the value inside what"), "The value inside what goes out of scope");
+        assert_eq!(Claim::Moves { what: "part of a".into(), to: To::Place("rest".into()) }.long(),
+            "Part of a moves into rest");
     }
 
     #[test]

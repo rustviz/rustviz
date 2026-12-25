@@ -4153,3 +4153,16 @@ fn moving_a_replacement_also_takes_its_payload_to_the_caller() {
         });
     }
 }
+
+#[test]
+fn array_rest_pattern_names_part_of_the_array_not_a_slice() {
+    in_body("inline/tooltip_array_range_preserves_a_hole","hole",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let rest=pic.arrows.iter().find(|a| a.mark.text().words().contains("into rest")).unwrap();
+        assert_eq!(rest.mark.text().words(),"Part of a moves into rest.");
+    });
+    in_body("crfix2_slice_from_end","ends",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert!(pic.arrows.iter().any(|a| a.mark.text().words().contains("a slice of what v points to")));
+    });
+}

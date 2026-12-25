@@ -530,7 +530,8 @@ impl<'tcx> Places<'tcx> {
             let current = base.project_deeper(&[e], tcx);
             if let Some(&id) = self.slots.get(&current) { slot = id; continue; }
             let base_ty = base.ty(self.body, tcx);
-            let ty = self.ty(current.ty(self.body, tcx).ty);
+            let current_ty = current.ty(self.body, tcx).ty;
+            let ty = self.ty(current_ty);
             let mut v = self.vars[slot].clone();
             v.parent = Some(slot);
             v.binding = None;
@@ -593,7 +594,12 @@ impl<'tcx> Places<'tcx> {
                     Part::ConstantIndex { offset, min_length, from_end }
                 }
                 Projection::Subslice { from, to, from_end } => {
-                    v.name.text = format!("a slice of {}", v.name.text);
+                    if matches!(current_ty.kind(), ty::Array(..)) {
+                        v.name.text = v.name.part_of().text;
+                    } else {
+                        v.can_move_out = false;
+                        v.name.text = v.name.slice_of().text;
+                    }
                     Part::Subslice { from, to, from_end }
                 }
                 Projection::OpaqueCast(t) => Part::OpaqueCast(format!("{:x}", tcx.type_id_hash(tcx.erase_and_anonymize_regions(t)))),
