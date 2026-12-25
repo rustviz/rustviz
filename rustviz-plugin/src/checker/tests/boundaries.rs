@@ -4301,3 +4301,28 @@ fn non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move() 
         assert_eq!(header_for(t,n0),"Noisy has its own Drop, so its parts can’t be moved out.");
     });
 }
+
+#[test]
+fn renamed_guard_binding_explains_scrutinee_restriction_with_guard_wording() {
+    for (fixture, name) in [
+        ("inline/review_guards_a_renamed_binding_keeps_the_stored_value", "a"),
+        ("inline/review_guards_a_renamed_binding_keeps_the_stored_value_2", "r"),
+    ] {
+        in_body(fixture, "f", |t| {
+            let s = var(t, name);
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let col = pic.columns.iter().find(|c| c.slot == s).unwrap();
+            let lines: Vec<String> = col.lines.iter().flatten()
+                .map(|l| rustviz_words::caption(&[rustviz_words::Fact::<()>::State(l.stretch.clone())]).words())
+                .collect();
+            assert!(
+                lines.iter().any(|w| w == &format!("Until the guard is done, {name} can’t be reassigned or borrowed mutably.")),
+                "{fixture}: {lines:?}"
+            );
+            assert!(
+                !lines.iter().any(|w| w.contains("borrowed immutably by x")),
+                "{fixture}: {lines:?}"
+            );
+        });
+    }
+}

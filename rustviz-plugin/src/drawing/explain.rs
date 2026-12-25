@@ -245,12 +245,11 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
         let borrow=&t.borrows[first.loan];
         let lo=|| t.restriction_on(first.loan,s).unwrap();
         if group.iter().all(|l| t.internal_guard(l.loan)) {
-            if state.limits.iter().any(|l| l.mode==Mode::Fixed) {
-                return Status::Guard { what:name(t,s) };
-            }
-            if t.vars[borrow.into].guard_of.is_some_and(|b| b.index()==t.vars[s].root()) {
-                return resource(t,s,state,at);
-            }
+            return if t.vars[borrow.into].guard_of.is_some_and(|b| b.index()==t.vars[s].root()) {
+                resource(t,s,state,at)
+            } else {
+                Status::Guard { what:name(t,s) }
+            };
         }
         match first.mode {
             Mode::Fixed => return Status::Guard { what:name(t,s) },
