@@ -70,10 +70,14 @@ def run(before, after, dest):
     assert keys(before) == keys(after)
     assert a == keys(before)
     names = sorted(a & b)
-    counts = collections.Counter()
-    failed = {}
     with ProcessPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
         docs = list(pool.map(compare, [(before, after, k) for k in names], chunksize=5))
+    summarize(a, b, docs, dest)
+
+
+def summarize(a, b, docs, dest):
+    counts = collections.Counter()
+    failed = {}
     for row in docs:
         counts.update(row["changes"])
         if row["errors"]:

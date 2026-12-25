@@ -29,7 +29,11 @@ pub fn saved() {
             Rc::default(),
         )
         .unwrap();
-        let findings = check(&p, arrows::RULES);
+        let present = form::RULES.iter().filter(|r| r.name == "mark-omitted");
+        let selected: Vec<_> = arrows::RULES.iter().chain(present).collect();
+        let findings: Vec<_> = selected.iter().copied()
+            .flat_map(|r| check(&p, std::slice::from_ref(r)))
+            .collect();
         let issues: Vec<_> = findings
             .iter()
             .map(|row| (row.rule, &row.mark, &row.message))
@@ -56,7 +60,7 @@ pub fn saved() {
         let mut trials = vec![];
         if damage {
             for d in damage::DAMAGES {
-                let Some(r) = arrows::RULES.iter().find(|r| r.name == d.rule) else {
+                let Some(r) = selected.iter().copied().find(|r| r.name == d.rule) else {
                     continue;
                 };
                 let spots = (d.hurt)(&p);
@@ -76,7 +80,7 @@ pub fn saved() {
                 }
             }
         }
-        let rules: Vec<_> = arrows::RULES.iter().map(|r| r.name).collect();
+        let rules: Vec<_> = selected.iter().map(|r| r.name).collect();
         let hops = p.page.arrows.iter().map(|a| a.arches.len()).sum::<usize>();
         let n = p.page.arrows.len();
         println!(

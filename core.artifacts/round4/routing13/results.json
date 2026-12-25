@@ -1,0 +1,2817 @@
+{
+ "combinations": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 4092,
+   "hidden_detected": 13530,
+   "hops": 1217,
+   "ink": {
+    "arrow": 126563,
+    "bracket": 9783,
+    "branch_line": 5552,
+    "call": 19613,
+    "closure_frame": 786,
+    "code_line": 95739,
+    "dot": 141035,
+    "fn": 35847,
+    "header": 87077,
+    "line": 118323
+   },
+   "long": 15,
+   "other": 1868,
+   "other_pages": 556,
+   "pages": 1421,
+   "parallel_and_long": 12,
+   "removed_detected": 32869,
+   "reversal_pages": 1331,
+   "reversals": 2224,
+   "rules": {
+    "arrow-along-line": [
+     49,
+     38
+    ],
+    "arrow-backtracks": [
+     2224,
+     1331
+    ],
+    "arrow-bend-on-shaft": [
+     376,
+     248
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     73,
+     49
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     778,
+     297
+    ],
+    "arrow-over-sign": [
+     30,
+     30
+    ],
+    "arrow-short-end-piece": [
+     166,
+     163
+    ],
+    "arrow-steep-at-dot": [
+     63,
+     63
+    ],
+    "arrow-through-dot": [
+     21,
+     21
+    ],
+    "arrow-too-close-to-mark": [
+     64,
+     61
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     14,
+     14
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     234,
+     192
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 58549,
+   "hidden_detected": 13530,
+   "hops": 863,
+   "ink": {
+    "arrow": 126563,
+    "bracket": 9783,
+    "branch_line": 5552,
+    "call": 19613,
+    "closure_frame": 786,
+    "code_line": 95739,
+    "dot": 141035,
+    "fn": 35847,
+    "header": 87077,
+    "line": 118323
+   },
+   "long": 200,
+   "other": 58439,
+   "other_pages": 4510,
+   "pages": 4510,
+   "parallel_and_long": 191,
+   "removed_detected": 32869,
+   "reversal_pages": 98,
+   "reversals": 110,
+   "rules": {
+    "arrow-along-line": [
+     216,
+     150
+    ],
+    "arrow-backtracks": [
+     110,
+     98
+    ],
+    "arrow-bend-on-shaft": [
+     3419,
+     1414
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     593,
+     371
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     12778,
+     3147
+    ],
+    "arrow-over-sign": [
+     1064,
+     810
+    ],
+    "arrow-short-end-piece": [
+     27428,
+     4510
+    ],
+    "arrow-steep-at-dot": [
+     1505,
+     905
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     2154,
+     1308
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     426,
+     267
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     1649,
+     912
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     331,
+     288
+    ],
+    "sign-covered": [
+     6826,
+     3385
+    ],
+    "tick-in-the-way": [
+     50,
+     37
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 2375,
+   "shorter": 747,
+   "taller": 1611,
+   "timeline_panel": 4510
+  },
+  "compared": 4510,
+  "entries": 640318,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 4050959,
+  "height_before": 3969566,
+  "largest_increase": [
+   840,
+   "combinations__src__c1585_triple_generic_for_loop_guard_flag"
+  ],
+  "marks": 640318,
+  "percent": 2.05043,
+  "total": 4510
+ },
+ "gen1": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 272,
+   "hidden_detected": 7500,
+   "hops": 363,
+   "ink": {
+    "arrow": 35318,
+    "bracket": 2979,
+    "branch_line": 10919,
+    "call": 11264,
+    "closure_frame": 1545,
+    "code_line": 44931,
+    "dot": 70853,
+    "fn": 13162,
+    "header": 28101,
+    "line": 73213
+   },
+   "long": 3,
+   "other": 95,
+   "other_pages": 76,
+   "pages": 186,
+   "parallel_and_long": 1,
+   "removed_detected": 20845,
+   "reversal_pages": 131,
+   "reversals": 177,
+   "rules": {
+    "arrow-along-line": [
+     77,
+     76
+    ],
+    "arrow-backtracks": [
+     177,
+     131
+    ],
+    "arrow-bend-on-shaft": [
+     1,
+     1
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     4,
+     3
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     9,
+     4
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     0,
+     0
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     4,
+     3
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 12050,
+   "hidden_detected": 7500,
+   "hops": 390,
+   "ink": {
+    "arrow": 35318,
+    "bracket": 2979,
+    "branch_line": 10919,
+    "call": 11264,
+    "closure_frame": 1545,
+    "code_line": 44931,
+    "dot": 70853,
+    "fn": 13162,
+    "header": 28101,
+    "line": 73213
+   },
+   "long": 121,
+   "other": 11703,
+   "other_pages": 2061,
+   "pages": 2076,
+   "parallel_and_long": 102,
+   "removed_detected": 20845,
+   "reversal_pages": 303,
+   "reversals": 347,
+   "rules": {
+    "arrow-along-line": [
+     435,
+     274
+    ],
+    "arrow-backtracks": [
+     347,
+     303
+    ],
+    "arrow-bend-on-shaft": [
+     230,
+     192
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     241,
+     169
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     2890,
+     1007
+    ],
+    "arrow-over-sign": [
+     121,
+     119
+    ],
+    "arrow-short-end-piece": [
+     5544,
+     1794
+    ],
+    "arrow-steep-at-dot": [
+     612,
+     412
+    ],
+    "arrow-through-dot": [
+     123,
+     121
+    ],
+    "arrow-too-close-to-mark": [
+     486,
+     123
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     335,
+     279
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     686,
+     364
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 110,
+   "shorter": 9,
+   "taller": 101,
+   "timeline_panel": 2444
+  },
+  "compared": 2500,
+  "entries": 292285,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1633010,
+  "height_before": 1624790,
+  "largest_increase": [
+   180,
+   "p_002048"
+  ],
+  "marks": 292285,
+  "percent": 0.50591,
+  "total": 2500
+ },
+ "gen2": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 233,
+   "hidden_detected": 7500,
+   "hops": 389,
+   "ink": {
+    "arrow": 34785,
+    "bracket": 2933,
+    "branch_line": 10416,
+    "call": 11179,
+    "closure_frame": 1545,
+    "code_line": 43543,
+    "dot": 69627,
+    "fn": 12908,
+    "header": 27657,
+    "line": 68775
+   },
+   "long": 1,
+   "other": 69,
+   "other_pages": 69,
+   "pages": 184,
+   "parallel_and_long": 0,
+   "removed_detected": 20779,
+   "reversal_pages": 127,
+   "reversals": 164,
+   "rules": {
+    "arrow-along-line": [
+     69,
+     69
+    ],
+    "arrow-backtracks": [
+     164,
+     127
+    ],
+    "arrow-bend-on-shaft": [
+     0,
+     0
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     0,
+     0
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     0,
+     0
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     0,
+     0
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     0,
+     0
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 11661,
+   "hidden_detected": 7500,
+   "hops": 333,
+   "ink": {
+    "arrow": 34785,
+    "bracket": 2933,
+    "branch_line": 10416,
+    "call": 11179,
+    "closure_frame": 1545,
+    "code_line": 43543,
+    "dot": 69627,
+    "fn": 12908,
+    "header": 27657,
+    "line": 68775
+   },
+   "long": 94,
+   "other": 11259,
+   "other_pages": 2094,
+   "pages": 2100,
+   "parallel_and_long": 77,
+   "removed_detected": 20779,
+   "reversal_pages": 340,
+   "reversals": 402,
+   "rules": {
+    "arrow-along-line": [
+     408,
+     293
+    ],
+    "arrow-backtracks": [
+     402,
+     340
+    ],
+    "arrow-bend-on-shaft": [
+     215,
+     187
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     219,
+     165
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     2777,
+     1012
+    ],
+    "arrow-over-sign": [
+     109,
+     107
+    ],
+    "arrow-short-end-piece": [
+     5453,
+     1787
+    ],
+    "arrow-steep-at-dot": [
+     542,
+     362
+    ],
+    "arrow-through-dot": [
+     110,
+     108
+    ],
+    "arrow-too-close-to-mark": [
+     438,
+     108
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     1,
+     1
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     282,
+     247
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     705,
+     406
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 89,
+   "shorter": 1,
+   "taller": 88,
+   "timeline_panel": 2461
+  },
+  "compared": 2500,
+  "entries": 283368,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1588190,
+  "height_before": 1581140,
+  "largest_increase": [
+   120,
+   "p_005642"
+  ],
+  "marks": 283368,
+  "percent": 0.44588,
+  "total": 2500
+ },
+ "gen3": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 308,
+   "hidden_detected": 7500,
+   "hops": 390,
+   "ink": {
+    "arrow": 34690,
+    "bracket": 2909,
+    "branch_line": 10239,
+    "call": 11134,
+    "closure_frame": 1584,
+    "code_line": 44184,
+    "dot": 70433,
+    "fn": 12695,
+    "header": 27744,
+    "line": 70078
+   },
+   "long": 5,
+   "other": 121,
+   "other_pages": 75,
+   "pages": 193,
+   "parallel_and_long": 1,
+   "removed_detected": 20877,
+   "reversal_pages": 135,
+   "reversals": 187,
+   "rules": {
+    "arrow-along-line": [
+     78,
+     75
+    ],
+    "arrow-backtracks": [
+     187,
+     135
+    ],
+    "arrow-bend-on-shaft": [
+     8,
+     3
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     7,
+     4
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     16,
+     5
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     0,
+     0
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     4,
+     3
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     8,
+     5
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 11763,
+   "hidden_detected": 7500,
+   "hops": 364,
+   "ink": {
+    "arrow": 34690,
+    "bracket": 2909,
+    "branch_line": 10239,
+    "call": 11134,
+    "closure_frame": 1584,
+    "code_line": 44184,
+    "dot": 70433,
+    "fn": 12695,
+    "header": 27744,
+    "line": 70078
+   },
+   "long": 131,
+   "other": 11418,
+   "other_pages": 2065,
+   "pages": 2073,
+   "parallel_and_long": 103,
+   "removed_detected": 20877,
+   "reversal_pages": 303,
+   "reversals": 345,
+   "rules": {
+    "arrow-along-line": [
+     462,
+     300
+    ],
+    "arrow-backtracks": [
+     345,
+     303
+    ],
+    "arrow-bend-on-shaft": [
+     249,
+     189
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     267,
+     177
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     2895,
+     1030
+    ],
+    "arrow-over-sign": [
+     96,
+     94
+    ],
+    "arrow-short-end-piece": [
+     5407,
+     1754
+    ],
+    "arrow-steep-at-dot": [
+     590,
+     388
+    ],
+    "arrow-through-dot": [
+     100,
+     98
+    ],
+    "arrow-too-close-to-mark": [
+     392,
+     98
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     1,
+     1
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     338,
+     266
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     621,
+     356
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 112,
+   "shorter": 7,
+   "taller": 104,
+   "timeline_panel": 2462
+  },
+  "compared": 2500,
+  "entries": 285690,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1607630,
+  "height_before": 1598450,
+  "largest_increase": [
+   360,
+   "p_007316"
+  ],
+  "marks": 285690,
+  "percent": 0.57431,
+  "total": 2500
+ },
+ "gen4": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 243,
+   "hidden_detected": 7500,
+   "hops": 401,
+   "ink": {
+    "arrow": 35560,
+    "bracket": 3034,
+    "branch_line": 10857,
+    "call": 11474,
+    "closure_frame": 1633,
+    "code_line": 45241,
+    "dot": 72043,
+    "fn": 12999,
+    "header": 28477,
+    "line": 72923
+   },
+   "long": 4,
+   "other": 86,
+   "other_pages": 67,
+   "pages": 185,
+   "parallel_and_long": 2,
+   "removed_detected": 20883,
+   "reversal_pages": 129,
+   "reversals": 157,
+   "rules": {
+    "arrow-along-line": [
+     69,
+     67
+    ],
+    "arrow-backtracks": [
+     157,
+     129
+    ],
+    "arrow-bend-on-shaft": [
+     2,
+     1
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     3,
+     1
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     8,
+     1
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     1,
+     1
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     1,
+     1
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     2,
+     1
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 11929,
+   "hidden_detected": 7500,
+   "hops": 358,
+   "ink": {
+    "arrow": 35560,
+    "bracket": 3034,
+    "branch_line": 10857,
+    "call": 11474,
+    "closure_frame": 1633,
+    "code_line": 45241,
+    "dot": 72043,
+    "fn": 12999,
+    "header": 28477,
+    "line": 72923
+   },
+   "long": 80,
+   "other": 11573,
+   "other_pages": 2063,
+   "pages": 2079,
+   "parallel_and_long": 62,
+   "removed_detected": 20883,
+   "reversal_pages": 297,
+   "reversals": 356,
+   "rules": {
+    "arrow-along-line": [
+     432,
+     301
+    ],
+    "arrow-backtracks": [
+     356,
+     297
+    ],
+    "arrow-bend-on-shaft": [
+     218,
+     187
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     256,
+     184
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     3064,
+     1070
+    ],
+    "arrow-over-sign": [
+     105,
+     105
+    ],
+    "arrow-short-end-piece": [
+     5453,
+     1764
+    ],
+    "arrow-steep-at-dot": [
+     562,
+     388
+    ],
+    "arrow-through-dot": [
+     110,
+     110
+    ],
+    "arrow-too-close-to-mark": [
+     430,
+     110
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     303,
+     259
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     640,
+     347
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 95,
+   "shorter": 6,
+   "taller": 89,
+   "timeline_panel": 2458
+  },
+  "compared": 2500,
+  "entries": 294241,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1643210,
+  "height_before": 1635440,
+  "largest_increase": [
+   360,
+   "p_008839"
+  ],
+  "marks": 294241,
+  "percent": 0.4751,
+  "total": 2500
+ },
+ "gen5": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 266,
+   "hidden_detected": 7500,
+   "hops": 410,
+   "ink": {
+    "arrow": 35374,
+    "bracket": 2979,
+    "branch_line": 11053,
+    "call": 11132,
+    "closure_frame": 1556,
+    "code_line": 44843,
+    "dot": 71129,
+    "fn": 12934,
+    "header": 28229,
+    "line": 72092
+   },
+   "long": 1,
+   "other": 85,
+   "other_pages": 70,
+   "pages": 203,
+   "parallel_and_long": 0,
+   "removed_detected": 20856,
+   "reversal_pages": 142,
+   "reversals": 181,
+   "rules": {
+    "arrow-along-line": [
+     70,
+     69
+    ],
+    "arrow-backtracks": [
+     181,
+     142
+    ],
+    "arrow-bend-on-shaft": [
+     1,
+     1
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     3,
+     3
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     8,
+     3
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     0,
+     0
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     3,
+     3
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 12221,
+   "hidden_detected": 7500,
+   "hops": 397,
+   "ink": {
+    "arrow": 35374,
+    "bracket": 2979,
+    "branch_line": 11053,
+    "call": 11132,
+    "closure_frame": 1556,
+    "code_line": 44843,
+    "dot": 71129,
+    "fn": 12934,
+    "header": 28229,
+    "line": 72092
+   },
+   "long": 105,
+   "other": 11862,
+   "other_pages": 2091,
+   "pages": 2105,
+   "parallel_and_long": 85,
+   "removed_detected": 20856,
+   "reversal_pages": 310,
+   "reversals": 359,
+   "rules": {
+    "arrow-along-line": [
+     428,
+     294
+    ],
+    "arrow-backtracks": [
+     359,
+     310
+    ],
+    "arrow-bend-on-shaft": [
+     240,
+     203
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     242,
+     164
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     3007,
+     1052
+    ],
+    "arrow-over-sign": [
+     126,
+     125
+    ],
+    "arrow-short-end-piece": [
+     5458,
+     1794
+    ],
+    "arrow-steep-at-dot": [
+     635,
+     418
+    ],
+    "arrow-through-dot": [
+     130,
+     129
+    ],
+    "arrow-too-close-to-mark": [
+     511,
+     130
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     355,
+     298
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     730,
+     398
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 106,
+   "shorter": 7,
+   "taller": 98,
+   "timeline_panel": 2463
+  },
+  "compared": 2500,
+  "entries": 291321,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1633460,
+  "height_before": 1624760,
+  "largest_increase": [
+   180,
+   "p_013047"
+  ],
+  "marks": 291321,
+  "percent": 0.53546,
+  "total": 2500
+ },
+ "gen6": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 280,
+   "hidden_detected": 7500,
+   "hops": 405,
+   "ink": {
+    "arrow": 35634,
+    "bracket": 2965,
+    "branch_line": 10464,
+    "call": 11407,
+    "closure_frame": 1629,
+    "code_line": 44983,
+    "dot": 71678,
+    "fn": 13014,
+    "header": 28320,
+    "line": 71546
+   },
+   "long": 2,
+   "other": 111,
+   "other_pages": 78,
+   "pages": 191,
+   "parallel_and_long": 0,
+   "removed_detected": 20935,
+   "reversal_pages": 128,
+   "reversals": 169,
+   "rules": {
+    "arrow-along-line": [
+     81,
+     77
+    ],
+    "arrow-backtracks": [
+     169,
+     128
+    ],
+    "arrow-bend-on-shaft": [
+     0,
+     0
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     6,
+     4
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     17,
+     5
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     1,
+     1
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     6,
+     4
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 12110,
+   "hidden_detected": 7500,
+   "hops": 365,
+   "ink": {
+    "arrow": 35634,
+    "bracket": 2965,
+    "branch_line": 10464,
+    "call": 11407,
+    "closure_frame": 1629,
+    "code_line": 44983,
+    "dot": 71678,
+    "fn": 13014,
+    "header": 28320,
+    "line": 71546
+   },
+   "long": 99,
+   "other": 11720,
+   "other_pages": 2075,
+   "pages": 2082,
+   "parallel_and_long": 80,
+   "removed_detected": 20935,
+   "reversal_pages": 328,
+   "reversals": 390,
+   "rules": {
+    "arrow-along-line": [
+     442,
+     297
+    ],
+    "arrow-backtracks": [
+     390,
+     328
+    ],
+    "arrow-bend-on-shaft": [
+     209,
+     175
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     242,
+     182
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     3019,
+     1075
+    ],
+    "arrow-over-sign": [
+     104,
+     103
+    ],
+    "arrow-short-end-piece": [
+     5538,
+     1785
+    ],
+    "arrow-steep-at-dot": [
+     598,
+     389
+    ],
+    "arrow-through-dot": [
+     106,
+     105
+    ],
+    "arrow-too-close-to-mark": [
+     422,
+     107
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     1,
+     1
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     316,
+     269
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     723,
+     401
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 103,
+   "shorter": 6,
+   "taller": 97,
+   "timeline_panel": 2463
+  },
+  "compared": 2500,
+  "entries": 291640,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1635380,
+  "height_before": 1627070,
+  "largest_increase": [
+   180,
+   "p_014219"
+  ],
+  "marks": 291640,
+  "percent": 0.51073,
+  "total": 2500
+ },
+ "generated": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 1602,
+   "hidden_detected": 45000,
+   "hops": 2358,
+   "ink": {
+    "arrow": 211361,
+    "bracket": 17799,
+    "branch_line": 63948,
+    "call": 67590,
+    "closure_frame": 9492,
+    "code_line": 267725,
+    "dot": 425763,
+    "fn": 77712,
+    "header": 168528,
+    "line": 428627
+   },
+   "long": 16,
+   "other": 567,
+   "other_pages": 435,
+   "pages": 1142,
+   "parallel_and_long": 4,
+   "removed_detected": 125175,
+   "reversal_pages": 792,
+   "reversals": 1035,
+   "rules": {
+    "arrow-along-line": [
+     444,
+     433
+    ],
+    "arrow-backtracks": [
+     1035,
+     792
+    ],
+    "arrow-bend-on-shaft": [
+     12,
+     6
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     23,
+     15
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     58,
+     18
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     2,
+     2
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     5,
+     4
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     23,
+     16
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 71734,
+   "hidden_detected": 45000,
+   "hops": 2207,
+   "ink": {
+    "arrow": 211361,
+    "bracket": 17799,
+    "branch_line": 63948,
+    "call": 67590,
+    "closure_frame": 9492,
+    "code_line": 267725,
+    "dot": 425763,
+    "fn": 77712,
+    "header": 168528,
+    "line": 428627
+   },
+   "long": 630,
+   "other": 69535,
+   "other_pages": 12449,
+   "pages": 12515,
+   "parallel_and_long": 509,
+   "removed_detected": 125175,
+   "reversal_pages": 1881,
+   "reversals": 2199,
+   "rules": {
+    "arrow-along-line": [
+     2607,
+     1759
+    ],
+    "arrow-backtracks": [
+     2199,
+     1881
+    ],
+    "arrow-bend-on-shaft": [
+     1361,
+     1133
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     1467,
+     1041
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     17652,
+     6246
+    ],
+    "arrow-over-sign": [
+     661,
+     653
+    ],
+    "arrow-short-end-piece": [
+     32853,
+     10678
+    ],
+    "arrow-steep-at-dot": [
+     3539,
+     2357
+    ],
+    "arrow-through-dot": [
+     679,
+     671
+    ],
+    "arrow-too-close-to-mark": [
+     2679,
+     676
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     3,
+     3
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     1929,
+     1618
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     4105,
+     2272
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 615,
+   "shorter": 36,
+   "taller": 577,
+   "timeline_panel": 14751
+  },
+  "compared": 15000,
+  "entries": 1738545,
+  "height_after": 9740880,
+  "height_before": 9691650,
+  "marks": 1738545,
+  "percent": 0.50796,
+  "total": 15000
+ },
+ "main": {
+  "after": {
+   "book": 127,
+   "book_with_findings": 0,
+   "changes_detected": 2109,
+   "findings": 306,
+   "hidden_detected": 14019,
+   "hops": 876,
+   "ink": {
+    "arrow": 48142,
+    "bracket": 10926,
+    "branch_line": 11911,
+    "call": 20914,
+    "closure_frame": 844,
+    "code_line": 99260,
+    "dot": 111691,
+    "fn": 19149,
+    "header": 36971,
+    "line": 85179
+   },
+   "long": 1,
+   "other": 42,
+   "other_pages": 25,
+   "pages": 205,
+   "parallel_and_long": 0,
+   "removed_detected": 37298,
+   "reversal_pages": 186,
+   "reversals": 264,
+   "rules": {
+    "arrow-along-line": [
+     21,
+     17
+    ],
+    "arrow-backtracks": [
+     264,
+     186
+    ],
+    "arrow-bend-on-shaft": [
+     6,
+     3
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     0,
+     0
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     7,
+     6
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     2,
+     2
+    ],
+    "arrow-through-dot": [
+     1,
+     1
+    ],
+    "arrow-too-close-to-mark": [
+     1,
+     1
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     4,
+     4
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 127,
+   "book_with_findings": 52,
+   "changes_detected": 2076,
+   "findings": 12620,
+   "hidden_detected": 14019,
+   "hops": 292,
+   "ink": {
+    "arrow": 48142,
+    "bracket": 10926,
+    "branch_line": 11911,
+    "call": 20914,
+    "closure_frame": 844,
+    "code_line": 99260,
+    "dot": 111691,
+    "fn": 19149,
+    "header": 36971,
+    "line": 85179
+   },
+   "long": 25,
+   "other": 12474,
+   "other_pages": 3021,
+   "pages": 3036,
+   "parallel_and_long": 25,
+   "removed_detected": 37298,
+   "reversal_pages": 125,
+   "reversals": 146,
+   "rules": {
+    "arrow-along-line": [
+     80,
+     66
+    ],
+    "arrow-backtracks": [
+     146,
+     125
+    ],
+    "arrow-bend-on-shaft": [
+     388,
+     197
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     118,
+     83
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     1993,
+     808
+    ],
+    "arrow-over-sign": [
+     17,
+     15
+    ],
+    "arrow-short-end-piece": [
+     6923,
+     2307
+    ],
+    "arrow-steep-at-dot": [
+     674,
+     470
+    ],
+    "arrow-through-dot": [
+     5,
+     5
+    ],
+    "arrow-too-close-to-mark": [
+     101,
+     84
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     10,
+     10
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     173,
+     126
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     1988,
+     1020
+    ],
+    "tick-in-the-way": [
+     4,
+     3
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 302,
+   "shorter": 23,
+   "taller": 268,
+   "timeline_panel": 4480
+  },
+  "compared": 4706,
+  "entries": 444987,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 3359661,
+  "height_before": 3347500,
+  "largest_increase": [
+   330,
+   "iter_mut_holder_1399"
+  ],
+  "marks": 444987,
+  "percent": 0.36329,
+  "total": 4706
+ },
+ "pairs": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 0,
+   "hidden_detected": 72,
+   "hops": 0,
+   "ink": {
+    "arrow": 114,
+    "bracket": 40,
+    "branch_line": 37,
+    "call": 37,
+    "code_line": 240,
+    "dot": 279,
+    "fn": 32,
+    "header": 94,
+    "line": 293
+   },
+   "long": 0,
+   "other": 0,
+   "other_pages": 0,
+   "pages": 0,
+   "parallel_and_long": 0,
+   "removed_detected": 176,
+   "reversal_pages": 0,
+   "reversals": 0,
+   "rules": {
+    "arrow-along-line": [
+     0,
+     0
+    ],
+    "arrow-backtracks": [
+     0,
+     0
+    ],
+    "arrow-bend-on-shaft": [
+     0,
+     0
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     0,
+     0
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     0,
+     0
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     0,
+     0
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     0,
+     0
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 22,
+   "hidden_detected": 72,
+   "hops": 0,
+   "ink": {
+    "arrow": 114,
+    "bracket": 40,
+    "branch_line": 37,
+    "call": 37,
+    "code_line": 240,
+    "dot": 279,
+    "fn": 32,
+    "header": 94,
+    "line": 293
+   },
+   "long": 0,
+   "other": 21,
+   "other_pages": 15,
+   "pages": 16,
+   "parallel_and_long": 0,
+   "removed_detected": 176,
+   "reversal_pages": 1,
+   "reversals": 1,
+   "rules": {
+    "arrow-along-line": [
+     0,
+     0
+    ],
+    "arrow-backtracks": [
+     1,
+     1
+    ],
+    "arrow-bend-on-shaft": [
+     0,
+     0
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     0,
+     0
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     3,
+     3
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     10,
+     10
+    ],
+    "arrow-steep-at-dot": [
+     2,
+     2
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     0,
+     0
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     0,
+     0
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     6,
+     5
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "timeline_panel": 22
+  },
+  "compared": 24,
+  "entries": 1166,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 8880,
+  "height_before": 8880,
+  "largest_increase": [
+   0,
+   "p9_loan_end_after_holder_gone"
+  ],
+  "marks": 1166,
+  "percent": 0.0,
+  "total": 24
+ },
+ "rare": {
+  "after": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 28,
+   "hidden_detected": 210,
+   "hops": 16,
+   "ink": {
+    "arrow": 848,
+    "bracket": 109,
+    "branch_line": 176,
+    "call": 183,
+    "closure_frame": 30,
+    "code_line": 1345,
+    "dot": 1675,
+    "fn": 280,
+    "header": 564,
+    "line": 1375
+   },
+   "long": 1,
+   "other": 13,
+   "other_pages": 3,
+   "pages": 6,
+   "parallel_and_long": 1,
+   "removed_detected": 530,
+   "reversal_pages": 6,
+   "reversals": 15,
+   "rules": {
+    "arrow-along-line": [
+     1,
+     1
+    ],
+    "arrow-backtracks": [
+     15,
+     6
+    ],
+    "arrow-bend-on-shaft": [
+     3,
+     2
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     1,
+     1
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     3,
+     2
+    ],
+    "arrow-over-sign": [
+     0,
+     0
+    ],
+    "arrow-short-end-piece": [
+     0,
+     0
+    ],
+    "arrow-steep-at-dot": [
+     1,
+     1
+    ],
+    "arrow-through-dot": [
+     0,
+     0
+    ],
+    "arrow-too-close-to-mark": [
+     2,
+     1
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     0,
+     0
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     2,
+     2
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     0,
+     0
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "before": {
+   "book": 0,
+   "book_with_findings": 0,
+   "changes_detected": 0,
+   "findings": 317,
+   "hidden_detected": 210,
+   "hops": 1,
+   "ink": {
+    "arrow": 848,
+    "bracket": 109,
+    "branch_line": 176,
+    "call": 183,
+    "closure_frame": 30,
+    "code_line": 1345,
+    "dot": 1675,
+    "fn": 280,
+    "header": 564,
+    "line": 1375
+   },
+   "long": 4,
+   "other": 314,
+   "other_pages": 47,
+   "pages": 48,
+   "parallel_and_long": 3,
+   "removed_detected": 530,
+   "reversal_pages": 2,
+   "reversals": 3,
+   "rules": {
+    "arrow-along-line": [
+     6,
+     3
+    ],
+    "arrow-backtracks": [
+     3,
+     2
+    ],
+    "arrow-bend-on-shaft": [
+     14,
+     3
+    ],
+    "arrow-end-loose": [
+     0,
+     0
+    ],
+    "arrow-heads-overlap": [
+     18,
+     3
+    ],
+    "arrow-in-later-row": [
+     0,
+     0
+    ],
+    "arrow-over-head": [
+     69,
+     17
+    ],
+    "arrow-over-sign": [
+     2,
+     2
+    ],
+    "arrow-short-end-piece": [
+     130,
+     33
+    ],
+    "arrow-steep-at-dot": [
+     25,
+     13
+    ],
+    "arrow-through-dot": [
+     1,
+     1
+    ],
+    "arrow-too-close-to-mark": [
+     5,
+     2
+    ],
+    "arrow-tour": [
+     0,
+     0
+    ],
+    "arrows-on-one-shaft": [
+     3,
+     1
+    ],
+    "arrows-read-as-one": [
+     0,
+     0
+    ],
+    "arrows-too-close": [
+     14,
+     4
+    ],
+    "borrow-unsaid": [
+     0,
+     0
+    ],
+    "mark-omitted": [
+     0,
+     0
+    ],
+    "move-unsaid": [
+     0,
+     0
+    ],
+    "names-overlap": [
+     0,
+     0
+    ],
+    "sign-covered": [
+     27,
+     13
+    ],
+    "tick-in-the-way": [
+     0,
+     0
+    ]
+   }
+  },
+  "changes": {
+   "code_panel": 7,
+   "taller": 7,
+   "timeline_panel": 69
+  },
+  "compared": 70,
+  "entries": 6585,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 47000,
+  "height_before": 46490,
+  "largest_increase": [
+   120,
+   "match_arm_release"
+  ],
+  "marks": 6585,
+  "percent": 1.09701,
+  "total": 70
+ }
+}

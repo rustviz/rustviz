@@ -7,10 +7,7 @@ use super::layout::{
     self, Piece, BRANCH_WEIGHT,
 };
 pub(crate) use super::layout::get_y_axis_pos;
-use super::arrow_cost::{
-    off_piece,
-    Arc as Hop, 
-};
+use super::arrow_cost::Arc as Hop;
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
@@ -84,6 +81,10 @@ struct DotLayer {
     /// `render_branches`): an arrow's head coming steeply up (or down)
     /// into a dot lies along the column under (or over) it (#1488).
     cols: Vec<Piece>,
+    brackets: Vec<Piece>,
+    headers: Vec<super::arrow_layout::Rect>,
+    ticks: Vec<super::arrow_layout::TickSpec>,
+    col_xs: Vec<f64>,
 }
 
 /// Geometry actually painted by a model renderer. The router consumes the
@@ -97,6 +98,7 @@ pub(super) struct PaintedMarks {
     legs: Vec<Piece>,
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
+    brackets: Vec<Piece>,
     ticks: Vec<Tick>,
 }
 
@@ -114,64 +116,92 @@ pub(super) struct Tick {
 fn row_at(y: i64) -> usize { ((y - get_y_axis_pos(0)) / LINE_SPACE) as usize }
 
 impl DotLayer {
-    /// Lays every arrow out, once, from what the recording pass has: the ends
-    /// of each, and what the others take. Gives the blank rows it needs.
-    fn lay_out(&mut self, taken: &BTreeMap<usize, usize>) -> (BTreeMap<i64, usize>, BTreeMap<usize, usize>) {
-        use super::arrow_layout::{lay, Between, Scene, Side};
+    /// Lays every arrow, side sign, and gutter item out through the single
+    /// obstacle-verified router (`arrow_layout::lay`).
+    fn lay_out(&mut self, settled: bool, code: &crate::code::CodeLines) -> (BTreeMap<i64, usize>, BTreeMap<i64, i64>) {
+        use super::arrow_layout::{lay, Between, GutterItem, PlacedArrow, Scene, Side, SignObstacle};
         let at = |p: (i64, i64)| (p.0 as f64, p.1 as f64);
         self.lanes.recording = false;
         self.place_signs();
         let items = std::mem::take(&mut self.lanes.items);
         self.lanes.lay_gutter(&items);
-        let mut between: Vec<Between> = self.lanes.ends.iter()
-            .map(|(&key, &(head, tail, _))| Between { key, tail: at(tail), head: at(head) }).collect();
+
+        let mut between: Vec<Between> = self.lanes.ends.iter().map(|(&key, &(head, tail, _))| {
+            let (t, h) = (at(tail), at(head));
+            let tail_is_dot = self.positions.contains(&tail);
+            let head_gap = 18.0 + if h.0 < t.0 && head_lands_on_call_icon(&h, self) { CALL_ICON_CLEARANCE } else { 0.0 };
+            Between { key, tail: t, head: h, tail_is_dot, head_gap }
+        }).collect();
         between.sort_by_key(|b| b.key);
-        let mut scene = Scene { dots: self.positions.iter().map(|&p| at(p)).collect(), settled: !taken.is_empty(), ..Default::default() };
-        scene.signs = self.call_spots.iter().map(|p| (p.0 as f64, p.1 as f64, if self.raised(p) { -RAISED_ICON as f64 } else { 0.0 })).collect();
-        scene.lines = self.cols.iter().chain(self.branch_stretches().collect::<Vec<_>>().iter()).copied().collect();
-        // (A call's ƒ away from its value's dot.)
-        let apart: Vec<_> = between.iter().map(|b| b.tail).filter(|t| !scene.dots.contains(t)).map(|t| (t.0, t.1, 0.0)).collect();
-        scene.signs.extend(apart);
+
+        let mut scene = Scene {
+            dots: self.positions.iter().map(|&p| at(p)).collect(),
+            hollow_dots: self.notched.iter().map(|&p| at(p)).collect(),
+            settled,
+            lines: self.cols.iter().chain(self.branch_stretches().collect::<Vec<_>>().iter()).copied().collect(),
+            brackets: self.brackets.clone(),
+            headers: self.headers.clone(),
+            tick_dots: self.ticks.clone(),
+            col_xs: self.col_xs.clone(),
+            ..Default::default()
+        };
+        if let Some(rows) = &self.lanes.rows {
+            let mut seen = BTreeSet::new();
+            for &(_, y) in &self.positions { seen.insert(y); }
+            for it in &items { seen.insert(it.y); }
+            for (model, svg_row) in rows.first_svg_rows() {
+                if code.0.is_empty() || code.0.get(&model.0).is_some_and(|l| !l.text.trim().is_empty()) {
+                    seen.insert(get_y_axis_pos(svg_row.0));
+                }
+            }
+            scene.live_rows = seen.into_iter().map(|y| y as f64).collect();
+        }
+        for p in &self.call_spots {
+            if self.raised(p) {
+                scene.raised_calls.push(at(*p));
+            } else {
+                scene.call_signs.push(SignObstacle::on_call(p.0 as f64, p.1 as f64));
+            }
+        }
+        for b in &between {
+            if !b.tail_is_dot { scene.fixed_signs.push(SignObstacle::beside_fn(b.tail.0 - 5.0, b.tail.1 + 5.0)); }
+        }
+        scene.fixed_arrows.extend(self.lanes.fixed_arrows.drain(..));
+
         let mut sides = Vec::new();
         for it in &items {
             let y = it.y as f64;
             match it.kind {
-                LaneKind::Logo { alt } => {
-                    let Some(&dot_y) = self.lanes.logo_rows.get(&it.key) else { continue };
-                    // (Its stretch starts at its dot's edge.)
-                    let x = if alt.0 > it.lo { it.hi + DOT_RADIUS } else { it.lo - DOT_RADIUS };
-                    sides.push(Side { key: it.key, dot: (x, dot_y as f64), likes: (it.lo, it.hi), other: alt, turns: false });
+                LaneKind::Logo => {
+                    let Some(&(cx, cy, prefer_right, incoming, base_ext)) = self.lanes.logo_specs.get(&it.key) else { continue };
+                    let head_gap = 18.0 + if incoming && head_lands_on_call_icon(&(cx, cy), self) { CALL_ICON_CLEARANCE } else { 0.0 };
+                    sides.push(Side { key: it.key, dot: (cx, cy), turns: false, prefer_right, incoming, base_ext, head_gap });
                 }
-                LaneKind::Fixed => scene.fixed.push((it.lo, y - 12.0, it.hi, y + 4.0)),
                 LaneKind::CallerL => {
                     let Some(&(x, dot_y)) = self.lanes.corner_dots.get(&it.key) else { continue };
-                    sides.push(Side { key: it.key, dot: (x, dot_y), likes: (x + 5.25, x + 34.0), other: (x - 34.0, x - 5.25), turns: true });
+                    sides.push(Side { key: it.key, dot: (x, dot_y), turns: true, prefer_right: true, incoming: false, base_ext: 0.0, head_gap: 18.0 });
                 }
                 LaneKind::FnResult => {
-                    // (Beside others of its row it stands farther to the right.)
-                    let by = self.lanes.gutter.get(&it.key).map_or(0.0, |g| g.0 - FN_RESULT_LOGO_X);
-                    scene.fixed.push((it.lo + by, y - 18.0, it.hi + by, y + 4.0));
+                    let logo_x = self.lanes.gutter.get(&it.key).map_or(FN_RESULT_LOGO_X, |g| g.0);
+                    let has_logo = self.lanes.fn_result_logos.contains(&it.key);
+                    let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X;
+                    let sx = if has_logo { logo_x + 16.0 } else { logo_x + 4.0 };
+                    let hy = y - 6.0;
+                    let head = [(bend_x - 6.0, hy), (bend_x, hy - 12.75), (bend_x + 6.0, hy)];
+                    scene.fixed_arrows.push(PlacedArrow::from_fixed(vec![((sx, y), (bend_x, y)), ((bend_x, y), (bend_x, hy))], head, (sx, y), head[1]));
+                    if has_logo { scene.fixed_signs.push(SignObstacle::beside_fn(logo_x, y + 5.0)); }
+                    scene.gutter_items.push(GutterItem { key: it.key, logo_x, row_y: y, has_logo });
                 }
+                LaneKind::Fixed => {}
             }
         }
-        if let Some(rows) = &self.lanes.rows {
-            for &(_, y) in &self.positions {
-                let row = row_at(y);
-                let n = rows.next_numbered_after(SvgRow(row)).map_or(0, |next| next.0 - row - 1);
-                if n > 0 { scene.blank.insert(y, n); }
-            }
-        }
-        sides.sort_by_key(|s| !s.turns);
-        scene.calls = sides.iter().filter(|s| !s.turns).map(|s| s.dot).collect();
-        let laid = lay(&scene, &between, &sides, taken);
-        for s in &sides {
-            let Some(&(other, d)) = laid.sides.get(&s.key) else { continue };
-            if s.turns { self.lanes.corners.insert(s.key, (if other { -1.0 } else { 1.0 }, (d / 15.0) as i64)); continue; }
-            if other { self.lanes.flipped.insert(s.key); }
-            if d != 0.0 { self.lanes.lane_y.insert(s.key, (s.dot.1 + d) as i64); }
-        }
-        self.lanes.routes = laid.routes.into_iter().collect();
-        (laid.extra, laid.taken)
+        let laid = lay(&scene, &between, &sides);
+        for (k, (lx, dy)) in laid.gutter_overrides { self.lanes.gutter.insert(k, (lx, dy)); }
+        self.lanes.routes = laid.routes;
+        self.lanes.caller_routes = laid.caller_routes;
+        self.lanes.logos = laid.logos;
+        self.lanes.raised_call_pos = laid.raised_call_pos;
+        (laid.extra, laid.extra_col_gap)
     }
 }
 
@@ -190,78 +220,65 @@ impl DotLayer {
         self.lanes.apart.insert(key);
     }
 
-    /// Each of them goes to the first place no line or dot is on, and no other
-    /// arrow has to pass: not between a dot of its row and where that one's
-    /// value goes. Each result arrow has its own call site. Two calls of
-    /// the same function on one line still need two distinct signs.
     fn place_signs(&mut self) {
-        let mut placed: Vec<(i64, i64)> = Vec::new();
+        let mut placed: Vec<(f64, f64)> = Vec::new();
+        let all_dots: Vec<(f64, f64)> = self.positions.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
+        let all_lines: Vec<Piece> = self.cols.iter().chain(self.branch_stretches().collect::<Vec<_>>().iter()).copied().collect();
         for key in std::mem::take(&mut self.lanes.apart) {
             let Some(&(dot, (_, y), row)) = self.lanes.ends.get(&key) else { continue };
-            let taken = |x: i64| placed.iter().any(|p| p.1 == y && (p.0 - x).abs() < 20)
-                || self.positions.iter().any(|p| (p.0 - x).abs() < 16 && (p.1 - y).abs() < 16)
-                || self.cols.iter().any(|(p, q)| p.0.min(q.0) < x as f64 + 10.0 && p.0.max(q.0) > x as f64 - 10.0 && p.1.min(q.1) < y as f64 + 10.0 && p.1.max(q.1) > y as f64 - 10.0);
-            let passed = |x: i64| self.lanes.ends.iter().filter(|(k, (head, tail, _))| **k != key && head != tail && self.positions.contains(tail) && (tail.1 == y || head.1 == y)
-                && head.0.min(tail.0) < x && x < head.0.max(tail.0) + if head.0 > tail.0 { 0 } else { 8 }).count();
-            // (On the right of a dot whose value goes on to the caller is that arrow's place.)
-            let turns = self.lanes.corner_dots.values().any(|&(x, y)| (x as i64, y as i64) == dot);
-            // (Beyond another column's dots it seems to belong there.)
-            let beyond = |x: i64| self.positions.iter().any(|p| (p.0 > dot.0 + 30 && p.0 < x + 16 || p.0 < dot.0 - 30 && p.0 > x - 16) && p.1 >= y - LINE_SPACE && p.1 <= dot.1 + LINE_SPACE);
-            let x = [-40, -32, 40, 65, 90].into_iter().map(|d| dot.0 + d)
-                .filter(|&x| !taken(x))
-                .min_by_key(|&x| passed(x) + if turns && x > dot.0 { 2 } else { 0 } + if beyond(x) { 4 } else { 0 })
-                .unwrap_or_else(|| {
-                    let mut x=dot.0+115;
-                    while taken(x) { x+=25; }
-                    x
-                });
-            placed.push((x, y));
+            let ends_info: Vec<((f64, f64), (f64, f64))> = self.lanes.ends.iter()
+                .filter(|(k, (h, t, _))| **k != key && h != t && self.positions.contains(t))
+                .map(|(_, (h, t, _))| ((h.0 as f64, h.1 as f64), (t.0 as f64, t.1 as f64)))
+                .collect();
+            let turns = self.lanes.corner_dots.values().any(|&(x, cy)| (x as i64, cy as i64) == dot);
+            let x = super::arrow_layout::place_apart_sign(
+                (dot.0 as f64, dot.1 as f64), y as f64, &placed, &all_dots,
+                &all_lines, &self.brackets, &self.headers, turns, &ends_info,
+            ).round() as i64;
+            placed.push((x as f64, y as f64));
             self.lanes.ends.insert(key, (dot, (x, y), row));
         }
     }
 }
 
-/// An arrow along its route.
-fn draw_route(route: &[(f64, f64)], data: &ArrowData, from: &ResourceTy, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) {
-    let (tail, head) = (route[0], route[route.len() - 1]);
-    let gap = 18.0 + if head.0 < tail.0 && head_lands_on_call_icon(&head, dots) { CALL_ICON_CLEARANCE } else { 0.0 };
-    let on_row: Vec<(f64, f64)> = dots.positions.iter().map(|&(x, y)| (x as f64, y as f64)).collect();
-    let others: Vec<Vec<(f64, f64)>> = dots.lanes.routes.iter().filter(|(k, _)| **k != data.key).map(|(_, r)| r.clone()).collect();
-    let drawn = super::arrow_layout::shaft(route, &|p| on_row.contains(&p), &on_row, &others, gap);
+/// Emits a verified `Route` directly into SVG and records it for tick avoidance.
+fn draw_route(route: &super::arrow_layout::Route, rv: &str, from: &ResourceTy, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) {
+    let head = route.head();
+    let tail_pt = route.pieces().first().map_or(head[1], |s| s.0);
+    dots.lanes.placed_arrows.push(super::arrow_layout::PlacedArrow::from_fixed(route.pieces().to_vec(), head, tail_pt, head[1]));
     dots.lanes.capture(Drawn {
-         pieces: drawn.pieces, tri: drawn.head.to_vec(), logo: None,
-        arcs: drawn.hops.iter().map(|&(at, up)| Hop::half_circle(at, up)).collect(),
+        pieces: route.pieces().to_vec(), tri: head.to_vec(), logo: None,
+        arcs: route.hops().iter().map(|&(at, up)| Hop::half_circle(at, up)).collect(),
     }, arrows);
-    let [a, b, c] = drawn.head;
+    let [a, b, c] = head;
     let rendered = format!(
         "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
             \x20           <path class=\"arrow-shaft\" stroke-width=\"5px\" d=\"{d}\" style=\"fill: none;\"/>\n\
             \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
             \x20       </g>\n",
-        a.0, a.1, b.0, b.1, c.0, c.1, rv = data.rv, d = drawn.path,
+        a.0, a.1, b.0, b.1, c.0, c.1, d = route.path(),
     );
     file_arrow(rendered, from, output, layout);
 }
 
-/// How far a tick reaches from its dot, a drop's circle included.
-const TICK: f64 = 19.0;
-
-/// Draws the ticks once all arrows stand: each on a side of its dot that no
-/// arrow uses, the right one first.
-fn paint_ticks(ticks: &[Tick], shafts: &[Piece], strokes: &[&[Piece]], output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>) {
+/// Draws every exit tick in a verified obstacle-free direction (`arrow_layout::pick_tick_dir`).
+fn paint_ticks(
+    ticks: &[Tick],
+    arrows: &[super::arrow_layout::PlacedArrow],
+    signs: &[super::arrow_layout::SignObstacle],
+    brackets: &[Piece],
+    strokes: &[&[Piece]],
+    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
+) {
     for t in ticks {
         let (x, y) = t.at;
-        let meets = |side: f64, pieces: &[Piece]| {
-            let (lo, hi) = (x.min(x + side * TICK) + 0.5, x.max(x + side * TICK) - 0.5);
-            pieces.iter().any(|&(p, q)| p.0.min(q.0) < hi && p.0.max(q.0) > lo && p.1.min(q.1) < y + 3.0 && p.1.max(q.1) > y - 3.0)
-        };
-        // (Its own column's lines start at the dot and lean away from it.)
-        let clear = |side: f64| !strokes.iter().any(|s| meets(side, &s.iter().copied().filter(|(p, q)| p != &t.at && q != &t.at).collect::<Vec<_>>()));
-        // (Where arrows use both, down to the right.)
-        let free = [1.0, -1.0].into_iter().find(|&s| !meets(s, shafts) && (s > 0.0 || clear(s)));
-        let (dx, dy) = free.map_or((0.8, 0.8), |side| (side, 0.0));
-        let hash = t.hash;
+        let other_lines: Vec<Piece> = strokes.iter().flat_map(|s| s.iter().copied())
+            .filter(|&(p, q)| (p.0 - x).hypot(p.1 - y) > 0.6 && (q.0 - x).hypot(q.1 - y) > 0.6)
+            .collect();
         let drops = t.drops != Falls::Never;
+        let spec = super::arrow_layout::TickSpec { at: t.at, drops };
+        let (dx, dy) = super::arrow_layout::pick_tick_dir(spec, arrows, signs, brackets, &other_lines);
+        let hash = t.hash;
         let far = if drops { 10.0 } else { 11.0 };
         let (bx, by) = (-5.0 * dy, 5.0 * dx);
         let bar = if drops { String::new() } else { format!(" m {} {} l {} {}", -bx, -by, 2.0 * bx, 2.0 * by) };
@@ -350,7 +367,7 @@ impl DotLayer {
     }
 
     fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars, ctx: &RenderCtx) {
-        let DotLayer { dots, glyphs, glyph_at, incoming, outgoing, .. } = self;
+        let DotLayer { dots, glyphs, glyph_at, incoming, outgoing, lanes, .. } = self;
         // (lfO, D63: not where an arrow also leaves the dot.)
         let incoming: BTreeSet<(u64, i64, i64)> = incoming.into_iter().filter(|&(_, x, y)| !outgoing.contains(&(x, y))).collect();
         let mut rendered: BTreeMap<(i64, bool), String> = BTreeMap::new();
@@ -364,9 +381,9 @@ impl DotLayer {
             let spot = (dot.hash, dot.x, dot.y);
             match glyph_of.get(&spot) {
                 Some(glyph) => icons.entry((glyph.owner_key, glyph.is_member)).or_default()
-                    .push_str(&render_call_on_glyph(glyph, &dot, registry, incoming.contains(&spot), ctx)),
+                    .push_str(&render_call_on_glyph(glyph, &dot, registry, incoming.contains(&spot), lanes.raised_call_pos.get(&(glyph.x, glyph.y)).copied(), ctx)),
                 None => rendered.entry((dot.owner_key, dot.is_member)).or_default()
-                    .push_str(&render_call(&dot, dot.y, "", registry, ctx)),
+                    .push_str(&render_call(&dot, dot.x, dot.y, "", registry, ctx)),
             }
         }
         let mut painted: BTreeMap<(i64, bool), String> = BTreeMap::new();
@@ -408,9 +425,9 @@ fn pending_dot_rv(dot: &PendingDot, ctx: &RenderCtx) -> String {
     ctx.drawing.slot(Rv::new(rv_attrs::CALL).events(&dot.events).var_for(dot.hash, &dot.var, &ctx.column_ids).row(dot.row).identity(&identity))
 }
 
-/// A call's icon, at `y`. `hit`: how it takes the pointer.
-fn render_call(call: &PendingDot, y: i64, hit: &str, registry: &Handlebars, ctx: &RenderCtx) -> String {
-    let data = FunctionDotData { hash: call.hash, x: call.x, y };
+/// A call's icon, at `(x, y)`. `hit`: how it takes the pointer.
+fn render_call(call: &PendingDot, x: i64, y: i64, hit: &str, registry: &Handlebars, ctx: &RenderCtx) -> String {
+    let data = FunctionDotData { hash: call.hash, x, y };
     registry.render("function_dot_template", &WithRv { data: &data, rv: pending_dot_rv(call, ctx) + hit }).unwrap()
 }
 
@@ -426,15 +443,20 @@ fn render_glyph(glyph: &PaintedGlyph, registry: &Handlebars) -> String {
 }
 
 /// D42.1: a call's icon on a dot the model painter drew, drawn over the
-/// dot as rv3 draws it: on its centre, or 14 px above it where an arrow's
+/// dot as rv3 draws it: on its centre, or placed clear of the dot (`placed`
+/// from `arrow_layout::lay`, default `RAISED_ICON` px above) where an arrow's
 /// head lands on the dot (`raised`) or the drop notch is drawn in it. The
 /// icon and the dot each keep their own tooltip: over the centre only the
 /// icon's glyph is the icon's hover target, so the rest of the dot is
 /// still the dot's (rv3 merged the two texts into one target).
-fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool, ctx: &RenderCtx) -> String {
-    let y = if raised || glyph.drop != Falls::Never { glyph.y - 14 } else { glyph.y };
-    let hit = if y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
-    render_call(call, y, hit, registry, ctx)
+fn render_call_on_glyph(glyph: &PaintedGlyph, call: &PendingDot, registry: &Handlebars, raised: bool, placed: Option<(i64, i64)>, ctx: &RenderCtx) -> String {
+    let (x, y) = if raised || glyph.drop != Falls::Never {
+        placed.unwrap_or((glyph.x, glyph.y - RAISED_ICON))
+    } else {
+        (glyph.x, glyph.y)
+    };
+    let hit = if x == glyph.x && y == glyph.y { " pointer-events=\"visibleStroke\"" } else { "" };
+    render_call(call, x, y, hit, registry, ctx)
 }
 
 #[derive(Debug, Clone)]
@@ -486,23 +508,6 @@ struct FunctionDotData {
     hash: u64,
     x: i64,
     y: i64,
-}
-
-#[derive(Serialize)]
-struct ArrowData {
-    coordinates: Vec<(f64, f64)>,
-    coordinates_hbs: String,
-    // Pre-rendered "x1,y1 x2,y2 x3,y3" for the arrow head triangle,
-    // drawn inline as a sibling polygon of the polyline so that the
-    // head shares the same hover region as the shaft. Replaces the
-    // marker-end approach (markers live in a separate <defs> scope
-    // and don't inherit hover events from the referencing element).
-    head_points: String,
-    rv: String,
-    /// The arrow's (event id, line) and the names of its two ends, as
-    /// `data-rv-var` / `data-rv-to` give them (`Drawn`).
-    #[serde(skip)]
-    key: (usize, usize),
 }
 
 #[derive(Serialize)]
@@ -564,7 +569,7 @@ pub(crate) fn render_timeline_panel(visualization_data : & mut VisualizationData
     let mut structs_info = StructsInfo { structs: Vec::new() };
 
     // hash -> TimelineColumnData
-    let (resource_owners_layout, width) = compute_column_layout(visualization_data, &mut structs_info, &ctx.bodies);
+    let (resource_owners_layout, width) = compute_column_layout(visualization_data, &mut structs_info, &ctx.bodies, &ctx.extra_col_gaps);
 
     let mut output : BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     output.insert(-1, (TimelinePanelData{ labels: String::new(), dots: String::new(), timelines: String::new(), 
@@ -683,6 +688,7 @@ fn compute_column_layout<'a>(
     visualization_data: &'a mut VisualizationData,
     structs_info: &'a mut StructsInfo,
     bodies: &[single::SingleBody],
+    extra_col_gaps: &BTreeMap<i64, i64>,
 ) -> (BTreeMap< u64, TimelineColumnData>, i32) {
     let mut resource_owners_layout = BTreeMap::new();
     // One complete caller arrow for each expression or call result,
@@ -754,18 +760,24 @@ fn compute_column_layout<'a>(
             *hashes=ordered;
         }
     }
-    // If two functions share a source row, the next header is
-    // already visible at the end of the first function's timeline.
-    // Reserve disjoint column intervals on that boundary. In every
-    // other case the new function can start at the left as usual.
-    let mut boundary = BTreeMap::<usize, i64>::new();
+    // Reserve disjoint horizontal bands for any two functions whose vertical
+    // source-line spans overlap (including nested `fn` inside an outer `fn`, F3).
+    let mut fn_spans: Vec<(usize, usize, i64)> = Vec::new();
     let starts = &visualization_data.timelines;
     for hashes in by_fn.values() {
-        // Panel rows can be shifted by arrow lanes. Compare source
-        // lines on both sides, before the panel's inserted rows.
-        let mut x = hashes.iter()
-            .filter_map(|h| boundary.get(&starts.get(h)?.start.line.0))
-            .copied().max().unwrap_or(0).max(gutter);
+        let mut lo = usize::MAX;
+        let mut hi = 0usize;
+        for b in bodies.iter().filter(|b| hashes.iter().any(|h| starts.get(h).is_some_and(|t| t.start.body == b.function.body))) {
+            lo = lo.min(b.function.line.0);
+            hi = hi.max(b.closing_line.max(b.function.line.0));
+        }
+        for h in hashes {
+            if let Some(t) = starts.get(h) { lo = lo.min(t.start.line.0); hi = hi.max(t.start.line.0); }
+        }
+        let mut x = fn_spans.iter()
+            .filter(|&&(a, b, _)| lo <= b && a <= hi)
+            .map(|&(_, _, edge)| edge)
+            .max().unwrap_or(0).max(gutter);
         let mut owner: i64 = -1;
         let mut owner_x: i64 = 0;
         let mut last_x: i64 = 0;
@@ -824,6 +836,7 @@ fn compute_column_layout<'a>(
                     x = prev_x + needed;
                 }
             }
+            if let Some(&add) = extra_col_gaps.get(&x) { x += add; }
             prev_label = Some((x, label_half));
             let label_x = x;
 
@@ -872,15 +885,26 @@ fn compute_column_layout<'a>(
             structs_info.structs.push((owner, owner_x, last_x, owner_half, last_half));
         }
         max_x = cmp::max(max_x, x);
-        for body in bodies.iter().filter(|b| b.closing_line > b.function.line.0 &&
-            hashes.iter().any(|h| starts.get(h).is_some_and(|t| t.start.body == b.function.body))) {
-            let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
-            let prior = boundary.entry(body.closing_line).or_default();
-            *prior = (*prior).max(edge + LABEL_GAP);
-        }
+        let edge = prev_label.map_or(x, |(at, half)| x.max(at + half + BOX_PAD));
+        if lo <= hi { fn_spans.push((lo, hi, edge + LABEL_GAP)); }
     }
 
     (resource_owners_layout, (max_x as i32) + 100)
+}
+
+fn collect_headers(layout: &BTreeMap<u64, TimelineColumnData>, vd: &VisualizationData) -> Vec<super::arrow_layout::Rect> {
+    let mut out = Vec::with_capacity(layout.len());
+    for (&hash, col) in layout {
+        let shown = crate::code::display_text(&col.name);
+        let chars = if col.is_ref { (shown.len() * 2 + 2) as i64 } else { shown.chars().count() as i64 };
+        let half = (label_half_width(chars) as f64).max(chars as f64 * 4.35);
+        let y_base = match vd.fn_start_lines.get(&hash) {
+            Some(&line) => (get_y_axis_pos(line) - LINE_SPACE * header_rows_up(&vd.raised_headers, hash)) as f64,
+            None => (FIRST_ROW_Y - 20) as f64,
+        };
+        out.push(super::arrow_layout::Rect::new(col.x_val as f64 - half, y_base - 8.5, col.x_val as f64 + half, y_base + 8.5));
+    }
+    out
 }
 
 /// How many rows above its fn's signature the column header of `hash` is
@@ -972,38 +996,6 @@ fn given_lane_extension(hash: &u64, x: i64, right: bool, reach: i64, arrows: &Ar
         .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0))
 }
 
-/// Leave the same end of the arrow at its dot. Move the other end
-/// and its italic f together if a branch shoulder runs through the f.
-/// The cap, stem and foot are offset from the text's baseline origin.
-fn clear_logo(dots: &DotLayer, x: i64, y: i64, right: bool, inward: i64) -> i64 {
-    let y = y as f64;
-    let near = |&((a, b), (c, d)): &Piece| {
-        b.min(d) < y + 9.0 && b.max(d) > y - 19.0
-            && a.min(c) < x as f64 + 35.0 && a.max(c) > x as f64 - 29.0
-    };
-    let free = |offset: i64| {
-        let x = (x + if right { offset } else { -offset }) as f64;
-        dots.legs.iter().chain(&dots.cols).chain(&dots.branch_cols)
-            .copied().filter(near).all(|piece| {
-                off_piece((x + 6.0, y - 11.0), piece) > 8.5
-                    && off_piece((x + 3.5, y - 5.0), piece) > 6.5
-                    && off_piece((x - 1.0, y + 2.5), piece) > 8.0
-            })
-    };
-    if free(0) {
-        return 0;
-    }
-    // A call taking a value has a short head. Fit that head and
-    // the glyph before the neighbouring rail whenever possible.
-    // A result pointing back at its dot needs its whole shaft.
-    (-inward..0).rev().chain(1..=20).find(|&d| {
-        let next = x + if right { d } else { -d };
-        next >= 3 && free(d) && !dots.positions.iter().any(|&(u,v)| {
-            (v as f64 - y + 5.0).abs() < 15.0 && (u - next - 3).abs() < 13
-        })
-    }).unwrap_or(0)
-}
-
 /// Explicit per-pass arrow state owned by `RenderCtx::arrows`, replacing the
 /// 18 former `ARROW_*` thread-locals and all 6 per-render `Box::leak`s.
 #[derive(Default)]
@@ -1076,7 +1068,7 @@ pub(super) fn render_given_arrows(
 ) -> (f64, i32) {
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
-    let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, ticks } = marks;
+    let PaintedMarks { positions, dots: _, glyphs, legs, branch_cols, cols, brackets, ticks } = marks;
     let glyph_at = glyphs.iter().map(|g| (g.owner_key, g.is_member)).collect::<BTreeSet<_>>().into_iter()
         .map(|(key, member)| ((key, member), output.get(&key).map_or(0, |(a, b)| if member { b.dots.len() } else { a.dots.len() })))
         .collect();
@@ -1091,30 +1083,45 @@ pub(super) fn render_given_arrows(
     };
 
     let notched = glyphs.iter().filter(|g| g.drop != Falls::Never).map(|g| (g.x, g.y)).collect();
-    let mut dots = DotLayer { positions, notched, legs, branch_cols, cols,
+    let tick_specs: Vec<_> = ticks.iter().map(|t| super::arrow_layout::TickSpec { at: t.at, drops: t.drops != Falls::Never }).collect();
+    let headers = collect_headers(layout, vd);
+    let col_xs: Vec<f64> = layout.values().map(|c| c.x_val as f64).collect();
+    let mut dots = DotLayer { positions, notched, legs, branch_cols, cols, brackets, headers, ticks: tick_specs, col_xs,
         glyphs, glyph_at, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry, ctx);
-    let painted = dots.lanes.painted_bottom;
-    paint_ticks(&ticks, &dots.lanes.painted_shafts, &[&dots.legs, &dots.cols], output);
+    let mut painted = dots.lanes.painted_bottom;
+    let mut width = width;
+    let mut all_signs = dots.lanes.placed_signs.clone();
+    for p in &dots.call_spots {
+        let (sx, sy) = if dots.raised(p) {
+            let pos = dots.lanes.raised_call_pos.get(p).copied().unwrap_or((p.0, p.1 - RAISED_ICON));
+            painted = painted.max(pos.1 as f64 + 10.0);
+            width = width.max((pos.0 + 10) as i32);
+            (pos.0 as f64, pos.1 as f64)
+        } else {
+            (p.0 as f64, p.1 as f64)
+        };
+        all_signs.push(super::arrow_layout::SignObstacle::on_call(sx, sy));
+    }
+    paint_ticks(&ticks, &dots.lanes.placed_arrows, &all_signs, &dots.brackets, &[&dots.legs, &dots.cols], output);
     dots.flush(output, registry, ctx);
     ctx.arrows.clear();
     (painted, width)
 }
 
 /// Computes the number of extra blank visual rows needed below each source line
-/// from the exact arrows `single::plan_arrows` will draw and the exact track
-/// placement `ArrowLanes::resolve` assigns on each row.
+/// from the exact arrows `single::plan_arrows` will draw and the single router.
 pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut RenderCtx) -> BTreeMap<usize, usize> {
     let out = BTreeMap::new();
     if vd.rows.is_none() {
         return out;
     }
     let mut structs_info = StructsInfo { structs: Vec::new() };
-    let (layout, _width) = compute_column_layout(vd, &mut structs_info, &ctx.bodies);
+    let (layout, _width) = compute_column_layout(vd, &mut structs_info, &ctx.bodies, &ctx.extra_col_gaps);
     let Some(planned) = single::plan_arrows(vd, &layout, ctx) else {
         return out;
     };
-    if planned.events.is_empty() {
+    if planned.events.is_empty() && planned.own_marks.is_empty() {
         return out;
     }
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = planned
@@ -1129,6 +1136,7 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
         events: planned.events,
         ends,
         end_ys: planned.end_ys,
+        own_marks: planned.own_marks,
         ..ArrowPass::default()
     };
 
@@ -1137,9 +1145,17 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
 
+    let (legs, cols) = planned.strokes.into_iter().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+    let headers = collect_headers(&layout, vd);
+    let col_xs: Vec<f64> = layout.values().map(|c| c.x_val as f64).collect();
     let mut dots = DotLayer {
         positions: planned.dots.iter().map(|&(_, x, y, _)| (x, y)).collect(),
-        cols: planned.strokes,
+        legs,
+        cols,
+        brackets: planned.brackets,
+        headers,
+        ticks: planned.ticks,
+        col_xs,
         notched: planned.drops,
         lanes: ArrowLanes {
             recording: true,
@@ -1166,8 +1182,8 @@ pub(crate) fn plan_arrow_stack_rows(vd: &mut VisualizationData, ctx: &mut Render
     render_all_arrows(&mut scratch, &layout, &mut dots, &registry, ctx);
     ctx.arrows.clear();
     let rows = vd.svg_rows();
-    let (extra, taken) = dots.lay_out(&BTreeMap::new());
-    ctx.arrow_ways = taken;
+    let (extra, col_gaps) = dots.lay_out(false, &ctx.code);
+    ctx.extra_col_gaps = col_gaps;
     extra.into_iter().map(|(y, n)| (rows.model_row(SvgRow(row_at(y))).0, n)).filter(|(line, _)| *line != 0).collect()
 }
 
@@ -1182,34 +1198,13 @@ fn fetch_timeline<'a>(hash: &u64, ro_layout: &'a BTreeMap<u64, TimelineColumnDat
 /// glyph's left edge already.
 const CALL_ICON_CLEARANCE: f64 = 3.0;
 
-/// Does an arrow head aimed at `target` land on a dot with a call icon?
+/// Does an arrow head aimed at `target` land on a dot with an unraised call icon?
 fn head_lands_on_call_icon(target: &(f64, f64), dots: &DotLayer) -> bool {
+    let spot = (target.0 as i64, target.1 as i64);
     target.0.fract() == 0.0
         && target.1.fract() == 0.0
-        && dots.call_spots.contains(&(target.0 as i64, target.1 as i64))
-}
-
-/// How far an arrow's tail starts from the centre of its source dot:
-/// the dot's 5px radius plus the hairline the caller-return L already
-/// leaves (`source_x = cx + 5.25`).
-const TAIL_CLEARANCE: f64 = 5.25;
-
-/// Where an arrow whose tail is at `tail`, heading towards `next`,
-/// should start. Arrows are drawn after dots, so a tail on a dot's
-/// centre covers the middle of that dot and hovering there shows the
-/// arrow's tooltip instead of the dot's (#269). When a dot is drawn at
-/// `tail`, start at its edge instead, the way the head is pulled back
-/// by `head_offset`. A tail with no dot under it stays put.
-fn tail_off_dot(tail: (f64, f64), next: (f64, f64), dots: &DotPositions) -> (f64, f64) {
-    let on_dot = tail.0.fract() == 0.0
-        && tail.1.fract() == 0.0
-        && dots.contains(&(tail.0 as i64, tail.1 as i64));
-    let (dx, dy) = (next.0 - tail.0, next.1 - tail.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if !on_dot || len <= TAIL_CLEARANCE {
-        return tail;
-    }
-    (tail.0 + dx / len * TAIL_CLEARANCE, tail.1 + dy / len * TAIL_CLEARANCE)
+        && dots.call_spots.contains(&spot)
+        && !dots.raised(&spot)
 }
 
 /// What one arrow (or function logo with its short arrow) covers on a
@@ -1217,26 +1212,16 @@ fn tail_off_dot(tail: (f64, f64), next: (f64, f64), dots: &DotPositions) -> (f64
 /// (`ArrowLanes::recording`).
 #[derive(Clone, Debug)]
 struct LaneItem {
-    /// (event id, line): an event can be drawn on more than one line.
     key: (usize, usize),
-    /// The track's y, and the stretch of it covered (head and logo
-    /// included).
     y: i64,
-    lo: f64,
-    hi: f64,
     kind: LaneKind,
 }
 
 #[derive(Clone, Debug)]
 enum LaneKind {
-    /// A call's logo and its short arrow on a column's dot; `alt` is the
-    /// stretch it covers drawn on the dot's other side.
-    Logo { alt: (f64, f64) },
-    /// A call's result handed to the caller (the logo in the gutter).
+    Logo,
     FnResult,
-    /// A column's L to the caller (`render_return_to_caller_arrow`).
     CallerL,
-    /// Anything else (an L to or from the caller): stays where it is.
     Fixed,
 }
 
@@ -1250,33 +1235,39 @@ enum LaneKind {
 struct ArrowLanes {
     recording: bool,
     items: Vec<LaneItem>,
-    /// A movable arrow's track's y, where it isn't its own row's.
-    lane_y: HashMap<(usize, usize), i64>,
-    /// A logo drawn on its dot's other side.
-    flipped: std::collections::HashSet<(usize, usize)>,
     /// Every arrow between two columns' dots, by the first pass: its
     /// head's dot, its tail's dot and its line's row.
     ends: BTreeMap<(usize, usize), ((i64, i64), (i64, i64), i64)>,
     /// Bottom edge of the arrows and standalone logos painted in the final pass.
     painted_bottom: f64,
-    /// Where the arrows between two dots run, from tail to head
-    /// (`arrow_layout`).
-    routes: BTreeMap<ArrowKey, Vec<(f64, f64)>>,
+    /// Verified routes for arrows between dots / apart signs (`arrow_layout`).
+    routes: BTreeMap<ArrowKey, super::arrow_layout::Route>,
+    /// Verified routes for return-to-caller L arrows.
+    caller_routes: BTreeMap<ArrowKey, super::arrow_layout::Route>,
+    /// Verified beside `fn` logo placements and short arrows.
+    logos: BTreeMap<ArrowKey, super::arrow_layout::PlacedLogo>,
+    /// Verified `(x, y)` positions for raised on-column call icons, keyed by dot `(x, y)`.
+    raised_call_pos: BTreeMap<(i64, i64), (i64, i64)>,
+    /// Recorded spec for each beside `fn` logo: `(cx, cy, prefer_right, incoming, base_ext)`.
+    logo_specs: BTreeMap<ArrowKey, (f64, f64, bool, bool, f64)>,
+    /// Fixed arrows (`InitParam`) recorded in pass 1 as obstacles.
+    fixed_arrows: Vec<super::arrow_layout::PlacedArrow>,
+    /// Gutter keys that also draw an `f` logo (`FnResult`, not `OwnMark`).
+    fn_result_logos: BTreeSet<ArrowKey>,
+    /// All painted arrows & signs in the final pass (for `paint_ticks`).
+    placed_arrows: Vec<super::arrow_layout::PlacedArrow>,
+    placed_signs: Vec<super::arrow_layout::SignObstacle>,
     /// Where the signs at a row's edge stand: x, and how far below the row.
     gutter: BTreeMap<ArrowKey, (f64, i64)>,
-    /// The dots of the arrows to the caller, and each one's side and track.
+    /// The dots of the arrows to the caller.
     corner_dots: BTreeMap<ArrowKey, (f64, f64)>,
     /// Those that are a failing `?`'s way out.
     early: BTreeSet<ArrowKey>,
     /// The arrows from a ƒ on another row than their dot, to be placed.
     apart: BTreeSet<ArrowKey>,
-    corners: HashMap<ArrowKey, (f64, i64)>,
     /// Their shafts, in the final pass.
     painted_shafts: Vec<Piece>,
-    /// A call's logo's dot's y, by the first pass.
-    logo_rows: HashMap<(usize, usize), i64>,
-    /// The code panel's line of each row (`VisualizationData::svg_rows`),
-    /// as `data-rv-line` gives a mark's row (`cost_mark`).
+    /// The code panel's line of each row (`VisualizationData::svg_rows`).
     rows: Option<SvgRows>,
 }
 
@@ -1294,21 +1285,15 @@ struct Drawn {
     arcs: Vec<Hop>,
 }
 
-/// How far apart a row's tracks are: half a row, between two rows.
-const LANE_STEP: i64 = LINE_SPACE / 2;
-/// Where a result to the caller's logo goes in the gutter, and the x of
-/// its L's bend (`render_function_result_arrow`); each later result on
-/// the row goes half a row lower, with its bend this much farther right.
 const FN_RESULT_LOGO_X: f64 = 14.0;
 const RESULT_SPACE: i64 = 46;
 const FN_RESULT_BEND_X: f64 = 44.0;
-const FN_RESULT_SLOT_DX: f64 = 14.0;
 
 impl ArrowLanes {
 
-    fn record(&mut self, key: (usize, usize), y: i64, lo: f64, hi: f64, kind: LaneKind) {
+    fn record(&mut self, key: (usize, usize), y: i64, _lo: f64, _hi: f64, kind: LaneKind) {
         if self.recording {
-            self.items.push(LaneItem { key, y, lo: lo.min(hi), hi: lo.max(hi), kind});
+            self.items.push(LaneItem { key, y, kind });
         }
     }
 
@@ -1345,14 +1330,10 @@ impl ArrowLanes {
 
 }
 
-/// A dot's radius (`<circle r="5">`), and how far a shaft's centre line
-/// keeps from a dot's centre: the dot's 5 px radius plus half its stroke
-/// and 1 px of visible space, plus half the shaft.
-const DOT_RADIUS: f64 = 5.0;
 const HOP_RADIUS: f64 = 10.0;
 
-/// How far above its dot a raised call icon is drawn (`render_call_on_glyph`).
-const RAISED_ICON: i64 = 14;
+/// Default distance above its dot for a raised call icon (`render_call_on_glyph`).
+const RAISED_ICON: i64 = 18;
 
 // render arrow
 #[allow(clippy::too_many_arguments)]
@@ -1397,101 +1378,63 @@ fn render_generic_arrow(
     }
     let id = arrow.id();
     let event_name = rv_attrs::given_arrow_event_name(arrow);
-    // order of points is to -> from
-    let mut data = ArrowData {
-        coordinates: Vec::new(),
-        coordinates_hbs: String::new(),
-        head_points: String::new(),
-        rv: ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(event_name)
-            .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
-            .identity(&ctx.arrows.arrow_identity(id))),
-        key: (id, *line_number),
-    };
-
+    let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(event_name)
+        .var_party(from, &ctx.column_ids).to_party(to, &ctx.column_ids).row(*line_number)
+        .identity(&ctx.arrows.arrow_identity(id)));
     let arrow_length = 20;
-    let mut head_offset: f64 = 18.0;
 
     match (from, to, arrow) {
-        (ResourceTy::Value(ResourceAccessPoint::Function(from_function)), to_variable, _)  => {
+        (ResourceTy::Value(ResourceAccessPoint::Function(from_function)), to_variable, _) => {
             let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, &ctx.arrows);
             let x1 = to_timeline.x_val;
             let y1 = column_event_y(to_variable.hash(), id, *line_number, &ctx.arrows);
             dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
-            let y2 = y1;
+            let key = (id, *line_number);
             if ctx.arrows.sign_apart(id, *line_number, y1) {
-                let key = (id, *line_number);
-                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); }
-                let (Some(&(_, (x, y), _)), Some(route)) = (dots.lanes.ends.get(&key), dots.lanes.routes.get(&key).cloned()) else { return };
-                draw_route(&route, &data, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
+                if dots.lanes.recording { dots.sign_apart(key, (x1, y1), get_y_axis_pos(*line_number)); return; }
+                let &(_, (x, y), _) = dots.lanes.ends.get(&key).expect("sign_apart endpoint recorded");
+                let route = dots.lanes.routes.get(&key).cloned().expect("total router guarantees every sign_apart arrow has a route");
+                draw_route(&route, &rv, to_variable, output, resource_owners_layout, dots, &ctx.arrows);
                 let sign = FunctionLogoData {
                     x: x - 5, y: y + 5, hash: from_function.hash.to_owned() as u64,
                     rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                         .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
                         .identity(&ctx.arrows.arrow_identity(id))),
                 };
+                dots.lanes.placed_signs.push(super::arrow_layout::SignObstacle::beside_fn(sign.x as f64, sign.y as f64));
                 let ink = registry.render("function_logo_template", &sign).unwrap();
                 let entry = ensure_owner_entry(output, if to_timeline.is_struct_group { to_timeline.owner as i64 } else { -1 });
                 if to_timeline.is_struct_group && to_timeline.is_member { &mut entry.1 } else { &mut entry.0 }.dots.push_str(&ink);
                 return;
             }
-            let clearance = if head_lands_on_call_icon(&(x1 as f64, y1 as f64), dots) {
-                CALL_ICON_CLEARANCE as i64
-            } else {
-                0
-            };
-            let key = (id, *line_number);
-            let y2 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y2);
-            let right = (x1 as f64 + 5.0, (x1 + arrow_length + clearance + 15) as f64);
-            let left = (x1 as f64 - (arrow_length + 15) as f64, x1 as f64 - 5.0);
+            let clearance = if head_lands_on_call_icon(&(x1 as f64, y1 as f64), dots) { CALL_ICON_CLEARANCE as i64 } else { 0 };
             let prefer_left = diamond_arm_outer_left(to_variable.hash(), resource_owners_layout, x1, &ctx.arrows) == Some(true);
-            let (preferred, other) = if prefer_left { (left, right) } else { (right, left) };
-            dots.lanes.record(key, y1, preferred.0, preferred.1, LaneKind::Logo { alt: other });
+            let ext = given_lane_extension(to_variable.hash(), x1, !prefer_left, arrow_length + clearance, &ctx.arrows);
             if dots.lanes.recording {
-                dots.lanes.logo_rows.insert(key, y1);
+                dots.lanes.record(key, y1, x1 as f64, x1 as f64, LaneKind::Logo);
+                dots.lanes.logo_specs.insert(key, (x1 as f64, y1 as f64, !prefer_left, true, (arrow_length + clearance + ext) as f64));
+                return;
             }
-            let flip = dots.lanes.flipped.contains(&key) != prefer_left;
-            let ext = given_lane_extension(to_variable.hash(), x1, !flip, arrow_length + clearance, &ctx.arrows);
-            let origin = if flip { x1 - arrow_length - 12 - ext } else { x1 + arrow_length + clearance + 3 + ext };
-            let ext = ext + clear_logo(dots, origin, y2 + 5, !flip, 0);
-            let (x2, logo_x) = if flip {
-                (x1 - arrow_length - ext, x1 - arrow_length - 12 - ext)
-            } else {
-                (x1 + arrow_length + clearance + ext, x1 + arrow_length + clearance + 3 + ext)
-            };
-            data.coordinates.push((x1 as f64, y1 as f64));
-            data.coordinates.push((x2 as f64, y2 as f64));
-
+            let placed = dots.lanes.logos.get(&key).cloned().expect("total router guarantees every incoming fn logo has a route");
+            draw_route(&placed.route, &rv, from, output, resource_owners_layout, dots, &ctx.arrows);
             let function_data = FunctionLogoData {
-                x: logo_x,
-                y: y2 + 5,
+                x: placed.x.round() as i64,
+                y: placed.y_base.round() as i64,
                 hash: from_function.hash.to_owned() as u64,
                 rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                     .on(Stands::Function, &from_function.name).to_party(to_variable, &ctx.column_ids).row(*line_number)
                     .identity(&ctx.arrows.arrow_identity(id))),
             };
-            dots.lanes.capture(Drawn {
-                logo: Some((logo_x as f64, (y2 + 5) as f64)), ..Default::default()
-            }, &ctx.arrows);
-
-            if to_timeline.is_struct_group {
-                let owner_entry = ensure_owner_entry(output, to_timeline.owner as i64);
-                if to_timeline.is_member {
-                    owner_entry.1.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-                } else {
-                    owner_entry.0.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-                }
-            }
-            else {
-                output.get_mut(&-1).unwrap().0.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-            }
+            dots.lanes.placed_signs.push(super::arrow_layout::SignObstacle::beside_fn(placed.x, placed.y_base));
+            dots.lanes.capture(Drawn { logo: Some((placed.x, placed.y_base)), ..Default::default() }, &ctx.arrows);
+            let entry = ensure_owner_entry(output, if to_timeline.is_struct_group { to_timeline.owner as i64 } else { -1 });
+            if to_timeline.is_struct_group && to_timeline.is_member { &mut entry.1 } else { &mut entry.0 }
+                .dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(_)), GivenArrow::PassByStaticReference { .. })
         | (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(_)), GivenArrow::PassByMutableReference { .. }) => {
             let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
-
-            if dots.lanes.recording {
-                return;
-            }
+            if dots.lanes.recording { return; }
             dots.add_call(
                 from_variable.hash().to_owned() as u64,
                 from_timeline.x_val,
@@ -1504,79 +1447,36 @@ fn render_generic_arrow(
         }
         (from_variable, ResourceTy::Value(ResourceAccessPoint::Function(to_function)), _e) => {
             let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, &ctx.arrows);
-            head_offset = 10.0;
             let y1 = column_event_y(from_variable.hash(), id, *line_number, &ctx.arrows);
-            let y2 = y1;
             let cx = from_timeline.x_val;
             let key = (id, *line_number);
-            let left = ((cx - 5 - arrow_length - 12) as f64, cx as f64 - 5.0);
-            let right = (cx as f64 + 5.0, (cx + 5 + arrow_length + 15) as f64);
             let prefer_right = diamond_arm_outer_left(from_variable.hash(), resource_owners_layout, cx, &ctx.arrows) == Some(false);
-            let (preferred, other) = if prefer_right { (right, left) } else { (left, right) };
-            dots.lanes.record(key, y1, preferred.0, preferred.1, LaneKind::Logo { alt: other });
+            let ext = given_lane_extension(from_variable.hash(), cx, prefer_right, 5 + arrow_length, &ctx.arrows);
             if dots.lanes.recording {
-                dots.lanes.logo_rows.insert(key, y1);
+                dots.lanes.record(key, y1, cx as f64, cx as f64, LaneKind::Logo);
+                dots.lanes.logo_specs.insert(key, (cx as f64, y1 as f64, prefer_right, false, (arrow_length + ext) as f64));
+                return;
             }
-            let flip = dots.lanes.flipped.contains(&key) != prefer_right;
-            let ext = given_lane_extension(from_variable.hash(), cx, flip, 5 + arrow_length, &ctx.arrows);
-            let y1 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y1);
-            let origin = if flip { cx + 5 + arrow_length + 5 + ext } else { cx - 5 - arrow_length - 10 - ext };
-            let ext = ext + clear_logo(dots, origin, y1 + 5, flip, ext + 3);
-            // A break can keep the intact owner beside the path passing it
-            // to a call and returning. The head extends ten units inwards
-            // from the routed end. Keep its base off both hollow sides of
-            // that bypass. The call icon must still fit at the new origin.
-            let ext = if !flip
-                && matches!(arrow, GivenArrow::Move { .. }) && origin >= 6
-                && dots.branch_cols.iter().any(|&((x, top), (u, end))| {
-                    let base = (cx - 5 - arrow_length - ext) as f64 + head_offset;
-                    x == u && top < y1 as f64 - 6.0 && end > y1 as f64 + 6.0
-                        && x > base && x - base < 4.0 && x - base + 3.0 >= 4.0
-                        && dots.legs.iter().any(|&(a, b)| a == (x, end) && b.0 == cx as f64 && b.1 > end)
-                })
-                && clear_logo(dots, origin - 3, y1 + 5, false, 0) == 0
-                && !dots.positions.iter().any(|&(x, y)| (y - y1).abs() < 15 && (x - origin).abs() < 13)
-            { ext + 3 } else { ext };
-            let (x1, x2, logo_x) = if flip {
-                (cx + 5 + arrow_length + ext, cx + 5, cx + 5 + arrow_length + 5 + ext)
-            } else {
-                (cx - 5 - arrow_length - ext, cx - 5, cx - 5 - arrow_length - 10 - ext)
-            };
-            data.coordinates.push((x1 as f64, y1 as f64));
-            data.coordinates.push((x2 as f64, y2 as f64));
-
+            let placed = dots.lanes.logos.get(&key).cloned().expect("total router guarantees every outgoing fn logo has a route");
+            draw_route(&placed.route, &rv, from_variable, output, resource_owners_layout, dots, &ctx.arrows);
             let function_data = FunctionLogoData {
-                x: logo_x,
-                y: y1 + 5,
+                x: placed.x.round() as i64,
+                y: placed.y_base.round() as i64,
                 hash: to_function.hash.to_owned() as u64,
                 rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(event_name)
                     .var_party(from_variable, &ctx.column_ids).to(Stands::Function, &to_function.name).row(*line_number)
                     .identity(&ctx.arrows.arrow_identity(id))),
             };
-            dots.lanes.capture(Drawn {
-                logo: Some((logo_x as f64, (y1 + 5) as f64)), ..Default::default()
-            }, &ctx.arrows);
-
-            if from_timeline.is_struct_group {
-                let owner_entry = ensure_owner_entry(output, from_timeline.owner as i64);
-                if from_timeline.is_member {
-                    owner_entry.1.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-                } else {
-                    owner_entry.0.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-                }
-            }
-            else {
-                output.get_mut(&-1).unwrap().0.dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
-            }
-        },
+            dots.lanes.placed_signs.push(super::arrow_layout::SignObstacle::beside_fn(placed.x, placed.y_base));
+            dots.lanes.capture(Drawn { logo: Some((placed.x, placed.y_base)), ..Default::default() }, &ctx.arrows);
+            let entry = ensure_owner_entry(output, if from_timeline.is_struct_group { from_timeline.owner as i64 } else { -1 });
+            if from_timeline.is_struct_group && from_timeline.is_member { &mut entry.1 } else { &mut entry.0 }
+                .dots.push_str(&registry.render("function_logo_template", &function_data).unwrap());
+        }
         (from_variable, to_variable, _) => {
-            if plan_variable_arrow(line_number, arrow, from_variable, to_variable, &mut data, output, resource_owners_layout, dots, &ctx.arrows) {
-                return;
-            }
+            plan_variable_arrow(line_number, arrow, from_variable, to_variable, &rv, output, resource_owners_layout, dots, &ctx.arrows);
         }
     }
-
-    finish_arrow(data, head_offset, from, output, resource_owners_layout, dots, registry, &ctx.arrows);
 }
 
 /// `render_arrow` for an owned function parameter's init (see the comment
@@ -1631,6 +1531,10 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         let bot_v1 = (head_x, head_y + 6.0);
         let bot_v2 = (head_x - 12.75, head_y);
         let bot_v3 = (head_x, head_y - 6.0);
+        let pieces = vec![((bend_x, top_y), (bend_x, cy)), ((bend_x, cy), (head_x, head_y))];
+        let pa = super::arrow_layout::PlacedArrow::from_fixed(pieces.clone(), [bot_v1, bot_v2, bot_v3], (bend_x, top_y), (cx, cy));
+        if dots.lanes.recording { dots.lanes.fixed_arrows.push(pa); return; }
+        dots.lanes.placed_arrows.push(pa);
 
         // Reuses the regular arrow_template shape (one polygon
         // for the head) but emitted inline because we already
@@ -1672,9 +1576,10 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
         let id = arrow.id();
         let key = (id, *line_number);
         dots.lanes.record(key, row_y as i64, FN_RESULT_LOGO_X - 2.0, FN_RESULT_BEND_X + 6.0, LaneKind::FnResult);
+        if dots.lanes.recording { dots.lanes.fn_result_logos.insert(key); return; }
         let (logo_x, y, bend_x) = dots.lanes.gutter.get(&key).map_or((FN_RESULT_LOGO_X, row_y, FN_RESULT_BEND_X), |&(x, d)| (x, row_y + d as f64, x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X));
         let source_x = logo_x + 16.0;
-        let head_end_y = row_y - 5.0;
+        let head_end_y = y - 6.0;
         let tip: f64 = 12.75;
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
@@ -1693,106 +1598,36 @@ fn render_function_result_arrow(line_number: &usize, arrow: &GivenArrow, f: &cra
             rv: ctx.drawing.slot(Rv::new(rv_attrs::FN).event(ev).on(Stands::Function, &f.name).to(Stands::Caller, "caller").row(*line_number)
                 .identity(&ctx.arrows.arrow_identity(id))),
         };
-        dots.lanes.capture(Drawn {
-            pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
-            tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(), 
-        }, &ctx.arrows);
-        dots.lanes.capture(Drawn {
-            logo: Some((logo.x as f64, logo.y as f64)), ..Default::default()
-        }, &ctx.arrows);
+        let pcs = vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))];
+        let tri = [(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)];
+        dots.lanes.placed_arrows.push(super::arrow_layout::PlacedArrow::from_fixed(pcs.clone(), tri, (source_x, y), tri[1]));
+        dots.lanes.placed_signs.push(super::arrow_layout::SignObstacle::beside_fn(logo_x, y + 5.0));
+        dots.lanes.capture(Drawn { pieces: pcs, tri: tri.to_vec(), logo: None, arcs: Vec::new() }, &ctx.arrows);
+        dots.lanes.capture(Drawn { logo: Some((logo.x as f64, logo.y as f64)), ..Default::default() }, &ctx.arrows);
         let out = &mut output.get_mut(&-1).unwrap().0;
         out.arrows.push_str(&rendered);
         out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
 }
 
 /// `render_arrow` for a Move/Copy out to the caller (a function's tail
-/// expression): the L on the dot's right side.
+/// expression): the verified L on the dot's clear side.
 #[allow(clippy::too_many_arguments)]
 fn render_return_to_caller_arrow(line_number: &usize, arrow: &GivenArrow, from: &ResourceTy, id: &usize, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, ctx: &RenderCtx) {
-        let rap = match from.extract_rap() {
-            Some(r) => r,
-            None => return,
-        };
+        let Some(rap) = from.extract_rap() else { return };
         let timeline = fetch_timeline(rap.hash(), resource_owners_layout, *id, &ctx.arrows);
         let cx = timeline.x_val as f64;
         let cy = column_event_y(rap.hash(), *id, *line_number, &ctx.arrows) as f64;
-
-        let leg: f64 = 10.0;
-        let head_offset: f64 = 18.0;
-        let arrow_tip_protrusion: f64 = 12.75;
-        let side = if caller_l_blocked(cx, cy, 1.0, dots) && !caller_l_blocked(cx, cy, -1.0, dots) { -1.0 } else { 1.0 };
-        let corner = dots.lanes.corners.get(&(*id, *line_number)).copied();
-        if dots.lanes.recording { dots.lanes.corner_dots.insert((*id, *line_number), (cx, cy)); }
-        let side = corner.map_or(side, |c| c.0);
-        let source_x = cx + side * 5.25;
-        let mut bend_x = cx + side * (head_offset + leg);
-        let vertical_line: f64 = leg / 2.0;
-        let track = corner.map_or(0, |c| c.1);
-        let track_y = cy + (track * LANE_STEP) as f64;
-        bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
-        let head_end_y = track_y - vertical_line;
-        let tail: Vec<(f64, f64)> = if track == 0 {
-            vec![(source_x, cy)]
-        } else {
-            let edge = 5.25 * std::f64::consts::FRAC_1_SQRT_2;
-            vec![(cx + side * edge, cy + edge), (cx + side * (track_y - cy), track_y)]
-        };
-        dots.lanes.record((*id, *line_number), track_y as i64, tail[0].0, bend_x + side * 6.0, LaneKind::CallerL);
-
-        let route: Vec<(f64, f64)> = tail.iter().copied().chain([(bend_x, track_y), (bend_x, head_end_y)]).collect();
-        let polyline_pts = route.iter().map(|(x, y)| format!("{x} {y}")).collect::<Vec<_>>().join(" ");
-
-        let head_v1 = (bend_x - 6.0, head_end_y);
-        let head_v2 = (bend_x, head_end_y - arrow_tip_protrusion);
-        let head_v3 = (bend_x + 6.0, head_end_y);
-
+        let key = (*id, *line_number);
+        if dots.lanes.recording {
+            dots.lanes.corner_dots.insert(key, (cx, cy));
+            dots.lanes.record(key, cy as i64, cx, cx, LaneKind::CallerL);
+            return;
+        }
+        let route = dots.lanes.caller_routes.get(&key).cloned().expect("total router guarantees every return-to-caller arrow has a route");
         let ev = rv_attrs::given_arrow_event_name(arrow);
         let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event(ev)
             .var_for(*rap.hash(), rap.name(), &ctx.column_ids).to(Stands::Caller, "caller").row(*line_number).identity(&ctx.arrows.arrow_identity(*id)));
-        dots.lanes.capture(Drawn {
-            pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
-            tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), 
-        }, &ctx.arrows);
-        let rendered = format!(
-            "        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}>\n\
-                \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{polyline_pts}\" style=\"fill: none;\"/>\n\
-                \x20           <polygon points=\"{},{} {},{} {},{}\" class=\"arrow-head\"/>\n\
-                \x20       </g>\n",
-            head_v1.0, head_v1.1, head_v2.0, head_v2.1, head_v3.0, head_v3.1,
-            rv = rv,
-            polyline_pts = polyline_pts,
-        );
-
-        if timeline.is_struct_group {
-            let owner_entry = ensure_owner_entry(output, timeline.owner as i64);
-            if timeline.is_member {
-                owner_entry.1.arrows.push_str(&rendered);
-            } else {
-                owner_entry.0.arrows.push_str(&rendered);
-            }
-        } else {
-            output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
-        }
-}
-
-/// Whether the L to the caller from the dot at (`cx`, `cy`), drawn to
-/// `side`, meets a painted mark: a dot within a head's half-width of its
-/// level stretch, or a column's vertical stretch or slanted leg crossed by
-/// or running along its stretch or its vertical leg.
-fn caller_l_blocked(cx: f64, cy: f64, side: f64, dots: &DotLayer) -> bool {
-    let bend_x = cx + side * 28.0;
-    let (lo, hi) = ((cx + side * 5.25).min(bend_x + side * 6.0), (cx + side * 5.25).max(bend_x + side * 6.0));
-    let (top, bottom) = (cy - 5.0 - 12.75, cy);
-    let dot = dots.positions.iter().any(|&(x, y)| (x as f64 != cx || y as f64 != cy)
-        && (y as f64 - cy).abs() < 11.0 && x as f64 + 5.0 > lo && (x as f64) - 5.0 < hi);
-    let near = |x: f64| x > lo - 2.5 && x < hi + 2.5;
-    let stroke = dots.cols.iter().chain(&dots.legs).any(|&((x1, y1), (x2, y2))| {
-        let (ylo, yhi) = (y1.min(y2), y1.max(y2));
-        // (Crossing the level stretch, or alongside the vertical leg.)
-        (ylo < cy && yhi > cy - 0.5 && near(x1 + (x2 - x1) * if (y2 - y1).abs() > 0.0 { (cy - y1) / (y2 - y1) } else { 0.0 }))
-            || ((x1 - bend_x).abs() < 6.0 && (x2 - bend_x).abs() < 6.0 && ylo < bottom && yhi > top)
-    });
-    dot || stroke
+        draw_route(&route, &rv, from, output, resource_owners_layout, dots, &ctx.arrows);
 }
 
 /// Whether an arrow event is not drawn as an arrow at all (to the caller,
@@ -1808,167 +1643,24 @@ fn arrow_is_undrawn(arrow: &GivenArrow, from: &ResourceTy, to: &ResourceTy) -> b
     false
 }
 
-/// The arrow between two variables' columns, as the polyline points in
-/// `data` (a straight line, or a trapezoid when it dips; see below). Returns
-/// true when the arrow was already drawn whole (hopping over dots).
+/// Emits a variable-to-variable arrow using its verified `Route` (or records endpoints in Pass 1).
 #[allow(clippy::too_many_arguments)]
-fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, data: &mut ArrowData, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) -> bool {
-        let id = arrow.id();
-        let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, arrows);
-        let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, arrows);
-
-        let x1 = to_timeline.x_val;
-        let x2 = from_timeline.x_val;
-        let y1 = column_event_y(to_variable.hash(), id, *line_number, arrows);
-        let y2 = column_event_y(from_variable.hash(), id, *line_number, arrows);
-        if (x1, y1) != (x2, y2) {
-            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
-            dots.note_outgoing_arrow(x2, y2);
-        }
-        let key = (id, *line_number);
-        if let Some(route) = dots.lanes.routes.get(&key).cloned() {
-            draw_route(&route, data, from_variable, output, resource_owners_layout, dots, arrows);
-            return true;
-        }
-        // The first pass registers both endpoints, including a move back to its source.
-        if dots.lanes.recording {
-            dots.lanes.ends.insert(key, ((x1, y1), (x2, y2), get_y_axis_pos(*line_number)));
-        }
-    true
-}
-
-/// The end of `render_arrow`'s generic case: pull the head back, add the
-/// arrowhead and file the finished arrow under its column.
-/// Room left between an arrowhead's base and the bend before it (px).
-const HEAD_BEND_CLEARANCE: f64 = 3.0;
-
-/// Moves the bend before an arrow's endpoint (`route[1]`, the route
-/// running head first) back along the leg before it (towards `route[2]`)
-/// until the last leg is `need` px long, if it is shorter. Not past
-/// `route[2]`.
-fn ensure_head_room(route: &mut [(f64, f64)], need: f64) {
-    if route.len() < 3 {
-        return;
+fn plan_variable_arrow(line_number: &usize, arrow: &GivenArrow, from_variable: &ResourceTy, to_variable: &ResourceTy, rv: &str, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, arrows: &ArrowPass) {
+    let id = arrow.id();
+    let from_timeline = fetch_timeline(from_variable.hash(), resource_owners_layout, id, arrows);
+    let to_timeline = fetch_timeline(to_variable.hash(), resource_owners_layout, id, arrows);
+    let (x1, x2) = (to_timeline.x_val, from_timeline.x_val);
+    let (y1, y2) = (column_event_y(to_variable.hash(), id, *line_number, arrows), column_event_y(from_variable.hash(), id, *line_number, arrows));
+    if (x1, y1) != (x2, y2) {
+        dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
+        dots.note_outgoing_arrow(x2, y2);
     }
-    let (c0, c1, c2) = (route[0], route[1], route[2]);
-    let last = ((c1.0 - c0.0).powi(2) + (c1.1 - c0.1).powi(2)).sqrt();
-    let prev = ((c2.0 - c1.0).powi(2) + (c2.1 - c1.1).powi(2)).sqrt();
-    if last >= need || prev < 0.5 {
-        return;
-    }
-    let u = ((c2.0 - c1.0) / prev, (c2.1 - c1.1) / prev);
-    let w = (c1.0 - c0.0, c1.1 - c0.1);
-    let wu = w.0 * u.0 + w.1 * u.1;
-    let disc = wu * wu - (w.0 * w.0 + w.1 * w.1) + need * need;
-    if disc < 0.0 {
-        return;
-    }
-    let t = (-wu + disc.sqrt()).min(prev);
-    if t > 0.0 {
-        route[1] = (c1.0 + t * u.0, c1.1 + t * u.1);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, resource_owners_layout: &BTreeMap<u64, TimelineColumnData>, dots: &mut DotLayer, registry: &Handlebars, arrows: &ArrowPass) {
-    // draw arrow only if data.x1 is not default value
-    if !data.coordinates.is_empty() {
-        let last_index = data.coordinates.len() - 1;
-        if head_offset == 18.0 && data.coordinates[last_index].0 > data.coordinates[0].0
-            && head_lands_on_call_icon(&data.coordinates[0], dots) {
-            head_offset += CALL_ICON_CLEARANCE;
-        }
-
-        if data.coordinates.len() == 2 && data.coordinates[0].1 == data.coordinates[1].1 {
-            // [0]     [last index]
-            // <-------------------
-            if data.coordinates[0].0 < data.coordinates[last_index].0 {
-                data.coordinates[0].0 += head_offset;
-            }
-            // [last index]     [0]
-            // ------------------->
-            else {
-                data.coordinates[0].0 -= head_offset;
-            }
-        } else {
-            // The head is pulled back along the last leg by `head_offset`.
-            // A last leg shorter than that (a track a few px above its
-            // target dot, turning down into it) put the endpoint past the
-            // bend, and the head, drawn from the bend to the endpoint,
-            // pointed away from the dot (#1540). The bend moves back along
-            // the leg before it, far enough that the last leg comes into
-            // the dot at an angle and keeps the head clear of the bend.
-            ensure_head_room(&mut data.coordinates, head_offset + HEAD_BEND_CLEARANCE);
-
-            if data.coordinates[0].0 < data.coordinates[last_index].0 {
-                let hypotenuse = (((data.coordinates[1].0 - data.coordinates[0].0) as f64).powi(2) + ((data.coordinates[1].1 - data.coordinates[0].1) as f64).powi(2)).sqrt();
-                let cos_ratio = ((data.coordinates[1].0 - data.coordinates[0].0) as f64) / hypotenuse;
-                let sin_ratio = ((data.coordinates[1].1 - data.coordinates[0].1) as f64) / hypotenuse;
-                data.coordinates[0].0 += cos_ratio * head_offset;
-                data.coordinates[0].1 += sin_ratio * head_offset;
-            }
-            else {
-                let hypotenuse = (((data.coordinates[0].0 - data.coordinates[1].0) as f64).powi(2) + ((data.coordinates[1].1 - data.coordinates[0].1) as f64).powi(2)).sqrt();
-                let cos_ratio = ((data.coordinates[0].0 - data.coordinates[1].0) as f64) / hypotenuse;
-                let sin_ratio = ((data.coordinates[1].1 - data.coordinates[0].1) as f64) / hypotenuse;
-                data.coordinates[0].0 -= cos_ratio * head_offset;
-                data.coordinates[0].1 += sin_ratio * head_offset;
-            }
-        }
-
-        // The last point is the tail. Start it at the edge of
-        // the source dot rather than its centre. Done after the
-        // head pullback so an arrow between the two halves of
-        // one column (`s` to `*s`, where both ends start on the
-        // same dot) leaves the dot in the direction it points.
-        let n = data.coordinates.len();
-        data.coordinates[n - 1] =
-            tail_off_dot(data.coordinates[n - 1], data.coordinates[n - 2], &dots.positions);
-
-        // Compute the inline arrow-head triangle, sized to
-        // match the previous SVG marker (viewBox 0 0 10 10,
-        // markerWidth=3 × strokeWidth=5, path M 0 0 L 8.5 4
-        // L 0 8 z). In user coordinates the marker is 15px
-        // square; the path's tip at viewBox (8.5, 4) maps
-        // to 12.75 user units forward of the reference, and
-        // the base half-height is 6 user units. Reference
-        // point sits at the polyline endpoint coord[0].
-        //
-        // Direction at the endpoint = vector from coord[1]
-        // (the segment immediately preceding the endpoint
-        // in the polyline traversal, both for 2-point lines
-        // and for the kinked trapezoid form) to coord[0].
-        let ex = data.coordinates[0].0;
-        let ey = data.coordinates[0].1;
-        let dx = ex - data.coordinates[1].0;
-        let dy = ey - data.coordinates[1].1;
-        let len = (dx * dx + dy * dy).sqrt();
-        let (cos, sin) = if len > 0.0 { (dx / len, dy / len) } else { (1.0, 0.0) };
-        // V1 / V3 are the two base corners (perpendicular
-        // ±6 from the endpoint), V2 is the tip 12.75 along
-        // the line direction beyond the endpoint.
-        let v1 = (ex + 6.0 * sin, ey - 6.0 * cos);
-        let v2 = (ex + 12.75 * cos, ey + 12.75 * sin);
-        let v3 = (ex - 6.0 * sin, ey + 6.0 * cos);
-        data.head_points = format!(
-            "{},{} {},{} {},{}",
-            v1.0, v1.1, v2.0, v2.1, v3.0, v3.1
-        );
-        let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
-        dots.lanes.capture(Drawn {
-            pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
-            tri: vec![v1, v2, v3], logo: None, arcs: Vec::new(), 
-        }, arrows);
-
-        while !data.coordinates.is_empty() {
-            let recent = data.coordinates.pop();
-            data.coordinates_hbs.push_str(&recent.unwrap().0.to_string());
-            data.coordinates_hbs.push_str(&String::from(" "));
-            data.coordinates_hbs.push_str(&recent.unwrap().1.to_string());
-            data.coordinates_hbs.push_str(&String::from(" "));
-        }
-
-        file_arrow(registry.render("arrow_template", &data).unwrap(), from, output, resource_owners_layout);
+    let key = (id, *line_number);
+    if dots.lanes.recording {
+        dots.lanes.ends.insert(key, ((x1, y1), (x2, y2), get_y_axis_pos(*line_number)));
+    } else {
+        let route = dots.lanes.routes.get(&key).cloned().expect("total router guarantees every variable arrow has a route");
+        draw_route(&route, rv, from_variable, output, resource_owners_layout, dots, arrows);
     }
 }
 
@@ -2020,7 +1712,7 @@ fn render_arrows_string_external_events_version(
     render_all_arrows(&mut scratch, resource_owners_layout, dots, registry, ctx);
     // (From the compiler's graph every dot stands by now: the arrows are laid
     // out once, and drawn.)
-    dots.lay_out(&ctx.arrow_ways);
+    dots.lay_out(true, &ctx.code);
     render_all_arrows(output, resource_owners_layout, dots, registry, ctx);
 }
 
@@ -2046,11 +1738,12 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
     let row_y = get_y_axis_pos(mark.row) as f64;
     let key = (mark.id, mark.row);
     dots.lanes.record(key, row_y as i64, FN_RESULT_LOGO_X - 2.0, FN_RESULT_BEND_X + 6.0, LaneKind::FnResult);
-    let (logo_x, y) = dots.lanes.gutter.get(&key).map_or((FN_RESULT_LOGO_X, row_y), |&(x, d)| (x, row_y + d as f64));
     if mark.early { dots.lanes.early.insert(key); }
+    if dots.lanes.recording { return; }
+    let (logo_x, y) = dots.lanes.gutter.get(&key).map_or((FN_RESULT_LOGO_X, row_y), |&(x, d)| (x, row_y + d as f64));
     let bend_x = logo_x + FN_RESULT_BEND_X - FN_RESULT_LOGO_X;
     let source_x = logo_x + 4.0;
-    let head_end_y = row_y - 5.0;
+    let head_end_y = y - 6.0;
     let tip: f64 = 12.75;
     let rv = ctx.drawing.slot(Rv::new(rv_attrs::ARROW).event("return").on(Stands::Returned, "return").to(Stands::Caller, "caller").row(mark.row).identity(&mark.identity));
     let rendered = format!(
@@ -2060,10 +1753,10 @@ fn render_own_mark(mark: &OwnMark, output: &mut BTreeMap<i64, (TimelinePanelData
             \x20       </g>\n",
         bend_x - 6.0, head_end_y, bend_x, head_end_y - tip, bend_x + 6.0, head_end_y,
     );
-    dots.lanes.capture(Drawn {
-        pieces: vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))],
-        tri: vec![(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)], logo: None, arcs: Vec::new(),
-    }, &ctx.arrows);
+    let pcs = vec![((source_x, y), (bend_x, y)), ((bend_x, y), (bend_x, head_end_y))];
+    let tri = [(bend_x - 6.0, head_end_y), (bend_x, head_end_y - tip), (bend_x + 6.0, head_end_y)];
+    dots.lanes.placed_arrows.push(super::arrow_layout::PlacedArrow::from_fixed(pcs.clone(), tri, (source_x, y), tri[1]));
+    dots.lanes.capture(Drawn { pieces: pcs, tri: tri.to_vec(), logo: None, arcs: Vec::new() }, &ctx.arrows);
     output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
 }
 

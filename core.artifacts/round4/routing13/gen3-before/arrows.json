@@ -1,0 +1,100 @@
+{
+  "inputs": 2500,
+  "checked": 2500,
+  "arrows": 34690,
+  "hops": 364,
+  "totals": {
+    "arrow-end-loose": [
+      0,
+      0
+    ],
+    "arrow-through-dot": [
+      100,
+      98
+    ],
+    "arrow-over-sign": [
+      96,
+      94
+    ],
+    "arrow-along-line": [
+      462,
+      300
+    ],
+    "arrow-steep-at-dot": [
+      590,
+      388
+    ],
+    "arrow-in-later-row": [
+      0,
+      0
+    ],
+    "arrows-on-one-shaft": [
+      1,
+      1
+    ],
+    "arrows-too-close": [
+      338,
+      266
+    ],
+    "arrow-heads-overlap": [
+      267,
+      177
+    ],
+    "arrow-too-close-to-mark": [
+      392,
+      98
+    ],
+    "arrow-bend-on-shaft": [
+      249,
+      189
+    ],
+    "arrow-over-head": [
+      2895,
+      1030
+    ],
+    "arrow-backtracks": [
+      345,
+      303
+    ],
+    "arrow-short-end-piece": [
+      5407,
+      1754
+    ],
+    "arrow-tour": [
+      0,
+      0
+    ],
+    "arrows-read-as-one": [
+      0,
+      0
+    ],
+    "tick-in-the-way": [
+      0,
+      0
+    ],
+    "sign-covered": [
+      621,
+      356
+    ],
+    "names-overlap": [
+      0,
+      0
+    ],
+    "move-unsaid": [
+      0,
+      0
+    ],
+    "borrow-unsaid": [
+      0,
+      0
+    ],
+    "mark-omitted": [
+      0,
+      0
+    ]
+  },
+  "damage_pages": 0,
+  "standard_damages": 36,
+  "trials": {},
+  "misses": []
+}

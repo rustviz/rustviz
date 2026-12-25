@@ -1,0 +1,41 @@
+{
+ "counts": {
+  "arrow": 48990,
+  "bracket": 10125,
+  "branch_line": 10421,
+  "bullets": 44534,
+  "call": 21097,
+  "closure_frame": 874,
+  "dot": 113366,
+  "fn": 19429,
+  "grid witnesses": 18,
+  "header": 36148,
+  "headings": 6015,
+  "items": 388656,
+  "line": 71130,
+  "numbered": 13730,
+  "pages": 4776,
+  "pieces": 349308,
+  "sample covered": 6,
+  "sample thin": 13,
+  "triggers": 331580
+ },
+ "failures": [
+  [
+   "edition2024__rv3_1969_00001",
+   "thin",
+   "m@L43-44:line:partial_privilege",
+   [
+    "m@L43-44:bracket:partial_privilege",
+    "m@L44:dot:move",
+    "m@L39-43:line:full_privilege_gray",
+    "m@L39-43:bracket:full_privilege_gray",
+    "m>m2@L44:arrow:move"
+   ]
+  ]
+ ],
+ "issues": {
+  "thin": 1
+ },
+ "mode": "wrapper"
+}

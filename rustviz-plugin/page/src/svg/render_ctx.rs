@@ -25,8 +25,8 @@ pub(crate) struct RenderCtx {
     pub(crate) columns: BTreeMap<u64, (crate::data::BodyId, Vec<rustviz_words::Place>)>,
     /// The finished page's marks (`rv_attrs::finalize`).
     pub(crate) marks: super::rv_attrs::Marks,
-    /// The way each arrow took when the rows were planned (`arrow_layout`).
-    pub(crate) arrow_ways: BTreeMap<usize, usize>,
+    /// Horizontal gap widenings requested by pass-1 routing when no corridor was free.
+    pub(crate) extra_col_gaps: BTreeMap<i64, i64>,
     /// Active arrow-pass state (replaces `timeline_panel::ARROW_*` and the `Box::leak`s).
     pub(crate) arrows: ArrowPass,
 }

@@ -1,0 +1,17 @@
+{
+  "changes": {
+    "code_panel": 89,
+    "shorter": 1,
+    "taller": 88,
+    "timeline_panel": 2461
+  },
+  "compared": 2500,
+  "entries": 283368,
+  "errors": {},
+  "failed_to_draw": [],
+  "height_after": 1588190,
+  "height_before": 1581140,
+  "marks": 283368,
+  "percent": 0.44588,
+  "total": 2500
+}

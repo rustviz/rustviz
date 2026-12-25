@@ -1,0 +1,182 @@
+{
+ "aggregate_operand_loans_1657": {
+  "after": [
+   1103.51,
+   1102.72,
+   1103.95
+  ],
+  "before": [
+   242.09,
+   240.66,
+   239.94
+  ]
+ },
+ "book__m_06_tuple_index": {
+  "after": [
+   57.56,
+   57.73,
+   58.37
+  ],
+  "before": [
+   54.54,
+   54.08,
+   54.35
+  ]
+ },
+ "combinations__src__c0019_pair_owned_if_let_same_variant": {
+  "after": [
+   320.76,
+   324.68,
+   321.88
+  ],
+  "before": [
+   102.73,
+   106.96,
+   102.18
+  ]
+ },
+ "combinations__src__c0025_pair_owned_match_arm_same_variant": {
+  "after": [
+   481.03,
+   480.49,
+   480.95
+  ],
+  "before": [
+   80.42,
+   80.28,
+   80.1
+  ]
+ },
+ "combinations__src__c0066_pair_shared_ref_for_loop_guard_call": {
+  "after": [
+   1790.16,
+   1791.65,
+   1786.88
+  ],
+  "before": [
+   210.49,
+   209.82,
+   210.12
+  ]
+ },
+ "combinations__src__c0765_triple_array_while_let_same_variant": {
+  "after": [
+   471.97,
+   469.51,
+   472.38
+  ],
+  "before": [
+   119.64,
+   119.26,
+   131.62
+  ]
+ },
+ "combinations__src__c0993_triple_shared_ref_while_let_guard_call": {
+  "after": [
+   1703.62,
+   1702.89,
+   1700.08
+  ],
+  "before": [
+   207.93,
+   209.25,
+   210.04
+  ]
+ },
+ "combinations__src__c1935_triple_drop_borrow_let_else_same_variant": {
+  "after": [
+   2385.17,
+   2376.58,
+   2385.47
+  ],
+  "before": [
+   400.14,
+   401.35,
+   395.17
+  ]
+ },
+ "combinations__src__c2619_triple_generic_if_let_same_variant": {
+  "after": [
+   2172.1,
+   2177.03,
+   2172.72
+  ],
+  "before": [
+   376.38,
+   375.81,
+   375.05
+  ]
+ },
+ "crash_hunt__src__ch_g233_arr_slice_guard_drop_outer_same_variant_oneline": {
+  "after": [
+   414.29,
+   416.11,
+   411.61
+  ],
+  "before": [
+   100.17,
+   92.75,
+   98.28
+  ]
+ },
+ "inline__scope_conditions_a_guard_can_leave_the_payload_in_place": {
+  "after": [
+   47.63,
+   47.96,
+   49.12
+  ],
+  "before": [
+   47.04,
+   44.88,
+   47.66
+  ]
+ },
+ "nested_guard_bindings": {
+  "after": [
+   143.73,
+   143.62,
+   143.9
+  ],
+  "before": [
+   71.7,
+   74.87,
+   71.19
+  ]
+ },
+ "no_crash__loans_many_in_one_variable": {
+  "after": [
+   548.03,
+   537.65,
+   546.21
+  ],
+  "before": [
+   532.22,
+   531.74,
+   531.78
+  ]
+ },
+ "p_007316": {
+  "after": [
+   2472.17,
+   2471.01,
+   2468.42
+  ],
+  "before": [
+   241.43,
+   242.48,
+   250.75
+  ]
+ },
+ "p_008839": {
+  "after": [
+   1652.55,
+   1650.59,
+   1652.99
+  ],
+  "before": [
+   229.07,
+   229.7,
+   232.78
+  ]
+ }
+}

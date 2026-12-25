@@ -14,7 +14,7 @@ The [new comparison](core.artifacts/round4/references/README.md#across-all-pages
 
 [The 131 restored inputs](core.artifacts/round4/nested/followups.json) include 35 previously reported failures. All 35 drew. Only one of the 131 failed to compile, with the same E0382 in standalone rustc.
 
-I kept the [routing experiment](core.artifacts/round4/routing/README.md) separate. It preserved all marks and claims on the 4,706 main examples, 66 extra cases and 24 pairs. Of 4,510 valid generated programs, 21 timed out. On 302 of the 4,489 finished drawings the experiment lost a total of 428 arrows and 69 function signs. The release still uses the previous routing.
+I kept the [routing experiment](core.artifacts/round4/routing/README.md) separate. It preserved all marks and claims on the 4,706 main examples, 66 extra cases and 24 pairs. Of 4,510 valid generated programs, 21 timed out. On 302 of the 4,489 finished drawings the experiment lost a total of 428 arrows and 69 function signs. I kept the previous routing for that release.
 
 [Field dots and new wording](core.artifacts/round4/fields/README.md) now distinguish a field moving from the entire owner moving. All 150 additional compiler checks agreed. All 4,706 main pages and 67 extra pages drew. The change to the exported return destination restored coverage of 673 main programs in the strict check. The ninth review leaves 5,960 disputes on 1,645 programs, up 962. The 37-rule and 49-rule readers rose to 3,187 and 3,485 findings. The [breakdown](core.artifacts/round4/fields/README.md#reading-the-sentences) distinguishes a source named on the receiving column from an unexplained subject.
 
@@ -27,6 +27,8 @@ The [compiler copies](core.artifacts/round4/pieces/README.md#which-uses-keep-the
 The [order of the underlined pieces](core.artifacts/round4/order/README.md) is now the order of the bullets on the [guarded arm](core.artifacts/round4/order/pictures/some.png). The main set went from 936 apparent reversals of a loan and its end to nine. All nine concern an earlier pass through a loop. The check of which lenders belong to each bullet agreed on all 21,847 main and 263 rare end groups. Chromium found one covered arrow in the full run on 4,775 pages. Whether the old loan is certain on the first pass through the loop still needs checking.
 
 The [intact field check](core.artifacts/round4/intact/README.md) restored a page that stopped after a conditional change to a captured `Option`. All 231 variations drew, up from 183. All 86 inserted uses agreed with rustc. The checker keeps a drop of the whole field distinct from the conditional drop of a payload.
+
+[The revised arrows](core.artifacts/round4/routing13/README.md) preserved all 2,831,601 marks, including 387,028 arrows, on 24,310 drawings. No drawing timed out. The geometry rules found 6,028 faults on 2,774 pages, down from 143,242 on 20,125. The Book's 127 pages had none. Reversals rose from 2,459 to 3,538. Crowded cases still have overlaps, and one browser target is hard to reach. The slowest of 15 timed inputs took 2.47 seconds, up from 0.24.
 
 ## How to follow one mark
 

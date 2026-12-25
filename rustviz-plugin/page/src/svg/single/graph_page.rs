@@ -191,6 +191,7 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
     let mut rails = String::new();
     for b in brackets(d, &x, &y) {
         let [p,q,r,s]=b.points;
+        rs.brackets.extend([(p, q), (q, r), (r, s)]);
         let (class,dash)=if b.dashed {("staticref"," stroke-dasharray=\"3\"")} else {("mutref","")};
         // One visible path preserves both the outline and the phase of
         // the dashes. Its wider hit target is divided at changes of fact.

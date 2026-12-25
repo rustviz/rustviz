@@ -10,7 +10,7 @@ from pathlib import Path
 from xml.etree import ElementTree as xml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from route_compare import compare
+from route_compare import compare, summarize
 
 
 def labels(d, name):
@@ -78,6 +78,8 @@ def run(before, after, output):
         )
         + "\n"
     )
+    good = [{k for k in results if results[k] == "ok"} for results in (a, b)]
+    summarize(*good, rows, output.parent)
     assert not changes and not failed
 
 

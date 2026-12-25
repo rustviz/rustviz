@@ -1,0 +1,39 @@
+{
+  "counts": {
+    "5.states": 54371,
+    "arrow": 126563,
+    "bracket": 9783,
+    "bracket.no-claim": 3921,
+    "branch_line": 5552,
+    "branch_line.no-claim": 2177,
+    "call": 19613,
+    "closure_frame": 786,
+    "dot": 141035,
+    "fn": 35847,
+    "header": 87077,
+    "header.no-claim": 470,
+    "line": 118323,
+    "line.no-claim": 52194
+  },
+  "problems": {
+    "combinations__src__c1241_triple_mut_ref_while_let_none": "error: lifetime may not live long enough",
+    "crash_hunt2__src__ch2_027_wy_let_chain_always_return": "error: expected `{`, found keyword `let`",
+    "crash_hunt2__src__ch2_050_pl_assoc_type_in_dyn": "error: expected identifier, found reserved keyword `gen`",
+    "crash_hunt2__src__ch2_068_st_drop_order_enum_with_drophold": "error[E0499]: cannot borrow `s` as mutable more than once at a time",
+    "stress__src__sd082_box_pair_fru_or_swap_closure_move_rest": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd083_box_pair_fru_or_swap_closure_scope_drop": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd100_box_pair_deref_or_rest_closure_move_rest": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd101_box_pair_deref_or_rest_closure_scope_drop": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd150_arr_str_move_part_closure_move_rest": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd151_arr_str_move_part_closure_scope_drop": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd162_arr_str_fru_or_swap_closure_move_rest": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd163_arr_str_fru_or_swap_closure_scope_drop": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd174_arr_str_deref_or_rest_closure_move_rest": "error[E0382]: borrow of moved value: `live`",
+    "stress__src__sd175_arr_str_deref_or_rest_closure_scope_drop": "error[E0382]: borrow of moved value: `live`"
+  },
+  "programs": 4524,
+  "statuses": {
+    "compiler": 14,
+    "ok": 4510
+  }
+}

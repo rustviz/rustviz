@@ -104,10 +104,12 @@ pub struct Tick { pub hash: u64, pub from: Xy, pub to: Xy, pub triangle: Triangl
 #[derive(Clone, Debug)]
 pub struct Arrow {
     pub said: Said,
-    /// Its pieces, and the arches it jumps over dots and lines with.
+    /// Its pieces, and the arches it jumps over dots and lines with: `(from, to, r, sweep)`.
     pub shaft: Vec<(Xy, Xy)>,
-    pub arches: Vec<(Xy, Xy, f64)>,
+    pub arches: Vec<(Xy, Xy, f64, bool)>,
     pub tips: Vec<Xy>,
+    /// Each arrowhead triangle `[base_a, tip, base_b]`.
+    pub heads: Vec<[Xy; 3]>,
 }
 
 impl Arrow {
@@ -160,7 +162,7 @@ fn numbers(s: &str) -> Vec<f64> {
 fn points(s: &str) -> Vec<Xy> { numbers(s).chunks_exact(2).map(|c| (c[0], c[1])).collect() }
 
 /// A path's straight pieces and its arches. `None`: it has something else.
-fn path(d: &str) -> Option<(Vec<(Xy, Xy)>, Vec<(Xy, Xy, f64)>)> {
+fn path(d: &str) -> Option<(Vec<(Xy, Xy)>, Vec<(Xy, Xy, f64, bool)>)> {
     let (mut lines, mut arches, mut now) = (Vec::new(), Vec::new(), None::<Xy>);
     let mut rest = d.trim();
     while let Some(c) = rest.chars().next() {
@@ -171,7 +173,7 @@ fn path(d: &str) -> Option<(Vec<(Xy, Xy)>, Vec<(Xy, Xy, f64)>)> {
             ('M' | 'L', [x, y]) => (*x, *y),
             ('V', [y]) => (now?.0, *y),
             ('H', [x]) => (*x, now?.1),
-            ('A', [r, _, _, _, _, x, y]) => { arches.push((now?, (*x, *y), *r)); now = Some((*x, *y)); continue }
+            ('A', [r, _, _, _, sweep, x, y]) => { arches.push((now?, (*x, *y), *r, *sweep > 0.5)); now = Some((*x, *y)); continue }
             ('l' | 'm', [x, y]) => (now?.0 + x, now?.1 + y),
             _ => return None,
         };
@@ -196,7 +198,31 @@ impl Page {
     }
 
     fn walk(&mut self, at: Node) {
+        // In the new SVG layout a reference's bracket is emitted as one visible
+        // `<path class="mutref|staticref">` followed by one or more per-row
+        // `<g data-rv-kind="bracket">` hover/span groups sharing the same hash.
+        let mut active_bracket: Option<usize> = None;
         for n in at.children().filter(Node::is_element) {
+            if n.has_tag_name("path")
+                && n.attribute("data-rv-kind").is_none()
+                && !n.has_attribute("transform")
+                && matches!(n.attribute("class"), Some("mutref" | "staticref"))
+            {
+                if let Some((h, pts, dashed)) = parse_bracket_path(n) {
+                    let mut said = said(n);
+                    said.hash = h;
+                    self.brackets.push(Bracket { said, points: pts, dashed });
+                    active_bracket = Some(self.brackets.len() - 1);
+                    continue;
+                }
+            }
+            if n.attribute("data-rv-kind") == Some("bracket") && !n.has_attribute("transform") {
+                if self.mark_bracket(n, active_bracket).is_none() {
+                    self.unknown.push(shape(n));
+                }
+                continue;
+            }
+            active_bracket = None;
             match (n.tag_name().name(), n.attribute("data-rv-kind")) {
                 ("defs" | "style" | "desc" | "title", _) => {}
                 // (It would be drawn elsewhere than it says.)
@@ -207,6 +233,32 @@ impl Page {
                 ("g" | "svg", None) if !n.has_attribute("data-tooltip-text") => self.walk(n),
                 _ => self.unknown.push(shape(n)),
             }
+        }
+    }
+
+    fn mark_bracket(&mut self, n: Node, active: Option<usize>) -> Option<()> {
+        let s = said(n);
+        let ways: Vec<Node> = n.children().filter(|c| c.has_tag_name("path")).collect();
+        match (active, ways.as_slice()) {
+            // New split layout: one or more `<g data-rv-kind="bracket"><path .../></g>`
+            // following the visible `<path class="mutref|staticref">` of the same hash.
+            (Some(idx), [touch]) => {
+                let (th, _, _) = parse_bracket_path(*touch)?;
+                let br = self.brackets.get_mut(idx)?;
+                if br.said.hash != th { return None }
+                if br.said.id.is_empty() { br.said.id = s.id; }
+                if br.said.text.is_empty() && !s.text.is_empty() { br.said.text = s.text; }
+                Some(())
+            }
+            // Legacy layout: both `<path>`s inside `<g data-rv-kind="bracket">`.
+            (_, [line, touch]) => {
+                let (h, pts, dashed) = parse_bracket_path(*line)?;
+                let (_, tpts, _) = parse_bracket_path(*touch)?;
+                if pts != tpts { return None }
+                self.brackets.push(Bracket { said: Said { hash: h, ..s }, points: pts, dashed });
+                Some(())
+            }
+            _ => None,
         }
     }
 
@@ -235,7 +287,8 @@ impl Page {
                     ("hollow", "4 4") => (Brush::Unusable, false),
                     ("hollow", "9 5") => (Brush::Hollow, true), ("hollow", "") => (Brush::Hollow, false),
                     ("solid", "9 5") => (Brush::Solid, true), ("solid", "") => (Brush::Solid, false),
-                    ("lent", "") => (Brush::Lent, false), ("part", "") => (Brush::Part, false),
+                    ("lent", "9 5") => (Brush::Lent, true), ("lent", "") => (Brush::Lent, false),
+                    ("part", "9 5") => (Brush::Part, true), ("part", "") => (Brush::Part, false),
                     _ => return None,
                 };
                 if points.len() < 2 { return None }
@@ -248,12 +301,16 @@ impl Page {
                 self.dots.push(Dot { said, at: (number(*c, "cx"), number(*c, "cy")), triangle: triangle(n) });
             }
             "arrow" => {
-                let mut a = Arrow { said, shaft: Vec::new(), arches: Vec::new(), tips: Vec::new() };
+                let mut a = Arrow { said, shaft: Vec::new(), arches: Vec::new(), tips: Vec::new(), heads: Vec::new() };
                 for c in children() {
                     match (c.tag_name().name(), c.attribute("class").unwrap_or("")) {
                         ("polyline", class) if class.contains("arrow-shaft") => a.shaft.extend(pieces(&points(c.attribute("points")?))),
                         ("path", class) if class.contains("arrow-shaft") => { let (l, o) = path(c.attribute("d")?)?; a.shaft.extend(l); a.arches.extend(o); }
-                        ("polygon", class) if class.contains("arrow-head") => a.tips.push(*points(c.attribute("points")?).get(1)?),
+                        ("polygon", class) if class.contains("arrow-head") => {
+                            let pts = points(c.attribute("points")?);
+                            a.tips.push(*pts.get(1)?);
+                            if pts.len() >= 3 { a.heads.push([pts[0], pts[1], pts[2]]); }
+                        }
                         _ => return None,
                     }
                 }
@@ -313,6 +370,16 @@ impl Page {
         }
         Some(())
     }
+}
+
+fn parse_bracket_path(n: Node) -> Option<(u64, Vec<Xy>, bool)> {
+    let (lines, arches) = path(n.attribute("d")?)?;
+    if !arches.is_empty() || lines.is_empty() { return None }
+    let mut pts: Vec<Xy> = lines.iter().map(|l| l.0).collect();
+    pts.push(lines.last()?.1);
+    let h = n.attribute("data-hash")?.parse().ok()?;
+    let dashed = n.has_attribute("stroke-dasharray") || n.attribute("style").is_some_and(|s| s.contains("stroke-dasharray"));
+    Some((h, pts, dashed))
 }
 
 /// The triangle in a dot, by its own ink. It is one only if it is on the dot.

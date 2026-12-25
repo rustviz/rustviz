@@ -1,4 +1,4 @@
-//! The page's own list of marks (`rustviz-plugin/src/facts/marks.rs`): what
+//! The page's own list of marks (`rustviz-plugin/page/src/plan.rs`). What
 //! each element stands for, in the compiler's terms. The texts are written
 //! from this list, so the rules hold it against rustc as they do the drawing.
 
@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind { Dot, Line, Bracket, Arrow, Call, Function, Header, Other }
+pub enum Kind { Dot, Line, Bracket, Arrow, Call, Function, Header, Frame, Other }
 
 /// A point of the compiler's graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,6 +35,8 @@ pub struct Mark {
     /// Its first and last row in the source.
     pub rows: Option<(usize, usize)>,
     pub events: Vec<Event>,
+    /// True when the mark's raw `events` list in `marks.json` is non-empty (string or structured).
+    pub has_events: bool,
     /// The points it stands for, each with the row it is drawn on.
     pub points: Vec<(Point, usize)>,
     pub shows: Option<Shows>,
@@ -83,13 +85,14 @@ impl List {
             out.marks.push(Mark {
                 kind: match name(&m["kind"]).as_str() {
                     "Dot" => Kind::Dot, "Line" => Kind::Line, "Bracket" => Kind::Bracket, "Arrow" => Kind::Arrow, "Call" => Kind::Call,
-                    "Function" => Kind::Function, "Header" => Kind::Header, _ => Kind::Other },
+                    "Function" => Kind::Function, "Header" => Kind::Header, "Frame" => Kind::Frame, _ => Kind::Other },
                 body: m["body"].as_u64(), on, to,
                 rows: m["rows"][0].as_u64().zip(m["rows"][1].as_u64()).map(|(a, b)| (a as usize, b as usize)),
                 events: m["events"].as_array().into_iter().flatten().filter_map(|e| {
                     let o = &e["occurrence"];
                     Some(Event { at: at(&o["at"])?, exit: at(&o["exit"]), to: at(&o["successor"]), role: name(&e["role"]) })
                 }).collect(),
+                has_events: m["events"].as_array().is_some_and(|a| !a.is_empty()),
                 points: cuts.filter_map(|c| Some((point(&c["at"])?, c["row"].as_u64()? as usize))).collect(),
                 shows: m["state"].get("shows").map(|s| match name(s).as_str() {
                     "All" => Shows::Held, "ReadOnly" => Shows::ReadOnly, "Lent" => Shows::Lent, "Partly" => Shows::Partly, "NoValue" => Shows::Nothing,

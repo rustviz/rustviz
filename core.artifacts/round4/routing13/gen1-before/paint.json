@@ -1,0 +1,146 @@
+{
+  "counts": {
+    "caught omitted arrow": [
+      2500,
+      2500
+    ],
+    "caught omitted bracket": [
+      1529,
+      1529
+    ],
+    "caught omitted branch_line": [
+      1023,
+      1023
+    ],
+    "caught omitted call": [
+      2437,
+      2437
+    ],
+    "caught omitted closure_frame": [
+      1111,
+      1111
+    ],
+    "caught omitted code_line": [
+      2500,
+      2500
+    ],
+    "caught omitted dot": [
+      2500,
+      2500
+    ],
+    "caught omitted fn": [
+      2245,
+      2245
+    ],
+    "caught omitted header": [
+      2500,
+      2500
+    ],
+    "caught omitted line": [
+      2500,
+      2500
+    ],
+    "detected hidden arrow-group": [
+      2500,
+      2500
+    ],
+    "detected hidden arrow-head": [
+      2500,
+      2500
+    ],
+    "detected hidden arrow-shaft": [
+      2500,
+      2500
+    ],
+    "listed arrow": [
+      35318,
+      2500
+    ],
+    "listed bracket": [
+      2979,
+      1529
+    ],
+    "listed branch_line": [
+      10919,
+      1023
+    ],
+    "listed call": [
+      11264,
+      2437
+    ],
+    "listed closure_frame": [
+      1545,
+      1111
+    ],
+    "listed code_line": [
+      44931,
+      2500
+    ],
+    "listed dot": [
+      70853,
+      2500
+    ],
+    "listed fn": [
+      13162,
+      2245
+    ],
+    "listed header": [
+      28101,
+      2500
+    ],
+    "listed line": [
+      73213,
+      2500
+    ],
+    "pages": [
+      2500,
+      2500
+    ],
+    "painted arrow": [
+      35318,
+      2500
+    ],
+    "painted bracket": [
+      2979,
+      1529
+    ],
+    "painted branch_line": [
+      10919,
+      1023
+    ],
+    "painted call": [
+      11264,
+      2437
+    ],
+    "painted closure_frame": [
+      1545,
+      1111
+    ],
+    "painted code_line": [
+      44931,
+      2500
+    ],
+    "painted dot": [
+      70853,
+      2500
+    ],
+    "painted fn": [
+      13162,
+      2245
+    ],
+    "painted header": [
+      28101,
+      2500
+    ],
+    "painted line": [
+      73213,
+      2500
+    ],
+    "source tokens": [
+      88936,
+      2500
+    ]
+  },
+  "rejected": 0,
+  "examples": []
+}

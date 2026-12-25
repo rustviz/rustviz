@@ -1,0 +1,134 @@
+{
+  "counts": {
+    "caught omitted arrow": [
+      24,
+      24
+    ],
+    "caught omitted bracket": [
+      13,
+      13
+    ],
+    "caught omitted branch_line": [
+      11,
+      11
+    ],
+    "caught omitted call": [
+      16,
+      16
+    ],
+    "caught omitted code_line": [
+      24,
+      24
+    ],
+    "caught omitted dot": [
+      24,
+      24
+    ],
+    "caught omitted fn": [
+      16,
+      16
+    ],
+    "caught omitted header": [
+      24,
+      24
+    ],
+    "caught omitted line": [
+      24,
+      24
+    ],
+    "detected hidden arrow-group": [
+      24,
+      24
+    ],
+    "detected hidden arrow-head": [
+      24,
+      24
+    ],
+    "detected hidden arrow-shaft": [
+      24,
+      24
+    ],
+    "listed arrow": [
+      114,
+      24
+    ],
+    "listed bracket": [
+      40,
+      13
+    ],
+    "listed branch_line": [
+      37,
+      11
+    ],
+    "listed call": [
+      37,
+      16
+    ],
+    "listed code_line": [
+      240,
+      24
+    ],
+    "listed dot": [
+      279,
+      24
+    ],
+    "listed fn": [
+      32,
+      16
+    ],
+    "listed header": [
+      94,
+      24
+    ],
+    "listed line": [
+      293,
+      24
+    ],
+    "pages": [
+      24,
+      24
+    ],
+    "painted arrow": [
+      114,
+      24
+    ],
+    "painted bracket": [
+      40,
+      13
+    ],
+    "painted branch_line": [
+      37,
+      11
+    ],
+    "painted call": [
+      37,
+      16
+    ],
+    "painted code_line": [
+      240,
+      24
+    ],
+    "painted dot": [
+      279,
+      24
+    ],
+    "painted fn": [
+      32,
+      16
+    ],
+    "painted header": [
+      94,
+      24
+    ],
+    "painted line": [
+      293,
+      24
+    ],
+    "source tokens": [
+      314,
+      24
+    ]
+  },
+  "rejected": 0,
+  "examples": []
+}

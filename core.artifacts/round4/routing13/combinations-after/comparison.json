@@ -1,0 +1,14 @@
+{
+  "changed": [],
+  "failed": [],
+  "summary": {
+    "added": {},
+    "both": 4510,
+    "changed_content": 0,
+    "missing": {},
+    "refused": 14,
+    "stopped": 0,
+    "total": 4524,
+    "valid": 4510
+  }
+}

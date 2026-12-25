@@ -1,0 +1,9 @@
+{
+ "summary": {
+  "findings": 6,
+  "largest": 91.93804260298695,
+  "longer_than_14": 4,
+  "pages": 3,
+  "parallel_and_long": 3
+ }
+}

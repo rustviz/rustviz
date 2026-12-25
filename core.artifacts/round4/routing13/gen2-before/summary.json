@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "5.states": 24152,
+    "arrow": 34785,
+    "bracket": 2933,
+    "bracket.no-claim": 136,
+    "branch_line": 10416,
+    "branch_line.no-claim": 3194,
+    "call": 11179,
+    "closure_frame": 1545,
+    "dot": 69627,
+    "fn": 12908,
+    "header": 27657,
+    "header.no-claim": 174,
+    "line": 68775,
+    "line.no-claim": 20958
+  },
+  "problems": {},
+  "programs": 2500,
+  "statuses": {
+    "ok": 2500
+  }
+}

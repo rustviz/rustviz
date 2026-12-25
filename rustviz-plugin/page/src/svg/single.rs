@@ -57,6 +57,12 @@ pub(super) struct PlannedArrows {
     pub(super) drops: BTreeSet<(i64, i64)>,
     /// The columns' own lines.
     pub(super) strokes: Vec<((f64, f64), (f64, f64))>,
+    /// Reference brackets' segments.
+    pub(super) brackets: Vec<((f64, f64), (f64, f64))>,
+    /// Exit ticks planned on this figure.
+    pub(super) ticks: Vec<crate::svg::arrow_layout::TickSpec>,
+    /// Unhomed return marks in the gutter.
+    pub(super) own_marks: Vec<OwnMark>,
 }
 
 /// Plans the model's drawn arrows and dot positions on the current provisional

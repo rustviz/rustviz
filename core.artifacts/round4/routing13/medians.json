@@ -1,0 +1,62 @@
+{
+ "aggregate_operand_loans_1657": [
+  240.66,
+  1103.51
+ ],
+ "book__m_06_tuple_index": [
+  54.35,
+  57.73
+ ],
+ "combinations__src__c0019_pair_owned_if_let_same_variant": [
+  102.73,
+  321.88
+ ],
+ "combinations__src__c0025_pair_owned_match_arm_same_variant": [
+  80.28,
+  480.95
+ ],
+ "combinations__src__c0066_pair_shared_ref_for_loop_guard_call": [
+  210.12,
+  1790.16
+ ],
+ "combinations__src__c0765_triple_array_while_let_same_variant": [
+  119.64,
+  471.97
+ ],
+ "combinations__src__c0993_triple_shared_ref_while_let_guard_call": [
+  209.25,
+  1702.89
+ ],
+ "combinations__src__c1935_triple_drop_borrow_let_else_same_variant": [
+  400.14,
+  2385.17
+ ],
+ "combinations__src__c2619_triple_generic_if_let_same_variant": [
+  375.81,
+  2172.72
+ ],
+ "crash_hunt__src__ch_g233_arr_slice_guard_drop_outer_same_variant_oneline": [
+  98.28,
+  414.29
+ ],
+ "inline__scope_conditions_a_guard_can_leave_the_payload_in_place": [
+  47.04,
+  47.96
+ ],
+ "nested_guard_bindings": [
+  71.7,
+  143.73
+ ],
+ "no_crash__loans_many_in_one_variable": [
+  531.78,
+  546.21
+ ],
+ "p_007316": [
+  242.48,
+  2471.01
+ ],
+ "p_008839": [
+  229.7,
+  1652.55
+ ]
+}

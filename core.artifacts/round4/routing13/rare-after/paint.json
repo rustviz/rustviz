@@ -1,0 +1,146 @@
+{
+  "counts": {
+    "caught omitted arrow": [
+      70,
+      70
+    ],
+    "caught omitted bracket": [
+      30,
+      30
+    ],
+    "caught omitted branch_line": [
+      21,
+      21
+    ],
+    "caught omitted call": [
+      48,
+      48
+    ],
+    "caught omitted closure_frame": [
+      17,
+      17
+    ],
+    "caught omitted code_line": [
+      70,
+      70
+    ],
+    "caught omitted dot": [
+      70,
+      70
+    ],
+    "caught omitted fn": [
+      64,
+      64
+    ],
+    "caught omitted header": [
+      70,
+      70
+    ],
+    "caught omitted line": [
+      70,
+      70
+    ],
+    "detected hidden arrow-group": [
+      70,
+      70
+    ],
+    "detected hidden arrow-head": [
+      70,
+      70
+    ],
+    "detected hidden arrow-shaft": [
+      70,
+      70
+    ],
+    "listed arrow": [
+      848,
+      70
+    ],
+    "listed bracket": [
+      109,
+      30
+    ],
+    "listed branch_line": [
+      176,
+      21
+    ],
+    "listed call": [
+      183,
+      48
+    ],
+    "listed closure_frame": [
+      30,
+      17
+    ],
+    "listed code_line": [
+      1345,
+      70
+    ],
+    "listed dot": [
+      1675,
+      70
+    ],
+    "listed fn": [
+      280,
+      64
+    ],
+    "listed header": [
+      564,
+      70
+    ],
+    "listed line": [
+      1375,
+      70
+    ],
+    "pages": [
+      70,
+      70
+    ],
+    "painted arrow": [
+      848,
+      70
+    ],
+    "painted bracket": [
+      109,
+      30
+    ],
+    "painted branch_line": [
+      176,
+      21
+    ],
+    "painted call": [
+      183,
+      48
+    ],
+    "painted closure_frame": [
+      30,
+      17
+    ],
+    "painted code_line": [
+      1345,
+      70
+    ],
+    "painted dot": [
+      1675,
+      70
+    ],
+    "painted fn": [
+      280,
+      64
+    ],
+    "painted header": [
+      564,
+      70
+    ],
+    "painted line": [
+      1375,
+      70
+    ],
+    "source tokens": [
+      1717,
+      70
+    ]
+  },
+  "rejected": 0,
+  "examples": []
+}
