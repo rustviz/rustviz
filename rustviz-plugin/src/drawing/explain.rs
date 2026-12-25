@@ -46,16 +46,20 @@ fn blocking_rule(t:&Table,s:Slot) -> Option<Rule> {
                 && !b.static_address()
                 && b.ty.reference.is_some()
             {
-                let through = if b.storage == Storage::Capture && b.captured.is_none() {
-                    t.environment.name()
-                } else {
-                    name(t, base)
-                };
+                if b.storage == Storage::Capture && b.captured.is_none() {
+                    continue;
+                }
                 return Some(Rule::Declaration {
-                    what: through,
+                    what: name(t, base),
                     rule: Declaration::BehindReference { target: what.clone() },
                 });
             }
+        }
+        if v.behind_source_ref {
+            return Some(Rule::Declaration {
+                what: t.environment.name(),
+                rule: Declaration::BehindReference { target: what.clone() },
+            });
         }
     }
     for w in chain.windows(2) {

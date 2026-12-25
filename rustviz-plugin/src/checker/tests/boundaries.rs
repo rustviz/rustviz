@@ -1894,6 +1894,7 @@ fn access_is_to_the_binding_and_not_to_its_contents() {
 #[test]
 fn access_through_a_closure_depends_on_both_the_capture_and_the_receiver() {
     use rustviz_words::Binding;
+    // (fixture, owner, key, capture, mutable, writable, mir_movable)
     let cases = [
         ("rare/closure_mutable_loan", "main", "s", Some(How::Mutable), true, true, false),
         ("rare/closure_mutable_loan", "main", "count", Some(How::Mutable), true, true, true),
@@ -1912,19 +1913,25 @@ fn access_through_a_closure_depends_on_both_the_capture_and_the_receiver() {
             assert_eq!((st.readable, st.writable, st.movable), (true, writable, movable), "{fixture} {st:?}");
             let header = header_for(t,s);
             assert_eq!(header.contains("isn’t mut"), !mutable, "{fixture} {header}");
-            let limit = format!("{key} can’t be moved out through the closure.");
-            assert_eq!(header.contains(&limit), !movable, "{fixture} {header}");
+            // Non-Copy captures through the closure's borrowed receiver make no
+            // move claim (neither "moves it" nor "can't be moved out through the closure").
+            if !v.ty.copy && !movable {
+                assert!(!header.contains("moves it"), "{fixture} {header}");
+                assert!(!header.contains("can’t be moved out"), "{fixture} {header}");
+            } else if !v.ty.copy {
+                assert!(header.contains("moves it"), "{fixture} {header}");
+            }
         });
     }
 }
 
 #[test]
 fn access_to_the_captured_place_uses_the_full_projection() {
-    for (fixture, label, name) in [
-        ("captured_referent", "r", "what r points to"),
-        ("captured_chain", "f", "what f transitively points to"),
-        ("capture_through_box", "b", "the value inside b"),
-        ("box_and_member_capture", "b.0", "b.0"),
+    for (fixture, label, name, behind_source_ref) in [
+        ("captured_referent", "r", "what r points to", true),
+        ("captured_chain", "f", "what f transitively points to", true),
+        ("capture_through_box", "b", "the value inside b", false),
+        ("box_and_member_capture", "b.0", "b.0", false),
     ] {
         in_body(&format!("rare/{fixture}"), "main::{closure#0}", |t| {
             let s = var(t,label);
@@ -1933,7 +1940,8 @@ fn access_to_the_captured_place_uses_the_full_projection() {
             assert_eq!(v.binding, None);
             assert_eq!(serde_json::to_value(&v.ty.spelling).unwrap(), "String");
             let header = header_for(t,s);
-            assert!(header.contains("can’t be moved out through the closure."), "{header}");
+            assert_eq!(header.contains("can’t be moved out through the closure."), behind_source_ref, "{fixture}: {header}");
+            assert!(!header.contains("moves it"), "{fixture}: {header}");
             assert!(!header.contains("isn’t mut"), "{header}");
         });
     }
@@ -4272,11 +4280,17 @@ fn non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move() 
         let u=var(t,"self.username");
         assert_eq!(header_for(t,u),"self.username can’t be moved out through self.");
     });
+    // Non-Copy captures through a closure's borrowed receiver make no move claim
+    // (neither "moves it" nor "can't be moved out through the closure").
     in_body("alias_d_capture","main::{closure#0}",|t| {
         let slot=var(t,"t");
         let h=header_for(t,slot);
-        assert!(!h.contains("moves it"),"{h}");
-        assert!(h.contains("t can’t be moved out through the closure."),"{h}");
+        assert_eq!(h,"t isn’t mut, so you can’t reassign it or borrow it mutably.");
+    });
+    in_body("boxed_closure_borrow_1104","local::{closure#0}",|t| {
+        let slot=var(t,"s");
+        let h=header_for(t,slot);
+        assert_eq!(h,"s isn’t mut, so you can’t reassign it or borrow it mutably.");
     });
     in_body("field_mut_borrow_through_ref","edit",|t| {
         let v=var(t,"p.inner.v");
