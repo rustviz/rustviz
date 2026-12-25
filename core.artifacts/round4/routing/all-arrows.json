@@ -1,0 +1,247 @@
+{
+  "inputs": 4706,
+  "checked": 4706,
+  "arrows": 48142,
+  "hops": 522,
+  "totals": {
+    "arrow-end-loose": [
+      0,
+      0
+    ],
+    "arrow-through-dot": [
+      0,
+      0
+    ],
+    "arrow-over-sign": [
+      0,
+      0
+    ],
+    "arrow-along-line": [
+      22,
+      18
+    ],
+    "arrow-steep-at-dot": [
+      0,
+      0
+    ],
+    "arrow-in-later-row": [
+      0,
+      0
+    ],
+    "arrows-on-one-shaft": [
+      0,
+      0
+    ],
+    "arrows-too-close": [
+      0,
+      0
+    ],
+    "arrow-heads-overlap": [
+      0,
+      0
+    ],
+    "arrow-too-close-to-mark": [
+      0,
+      0
+    ],
+    "arrow-bend-on-shaft": [
+      0,
+      0
+    ],
+    "arrow-over-head": [
+      0,
+      0
+    ],
+    "arrow-backtracks": [
+      263,
+      183
+    ],
+    "arrow-short-end-piece": [
+      0,
+      0
+    ],
+    "arrow-tour": [
+      0,
+      0
+    ],
+    "arrows-read-as-one": [
+      0,
+      0
+    ],
+    "tick-in-the-way": [
+      0,
+      0
+    ],
+    "sign-covered": [
+      0,
+      0
+    ],
+    "names-overlap": [
+      0,
+      0
+    ],
+    "move-unsaid": [
+      0,
+      0
+    ],
+    "borrow-unsaid": [
+      0,
+      0
+    ]
+  },
+  "damage_pages": 36,
+  "standard_damages": 36,
+  "trials": {
+    "an arrow is drawn between two rows": {
+      "rule": "arrow-end-loose",
+      "programs": 36,
+      "tried": 96,
+      "missed": 0
+    },
+    "a dot is in the way of an arrow": {
+      "rule": "arrow-through-dot",
+      "programs": 27,
+      "tried": 65,
+      "missed": 0
+    },
+    "a call sign is in the way of an arrow": {
+      "rule": "arrow-over-sign",
+      "programs": 27,
+      "tried": 65,
+      "missed": 0
+    },
+    "an arrow is laid along a line": {
+      "rule": "arrow-along-line",
+      "programs": 36,
+      "tried": 104,
+      "missed": 0
+    },
+    "an arrow leaves its dot at 10\u00b0 along its own column line": {
+      "rule": "arrow-steep-at-dot",
+      "programs": 33,
+      "tried": 68,
+      "missed": 0
+    },
+    "two parallel shafts run 7 px apart (less than one shaft width of background)": {
+      "rule": "arrows-too-close",
+      "programs": 27,
+      "tried": 65,
+      "missed": 0
+    },
+    "two arrowheads pile onto one dot from nearly the same direction": {
+      "rule": "arrow-heads-overlap",
+      "programs": 36,
+      "tried": 104,
+      "missed": 0
+    },
+    "a column header stands only 3.5 px from an arrow shaft": {
+      "rule": "arrow-too-close-to-mark",
+      "programs": 27,
+      "tried": 65,
+      "missed": 0
+    },
+    "two arrowheads touch within 0.5 px of each other": {
+      "rule": "arrow-over-head",
+      "programs": 36,
+      "tried": 104,
+      "missed": 0
+    },
+    "an arrow makes a pointless right-then-left hook mid-flight": {
+      "rule": "arrow-backtracks",
+      "programs": 32,
+      "tried": 77,
+      "missed": 0
+    },
+    "an arrow bends 1 px behind its arrowhead base": {
+      "rule": "arrow-short-end-piece",
+      "programs": 29,
+      "tried": 55,
+      "missed": 0
+    },
+    "an arrow bends down over the next row": {
+      "rule": "arrow-in-later-row",
+      "programs": 36,
+      "tried": 104,
+      "missed": 0
+    },
+    "an arrow is drawn twice": {
+      "rule": "arrows-on-one-shaft",
+      "programs": 27,
+      "tried": 65,
+      "missed": 0
+    },
+    "an arrow starts right behind another's head": {
+      "rule": "arrows-read-as-one",
+      "programs": 35,
+      "tried": 90,
+      "missed": 0
+    },
+    "a raised call sign sits only 0.5 px clear of its dot": {
+      "rule": "sign-covered",
+      "programs": 34,
+      "tried": 84,
+      "missed": 0
+    },
+    "two call signs are on one spot": {
+      "rule": "sign-covered",
+      "programs": 36,
+      "tried": 102,
+      "missed": 0
+    },
+    "two columns are too close for their names": {
+      "rule": "names-overlap",
+      "programs": 36,
+      "tried": 100,
+      "missed": 0
+    },
+    "a call sign stands only 3.5 px from an arrow shaft": {
+      "rule": "arrow-too-close-to-mark",
+      "programs": 26,
+      "tried": 64,
+      "missed": 0
+    },
+    "an arrow bends right on another arrow's shaft": {
+      "rule": "arrow-bend-on-shaft",
+      "programs": 26,
+      "tried": 64,
+      "missed": 0
+    },
+    "an arrow crosses another shaft at a shallow 10\u00b0 angle": {
+      "rule": "arrow-bend-on-shaft",
+      "programs": 30,
+      "tried": 71,
+      "missed": 0
+    },
+    "an arrow's shaft runs straight across another arrow's head": {
+      "rule": "arrow-over-head",
+      "programs": 35,
+      "tried": 103,
+      "missed": 0
+    },
+    "an arrow detours past an outside column and back": {
+      "rule": "arrow-tour",
+      "programs": 35,
+      "tried": 91,
+      "missed": 0
+    },
+    "a call sign beside a column is on its dot": {
+      "rule": "sign-covered",
+      "programs": 35,
+      "tried": 90,
+      "missed": 0
+    },
+    "a call sign stands where a tick ends": {
+      "rule": "tick-in-the-way",
+      "programs": 9,
+      "tried": 18,
+      "missed": 0
+    },
+    "a tick is on the side of its dot that an arrow uses": {
+      "rule": "tick-in-the-way",
+      "programs": 4,
+      "tried": 4,
+      "missed": 0
+    }
+  },
+  "misses": []
+}

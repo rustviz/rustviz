@@ -1,0 +1,91 @@
+{
+  "checked": 4706,
+  "arrows": 48142,
+  "hops": 259,
+  "totals": {
+    "arrow-end-loose": [
+      0,
+      0
+    ],
+    "arrow-through-dot": [
+      6,
+      6
+    ],
+    "arrow-over-sign": [
+      17,
+      15
+    ],
+    "arrow-along-line": [
+      79,
+      66
+    ],
+    "arrow-steep-at-dot": [
+      666,
+      464
+    ],
+    "arrow-in-later-row": [
+      0,
+      0
+    ],
+    "arrows-on-one-shaft": [
+      10,
+      10
+    ],
+    "arrows-too-close": [
+      181,
+      131
+    ],
+    "arrow-heads-overlap": [
+      128,
+      87
+    ],
+    "arrow-too-close-to-mark": [
+      105,
+      88
+    ],
+    "arrow-bend-on-shaft": [
+      379,
+      193
+    ],
+    "arrow-over-head": [
+      2101,
+      840
+    ],
+    "arrow-backtracks": [
+      139,
+      122
+    ],
+    "arrow-short-end-piece": [
+      6927,
+      2311
+    ],
+    "arrow-tour": [
+      0,
+      0
+    ],
+    "arrows-read-as-one": [
+      0,
+      0
+    ],
+    "tick-in-the-way": [
+      4,
+      3
+    ],
+    "sign-covered": [
+      1962,
+      1010
+    ],
+    "names-overlap": [
+      0,
+      0
+    ],
+    "move-unsaid": [
+      0,
+      0
+    ],
+    "borrow-unsaid": [
+      0,
+      0
+    ]
+  }
+}

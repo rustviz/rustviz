@@ -26,3 +26,7 @@ Across all pages we found 21 changed drop records in 16 programs. There was no c
 - Five now list both variants on a drop whose flag was already uncertain.
 - One now distinguishes the tested payload after a mutable borrow from the unconditional owner.
 - One uses the actual discriminator for a remaining field. The old choice had one imaginary successor. The new switch has two real ones. The selected target and the other target are checked against the independent dump. One reason in the paths and two copies at a mark have this difference.
+
+## Restored follow-up programs
+
+The other session restored a further generator. Its 131 files include 35 distinct programs on the accompanying list of earlier failures. All 35 drew. Of the full set, 130 drew. On the one other file, `move_in_while_false`, standalone rustc agreed with the renderer on E0382 at the moved `x`. The [receipts](followups.json) include each source digest. [The check](../../tools/followups.py) verifies that every file was included, reads the new drawings, then asks the pinned compiler for metadata on any refusal. The earlier coverage table belongs to the generator's author.

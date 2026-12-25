@@ -12,6 +12,10 @@ The old `facts` and `account` trees are gone. The new checker and drawing cover 
 
 The [new comparison](core.artifacts/round4/references/README.md#across-all-pages) drew all 4,706 main programs. The 37-rule reader went from 1,074 findings to 1,057. The 49-rule reader went from 1,261 to 1,305, including 88 new reports of gaps. A walk from each old stroke through the compiler's blocks found no later read of the old value in any of the 135 affected rows. The ninth truth review still disputes 4,998 questions on 1,350 programs.
 
+[The 131 restored inputs](core.artifacts/round4/nested/followups.json) include 35 previously reported failures. All 35 drew. Only one of the 131 failed to compile, with the same E0382 in standalone rustc.
+
+I kept the [routing experiment](core.artifacts/round4/routing/README.md) separate. It preserved all marks and claims on the 4,706 main examples, 66 extra cases and 24 pairs. The 4,510 valid generated programs uncovered 21 timeouts and missing arrows on dense pages. The release still uses the previous routing.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

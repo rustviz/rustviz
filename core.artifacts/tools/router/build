@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+# Run under one Steve reservation. Scratch files stay outside both crates.
+D="$1"
+mkdir -p "$D/rustviz-lib/tests"
+cp Cargo.lock rust-toolchain.toml "$D/"
+printf '[workspace]\nresolver="2"\nmembers=["rustviz-lib"]\n' > "$D/Cargo.toml"
+cp -a rustviz-lib/{Cargo.toml,rust-toolchain.toml,src} "$D/rustviz-lib/"
+cp -a rustviz-lib/tests/{page,common} "$D/rustviz-lib/tests/"
+cat core.artifacts/tools/router/rules.rs >> "$D/rustviz-lib/tests/page/mod.rs"
+cat >> "$D/rustviz-lib/Cargo.toml" <<'TOML'
+[[example]]
+name="archive"
+path="tests/archive.rs"
+TOML
+cat > "$D/rustviz-lib/tests/archive.rs" <<'RS'
+#![allow(dead_code)]
+mod common;
+mod page;
+fn main() { page::saved(); }
+RS
+cd "$D"
+unset GIT_DIR GIT_WORK_TREE
+export CARGO_BUILD_JOBS="$STEVEDORE_THREADS"
+export CARGO_TARGET_TMPDIR="$PWD/target/tmp"
+mkdir -p "$CARGO_TARGET_TMPDIR"
+cargo build --offline --release --example archive --message-format short

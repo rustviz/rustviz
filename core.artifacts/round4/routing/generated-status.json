@@ -1,0 +1,91 @@
+{
+  "diagnostics": {
+    "combinations__src__c1241_triple_mut_ref_while_let_none": [
+      "error: lifetime may not live long enough"
+    ],
+    "crash_hunt2__src__ch2_027_wy_let_chain_always_return": [
+      "error: expected `{`, found keyword `let`"
+    ],
+    "crash_hunt2__src__ch2_050_pl_assoc_type_in_dyn": [
+      "error: expected identifier, found reserved keyword `gen`",
+      "error: expected identifier, found reserved keyword `gen`"
+    ],
+    "crash_hunt2__src__ch2_068_st_drop_order_enum_with_drophold": [
+      "error[E0499]: cannot borrow `s` as mutable more than once at a time"
+    ],
+    "stress__src__sd082_box_pair_fru_or_swap_closure_move_rest": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd083_box_pair_fru_or_swap_closure_scope_drop": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd100_box_pair_deref_or_rest_closure_move_rest": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd101_box_pair_deref_or_rest_closure_scope_drop": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd150_arr_str_move_part_closure_move_rest": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd151_arr_str_move_part_closure_scope_drop": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd162_arr_str_fru_or_swap_closure_move_rest": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd163_arr_str_fru_or_swap_closure_scope_drop": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd174_arr_str_deref_or_rest_closure_move_rest": [
+      "error[E0382]: borrow of moved value: `live`"
+    ],
+    "stress__src__sd175_arr_str_deref_or_rest_closure_scope_drop": [
+      "error[E0382]: borrow of moved value: `live`"
+    ]
+  },
+  "drawn": 4489,
+  "failures": {
+    "combinations__src__c0066_pair_shared_ref_for_loop_guard_call": "compiler",
+    "combinations__src__c0083_pair_mut_ref_for_loop_guard_flag": "compiler",
+    "combinations__src__c0115_pair_drop_borrow_if_let_guard_flag": "compiler",
+    "combinations__src__c0285_triple_generic_while_let_guard_borrow": "compiler",
+    "combinations__src__c0546_triple_drop_borrow_while_let_same_variant": "compiler",
+    "combinations__src__c0993_triple_shared_ref_while_let_guard_call": "compiler",
+    "combinations__src__c1146_triple_mut_ref_let_else_guard_flag": "compiler",
+    "combinations__src__c1269_triple_drop_borrow_let_stmt_same_variant": "compiler",
+    "combinations__src__c1303_triple_drop_borrow_let_chain_none": "compiler",
+    "combinations__src__c1326_triple_mut_ref_while_let_guard_flag": "compiler",
+    "combinations__src__c1585_triple_generic_for_loop_guard_flag": "compiler",
+    "combinations__src__c1736_triple_generic_let_else_same_variant": "compiler",
+    "combinations__src__c2025_triple_shared_ref_param_guard_flag": "compiler",
+    "combinations__src__c2031_triple_drop_borrow_for_loop_same_variant": "compiler",
+    "combinations__src__c2310_triple_mut_ref_let_else_guard_flag": "compiler",
+    "combinations__src__c2395_triple_mut_ref_let_else_same_variant": "compiler",
+    "combinations__src__c2484_triple_shared_ref_while_let_guard_flag": "compiler",
+    "combinations__src__c2945_triple_shared_ref_while_let_same_variant": "compiler",
+    "combinations__src__c3035_triple_generic_param_guard_borrow": "compiler",
+    "combinations__src__c3069_triple_generic_for_loop_guard_borrow": "compiler",
+    "combinations__src__c3144_triple_mut_ref_param_guard_call": "compiler"
+  },
+  "invalid": 14,
+  "programs": 4524,
+  "sets": {
+    "combinations": {
+      "drawn": 3251,
+      "failure": 21,
+      "invalid": 1
+    },
+    "crash_hunt": {
+      "drawn": 276
+    },
+    "crash_hunt2": {
+      "drawn": 66,
+      "invalid": 3
+    },
+    "stress": {
+      "drawn": 896,
+      "invalid": 10
+    }
+  }
+}
