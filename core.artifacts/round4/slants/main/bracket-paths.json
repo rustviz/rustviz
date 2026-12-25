@@ -1,0 +1,45 @@
+{
+ "counts": {
+  "pages": 4706,
+  "prior brackets": 7373,
+  "prior sections": 10926,
+  "prior caught offset": 7373,
+  "prior caught shortcut": 7373,
+  "new brackets": 7373,
+  "new sections": 10926,
+  "new caught offset": 7373,
+  "new caught shortcut": 7373,
+  "changed page": 488,
+  "reshaped": 728,
+  "changed hit path": 728,
+  "new slants": 1300,
+  "changed arrow": 1,
+  "beside inserted rows": 4
+ },
+ "pages": {
+  "pages": 4706,
+  "prior brackets": 2554,
+  "prior sections": 2554,
+  "prior caught offset": 2554,
+  "prior caught shortcut": 2554,
+  "new brackets": 2554,
+  "new sections": 2554,
+  "new caught offset": 2554,
+  "new caught shortcut": 2554,
+  "changed page": 488,
+  "reshaped": 488,
+  "changed hit path": 488,
+  "new slants": 488,
+  "changed arrow": 1,
+  "beside inserted rows": 3
+ },
+ "errors": [],
+ "changed": {
+  "learner__slices_return_mut_param": [
+   [
+    "values>caller@L7:arrow:static_borrow",
+    "arrow"
+   ]
+  ]
+ }
+}

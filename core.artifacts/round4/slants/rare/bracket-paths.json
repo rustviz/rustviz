@@ -1,0 +1,34 @@
+{
+ "counts": {
+  "pages": 72,
+  "prior brackets": 70,
+  "prior sections": 111,
+  "prior caught offset": 70,
+  "prior caught shortcut": 70,
+  "new brackets": 70,
+  "new sections": 111,
+  "new caught offset": 70,
+  "new caught shortcut": 70,
+  "changed page": 4,
+  "reshaped": 7,
+  "changed hit path": 7,
+  "new slants": 12
+ },
+ "pages": {
+  "pages": 72,
+  "prior brackets": 31,
+  "prior sections": 31,
+  "prior caught offset": 31,
+  "prior caught shortcut": 31,
+  "new brackets": 31,
+  "new sections": 31,
+  "new caught offset": 31,
+  "new caught shortcut": 31,
+  "changed page": 4,
+  "reshaped": 4,
+  "changed hit path": 4,
+  "new slants": 4
+ },
+ "errors": [],
+ "changed": {}
+}

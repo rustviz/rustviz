@@ -105,8 +105,45 @@ pub fn brackets(d: &Drawn, x: &dyn Fn(usize) -> f64, y: &dyn Fn(usize) -> f64) -
         let slant = |start: usize, last: bool| {
             let beside = d.pieces.iter().filter(|p| p.lane > at(start, last) && d.rows[&p.from] < b && d.rows[&p.to] > a);
             let room = beside.map(|p| (y(d.rows[if last { &p.to } else { &p.from }]) - y(start)).abs()).fold(f64::MAX, f64::min);
-            ((y(b) - y(a)) / 5.0).min(if room == 0.0 { SLANT } else { room })
+            // Beside the first and last rows a short interval must
+            // have its own pointer target. Clear the holder in one
+            // row even when the reference lasts for many more.
+            let row=if last {b.saturating_sub(1)} else {a+1};
+            let reach=(y(row)-y(start)).abs();
+            ((y(b)-y(a))/5.0).min(if room==0.0 {SLANT} else {room}).min(reach)
         };
         Bracket { points: [(first, y(a)), (side, y(a) + slant(a, false)), (side, y(b) - slant(b, true)), (end, y(b))], rows: (a, b), dashed: d.reference != "mut" }
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::lines::State;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_long_bracket_clears_its_holder_in_the_first_and_last_rows() {
+        for (rows,step) in [(1,30.),(4,24.),(26,30.),(400,32.)] {
+            let mut d=Drawn::default();
+            d.reference="mut".into();
+            d.pieces.push(Piece {from:0,to:1,lane:0,state:State::of("own"),
+                rows:BTreeSet::new(), edges:BTreeSet::new(), passes:BTreeSet::new(),
+                approaches:BTreeSet::new()});
+            d.rows.extend([(0,2),(1,rows+2)]);
+            d.meets.extend([(0,0),(1,0)]);
+            let y=|i:usize|i as f64 * step;
+            let visible=brackets(&d,&|_|14.,&y);
+            assert_eq!(visible.len(),1);
+            let [start,above,below,end]=visible[0].points;
+            assert_eq!(start,(14.,y(2)));
+            assert_eq!(end,(14.,y(2+rows)));
+            assert_eq!(above.0,29.);
+            assert_eq!(below.0,29.);
+            assert!(start.1 < above.1 && above.1 <= y(3));
+            assert!(y(1+rows) <= below.1 && below.1 < end.1);
+            assert!(above.1 < below.1);
+            if rows<=5 {assert!((above.1-start.1-step*(rows as f64)/5.).abs() < 1e-8);}
+        }
+    }
 }

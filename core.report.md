@@ -42,6 +42,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [Continuous lines](core.artifacts/round4/continuous/README.md) combine 728 hover targets into 360 and split two that crossed unrelated graph nodes. All 185,917 intervals and all 197,368 visible segments survived. Chromium reached every part of the changed lines. One nearby reference bracket still left too little room on the main line.
 
+[The shorter ends of long reference brackets](core.artifacts/round4/slants/README.md) cleared the remaining thin target in Chromium. All 331,503 hovers on 4,778 pages were reachable. One return arrow switched sides. The route reader still reports the same 306 main and 28 additional findings.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

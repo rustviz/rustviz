@@ -1,0 +1,29 @@
+{
+  "mode": "wrapper",
+  "counts": {
+    "pages": 616,
+    "triggers": 67351,
+    "closure_frame": 100,
+    "pieces": 70507,
+    "items": 77912,
+    "bullets": 8511,
+    "numbered": 2545,
+    "sample covered": 4,
+    "grid witnesses": 6,
+    "header": 6709,
+    "line": 15676,
+    "arrow": 9785,
+    "dot": 22609,
+    "call": 3507,
+    "fn": 3411,
+    "branch_line": 3599,
+    "bracket": 1955,
+    "headings": 683,
+    "joined targets": 360,
+    "former targets": 728,
+    "reachable former targets": 728,
+    "sample thin": 2
+  },
+  "issues": {},
+  "failures": []
+}

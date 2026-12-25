@@ -8340,3 +8340,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:30:11Z eae39bbeacf6fbbd23b30974f7fd81a9de9e19eb Separate written macro operands from the tests surrounding them
 2026-12-25T07:49:09Z 79d user #110 continuous stretches. 4706 + 72 drawn, 224 + 72 in browser, all 732 addresses on changed main lines reached. 310 unit tests pass. 80a also clears the separate thin bracket on 616 targeted pages.
 2026-12-25T07:49:09Z Follow a single ownership claim through dots and changing branch strokes
+2026-12-25T07:49:09Z 03d08abc88aae2b414650e4c2c68f5c97c1bad9a Follow a single ownership claim through dots and changing branch strokes
+2026-12-25T07:53:35Z Leave room to point at the last row of a long reference

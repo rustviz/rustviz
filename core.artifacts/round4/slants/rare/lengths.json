@@ -1,0 +1,77 @@
+{
+  "examples": [
+    {
+      "mark": "flag@b7_p0>cl3@L6:arrow:static_borrow",
+      "maximum": 39.13483357448462,
+      "message": "along flag@b7_p0@L6-24:line:partial_privilege",
+      "page": "match_arm_release",
+      "pairs": [
+        {
+          "angle": 10.303876471821702,
+          "line": "flag@b7_p0@L6-24:line:partial_privilege",
+          "near": 14.317416787242282,
+          "sampled": 32.69189082847137,
+          "segments": [
+            [
+              [
+                232.93906110345543,
+                250.16533292673154
+              ],
+              [
+                326.5,
+                764.8
+              ]
+            ],
+            [
+              [
+                232.0,
+                245.0
+              ],
+              [
+                232.0,
+                785.0
+              ]
+            ]
+          ],
+          "shaft": 523.070253255542
+        },
+        {
+          "angle": 10.303876471821702,
+          "line": "p@b7_p0@L6-24:line:full_privilege_uninit",
+          "near": 39.13483357448462,
+          "sampled": 32.69189082847137,
+          "segments": [
+            [
+              [
+                232.93906110345543,
+                250.16533292673154
+              ],
+              [
+                326.5,
+                764.8
+              ]
+            ],
+            [
+              [
+                302.0,
+                245.0
+              ],
+              [
+                302.0,
+                785.0
+              ]
+            ]
+          ],
+          "shaft": 523.070253255542
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "findings": 1,
+    "largest": 39.13483357448462,
+    "longer_than_14": 1,
+    "pages": 1,
+    "parallel_and_long": 1
+  }
+}
