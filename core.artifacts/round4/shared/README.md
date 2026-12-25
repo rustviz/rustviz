@@ -96,3 +96,9 @@ A certain borrower takes precedence over a merely possible extra borrower. The a
 
 
 In [the wildcard case](after/wild-0.png), rustc records a place mention at `let _ = r.0`. Changing the lender before that mention gives E0506. The line on the lender is justified, but the holder has no visible stroke at the mention. This remains a drawing discrepancy.
+
+### Which lenders get a restriction
+
+Note 127 settles the mutable static. The line reports a live restriction that rustc enforces. The [permission checks](before/permissions.json) show that a competing access to a mutable static in an unsafe block can compile even where the corresponding local access is refused. The borrow stays at its actual dot and the line remains plain. The original cross-column reader still counts this as a silent lender. The decision is about borrow checking. Acceptance by rustc supplies no safety guarantee for an unsafe access.
+
+The same note confirms that after a choice, a holder can list its lenders only when they hold on every incoming path. If the lenders differ, the agreed form simply names the type held. The possible restriction remains on each lender.
