@@ -8351,3 +8351,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T08:18:26Z 84685fad32fa17100d7660aaf15034fa0d396083 Check each painted run and the arms joining it
 2026-12-25T08:28:11Z 82a pointer paths fixed 69+8 middles. Main 51696 drawing, 23871 routes, rare 1080 and 539. 7196 and 1118 changed pages in damage tests all caught. Full Chromium 331503 passed. 83a scratch #115 47 partial disagreements to zero on current 4706. Old grammar still misses 116996 fragments. Every changed interval checked, 120 generated and 2520 compiler probes agree.
 2026-12-25T08:28:11Z Let the pointer follow each short arm into the main stroke
+2026-12-25T08:28:11Z cda915cd61e3126cbad89b9bdc3e81ce3cc6ae83 Let the pointer follow each short arm into the main stroke
+2026-12-25T08:44:36Z Mixed movements #115 in scratch. 83b clears 47 of 47, definite field on 86 intervals, no changes outside 27 pages. 83c separates lines, 2,640 compile-only trials and 26 new copies for fields and slices. Checking two slice paths and the 87 + 2 multi-claim strokes. No commit yet.
+2026-12-25T08:54:02Z Record the compiler paths behind each operand and assignment

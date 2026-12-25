@@ -50,6 +50,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [The pointer now follows the incoming legs](core.artifacts/round4/incoming/README.md). Chromium reached the middle of all 77 and all 331,503 hover targets on 4,778 pages. All 17,126 remaining pointer reports match silent strokes inside expressions, checked individually against the drawing, its compiler position and the statement gaps. The raw reports remain available.
 
+[Compiler move records](core.artifacts/round4/move-records/README.md) now include the paths and initializations behind each move. Across 4,778 pages, the rest of the decoded archives remained identical. In the main set, four array operands accounted for 82 moves of individual elements. One field of a guarded match had two different inferred lifetimes and the same compiler move path.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -1,0 +1,14 @@
+{
+  "counts": {
+    "pages": 72,
+    "bodies": 245,
+    "paths": 2634,
+    "move outs": 1256,
+    "storage dead": 1855,
+    "init Deep": 2003,
+    "init NonPanicPathOnly": 485,
+    "exact operand indices": 1256,
+    "nonexact operands": 10
+  },
+  "errors": []
+}

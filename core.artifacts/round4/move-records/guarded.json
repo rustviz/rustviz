@@ -1,0 +1,56 @@
+[
+  {
+    "body": "main",
+    "event": 151,
+    "operand": {
+      "at": [
+        24,
+        6
+      ],
+      "checked_c9": false,
+      "copy_type": false,
+      "fields": [
+        "0"
+      ],
+      "k": "Move",
+      "move_out": [],
+      "op": "Use",
+      "ordinal": 0,
+      "place": {
+        "local": 31,
+        "projection": [
+          {
+            "downcast": 1
+          },
+          {
+            "field": 0
+          }
+        ]
+      },
+      "repr": {
+        "glue": false,
+        "plain": false
+      },
+      "type": "&'?57 mut i32"
+    },
+    "move": 60,
+    "location": [
+      24,
+      6
+    ],
+    "path": 102,
+    "storage_dead": false,
+    "move_path_place": {
+      "local": 31,
+      "projection": [
+        {
+          "downcast": 1
+        },
+        {
+          "field": 0
+        }
+      ]
+    },
+    "path_type": "&'?46 mut i32"
+  }
+]

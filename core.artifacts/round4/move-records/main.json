@@ -1,0 +1,17 @@
+{
+  "counts": {
+    "pages": 4706,
+    "bodies": 11903,
+    "paths": 246187,
+    "move outs": 120537,
+    "storage dead": 214832,
+    "init Deep": 178581,
+    "init NonPanicPathOnly": 61862,
+    "exact operand indices": 120454,
+    "nonexact operands": 1246,
+    "same path distinct type": 1,
+    "subslice operands": 4,
+    "subslice elements": 82
+  },
+  "errors": []
+}

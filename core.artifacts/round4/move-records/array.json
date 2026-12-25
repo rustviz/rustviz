@@ -1,0 +1,79 @@
+{
+  "21 0": [],
+  "21 1": [],
+  "21 2": [],
+  "22 0": [
+    {
+      "code": "E0382",
+      "message": "borrow of moved value: `rs[..]`",
+      "labels": [
+        [
+          21,
+          false,
+          "value moved here"
+        ],
+        [
+          22,
+          true,
+          "value borrowed here after move"
+        ]
+      ]
+    }
+  ],
+  "22 1": [],
+  "22 2": [],
+  "23 0": [
+    {
+      "code": "E0382",
+      "message": "borrow of moved value: `rs[..]`",
+      "labels": [
+        [
+          21,
+          false,
+          "value moved here"
+        ],
+        [
+          23,
+          true,
+          "value borrowed here after move"
+        ]
+      ]
+    }
+  ],
+  "23 1": [
+    {
+      "code": "E0382",
+      "message": "borrow of moved value: `rs[..]`",
+      "labels": [
+        [
+          22,
+          false,
+          "value moved here"
+        ],
+        [
+          23,
+          true,
+          "value borrowed here after move"
+        ]
+      ]
+    }
+  ],
+  "23 2": [
+    {
+      "code": "E0382",
+      "message": "borrow of moved value: `rs[..]`",
+      "labels": [
+        [
+          22,
+          false,
+          "value moved here"
+        ],
+        [
+          23,
+          true,
+          "value borrowed here after move"
+        ]
+      ]
+    }
+  ]
+}
