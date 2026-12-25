@@ -1,0 +1,575 @@
+{
+  "dot": {
+    "body": 20,
+    "events": [
+      "borrow",
+      "parameter"
+    ],
+    "falls": "Never",
+    "kind": "Dot",
+    "on": {
+      "Column": {
+        "body": 20,
+        "hash": 34,
+        "label": "y",
+        "places": [
+          {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              },
+              "deref"
+            ]
+          }
+        ]
+      }
+    },
+    "reason": {
+      "parts": [
+        [
+          20,
+          {
+            "causes": [
+              {
+                "arms": [],
+                "at": 0,
+                "data": {
+                  "State": {
+                    "Here": {
+                      "Lent": {
+                        "by": [
+                          {
+                            "text": "the closure"
+                          }
+                        ],
+                        "line": null,
+                        "loan": {
+                          "how": "Shared",
+                          "what": {
+                            "place": {
+                              "local": 1,
+                              "projection": [
+                                {
+                                  "field": 0
+                                },
+                                "deref"
+                              ]
+                            },
+                            "text": "y",
+                            "var": "y"
+                          }
+                        },
+                        "may": false
+                      }
+                    }
+                  }
+                },
+                "fact": {
+                  "Entry": 4
+                },
+                "piece": [
+                  951,
+                  956
+                ],
+                "row": 34,
+                "way": null
+              },
+              {
+                "arms": [],
+                "at": 1,
+                "data": {
+                  "Event": {
+                    "may": false,
+                    "what": {
+                      "Transfer": {
+                        "Lend": {
+                          "duration": {
+                            "Borrow": {
+                              "reborrow": true,
+                              "then": "Made"
+                            }
+                          },
+                          "from": {
+                            "at": {
+                              "Column": [
+                                4,
+                                1
+                              ]
+                            },
+                            "value": {
+                              "how": "Shared",
+                              "what": {
+                                "place": {
+                                  "local": 1,
+                                  "projection": [
+                                    {
+                                      "field": 0
+                                    },
+                                    "deref"
+                                  ]
+                                },
+                                "text": "y",
+                                "var": "y"
+                              }
+                            }
+                          },
+                          "to": {
+                            "at": "Caller",
+                            "value": {
+                              "Holder": {
+                                "text": "the caller"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "when": null
+                  }
+                },
+                "fact": {
+                  "Access": {
+                    "at": 1,
+                    "index": 1
+                  }
+                },
+                "piece": [
+                  954,
+                  956
+                ],
+                "row": 34,
+                "way": null
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    "rows": [
+      34,
+      34
+    ],
+    "state": null,
+    "to": null
+  },
+  "body": {
+    "blocks": [
+      {
+        "cancel": null,
+        "checked": true,
+        "checked_targets": [],
+        "cleanup": false,
+        "diverges": false,
+        "end": [
+          0,
+          4
+        ],
+        "real": true,
+        "targets": []
+      }
+    ],
+    "body": 20,
+    "cleanup_keeps": [],
+    "events": [
+      {
+        "at": [
+          0,
+          0
+        ],
+        "k": "Parameter",
+        "place": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "at": [
+          0,
+          1
+        ],
+        "fields": [
+          null
+        ],
+        "k": "Borrow",
+        "kind": "Shared",
+        "loan": null,
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            "deref"
+          ]
+        },
+        "region": 6,
+        "store": {
+          "local": 2,
+          "projection": []
+        }
+      },
+      {
+        "aggregate": null,
+        "arity": null,
+        "at": [
+          0,
+          1
+        ],
+        "auto_ref": true,
+        "bool": null,
+        "callable": null,
+        "callee": null,
+        "checked_c9": false,
+        "constant": false,
+        "fields": [],
+        "ignored_let": false,
+        "input": null,
+        "k": "Assignment",
+        "op": "Ref",
+        "operator": null,
+        "place": {
+          "local": 2,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "successor": null,
+        "type": "&'?12 i32",
+        "unit": false,
+        "unit_literal": false,
+        "unsize_slice": false,
+        "usize": null,
+        "variants": null
+      },
+      {
+        "at": [
+          0,
+          2
+        ],
+        "fields": [],
+        "k": "Borrow",
+        "kind": "Shared",
+        "loan": null,
+        "place": {
+          "local": 2,
+          "projection": [
+            "deref"
+          ]
+        },
+        "region": 8,
+        "store": {
+          "local": 0,
+          "projection": []
+        }
+      },
+      {
+        "aggregate": null,
+        "arity": null,
+        "at": [
+          0,
+          2
+        ],
+        "auto_ref": true,
+        "bool": null,
+        "callable": null,
+        "callee": null,
+        "checked_c9": false,
+        "constant": false,
+        "fields": [],
+        "ignored_let": false,
+        "input": null,
+        "k": "Assignment",
+        "op": "Ref",
+        "operator": null,
+        "place": {
+          "local": 0,
+          "projection": []
+        },
+        "repr": {
+          "glue": false,
+          "plain": false
+        },
+        "successor": null,
+        "type": "&'?9 i32",
+        "unit": false,
+        "unit_literal": false,
+        "unsize_slice": false,
+        "usize": null,
+        "variants": null
+      }
+    ],
+    "hidden_owner": null,
+    "indexed": {},
+    "inferred": {},
+    "kind": "Closure",
+    "loans": [],
+    "name": "reassigned::{closure#1}",
+    "projected_refs": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "deref": [
+          [
+            1,
+            "shared"
+          ]
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            "deref"
+          ]
+        },
+        "region": 6,
+        "store": {
+          "local": 2,
+          "projection": []
+        }
+      },
+      {
+        "at": [
+          0,
+          2
+        ],
+        "deref": [
+          [
+            0,
+            "shared"
+          ]
+        ],
+        "place": {
+          "local": 2,
+          "projection": [
+            "deref"
+          ]
+        },
+        "region": 8,
+        "store": {
+          "local": 0,
+          "projection": []
+        }
+      }
+    ],
+    "region_exits": [],
+    "runtime": [],
+    "runtime_graph": [],
+    "sites": {
+      "bb0[0]": {
+        "callsite": [
+          954,
+          956
+        ],
+        "line": 34,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          954,
+          956
+        ]
+      },
+      "bb0[1]": {
+        "callsite": [
+          954,
+          956
+        ],
+        "line": 34,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          954,
+          956
+        ]
+      },
+      "bb0[2]": {
+        "callsite": [
+          954,
+          956
+        ],
+        "line": 34,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          954,
+          956
+        ]
+      },
+      "bb0[3]": {
+        "callsite": [
+          955,
+          956
+        ],
+        "ends_slot": 2,
+        "line": 34,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          955,
+          956
+        ]
+      },
+      "bb0[4]": {
+        "callsite": [
+          956,
+          956
+        ],
+        "line": 34,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          956,
+          956
+        ]
+      }
+    },
+    "source": {
+      "callsite": [
+        951,
+        953
+      ],
+      "line": 34,
+      "lowering": [],
+      "macros": [],
+      "span": [
+        951,
+        953
+      ]
+    },
+    "vars": [
+      {
+        "arg": false,
+        "copy_type": true,
+        "guard_ref": false,
+        "immutable_ref": true,
+        "mutable": true,
+        "needs_drop": false,
+        "ref": true,
+        "source": {
+          "callsite": [
+            953,
+            953
+          ],
+          "line": 34,
+          "lowering": [],
+          "macros": [],
+          "span": [
+            953,
+            953
+          ]
+        },
+        "static": false,
+        "ty": "&i32",
+        "user": false
+      },
+      {
+        "arg": true,
+        "captures": [
+          {
+            "mode": "Shared",
+            "mutable": false,
+            "path": [],
+            "place": "y",
+            "reference": false,
+            "root": "y",
+            "source": {
+              "callsite": [
+                893,
+                894
+              ],
+              "line": 32,
+              "lowering": [],
+              "macros": [],
+              "span": [
+                893,
+                894
+              ]
+            }
+          }
+        ],
+        "closure": 20,
+        "copy_type": true,
+        "drop_fields": [],
+        "guard_ref": false,
+        "immutable_ref": false,
+        "mutable": true,
+        "names": [
+          {
+            "name": "y",
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                },
+                "deref"
+              ]
+            },
+            "source": {
+              "callsite": [
+                893,
+                894
+              ],
+              "line": 32,
+              "lowering": [],
+              "macros": [],
+              "span": [
+                893,
+                894
+              ]
+            }
+          }
+        ],
+        "needs_drop": false,
+        "ref": false,
+        "source": {
+          "callsite": [
+            951,
+            956
+          ],
+          "line": 34,
+          "lowering": [],
+          "macros": [],
+          "span": [
+            951,
+            956
+          ]
+        },
+        "static": false,
+        "ty": "{closure@/home/cyrus/.local/share/stevedore/worktrees-20261222/j7307-g1/rustviz-plugin/tests/p4_arm_review.rs:34:17: 34:19}",
+        "user": false
+      },
+      {
+        "arg": false,
+        "copy_type": true,
+        "guard_ref": false,
+        "immutable_ref": true,
+        "mutable": false,
+        "needs_drop": false,
+        "ref": true,
+        "source": {
+          "callsite": [
+            954,
+            956
+          ],
+          "line": 34,
+          "lowering": [],
+          "macros": [],
+          "span": [
+            954,
+            956
+          ]
+        },
+        "static": false,
+        "ty": "&i32",
+        "user": false
+      }
+    ]
+  }
+}

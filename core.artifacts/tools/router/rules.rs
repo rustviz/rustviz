@@ -5,6 +5,7 @@ pub fn saved() {
     use std::io::BufRead;
 
     let damage = std::env::args().nth(1).as_deref() == Some("damage");
+    let all = std::env::var_os("RV_ALL_DAMAGE").is_some();
     for line in std::io::stdin().lock().lines() {
         let mut j: Value = serde_json::from_str(&line.unwrap()).unwrap();
         let name = j["name"].as_str().unwrap().to_string();
@@ -57,7 +58,7 @@ pub fn saved() {
                     if (s.0.1 - s.1.1).abs() < 1.0 {
                         continue;
                     }
-                    for t in read::pieces(&stroke.points).filter(|t| read::gap(s, *t) < 3.5) {
+                    for t in stroke.segments().filter(|t| read::gap(s, *t) < 3.5) {
                         crossings.push((&row.mark, &stroke.said.id, s, t));
                     }
                 }
@@ -73,7 +74,7 @@ pub fn saved() {
                 for (i, apply) in spots
                     .iter()
                     .enumerate()
-                    .step_by(spots.len().div_ceil(3).max(1))
+                    .step_by(if all { 1 } else { spots.len().div_ceil(3).max(1) })
                 {
                     let mut changed = p.render.clone();
                     apply(&mut changed);

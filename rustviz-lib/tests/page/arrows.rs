@@ -97,7 +97,7 @@ fn arrow_along_line(p: &Program) -> Vec<Found> {
     };
     p.page.arrows.iter().filter_map(|a| {
         let s = p.page.strokes.iter().find(|s| a.shaft.iter().filter(|x| (x.0.1 - x.1.1).abs() >= 1.0)
-            .any(|x| pieces(&s.points).filter(|y| gap(*x, *y) < CLOSE).any(|y| {
+            .any(|x| s.segments().filter(|y| gap(*x, *y) < CLOSE).any(|y| {
                 samples(*x, y) > 4.0 * CLOSE || (parallel(*x, y) && along(*x, y) > 4.0 * CLOSE)
             })))?;
         Some(found(&a.said.id, format!("along {}", s.said.id)))
@@ -151,7 +151,7 @@ fn arrow_steep_at_dot(p: &Program) -> Vec<Found> {
         'arrow: for (verb, end, dir) in checks {
             for d in page.dots.iter().filter(|d| far(d.at, end) <= AT_DOT) {
                 for s in &page.strokes {
-                    for (u, v) in pieces(&s.points) {
+                    for (u, v) in s.segments() {
                         if far(u, v) < 4.0 { continue; }
                         let mut rays = Vec::new();
                         if far(u, d.at) < 8.0 {
@@ -733,7 +733,7 @@ fn tick_in_the_way(p: &Program) -> Vec<Found> {
             if a.shaft.iter().any(|x| off(t.to, *x) < 2.5) { hit(&a.said.id) }
         }
         for g in page.signs.iter().filter(|g| (g.beside || far(g.area.middle(), t.from) >= AT_DOT) && ink(g).off(s) < 1.0) { hit(&g.said.id) }
-        for l in page.strokes.iter().filter(|l| l.said.hash != t.hash) { if pieces(&l.points).any(|x| gap(s, x) < 2.0) { hit(&l.said.id) } }
+        for l in page.strokes.iter().filter(|l| l.said.hash != t.hash) { if l.segments().any(|x| gap(s, x) < 2.0) { hit(&l.said.id) } }
     }
     out
 }
@@ -761,7 +761,7 @@ fn sign_covered(p: &Program) -> Vec<Found> {
         // (A sign on a column has its line behind it.)
         if !s.beside { continue }
         let area = ink(s);
-        let on: Vec<&Said> = page.strokes.iter().filter(|l| pieces(&l.points).any(|x| area.off(x) < 1.0)).map(|l| &l.said)
+        let on: Vec<&Said> = page.strokes.iter().filter(|l| l.segments().any(|x| area.off(x) < 1.0)).map(|l| &l.said)
             .chain(page.dots.iter().filter(|d| s.area.shrunk(-3.0, 0.0).has(d.at)).map(|d| &d.said))
             .chain(page.brackets.iter().filter(|b| pieces(&b.points).any(|x| area.off(x) < 1.0)).map(|b| &b.said)).collect();
         out.extend(on.into_iter().map(|o| found(&s.said.id, format!("on {}", o.id))));

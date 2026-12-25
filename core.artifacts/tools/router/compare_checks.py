@@ -52,8 +52,9 @@ def run(before, after, dest):
                 "the pointer finds nothing": "the last polyline is lost",
             }
             for name, rule, problem, spot in tried:
-                if problem in labels:
+                if problem in labels and labels[problem] not in a["trials"]:
                     assert repeated[name, rule, labels[problem], spot]
+            assert a["trials"].keys() <= b["trials"].keys()
             gone = sorted(tried.keys() - repeated.keys())
             changes[group] = dict(
                 removed=list(removed.elements()), added=list(added.elements()),

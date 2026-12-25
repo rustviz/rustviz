@@ -77,7 +77,8 @@ pub struct Stroke {
     pub said: Said,
     /// Its middle, from the top down.
     pub points: Vec<Xy>,
-    pub brush: Brush,
+    pub brushes: Vec<Brush>,
+    pub inlets: Vec<(Xy, Xy)>,
     /// Long dashes: other ways run here.
     pub waits: bool,
     /// Where the pointer finds it.
@@ -85,6 +86,10 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    pub fn segments(&self) -> impl Iterator<Item = (Xy, Xy)> + '_ {
+        pieces(&self.points).chain(self.inlets.iter().copied())
+    }
+
     pub fn first(&self) -> Xy { self.points[0] }
     pub fn last(&self) -> Xy { *self.points.last().unwrap() }
 }
@@ -157,6 +162,91 @@ fn number(n: Node, name: &str) -> f64 { n.attribute(name).and_then(|v| v.trim_en
 
 fn numbers(s: &str) -> Vec<f64> {
     s.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap_or(f64::NAN)).collect()
+}
+
+/// Check the distance across a pair of rails on each segment.
+/// At a bend the distance between the vertices can be greater.
+/// Coordinates are rounded to hundredths in the file.
+fn spaced(a: &[Xy], b: &[Xy]) -> bool {
+    a.windows(2).zip(b.windows(2)).all(|(u, v)| {
+        let dx = u[1].0 + v[1].0 - u[0].0 - v[0].0;
+        let dy = u[1].1 + v[1].1 - u[0].1 - v[0].1;
+        let width = |i: usize| (dx * (u[i].1 - v[i].1) - dy * (u[i].0 - v[i].0)) / dx.hypot(dy);
+        (width(0).abs() - 3.5).abs() < 0.02 && (width(1) - width(0)).abs() < 0.04
+            && (width(1).abs() - 3.5).abs() < 0.02
+    })
+}
+
+/// A pair of hollow rails, the inlet that joins them and the path used
+/// for pointing are different things. Read the visible geometry first,
+/// independently of the pointer path that will be tested against it.
+fn stroke(n: Node, said: Said, unknown: &mut Vec<String>) -> Option<Stroke> {
+    let mut ink = Vec::new();
+    let mut touch = None;
+    let mut owner = None;
+    for c in n.children().filter(Node::is_element) {
+        if !c.has_tag_name("polyline") || c.has_attribute("transform") { return None }
+        let p = points(c.attribute("points")?);
+        if p.len() < 2 { return None }
+        let style = c.attribute("style").unwrap_or("");
+        if style.contains("stroke: transparent") {
+            if touch.replace(p).is_some() { return None }
+            continue
+        }
+        let hash: u64 = c.attribute("data-hash")?.parse().ok()?;
+        if owner.replace(hash).is_some_and(|h| h != hash) { return None }
+        let dash = style.split("stroke-dasharray:").nth(1).map_or("", |d| d.split(';').next().unwrap().trim());
+        let pen = match (c.attribute("class")?, dash) {
+            ("hollow", "4 4") => (Brush::Unusable, false),
+            ("hollow", "9 5") => (Brush::Hollow, true), ("hollow", "") => (Brush::Hollow, false),
+            ("solid", "9 5") => (Brush::Solid, true), ("solid", "") => (Brush::Solid, false),
+            ("lent", "9 5") => (Brush::Lent, true), ("lent", "") => (Brush::Lent, false),
+            ("part", "9 5") => (Brush::Part, true), ("part", "") => (Brush::Part, false),
+            _ => return None,
+        };
+        ink.push((p, pen));
+    }
+    let mut rails = Vec::new();
+    let mut ink = ink.into_iter().peekable();
+    while let Some((mut p, pen)) = ink.next() {
+        let hollow = matches!(pen.0, Brush::Hollow | Brush::Unusable);
+        let pair = ink.peek().is_some_and(|(q, style)| *style == pen && q.len() == p.len()
+            && (hollow || spaced(&p, q)));
+        // A single hollow rail, a double solid line or rails meeting
+        // at the tip are shape errors. Keep their location and pen for
+        // the state and reachability checks, even on a damaged page.
+        if hollow != pair || (pair && !spaced(&p, &ink.peek()?.0)) {
+            unknown.push(format!("{}: inconsistent rails", said.id));
+        }
+        if pair {
+            let (q, _) = ink.next()?;
+            for (a, b) in p.iter_mut().zip(q) {
+                *a = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            }
+        }
+        rails.push((p, pen));
+    }
+    // Each run is painted after its incoming legs. In a waiting arm
+    // a new run can continue the line using a different pen.
+    let (mut points, (pen, waits)) = rails.pop()?;
+    let mut brushes = vec![pen];
+    let mut inlets = Vec::new();
+    while let Some((mut p, (brush, also_waits))) = rails.pop() {
+        if also_waits != waits { return None }
+        if waits && far(*p.last()?, points[0]) < 0.02 {
+            p.pop();
+            p.append(&mut points);
+            points = p;
+            brushes.push(brush);
+        } else if p.len() == 2 && brush == *brushes.last()? && p[0].1 < p[1].1 &&
+            p[0].0 != p[1].0 && p[0].1 >= points[0].1 && off_line(p[1], &points) < 0.02 {
+            inlets.push((p[0], p[1]));
+        } else {
+            return None
+        }
+    }
+    brushes.reverse();
+    Some(Stroke { said: Said { hash: owner?, ..said }, points, brushes, waits, inlets, touch: touch.unwrap_or_default() })
 }
 
 fn points(s: &str) -> Vec<Xy> { numbers(s).chunks_exact(2).map(|c| (c[0], c[1])).collect() }
@@ -266,35 +356,7 @@ impl Page {
         let said = said(n);
         let children = || n.children().filter(Node::is_element);
         match kind {
-            "line" | "branch_line" => {
-                let mut ink: Vec<(Vec<Xy>, &str, &str)> = Vec::new();
-                let mut touch = Vec::new();
-                for c in children() {
-                    if !c.has_tag_name("polyline") { return None }
-                    let (style, p) = (c.attribute("style").unwrap_or(""), points(c.attribute("points")?));
-                    if style.contains("stroke: transparent") { touch = p } else {
-                        ink.push((p, c.attribute("class")?, style.split("stroke-dasharray:").nth(1).map_or("", |d| d.split(';').next().unwrap().trim())));
-                    }
-                }
-                let (first, class, dashes) = ink.first()?.clone();
-                // Two sides: the line is what runs between them.
-                let points = match ink.as_slice() {
-                    [_] => first,
-                    [_, (other, ..)] if other.len() == first.len() => first.iter().zip(other).map(|(a, b)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)).collect(),
-                    _ => return None,
-                };
-                let (brush, waits) = match (class, dashes) {
-                    ("hollow", "4 4") => (Brush::Unusable, false),
-                    ("hollow", "9 5") => (Brush::Hollow, true), ("hollow", "") => (Brush::Hollow, false),
-                    ("solid", "9 5") => (Brush::Solid, true), ("solid", "") => (Brush::Solid, false),
-                    ("lent", "9 5") => (Brush::Lent, true), ("lent", "") => (Brush::Lent, false),
-                    ("part", "9 5") => (Brush::Part, true), ("part", "") => (Brush::Part, false),
-                    _ => return None,
-                };
-                if points.len() < 2 { return None }
-                let hash = children().find_map(|c| c.attribute("data-hash"))?.parse().ok()?;
-                self.strokes.push(Stroke { said: Said { hash, ..said }, points, brush, waits, touch });
-            }
+            "line" | "branch_line" => self.strokes.push(stroke(n, said, &mut self.unknown)?),
             "dot" => {
                 let circles: Vec<Node> = if n.has_tag_name("circle") { vec![n] } else { children().filter(|c| c.has_tag_name("circle")).collect() };
                 let [c] = circles.as_slice() else { return None };

@@ -46,6 +46,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [Both drawing damage tests](core.artifacts/round4/page-checks/README.md) now read the typed events and line positions. They caught all 5,847 drawing changes and all 940 route changes. On the unchanged main pages drawing findings rose from 51,578 to 51,983 and route findings from 5,543 to 23,899. These are open findings. The comparison includes every added and removed report.
 
+[Reading every pen and incoming leg](core.artifacts/round4/joining-lines/README.md) removed the last unknown shapes. It exposed 69 uncovered incoming legs on 49 main pages and eight on two additional pages. Both suites caught every change in 8,230 trials. The comparison records the new state, fork, triangle and route findings.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

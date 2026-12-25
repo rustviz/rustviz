@@ -106,14 +106,17 @@ fn mark_omitted(p: &Program) -> Vec<Found> {
 fn state_misdrawn(p: &Program) -> Vec<Found> {
     p.page.strokes.iter().filter_map(|s| {
         let m = p.mark(&s.said.id)?;
-        let fits = match m.shows? {
-            // (Hollow: it can't be changed.)
-            Shows::Held => matches!(s.brush, Brush::Solid | Brush::Hollow), Shows::ReadOnly => s.brush == Brush::Hollow, Shows::Lent => s.brush == Brush::Lent,
-            Shows::Partly => s.brush == Brush::Part, Shows::Nothing | Shows::Refused | Shows::CountedGone | Shows::TakenOut => s.brush == Brush::Unusable,
-        };
-        // (Only a line that is whole otherwise can say by its dashes that it waits.)
-        let waits = !matches!(s.brush, Brush::Solid | Brush::Hollow) || s.waits == m.waits;
-        (!fits || !waits).then(|| found(&s.said.id, format!("{:?}{}, drawn {:?}{}", m.shows, if m.waits { ", waits" } else { "" }, s.brush, if s.waits { ", waits" } else { "" })))
+        let shows = m.shows?;
+        s.brushes.iter().find_map(|&brush| {
+            let fits = match shows {
+                // (Hollow: it can't be changed.)
+                Shows::Held => matches!(brush, Brush::Solid | Brush::Hollow), Shows::ReadOnly => brush == Brush::Hollow, Shows::Lent => brush == Brush::Lent,
+                Shows::Partly => brush == Brush::Part, Shows::Nothing | Shows::Refused | Shows::CountedGone | Shows::TakenOut => brush == Brush::Unusable,
+            };
+            // (Only a line that is whole otherwise can say by its dashes that it waits.)
+            let waits = !matches!(brush, Brush::Solid | Brush::Hollow) || s.waits == m.waits;
+            (!fits || !waits).then(|| found(&s.said.id, format!("{:?}{}, drawn {:?}{}", m.shows, if m.waits { ", waits" } else { "" }, brush, if s.waits { ", waits" } else { "" })))
+        })
     }).collect()
 }
 

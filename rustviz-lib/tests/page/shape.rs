@@ -48,6 +48,11 @@ fn line_loose(p: &Program) -> Vec<Found> {
     for s in &page.strokes {
         // A line goes on in the next stretch of itself.
         let goes_on = |at: Xy, end: fn(&Stroke) -> Xy| page.strokes.iter().any(|o| o.said.hash == s.said.hash && near(end(o), at));
+        for &(start, _) in &s.inlets {
+            if !goes_on(start, Stroke::last) && dot_at(page, s.said.hash, start).is_none() {
+                out.push(found(&s.said.id, format!("inlet starts at {start:?}")));
+            }
+        }
         for (at, which, on) in [(s.first(), "starts", goes_on(s.first(), Stroke::last)), (s.last(), "ends", goes_on(s.last(), Stroke::first))] {
             if !on && dot_at(page, s.said.hash, at).is_none() && !(which == "ends" && ends_with_whole(p, s.said.hash, at)) { out.push(found(&s.said.id, format!("{which} at {at:?}"))); }
         }
@@ -83,7 +88,7 @@ fn lines_on_one_another(p: &Program) -> Vec<Found> {
         for b in &s[i + 1..] {
             if a.last().1 < b.first().1 || b.last().1 < a.first().1 { continue }
             let own = a.said.hash == b.said.hash;
-            let on = pieces(&a.points).flat_map(|x| pieces(&b.points).map(move |y| (x, y)))
+            let on = a.segments().flat_map(|x| b.segments().map(move |y| (x, y)))
                 .any(|(x, y)| if own { together(x, y) > 3.0 } else { gap(x, y) < 1.0 });
             if on { out.push(found(&a.said.id, format!("runs on {}", b.said.id))); }
         }
@@ -102,8 +107,8 @@ fn dots_on_one_spot(p: &Program) -> Vec<Found> {
 pub fn something_shows(page: &Page, d: &Dot) -> bool {
     let own = || page.strokes.iter().filter(|s| s.said.hash == d.said.hash);
     let (into, out): (Vec<_>, Vec<_>) = (own().filter(|s| near(s.last(), d.at)).collect(), own().filter(|s| near(s.first(), d.at)).collect());
-    let look = |s: &&Stroke| (s.brush, s.waits, s.said.pale);
-    let changes = match (into.as_slice(), out.as_slice()) { ([], []) => false, ([a], [b]) => look(a) != look(b), _ => true };
+    let look = |s: &&Stroke, start: bool| (if start { s.brushes[0] } else { *s.brushes.last().unwrap() }, s.waits, s.said.pale);
+    let changes = match (into.as_slice(), out.as_slice()) { ([], []) => false, ([a], [b]) => look(a, false) != look(b, true), _ => true };
     changes || page.ticks.iter().any(|t| t.hash == d.said.hash && near(t.from, d.at))
         || page.arrows.iter().any(|a| a.tips.iter().chain([&a.tail()]).any(|e| far(*e, d.at) < 9.0))
 }
@@ -123,7 +128,7 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
         // Its upright part, beside all of its column's lanes.
         let upright = pieces(&b.points).filter(|(p, q)| (p.0 - q.0).abs() < NEAR && (p.1 - q.1).abs() > DOT);
         for u in upright {
-            if let Some(s) = page.strokes.iter().find(|s| pieces(&s.points).any(|q| gap(u, q) < 2.0)) {
+            if let Some(s) = page.strokes.iter().find(|s| s.segments().any(|q| gap(u, q) < 2.0)) {
                 out.push(found(&b.said.id, format!("runs over {}", s.said.id)));
             }
         }
@@ -138,6 +143,11 @@ fn pointer_misses(p: &Program) -> Vec<Found> {
         .map(|(id, _)| id).collect();
     for s in &p.page.strokes {
         missing.remove(&s.said.id);
+        for &(a, b) in &s.inlets {
+            if off_line(a, &s.touch) > 1.5 || off_line(b, &s.touch) > 1.5 {
+                out.push(found(&s.said.id, format!("inlet from {a:?} to {b:?} outside the pointer path")));
+            }
+        }
         if s.touch.len() < 2 || s.touch.iter().any(|q| off_line(*q, &s.points) > 1.5)
             || s.points.iter().any(|q| off_line(*q, &s.touch) > 1.5) {
             out.push(found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points)));
@@ -154,6 +164,7 @@ fn off_the_page(p: &Program) -> Vec<Found> {
     let out = |q: Xy| !(0.0..=page.width).contains(&q.0) || !(0.0..=page.height).contains(&q.1);
     let corners = |a: &super::read::Area| vec![(a.left, a.top), (a.right, a.bottom)];
     let all = page.strokes.iter().map(|s| (&s.said, s.points.clone()))
+        .chain(page.strokes.iter().flat_map(|s| s.inlets.iter().map(move |(p, q)| (&s.said, vec![*p, *q]))))
         .chain(page.dots.iter().map(|d| (&d.said, vec![(d.at.0 - DOT, d.at.1 - DOT), (d.at.0 + DOT, d.at.1 + DOT)])))
         .chain(page.arrows.iter().map(|a| (&a.said, a.shaft.iter().flat_map(|s| [s.0, s.1]).chain(a.tips.iter().copied()).collect())))
         .chain(page.brackets.iter().map(|b| (&b.said, b.points.clone())))

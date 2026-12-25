@@ -6,7 +6,7 @@
 
 use super::arrows::{held, variable, AT_DOT};
 use super::list::{Kind, Shows};
-use super::read::{far, Arrow, Dot, Stroke, Triangle, Xy};
+use super::read::{far, Arrow, Brush, Dot, Stroke, Triangle, Xy};
 use super::rustc::Act;
 use super::shape::near;
 use super::values::{loop_reads, owns, soon, ways, Has, Track};
@@ -35,6 +35,8 @@ pub const PROGRAMS: &[&str] = &[
     "let_else_nested_exit_1500", "let_else_nested_part_899", "literal_elem_binding_1281", "one_line_diverging_arm_1295", "or_pattern_different_places",
     "or_pattern_let_reassign_holds", "rtfix1_rt33_early_return_inside_loop_partial_move", "rv3_1935_return_before_join", "rv3_segment_qualifiers",
     "self_field_reassign_1411", "struct_update_ref_field_1126", "try_partial_move_1184", "tuple_scrutinee_nested", "txfix4_unwind_drops",
+    "break_loop_keeps_loan", "rv3_value_origins", "if_exit_borrow_end",
+    "scope_drop_review", "box_payload_whole_move_898", "p4_arm_review",
     "arrow_tracks_1300", "break_join_boundaries_1966", "iflet_tuple_pattern", "fnonce_call_value_tail_1526",
 ];
 
@@ -233,6 +235,19 @@ fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String {
     })
 }
 
+fn hollow(s: &Stroke) -> bool { matches!(s.brushes[0], Brush::Hollow | Brush::Unusable) }
+
+/// Edit just one visible rail. Leave the pointer target and the other
+/// side of a hollow stroke intact.
+fn rail(e: &str, first: bool, change: impl Fn(&str) -> String) -> String {
+    let doc = roxmltree::Document::parse(e).unwrap();
+    let mut rails = doc.descendants().filter(|n| n.has_tag_name("polyline") && n.has_attribute("data-hash"));
+    let range = if first { rails.next() } else { rails.last() }.unwrap().range();
+    let mut out = e.to_owned();
+    out.replace_range(range.clone(), &change(&e[range]));
+    out
+}
+
 fn blank(e: &str) -> String { attribute(e, "data-tooltip-text", |_| String::new()) }
 
 /// The column is called so, wherever the list of marks names it.
@@ -281,6 +296,14 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "arrow-elsewhere", what: "an arrow is drawn the wrong way round", hurt: |p| arrows(p, |a| p.mark(&a.said.id).is_some_and(|m| m.on.is_some() && m.to.is_some() && m.on != m.to && !caller(a)), |r, a| {
         let m = mark(r, &a.said.id); let on = m["on"].take(); m["on"] = m["to"].take(); m["to"] = on; }) },
     // Shapes.
+    Damage { rule: "unknown-shape", what: "a hollow stroke loses a rail", hurt: |p| lines(p, hollow,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |_| String::new()))) },
+    Damage { rule: "unknown-shape", what: "the sides of a hollow stroke lie too far apart", hurt: |p| lines(p, hollow,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |v| moved(v, (9., 0.))))) },
+    Damage { rule: "unknown-shape", what: "an incoming leg belongs to another variable", hurt: |p| lines(p, |s| !s.inlets.is_empty(),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, true, |v| attribute(v, "data-hash", |_| (s.said.hash + 1).to_string())))) },
+    Damage { rule: "unknown-shape", what: "the last pen on a waiting line loses its dashes", hurt: |p| lines(p, |s| s.brushes.len() > 1,
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| rail(e, false, |v| v.replace("stroke-dasharray: 9 5;", "")))) },
     Damage { rule: "unknown-shape", what: "a line in a style of its own", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| attribute(e, "class", |c| if c == "tooltip-trigger" { c.into() } else { "dotted".into() }))) },
     Damage { rule: "unknown-shape", what: "a dot is a square", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replace("<circle", "<rect"))) },
     Damage { rule: "unknown-shape", what: "a dot is moved by a transform", hurt: |p| dots(p, |_| true, |r, d| edit(&mut r.timeline, &d.said.id, |e| e.replacen(" data-hash=", " transform=\"translate(9)\" data-hash=", 1))) },

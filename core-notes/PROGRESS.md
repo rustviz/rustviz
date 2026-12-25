@@ -8345,3 +8345,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:53:35Z 473144eb4205a12a43b2aa06611485faac5d4b0d Leave room to point at the last row of a long reference
 2026-12-25T08:04:15Z 81e on 473144eb4 cargo damage passed both suites 5847+940 damages all caught. Same 4706 pages drawing flags 51578→51983, routes 5543→23899. Additional 72 pages 1081→1089 and 64→540. All saved in round4/page-checks. Next mixed and joined paths.
 2026-12-25T08:04:15Z Read compiler locations and typed events in the drawing damage tests
+2026-12-25T08:04:15Z 7dca1b9dc4c85fa7fb7b7c76af8ae09dc7d892db Read compiler locations and typed events in the drawing damage tests
+2026-12-25T08:18:26Z 81i tests 7112+1118 damages all caught. Frozen main drawing 51983→51765, routes 23899→23871, rare 1089→1088 and 540→539. Unknown shapes 102+5→0. New pointer findings on 69+8 branch legs. 82a scratch fixes all 77, no visible change and 331503 browser triggers passed.
+2026-12-25T08:18:26Z Check each painted run and the arms joining it
