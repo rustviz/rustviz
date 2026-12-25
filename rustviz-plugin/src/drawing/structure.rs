@@ -22,7 +22,8 @@ impl Audit {
             if !d.unmapped.is_empty() {self.flag(t,"7.unmapped-drop",(n,&d.unmapped));}
         }
         let mut events = BTreeSet::new();
-        let mut transfers = BTreeMap::new();
+        let mut transfers = BTreeMap::<Key,Vec<&Arrow>>::new();
+        let mut seen_transfers = BTreeSet::new();
         let mut returned = BTreeSet::new();
         let mut expected_returns = BTreeSet::new();
         let mut calls = BTreeSet::new();
@@ -231,14 +232,16 @@ impl Audit {
                 self.flag(t,"2.route-count",(a.at,a.via.len(),a.mark.causes.len()));
             }
             for (r,via) in a.mark.causes.iter().zip(&a.via) {
-                let path=match r.fact {
-                    Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.as_slice()),
-                    _=>None,
+                let ok=match r.fact {
+                    Key::Access(i)=>t.routes.paths.get(&i)
+                        .map_or(via.is_empty(), |rs| rs.iter().any(|rt| rt.via.as_slice()==via.as_slice())),
+                    _=>via.is_empty(),
                 };
-                if via!=path.unwrap_or_default() {self.flag(t,"2.changed-route",r.fact);}
+                if !ok {self.flag(t,"2.changed-route",r.fact);}
             }
             for r in &a.mark.causes {
-                let seen=transfers.insert(r.fact,a).is_some();
+                transfers.entry(r.fact).or_default().push(a);
+                let seen=!seen_transfers.insert((r.fact,a.from,a.to));
                 if let Key::End(i)=r.fact {
                     // A shared drop has one MIR edge, but a separate
                     // return arrow and two dots on every drawn exit.
@@ -289,12 +292,14 @@ impl Audit {
             }
         }
         for link in &p.ledger.arrows {
-            if let Some(a)=transfers.get(&link.site.fact) {
+            if let Some(arrows)=transfers.get(&link.site.fact) {
                 let (&from,&to)=link.transfer.ends();
-                for (tip,end) in [(from,a.from),(to,a.to)] {
-                    if let Tip::Column(slot,_)=tip {
-                        if t.vars[slot].field && !matches!(end,End::Dot(c,_) if picture.columns[c].slot==slot) {
-                            self.flag(t,"7.field-arrow",(link.site.fact,tip,end));
+                for &a in arrows {
+                    for (tip,end) in [(from,a.from),(to,a.to)] {
+                        if let Tip::Column(slot,_)=tip {
+                            if t.vars[slot].field && arrows.len()==1 && !matches!(end,End::Dot(c,_) if picture.columns[c].slot==slot) {
+                                self.flag(t,"7.field-arrow",(link.site.fact,tip,end));
+                            }
                         }
                     }
                 }
@@ -313,10 +318,10 @@ impl Audit {
                 for (index,u) in step.uses.iter().enumerate() {
                     if !matches!(u.op,Operation::Borrow|Operation::Copy|Operation::Move) {continue;}
                     let i=Input {at:n,index};
-                    let path=&t.routes.paths[&i];
-                    if path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
-                        Some(path.to)!=t.routes.result[n] || calls.contains(&n) {
-                        self.flag(t,"6.adjustment",(n,i,path,t.routes.result[n]));
+                    let routes=&t.routes.paths[&i];
+                    if routes.iter().any(|path| path.via.first()!=Some(&i) || path.to==Sink::Call(n) ||
+                        (routes.len()==1 && Some(path.to)!=t.routes.result[n])) || calls.contains(&n) {
+                        self.flag(t,"6.adjustment",(n,i,routes,t.routes.result[n]));
                     }
                 }
                 *self.totals.entry("calls.adjustment".into()).or_default()+=1;
@@ -354,7 +359,7 @@ impl Audit {
                         if matches!(src.op,Operation::Move|Operation::Copy) &&
                             v.storage==Storage::Capture && v.captured.is_none() && v.root()==1 &&
                             matches!(v.key.projection.as_slice(),[rustviz_words::Part::Field(_)]) {
-                            let arrow=transfers.remove(&key);
+                            let arrow=transfers.remove(&key).and_then(|v|v.into_iter().next());
                             if !t.source.parameters.contains(&n) || hidden.contains(&key) ||
                                 !arrow.is_some_and(|a| a.from==End::Caller && a.at==n &&
                                     matches!(a.to,End::Dot(c,_) if picture.columns[c].slot==u.slot) &&
@@ -379,9 +384,12 @@ impl Audit {
                 match u.op {
                     Operation::Move | Operation::Copy | Operation::Borrow => {
                         if u.slot==0 && step.form==Form::Return {continue;}
-                        let route=&t.routes.paths[&input];
-                        if (u.op==Operation::Borrow || route.to!=Sink::Read) && transfers.remove(&key).is_none() {
-                            self.flag(t,"1.operand",(input,u,route.to));
+                        let routes=&t.routes.paths[&input];
+                        if u.op!=Operation::Borrow && routes.len()>1 {
+                            self.flag(t,"2.multi-non-borrow",(input,u,routes));
+                        }
+                        if (u.op==Operation::Borrow || routes.iter().any(|r| r.to!=Sink::Read)) && transfers.remove(&key).is_none() {
+                            self.flag(t,"1.operand",(input,u,routes));
                         }
                     }
                     Operation::Read | Operation::Address | Operation::Inspect | Operation::Begin |

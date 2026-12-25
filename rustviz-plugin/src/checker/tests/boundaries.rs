@@ -1966,7 +1966,7 @@ fn repeated_pattern_moves_share_ink_and_keep_every_operand() {
                 let &arg=path.first().expect("move has an operand");
                 assert!(operands.insert(arg));
                 assert_eq!(arg.at,cause.at);
-                assert_eq!(*path,t.routes.paths[&arg].via);
+                assert!(t.routes.paths[&arg].iter().any(|r| r.via == *path));
                 places.insert(t.operand(arg).slot);
             }
             assert_eq!(places.len(),1,"separate the two array elements");

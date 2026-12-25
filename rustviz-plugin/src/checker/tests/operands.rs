@@ -161,3 +161,43 @@ fn projected_hidden_temp_store_routes_to_call() {
             && matches!(a.what, What::Copy)));
     });
 }
+
+#[test]
+fn multi_reader_hidden_temp_fans_out_to_all_destinations() {
+    use crate::drawing::{End, What};
+    with("learner/slices_pattern_ends_smallest", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let names = pic.columns.iter().position(|c| c.slot == var(t, "names")).unwrap();
+        for target in ["first", "last"] {
+            let dst = pic.columns.iter().position(|c| c.slot == var(t, target)).unwrap();
+            assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == names)
+                && matches!(a.to, End::Dot(c, _) if c == dst)
+                && matches!(a.what, What::Lend { mutable: true })), "missing borrow arrow names->{target}");
+        }
+    });
+    with("book/c5_12_dbg_macro", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let rect1 = pic.columns.iter().position(|c| c.slot == var(t, "rect1")).unwrap();
+        assert!(pic.columns[rect1].dots.iter().any(|d| d.causes.iter().any(|c|
+            c.sign.as_ref().is_some_and(|s| s.name == "dbg!"))));
+    });
+    with("macro_dbg", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let b = pic.columns.iter().position(|c| c.slot == var(t, "b")).unwrap();
+        let r = pic.columns.iter().position(|c| c.slot == var(t, "r")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == b)
+            && matches!(a.to, End::Dot(c, _) if c == r)
+            && matches!(a.what, What::Lend { mutable: false })));
+    });
+    // Mutually exclusive match arms do not co-occur on one execution path, so
+    // the match head must not claim all arms' mutable borrows simultaneously.
+    in_body("learner/box_tree_insert", "Tree::insert", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let borrow_arrows = pic.arrows.iter().filter(|a|
+            matches!(a.what, What::Lend { mutable: true })
+                && matches!(a.to, End::Dot(..))
+                && t.graph.nodes[a.at].row == 12
+        ).count();
+        assert_eq!(borrow_arrows, 0, "mutually exclusive arms must not fan out unconditionally");
+    });
+}

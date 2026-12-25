@@ -318,7 +318,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
         .map(|(i,c)|(i,c.analysis.iter().map(|l|[l.block.index(),l.statement_index]).collect::<Vec<_>>()))
         .collect::<BTreeMap<_,_>>();
     let cuts=t.source.ops.cuts.iter().map(|c|json!([c.first,c.last,c.points,c.ways,c.analysis.len()])).collect::<Vec<_>>();
-    let routes=t.routes.paths.values().filter(|r|r.via.len()>1)
+    let routes=t.routes.paths.values().flatten().filter(|r|r.via.len()>1)
         .map(|r|r.via.iter().map(|q|q.at).collect::<Vec<_>>()).collect::<Vec<_>>();
     let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
         let slot=t.steps[n].dest().unwrap();

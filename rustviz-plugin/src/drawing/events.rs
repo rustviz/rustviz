@@ -68,12 +68,16 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
     (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
 }
 
+pub(super) fn route_tip(t:&Table,r:&Route) -> Tip {
+    terminal(t,r.to,r.via.last().unwrap().at)
+}
+
 fn transfer(t:&Table,i:Input,e:&mut Entry) {
     let n=i.at;
     let operand=t.operand(i);
     let s=operand.slot;
     let step=&t.steps[n];
-    let r=&t.routes.paths[&i];
+    let routes=&t.routes.paths[&i];
     let what=name(t,s);
     let from=Tip::Column(s,n);
     if operand.op==Operation::Inspect && step.loan.is_some_and(|l|t.borrows[l].guard.is_some()) {
@@ -83,27 +87,34 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
         Operation::Borrow => {
             let id=step.loan.expect("MIR Ref without its origin");
             let (b,loan)=t.delivered(id);
-            let (by,duration)=borrow(t,b,r);
-            let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
-            e.event(t,Event::Transfer(Passage::Lend {
-                from:Located::new(from,loan),to:Located::new(at,by),duration,
-            }));
+            for r in routes {
+                let (by,duration)=borrow(t,b,r);
+                let at=if r.to==Sink::Read { Tip::Column(b.into,n) } else { destination(t,r).at };
+                e.event(t,Event::Transfer(Passage::Lend {
+                    from:Located::new(from,loan.clone()),to:Located::new(at,by),duration,
+                }));
+            }
         }
         Operation::Address => {
             // A raw address can be passed or packed immediately. A
             // scratch local only serves to carry it to that operation.
-            let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
-                Tip::Call(f)=>call_name(t,f).into(),
-                Tip::Caller=>"the caller".into(),
-                Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
-                Tip::Column(..)=>"this line".into(),
-                Tip::Expression=>unreachable!("expressions are sources"),
-            };
-            e.event(t,Event::Address {pointer,target:what});
+            for r in routes {
+                let pointer=match if r.to==Sink::Read { Tip::Column(step.dest().unwrap(),n) } else { terminal(t,r.to,r.via.last().unwrap().at) } {
+                    Tip::Call(f)=>call_name(t,f).into(),
+                    Tip::Caller=>"the caller".into(),
+                    Tip::Column(p,_) if !t.temporaries.hidden(&t.vars[p])=>name(t,p),
+                    Tip::Column(..)=>"this line".into(),
+                    Tip::Expression=>unreachable!("expressions are sources"),
+                };
+                e.event(t,Event::Address {pointer,target:what.clone()});
+            }
         }
-        Operation::Copy|Operation::Move if r.to!=Sink::Read => {
+        Operation::Copy|Operation::Move if routes.iter().any(|r| r.to!=Sink::Read) => {
             let method=if operand.op==Operation::Copy {Method::Copy} else {Method::Move};
-            e.event(t,Event::Transfer(Passage::Give {from:Located::new(from,what),to:destination(t,r),method}));
+            for r in routes {
+                if r.to==Sink::Read { continue; }
+                e.event(t,Event::Transfer(Passage::Give {from:Located::new(from,what.clone()),to:destination(t,r),method}));
+            }
         }
         Operation::Read|Operation::Inspect|Operation::Move|Operation::Copy =>
             e.event(t,Event::Inspect {what,discriminant:step.form==Form::Test}),
