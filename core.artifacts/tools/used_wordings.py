@@ -14,7 +14,18 @@ import gzip, json, re, os, sys
 here = Path(__file__).resolve().parents[1]
 if not (here / "reader-check").exists():
     here = Path("core.artifacts").resolve()
-sys.path.insert(0, str(here / "reader-check/v4"))
+current = os.environ.get("RV_READER_110")
+if current:
+    sys.path.insert(0, str(Path(__file__).parent))
+    from reader_current import current as updated
+
+    active = Path(os.environ["RV_READER_72"])
+    assert (active / "reader_check.py").read_bytes() == updated(
+        (here / "reader-check/reader_check.py").read_bytes()
+    )
+    sys.path.insert(0, str(active))
+else:
+    sys.path.insert(0, str(here / "reader-check/v4"))
 import reader_check as reader
 
 
@@ -52,14 +63,13 @@ def page(path):
         if tail:
             extra.append((m.rv_id, tail))
         for item in items:
-            if item.wid == "hdr_bare":
+            if item.wid in ("hdr_bare", "sign"):
                 continue
-            answers[item.wid] += 1
+            key = item.form if current else item.wid
+            answers[key] += 1
             example = (name, m.line, m.rv_id, item.text)
-            if not item.wid in examples or len(str(example)) < len(
-                str(examples[item.wid])
-            ):
-                examples[item.wid] = example
+            if not key in examples or len(str(example)) < len(str(examples[key])):
+                examples[key] = example
     return name, answers, examples, extra
 
 

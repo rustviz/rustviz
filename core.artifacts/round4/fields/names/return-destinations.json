@@ -1,0 +1,20 @@
+{
+  "before": "written65l",
+  "after": "written65m",
+  "identical_panels": 4706,
+  "changed_documents": 673,
+  "changes": {
+    "claims / flag on copy": [
+      1053,
+      334
+    ],
+    "checks / displayed receiver": [
+      3270,
+      673
+    ],
+    "claims / displayed receiver": [
+      1124,
+      376
+    ]
+  }
+}

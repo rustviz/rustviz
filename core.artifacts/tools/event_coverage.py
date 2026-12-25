@@ -15,13 +15,13 @@ sys.path.insert(0,str(Path(__file__).parent))
 import evaluations
 from next_limits import key, Gaps, verify
 from return_evaluation import expressions,identity as expression_id
-from event_sentences import check_sentence_set, event, replacements
+from event_sentences import check_sentence_set, event, consequence, replacements
 
 LANES={'On each pass','After the last pass','When ? returns early','When ? succeeds',None}
 FORMS={'GetsNew','CallerGetsThis','Moves','CopiedTo','CopiedIntoNew','Reads','Changes',
        'ChangesThrough','BorrowMade','BorrowEnds','OutOfScope','ItsDropped','OldDropped'}
 write="assign to" if os.environ.get("RV_READER_73") else "change"
-MAY=re.compile(rf'\bmay (?:get|move|be copied|read|{write}|borrow|reborrow|end|go out)\b|[Ii]f it does, (?:its |the old value of )')
+MAY=re.compile(rf'\bmay (?:get|move|be (?:assigned|copied|returned|read|(?:re)?borrowed (?:im)?mutably(?! by ))|read|{write}|borrow|reborrow|end|go out)\b|[Ii]f it does, (?:its |the )')
 
 def identity(r,w):
     f=r['fact']
@@ -352,7 +352,7 @@ def check(f):
             tag=next(iter(s['claim'])) if isinstance(s['claim'],dict) else s['claim']
             if s.get('when') not in LANES:note('error unknown prefix',[mid,s])
             if s.get('may'):
-                if tag in ('ItMovedOut','DroppedIfThere'):
+                if tag in ('ItMovedOut','PartMoved','DroppedIfThere'):
                     note('qualifies a possible scope end '+tag,[mid,words])
                 elif tag not in FORMS:note('no separate wording '+tag,[mid,words])
                 else:said+=1
@@ -452,9 +452,9 @@ def check(f):
                     wanted.append((tag,key(fields),when,may))
                     # The only scope consequence has exactly the parent's
                     # certainty and case. Demand both claims separately.
-                    end=ev['what'].get('Leaves',{}).get('then','None')
-                    if end!='None':
-                        t,v=event({'Destruction':end},may)
+                    leaves=ev['what'].get('Leaves')
+                    if leaves and (effect:=consequence(leaves,may)):
+                        t,v=effect
                         wanted.append((t,key(v),when,may))
                 i=r['fact'].get('End')
                 if i is not None:

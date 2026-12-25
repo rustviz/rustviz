@@ -51,9 +51,16 @@ impl Environment {
     }}
 }
 
+// The caller is a named destination in the exported record. The key
+// `caller` denotes a nested claim, so the copied return flag is `to_caller`.
+fn caller_name<S: serde::Serializer>(s: S) -> Result<S::Ok, S::Error> {
+    Name::from("the caller").serialize(s)
+}
+
 /// Where a value goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum To {
+    #[serde(serialize_with="caller_name")]
     Caller,
     /// A variable.
     Place(Name),
@@ -118,7 +125,7 @@ pub enum Claim {
     Passed { noun: TypeName, to: Name, passing:Passing },
     ResultIsTemporary { of: Callee, noun: TypeName },
     Moves { what: Name, to: To },
-    CopiedTo { what: Name, to: Name, into: bool, #[serde(skip_serializing_if="no")] caller:bool },
+    CopiedTo { what: Name, to: Name, into: bool, #[serde(rename="to_caller",skip_serializing_if="no")] caller:bool },
     CopiedIntoNew { what: Name, noun: Option<TypeName> },
     Reads { what: Name, discriminant: bool },
     Changes { what: Name, noun:TypeName },
@@ -503,6 +510,19 @@ mod coverage {
         assert!(data.iter().any(|c| c.long() == "Its String moved on L4 or L6, so it owns nothing to drop"));
         assert_eq!(BorrowMade { by:By::Call(Callee::written("fill",0..4).unwrap()), loan:Loan::of_a_test("what v points to",How::Mutable),
              then:Then::OnlyHere, reborrow:true }.long(), "fill reborrows what v points to mutably until it returns");
+    }
+
+    #[test]
+    fn returns_keep_a_named_destination_for_the_claim_reader() {
+        use serde_json::{json,to_value};
+        let m=Claim::Moves {what:"v".into(),to:To::Caller};
+        let c=Claim::CopiedTo {what:"n".into(),to:"the caller".into(),into:false,caller:true};
+        assert_eq!(to_value(m).unwrap(),json!({"Moves":{
+            "what":{"text":"v"},"to":{"Caller":{"text":"the caller"}}
+        }}));
+        assert_eq!(to_value(c).unwrap(),json!({"CopiedTo":{
+            "what":{"text":"n"},"to":{"text":"the caller"},"into":false,"to_caller":true
+        }}));
     }
 
     #[test]

@@ -1,0 +1,87 @@
+{
+  "before": "written64h",
+  "after": "written65l",
+  "programs": 4706,
+  "counts": {
+    "after exits": [
+      4674,
+      993
+    ],
+    "after field columns": [
+      3939,
+      1290
+    ],
+    "after no bottom": [
+      1150,
+      498
+    ],
+    "after no exits": [
+      1464,
+      626
+    ],
+    "after no receipts": [
+      1114,
+      533
+    ],
+    "after no top": [
+      1089,
+      490
+    ],
+    "after receipts": [
+      4757,
+      1098
+    ],
+    "after unresolved end": [
+      2524,
+      738
+    ],
+    "after unresolved write": [
+      1029,
+      495
+    ],
+    "before field columns": [
+      3873,
+      1290
+    ],
+    "before no bottom": [
+      2882,
+      1065
+    ],
+    "before no exits": [
+      3873,
+      1290
+    ],
+    "before no receipts": [
+      2721,
+      1052
+    ],
+    "before no top": [
+      3419,
+      1175
+    ],
+    "before receipts": [
+      1366,
+      599
+    ],
+    "before unresolved write": [
+      1028,
+      495
+    ],
+    "gained bottom": [
+      1798,
+      823
+    ],
+    "gained exits": [
+      2475,
+      993
+    ],
+    "gained receipts": [
+      1673,
+      796
+    ],
+    "gained top": [
+      2396,
+      964
+    ]
+  }
+}

@@ -1,0 +1,403 @@
+{
+  "programs": 4706,
+  "headers": [
+    36971,
+    4704
+  ],
+  "mismatches": [
+    5,
+    4
+  ],
+  "questions for review": {
+    "assign / other diagnostic": [
+      5933,
+      985
+    ],
+    "mut / other diagnostic": [
+      14,
+      4
+    ],
+    "mut / missing header": [
+      2,
+      1
+    ]
+  },
+  "counts": {
+    "assign told / initialized / E0506": [
+      5659,
+      926
+    ],
+    "assign told / initialized / E0506+E0506+E0594": [
+      1,
+      1
+    ],
+    "assign told / initialized / E0506+E0594": [
+      22,
+      10
+    ],
+    "assign told / initialized / E0594": [
+      242,
+      78
+    ],
+    "assign told / initialized / None": [
+      5,
+      1
+    ],
+    "assign told / initialized / elsewhere": [
+      4,
+      2
+    ],
+    "assign told / initialized / missing mut": [
+      105776,
+      4353
+    ],
+    "assign told / not yet initialized / accepted": [
+      46,
+      22
+    ],
+    "assign told / not yet initialized / elsewhere": [
+      446,
+      142
+    ],
+    "assign told / not yet initialized / missing mut": [
+      31,
+      8
+    ],
+    "assign told / possibly assigned before / E0506": [
+      6,
+      5
+    ],
+    "assign told / possibly assigned before / E0594": [
+      39,
+      17
+    ],
+    "assign told / possibly assigned before / None": [
+      1,
+      1
+    ],
+    "assign told / possibly assigned before / missing mut": [
+      10086,
+      1491
+    ],
+    "assign told / unreachable / accepted": [
+      3250,
+      824
+    ],
+    "assign told / unreachable / elsewhere": [
+      1,
+      1
+    ],
+    "assign told / unreachable / missing mut": [
+      173,
+      6
+    ],
+    "assign told / unsure / E0506": [
+      4,
+      1
+    ],
+    "assign told / unsure / accepted": [
+      199,
+      16
+    ],
+    "assign told / unsure / elsewhere": [
+      3,
+      2
+    ],
+    "assign told / unsure / missing mut": [
+      173,
+      21
+    ],
+    "assign unsaid / initialized / E0506": [
+      4238,
+      957
+    ],
+    "assign unsaid / initialized / E0594": [
+      2,
+      1
+    ],
+    "assign unsaid / initialized / None": [
+      2,
+      1
+    ],
+    "assign unsaid / initialized / accepted": [
+      29283,
+      2382
+    ],
+    "assign unsaid / initialized / elsewhere": [
+      5,
+      3
+    ],
+    "assign unsaid / initialized / unused_assignments": [
+      1,
+      1
+    ],
+    "assign unsaid / not yet initialized / accepted": [
+      106,
+      34
+    ],
+    "assign unsaid / possibly assigned before / E0506": [
+      10,
+      4
+    ],
+    "assign unsaid / possibly assigned before / accepted": [
+      1993,
+      330
+    ],
+    "assign unsaid / unreachable / accepted": [
+      813,
+      386
+    ],
+    "assign unsaid / unsure / E0506": [
+      7,
+      1
+    ],
+    "assign unsaid / unsure / accepted": [
+      20,
+      8
+    ],
+    "binding and site": [
+      178144,
+      4457
+    ],
+    "capture Mutable / FnMut": [
+      83,
+      72
+    ],
+    "capture Mutable / by value": [
+      33,
+      12
+    ],
+    "capture Shared / Fn": [
+      119,
+      82
+    ],
+    "capture Shared / FnMut": [
+      65,
+      59
+    ],
+    "capture Shared / by value": [
+      72,
+      49
+    ],
+    "capture Unique / FnMut": [
+      7,
+      7
+    ],
+    "capture Unique / by value": [
+      1,
+      1
+    ],
+    "capture Value / Fn": [
+      57,
+      45
+    ],
+    "capture Value / FnMut": [
+      19,
+      14
+    ],
+    "capture Value / by value": [
+      189,
+      115
+    ],
+    "fixed captured reference": [
+      66,
+      61
+    ],
+    "fixed captured value": [
+      370,
+      227
+    ],
+    "fixed reference": [
+      7722,
+      2707
+    ],
+    "fixed value": [
+      18318,
+      4243
+    ],
+    "header agrees": [
+      31760,
+      4699
+    ],
+    "header missing binding identity": [
+      1,
+      1
+    ],
+    "headers": [
+      36971,
+      4704
+    ],
+    "headers reached in insertion copies": [
+      27438,
+      4485
+    ],
+    "headers without a resolved use probe": [
+      2734,
+      4485
+    ],
+    "insertion without matching header": [
+      363,
+      92
+    ],
+    "mut told / initialized / None": [
+      5,
+      1
+    ],
+    "mut told / initialized / elsewhere": [
+      9,
+      3
+    ],
+    "mut told / initialized / missing mut": [
+      111695,
+      4353
+    ],
+    "mut told / not yet initialized / E0381": [
+      523,
+      143
+    ],
+    "mut told / possibly assigned before / None": [
+      1,
+      1
+    ],
+    "mut told / possibly assigned before / missing mut": [
+      10131,
+      1491
+    ],
+    "mut told / unreachable / E0381": [
+      1,
+      1
+    ],
+    "mut told / unreachable / accepted": [
+      3250,
+      824
+    ],
+    "mut told / unreachable / missing mut": [
+      173,
+      6
+    ],
+    "mut told / unsure / E0381": [
+      16,
+      6
+    ],
+    "mut told / unsure / accepted": [
+      186,
+      13
+    ],
+    "mut told / unsure / missing mut": [
+      177,
+      21
+    ],
+    "mut unsaid / initialized / E0382": [
+      572,
+      151
+    ],
+    "mut unsaid / initialized / E0382+E0499": [
+      5,
+      5
+    ],
+    "mut unsaid / initialized / E0382+E0502": [
+      2,
+      1
+    ],
+    "mut unsaid / initialized / E0499": [
+      3304,
+      755
+    ],
+    "mut unsaid / initialized / E0501": [
+      1,
+      1
+    ],
+    "mut unsaid / initialized / E0502": [
+      1006,
+      313
+    ],
+    "mut unsaid / initialized / None": [
+      2,
+      1
+    ],
+    "mut unsaid / initialized / accepted": [
+      28004,
+      2382
+    ],
+    "mut unsaid / initialized / elsewhere": [
+      633,
+      190
+    ],
+    "mut unsaid / initialized / missing mut": [
+      2,
+      1
+    ],
+    "mut unsaid / not yet initialized / E0381": [
+      106,
+      34
+    ],
+    "mut unsaid / possibly assigned before / E0381": [
+      168,
+      27
+    ],
+    "mut unsaid / possibly assigned before / E0382": [
+      1825,
+      312
+    ],
+    "mut unsaid / possibly assigned before / E0382+E0499": [
+      10,
+      4
+    ],
+    "mut unsaid / unreachable / E0382": [
+      8,
+      1
+    ],
+    "mut unsaid / unreachable / accepted": [
+      805,
+      386
+    ],
+    "mut unsaid / unsure / E0382": [
+      1,
+      1
+    ],
+    "mut unsaid / unsure / E0499": [
+      7,
+      1
+    ],
+    "mut unsaid / unsure / accepted": [
+      19,
+      8
+    ],
+    "mutable captured reference": [
+      3,
+      3
+    ],
+    "mutable captured value": [
+      125,
+      87
+    ],
+    "mutable reference": [
+      535,
+      345
+    ],
+    "mutable value": [
+      4622,
+      2454
+    ],
+    "no insertion copy": [
+      1,
+      1
+    ],
+    "nonunique insertion identity": [
+      15134,
+      991
+    ],
+    "not a single declaration": [
+      5210,
+      1689
+    ],
+    "projected capture": [
+      81,
+      56
+    ],
+    "rejected inverted answer": [
+      31760,
+      4699
+    ]
+  }
+}

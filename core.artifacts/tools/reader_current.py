@@ -2,6 +2,8 @@
 
 Usage: python3 -IB reader_current.py DIR
 Export RV_READER_72=DIR, then run DIR/reader_check.py or DIR/v2/reader_check.py.
+Set RV_READER_73=1 and RV_READER_110=1 for the 93 approved forms.
+Additionally set RV_READER_SIGNS=1 after the change to named signs.
 The counting and hover checks validate these copies against the originals.
 """
 
@@ -42,10 +44,15 @@ def current(script):
         ]:
             assert script.count(old) == 2 and not script.count(new)
             script = script.replace(old, new)
+    if os.environ.get("RV_READER_110"):
+        from release_grammar import apply
+
+        return apply(script, bool(os.environ.get("RV_READER_SIGNS")))
     return script
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).parent))
     root = Path(__file__).resolve().parents[1] / "reader-check"
     for rel in ["reader_check.py", "v2/reader_check.py"]:
         target = Path(sys.argv[1]) / rel

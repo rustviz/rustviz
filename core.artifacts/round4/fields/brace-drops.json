@@ -1,0 +1,53 @@
+{
+  "comparison": "tooltip_changed:dot",
+  "explained": 5,
+  "first": {
+    "at": [
+      4,
+      10
+    ],
+    "binding": 10,
+    "body": 9,
+    "drop": 11,
+    "loan": 2,
+    "local": 7,
+    "marks": [
+      "_guard>value@L11:arrow:mutable_die",
+      "value@L11:dot:return",
+      "_guard@L11:dot:owner_go_out_of_scope+return"
+    ]
+  },
+  "input": "p4_3_if_else_guard_certainty",
+  "ordinary map": {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+    "6": 6,
+    "7": 7,
+    "8": 10,
+    "9": 9,
+    "10": 8,
+    "11": 11,
+    "12": 12,
+    "13": 13,
+    "14": 14
+  },
+  "second": {
+    "at": [
+      2,
+      10
+    ],
+    "binding": 8,
+    "body": 9,
+    "drop": 9,
+    "loan": 2,
+    "local": 5,
+    "marks": [
+      "_guard>value@L9:arrow:mutable_die",
+      "value@L9:dot:return",
+      "_guard@L9:dot:owner_go_out_of_scope+return"
+    ]
+  }
+}

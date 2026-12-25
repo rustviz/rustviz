@@ -15,6 +15,27 @@ def one(x):
     return item
 
 
+def only(data, field):
+    # Keep the earlier format readable for replay comparisons.
+    return {field:data[field]} if field in data else {}
+
+
+def consequence(leaves, may):
+    end = leaves['then']
+    if end == 'None':
+        return None
+    tag, data = one(end)
+    if tag == 'Partial':
+        assert data['lines'] and not leaves['part']
+        return None
+    if tag == 'Moved' and leaves.get('part') is not None:
+        return 'PartMoved', dict(what=leaves['part'], lines=data['lines'])
+    t, v = event({'Destruction':end}, may)
+    if tag in ('Moved','IfPresent'):
+        v = dict(v, **only(leaves,'noun'))
+    return t, v
+
+
 def event(x, may):
     name, y = one(x)
     if name == 'Transfer':
@@ -23,14 +44,23 @@ def event(x, may):
             name, y = 'Store', y['to']['value']
     if name == 'Store':
         t, y = one(y)
+        if t == 'Moved':
+            return 'Moves', dict(what=y['from'],to={'Place': y['what']})
+        if t == 'Borrow':
+            by = {'Holder': y['what']}
+            return 'BorrowMade', dict(y['loan'], by=by, then='Made',
+                    **({'reborrow': True} if y['reborrow'] else {}))
         return {'Into': 'GetsNew', 'Caller': 'CallerGetsThis', 'Temporary': 'ResultIsTemporary'}[t], y
     if name == 'Parameter':
-        return 'Passed', dict(to=y['to']['value'], noun=y['noun'])
+        return 'Passed', dict(to=y['to']['value'], noun=y['noun'], **only(y, 'passing'))
     if name == 'Give':
         a, b = y['from']['value'], y['to']['value']
         if y['method'] == 'Move':
             return 'Moves', dict(what=a, to=b)
         t, v = one(b)
+        if t == 'Caller':
+            return 'CopiedTo', dict(what=a, to=dict(text='the caller'), into=False,
+                                **({'to_caller':True} if v else {'caller':True}))
         if t == 'New':
             return 'CopiedIntoNew', dict(what=a, noun=v['noun'])
         return 'CopiedTo', dict(what=a, to=dict(text=v) if t == 'Into' else v, into=t == 'Into')
@@ -49,16 +79,16 @@ def event(x, may):
         return 'Reads', y
     if name == 'Change':
         if y['through'] is None:
-            return 'Changes', dict(what=y['what'])
+            return 'Changes', dict(what=y['what'], **only(y, 'noun'))
         return 'ChangesThrough', y
     if name == 'Leaves':
         return 'OutOfScope', dict(what=y['what'])
     if name == 'Destruction':
         t, v = one(y)
         if t == 'Part':
-            return ('DroppedIfThere',{}) if v['frequency']=='Conditional' else ('ItsDropped',dict(noun=v['noun']))
+            return ('DroppedIfThere',only(v, 'noun')) if v['frequency']=='Conditional' else ('ItsDropped',dict(noun=v['noun']))
         if t == 'Old':
-            return 'OldDropped', dict(of=v['of'], conditional=v['frequency'] == 'Conditional')
+            return 'OldDropped', dict(of=v['of'], conditional=v['frequency'] == 'Conditional',**only(v,'noun'))
         return {'Dropped': 'ItsDropped', 'IfPresent': 'DroppedIfThere', 'Moved': 'ItMovedOut'}[t], v
     if name == 'Address':
         return 'RawPointer', dict(what=y['pointer'], to=y['target'])
@@ -85,7 +115,7 @@ def check_sentence_set(expected, sentences, mid, note):
     required = set(expected)
     kinds = {t for t, _, _, _ in required}
     kinds.update(('Moves', 'CopiedTo', 'CopiedIntoNew', 'GetsNew', 'Passed', 'CallerGetsThis',
-                  'BorrowMade', 'BorrowEnds', 'OutOfScope', 'ItsDropped', 'ItMovedOut',
+                  'BorrowMade', 'BorrowEnds', 'OutOfScope', 'ItsDropped', 'ItMovedOut', 'PartMoved',
                   'DroppedIfThere', 'OldDropped', 'Reads', 'Changes', 'ChangesThrough',
                   'RawPointer', 'UntilDrop', 'ResultIsTemporary'))
     wire = {(t, fields, s.get('when'), s.get('may', False)) for t, fields, s in observed if t in kinds}

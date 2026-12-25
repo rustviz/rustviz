@@ -1,0 +1,32 @@
+{
+  "axes": {
+    "claims": 4772,
+    "code_panel": 60,
+    "height": 7,
+    "timeline_panel": 4759
+  },
+  "baseline": "2fdbdf5d",
+  "by_step": {
+    "nested cleanup, written ends and the last use of each reference": 4772
+  },
+  "changed": 4772,
+  "compiler_updated": {},
+  "errors": [],
+  "inputs": {
+    "rare65l-full": {
+      "added": [
+        "receipts_on_each_way"
+      ],
+      "compared": 66
+    },
+    "written65l": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "nested cleanup, written ends and the last use of each reference"
+  ],
+  "pages": 4772
+}

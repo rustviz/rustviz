@@ -1,0 +1,21 @@
+{
+ "pages": 4706,
+ "counts": {
+  "agree_column_subject": [
+   1555,
+   1371
+  ],
+  "agree_line_style": [
+   529,
+   529
+  ],
+  "source_assign_no_gets": [
+   88,
+   88
+  ],
+  "source_phantom_column": [
+   44,
+   0
+  ]
+ }
+}

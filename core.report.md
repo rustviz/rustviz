@@ -14,13 +14,15 @@ The [new comparison](core.artifacts/round4/references/README.md#across-all-pages
 
 [The 131 restored inputs](core.artifacts/round4/nested/followups.json) include 35 previously reported failures. All 35 drew. Only one of the 131 failed to compile, with the same E0382 in standalone rustc.
 
-I kept the [routing experiment](core.artifacts/round4/routing/README.md) separate. It preserved all marks and claims on the 4,706 main examples, 66 extra cases and 24 pairs. The 4,510 valid generated programs uncovered 21 timeouts and missing arrows on dense pages. The release still uses the previous routing.
+I kept the [routing experiment](core.artifacts/round4/routing/README.md) separate. It preserved all marks and claims on the 4,706 main examples, 66 extra cases and 24 pairs. Of 4,510 valid generated programs, 21 timed out. On 302 of the 4,489 finished drawings the experiment lost a total of 428 arrows and 69 function signs. The release still uses the previous routing.
+
+[Field dots and new wording](core.artifacts/round4/fields/README.md) now distinguish a field moving from the entire owner moving. All 150 additional compiler checks agreed. All 4,706 main pages and 67 extra pages drew. The change to the exported return destination restored coverage of 673 main programs in the strict check. The ninth review leaves 5,960 disputes on 1,645 programs, up 962. The 37-rule and 49-rule readers rose to 3,187 and 3,485 findings. The [breakdown](core.artifacts/round4/fields/README.md#reading-the-sentences) distinguishes a source named on the receiving column from an unexplained subject.
 
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
 2. `rustviz-plugin/src/drawing` puts these entries in a ledger. It checks the inventory against the compiler accesses before splitting out hidden entries. `ledger.rs` says how to draw each fact. A passage has two ends. A stretch is one state or a wait for another arm. Each event records whether it happens on every visit of that variable to its row.
-3. `rustviz-plugin/words` prints captions. It has no compiler dependency. The data read by the independent judge and the words come from the same value. A test compares all 77 templates in the agreed 23 kinds with `wordings.md`.
+3. `rustviz-plugin/words` prints captions. It has no compiler dependency. The data read by the independent judge and the words come from the same value. A test compares all 93 templates in the agreed 24 kinds with `wordings.md`.
 
 ## Evidence so far
 

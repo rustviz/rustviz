@@ -1,0 +1,22 @@
+{
+  "agree_column_subject / MIR moves via locals": [
+    174,
+    112
+  ],
+  "agree_column_subject / MIR operand and store": [
+    926,
+    549
+  ],
+  "agree_column_subject / open": [
+    455,
+    245
+  ],
+  "story_after_scope_end / exit cannot reach this continuation": [
+    626,
+    163
+  ],
+  "story_after_scope_end / open": [
+    16,
+    11
+  ]
+}

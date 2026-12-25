@@ -1,0 +1,42 @@
+{
+  "parsed with caption": [
+    323140,
+    4703
+  ],
+  "sentences": [
+    369604,
+    4703
+  ],
+  "rejected extra prose": [
+    323140,
+    4703
+  ],
+  "hovers": [
+    414732,
+    4706
+  ],
+  "unparsed arrow": [
+    24560,
+    4480
+  ],
+  "length mismatch arrow": [
+    24560,
+    4480
+  ],
+  "unparsed dot": [
+    52374,
+    4682
+  ],
+  "length mismatch dot": [
+    52374,
+    4682
+  ],
+  "unparsed fn": [
+    14658,
+    3962
+  ],
+  "length mismatch fn": [
+    14658,
+    3962
+  ]
+}
