@@ -7,7 +7,7 @@ mod callee;
 pub use callee::Callee;
 pub use wording::Wording;
 mod claim;
-pub use claim::{Environment,Name,How,To,By,Then,Declaration};
+pub use claim::{Environment,Name,How,To,By,Then,Declaration,macro_written_functions};
 mod type_name;
 pub use type_name::{RustType,TypeName,TypeForm,Parameter,ConstExpr,Bounds,Refinement,Binder};
 mod fact;

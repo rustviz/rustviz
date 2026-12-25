@@ -114,8 +114,7 @@ pub(crate) fn render_crate(
   let mut single_bodies=Vec::new();
   let mut reader_notes=Vec::new();
   let mut hidden=BTreeMap::new();
-  let owners:Vec<_>=checker::inventory::owners(tcx).into_iter()
-      .filter(|&d|in_target(tcx.def_span(d).source_callsite())).collect();
+  let (owners,macro_made)=checker::inventory::target_bodies(tcx,&in_target);
   let drawn:HashSet<_>=owners.iter().copied().collect();
   // Keep every closure immediately beside the body that encloses it,
   // including the body that rustc builds for an async function.
@@ -205,6 +204,12 @@ pub(crate) fn render_crate(
     {
       hidden_source_lines.insert(fn_start_line - 1);
     }
+  }
+  let macro_names:Vec<&str>=macro_made.iter()
+      .filter(|(line,_)| !hidden_source_lines.contains(line) && !file.marked(*line))
+      .map(|(_,name)| name.as_str()).collect();
+  if let Some(note)=rustviz_words::macro_written_functions(&macro_names) {
+    reader_notes.push(note);
   }
   let panel=rustviz_words::Panel::hiding(hidden_source_lines.into_iter().filter_map(std::num::NonZeroUsize::new));
   // (A closure of a body left un-traced by its marker is left too.)

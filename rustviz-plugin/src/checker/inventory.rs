@@ -104,6 +104,50 @@ pub(crate) fn owners(tcx: TyCtxt<'_>) -> Vec<LocalDefId> {
     defs
 }
 
+/// Functions written inside a local `macro_rules!` expansion in the target file.
+/// Their code lives in the macro definition rather than on the page, so they
+/// are omitted from drawing and named in a note below the page instead.
+/// A function passed as an argument to a macro keeps its user-written span and
+/// is drawn normally.
+pub(crate) fn target_bodies(
+    tcx: TyCtxt<'_>,
+    in_target: &dyn Fn(Span) -> bool,
+) -> (Vec<LocalDefId>, Vec<(usize, String)>) {
+    use rustc_hir::def::DefKind;
+    use rustc_span::hygiene::{ExpnKind, MacroKind};
+    let own_macro = |s: Span| {
+        s.macro_backtrace().any(|m| {
+            matches!(m.kind, ExpnKind::Macro(MacroKind::Bang, _))
+                && m.macro_def_id.is_some_and(|d| d.is_local())
+        })
+    };
+    let mut made: Vec<_> = tcx
+        .hir_body_owners()
+        .filter(|d| matches!(tcx.def_kind(*d), DefKind::Fn | DefKind::AssocFn))
+        .filter_map(|d| {
+            let span = tcx.def_span(d);
+            if !own_macro(span) { return None; }
+            let call = span.source_callsite();
+            in_target(call).then_some((d, call))
+        })
+        .collect();
+    made.sort_by_key(|(d, call)| (call.lo(), d.local_def_index.as_u32()));
+    let skipped: std::collections::HashSet<_> = made.iter().map(|(d, _)| *d).collect();
+    let owners = owners(tcx)
+        .into_iter()
+        .filter(|&d| {
+            if !in_target(tcx.def_span(d).source_callsite()) { return false; }
+            let root = tcx.typeck_root_def_id(d.to_def_id()).expect_local();
+            !skipped.contains(&d) && !skipped.contains(&root)
+        })
+        .collect();
+    let notes = made
+        .into_iter()
+        .map(|(d, call)| (tcx.row_of(call).0, tcx.def_path_str(d.to_def_id())))
+        .collect();
+    (owners, notes)
+}
+
 pub(crate) fn collect(tcx: TyCtxt<'_>, full: bool) -> Inventory {
     let mut report = Inventory::default();
     report.many("owners",tcx.hir_body_owners().count());

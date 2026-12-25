@@ -401,6 +401,19 @@ pub fn print<'a>(text: impl IntoIterator<Item=&'a Sentence>) -> String {
     if !result.is_empty() { result.push('.'); }
     result
 }
+/// Reader note naming functions written inside a local macro expansion.
+pub fn macro_written_functions(names: &[&str]) -> Option<String> {
+    let quote = |items: &[&str]| items.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+    match names {
+        [] => None,
+        [one] => Some(format!("`{one}` is written by a macro, so RustViz doesn't draw it.")),
+        [first @ .., last] => Some(format!(
+            "{} and `{last}` are written by a macro, so RustViz doesn't draw them.",
+            quote(first)
+        )),
+    }
+}
+
 /// Our own words lose their capital inside a sentence; code keeps its own.
 pub(super) fn low(s: &str) -> String {
     let ours = ["The ", "This ", "If ", "Its ", "Until ", "What ", "An element ", "A slice ", "A temporary ", "One of "];
@@ -423,6 +436,23 @@ mod tests {
         ];
         assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, the String it owns is dropped.");
         assert_eq!(print(&[]), "");
+    }
+
+    #[test]
+    fn macro_written_functions_note_formats_singular_and_plural_lists() {
+        assert_eq!(macro_written_functions(&[]), None);
+        assert_eq!(
+            macro_written_functions(&["size"]).as_deref(),
+            Some("`size` is written by a macro, so RustViz doesn't draw it.")
+        );
+        assert_eq!(
+            macro_written_functions(&["S::get", "S::len"]).as_deref(),
+            Some("`S::get` and `S::len` are written by a macro, so RustViz doesn't draw them.")
+        );
+        assert_eq!(
+            macro_written_functions(&["a", "b", "c", "d", "e", "f"]).as_deref(),
+            Some("`a`, `b`, `c`, `d`, `e` and `f` are written by a macro, so RustViz doesn't draw them.")
+        );
     }
 
     #[test]
