@@ -245,7 +245,6 @@ pub(crate) enum Region {
     Entry,
     Expansion([u32;2]),
     Operation(StatementId,Option<(usize,Phase)>,[u32;2]),
-    Enter(usize),
     Jump(Point),
     Closing(u32),
     Outside([u32;2]),
@@ -338,21 +337,6 @@ impl BodySource {
         None
     }
 
-    /// Mark the edge at the entrance to the written alternative.
-    /// An implicit alternative still belongs to the test. The
-    /// holder at the fork does not cross this boundary.
-    pub fn selected(&self,g:&Graph,e:Way)->Option<Region> {
-        let from=g.edges[e].from;
-        // The gap where two alternatives will meet says nothing
-        // about which one was selected. A release with its own
-        // written arm belongs to that arm, even for a single value.
-        let before=&self.sites[from].arms;
-        self.edges[e].iter().rev().find_map(|&id| {
-            let a=&self.arms[id];
-            (a.lane.is_none() && !a.span.is_empty() && !before.contains(&id)).then_some(Region::Enter(id))
-        })
-    }
-
     pub fn piece(&self,span:Span,ending:bool)->Option<rustviz_page::plan::Piece> {
         let span=span.source_callsite();
         if span.is_dummy() || !self.file.contains(span.lo()) || !self.file.contains(span.hi()) {
@@ -417,11 +401,20 @@ impl BodySource {
         if let Some(n)=jump {*arms=self.sites[n].arms.clone();}
         self.lane_arm(arms,jump.unwrap_or(at))
     }
+    /// The branch that a mark on this row speaks of. An introduction
+    /// names one. A written arm below its decision has rows of its own.
+    pub fn lane_on(&self,arms:&[usize],at:Point,jump:Option<Point>,row:usize)->Option<usize> {
+        let mut arms=arms.to_vec();
+        self.occurrence(&mut arms,at,jump).filter(|&a|self.arms[a].lane.is_some()).or_else(||
+            arms.into_iter().rev().find(|&a| {
+                let a=&self.arms[a];
+                a.lane.is_none() && !a.span.is_empty() &&
+                    self.span_rows(a.decision).is_some_and(|(_,last)|last<row) &&
+                    self.span_rows(a.span).is_some_and(|(first,last)|(first..=last).contains(&row))
+            }))
+    }
     pub fn following(&self,e:Way) -> &BTreeSet<At> {&self.next[e]}
     pub fn visible(&self,e:Way) -> bool {!self.following(e).is_empty()}
-    pub fn divides(&self,g:&Graph,at:Point) -> bool {
-        g.nodes[at].after.iter().filter(|&&e|self.visible(e)).nth(1).is_some()
-    }
     pub fn release(&self,r:&Release)->bool {r.edge.is_some_and(|e|self.visible(e))}
 
     /// A transition can have a place of its own even when the first
@@ -1114,9 +1107,6 @@ pub(crate) struct Operations {
     /// Instructions from which every path diverges before the
     /// given statement can finish, including nested operands.
     pub failed:BTreeSet<(StatementId,Point)>,
-    /// From this choice every path evaluates a value and reaches
-    /// the same gap, without executing another statement first.
-    values:BTreeMap<Point,(StatementId,At)>,
     pub cuts:Vec<Gap>,
     /// Only the gaps with room for a vertical piece have a row. Others
     /// still participate in lifetimes, routes, and visibility of exits.
@@ -1256,23 +1246,6 @@ impl Operations {
         let Some(&e)=entries.next() else {return At::Before(n)};
         if gap.analysis.is_empty() && entries.next().is_none() {return At::Along(e);}
         At::Entering(id,n)
-    }
-
-    pub fn result_gap(&self,at:Point)->Option<At> {
-        self.values.get(&at).map(|&(_,gap)|gap)
-    }
-
-    pub fn rejoin(&self,op:StatementId,at:Point)->Option<At> {
-        let &(id,close)=self.values.get(&at)?;
-        (op==id).then_some(close)
-    }
-
-    /// This edge must enter the actual gap after this operation.
-    /// Intermediate instructions can still belong to the same visit.
-    pub fn leaving(&self,g:&Graph,op:StatementId,way:Way)->Option<At> {
-        let edge=g.edges[way];
-        let id=self.written[op.0].after?;
-        self.cuts[id.0].ways.contains(&way).then(||self.at(id,g,edge.to))
     }
 
     /// A row only indexes the gap. The edges of the particular piece
@@ -1757,27 +1730,6 @@ impl Operations {
             if g.points.len()==1 {
                 let point=*g.points.first().unwrap();
                 for r in g.first..=g.last {places.insert(r,point);}
-            }
-        }
-        // Propagate an exit only through its expression. A loop,
-        // transfer, distinct statement, or different incoming gap
-        // prevents using an eventual join as the next state.
-        let mut exits=BTreeMap::new();
-        for &n in graph.order.iter().rev() {
-            let here=map.stack(n);
-            if let Some((id,close))=here.iter().find_map(|&id|Some((id,self.written[id.0].after?))) {
-                let at=|e:Way| {
-                    let w=graph.edges[e];
-                    if w.again {return None}
-                    if self.cuts[close.0].ways.contains(&e) {return Some(self.at(close,graph,w.to))}
-                    exits.get(&(id,w.to)).copied()
-                };
-                let after=&graph.nodes[n].after;
-                let Some(gap)=after.first().and_then(|&e|at(e)) else {continue};
-                if after[1..].iter().all(|&e|at(e)==Some(gap)) {
-                    exits.insert((id,n),gap);
-                    if after.len()>1 && here.first()==Some(&id) {self.values.insert(n,(id,gap));}
-                }
             }
         }
         (rows,places,boundaries)

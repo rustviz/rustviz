@@ -2,6 +2,7 @@
 //! Captions and the wire claims they contain cannot be built by a caller.
 use crate::claim::{Claim, Sentence};
 use super::*;
+use crate::claim::Ending;
 
 fn borrowed(Lending {loan,by,may,line}:Lending) -> Claim {
     Claim::Borrowed {loan,by:by.as_slice().to_vec(),may:may.possible(),line}
@@ -61,6 +62,10 @@ fn receipt(r:Receipt) -> Claim {
         Receipt::Temporary {of,noun} => Claim::ResultIsTemporary {of,noun},
     }
 }
+fn ends(cause:Option<EndCause>,loan:Loan) -> Claim {
+    let cause=Ending::from(cause.expect("the end of a loan is told on a row"));
+    Claim::BorrowEnds {cause,loans:loan.into()}
+}
 fn event<A>(e:Event<A>) -> Claim {
     match e {
         Event::Transfer(transfer) => match transfer {
@@ -76,7 +81,7 @@ fn event<A>(e:Event<A>) -> Claim {
                 Duration::Borrow {then,reborrow} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
-            Passage::Back {from,to} => Claim::BorrowEnds {cause:from.value,loans:to.value.into()},
+            Passage::Back {from,to} => ends(from.value,to.value),
             Passage::Parameter {to,noun,passing,..} => Claim::Passed {to:to.value,noun,passing},
             Passage::Result {to,..} => receipt(to.value),
         },
@@ -84,7 +89,7 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Inspect {what,discriminant} => Claim::Reads {what,discriminant},
         Event::Change {what,noun,through:None} => Claim::Changes {what,noun},
         Event::Change {what,noun,through:Some(through)} => Claim::ChangesThrough {what,noun,through},
-        Event::End {cause,loan} => Claim::BorrowEnds {cause,loans:loan.into()},
+        Event::End {cause,loan} => ends(cause,loan),
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Old {of,noun,frequency} | Destruction::Part {of,noun,frequency,named:true} =>
@@ -99,13 +104,8 @@ fn event<A>(e:Event<A>) -> Claim {
 
 fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
     let claim=match fact {
-        Fact::Event {what,when,may} => {
-            let mut claim=event(what.clone());
-            if let Claim::BorrowEnds {cause,..}=&mut claim {
-                if may.possible() { *cause=EndCause::Bare; }
-            }
-            return Some(Sentence {when:*when,may:may.possible(),claim});
-        }
+        Fact::Event {what,when,..} =>
+            return Some(Sentence {when:*when,may:fact.possible(),claim:event(what.clone())}),
         Fact::State(Stretch::Here(s)) => state(s),
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
         Fact::State(Stretch::Inside{..}) => return None,
@@ -238,6 +238,14 @@ impl Statement {
     }
 }
 
+impl Sentence {
+    /// Does this tell the same end of the same loans?
+    fn ends_too(&self,other:&Self)->bool {
+        let (Claim::BorrowEnds {cause:a,loans:told},Claim::BorrowEnds {cause:b,loans})=(&self.claim,&other.claim) else {return false};
+        self.when==other.when && a==b && loans.iter().all(|l|told.iter().any(|k|k==l))
+    }
+}
+
 #[derive(Default)]
 struct Group {
     facts:Vec<Statement>,
@@ -262,6 +270,10 @@ impl Explanation {
     }
 }
 impl Group {
+    fn ends(&self,sentence:&Sentence)->bool {
+        self.facts.iter().any(|s|s.first.sentence.ends_too(sentence))
+    }
+
     fn record(&mut self,sentence:Sentence,index:usize) -> usize {
         if let Claim::BorrowEnds {cause,loans}=&sentence.claim {
             for (i,item) in self.facts.iter_mut().enumerate() {
@@ -325,19 +337,34 @@ pub fn with_limits<'a, A: Clone + 'a, P: Eq>(
     facts: impl Iterator<Item=(P, &'a Fact<A>, Option<&'a Lending>)>
 ) -> Caption {
     let mut groups = Vec::<(P, Group)>::new();
-    for (index, (piece, fact, limit)) in facts.enumerate() {
-        let Some(sentence) = say(fact) else { continue };
-        if groups.last().is_none_or(|(at,g)| *at != piece ||
+    let facts = facts.enumerate().filter_map(|(i,(piece,fact,limit))|Some((i,piece,fact,limit,say(fact)?))).collect::<Vec<_>>();
+    // A loan ends once on a row, whatever pieces of it take part. It is
+    // over for certain only behind the last of them, but always before
+    // a value leaves its scope.
+    let mut waiting = Vec::<(Sentence, usize)>::new();
+    let later = facts.iter().enumerate().map(|(k,f)|!f.4.may && facts[k+1..].iter()
+        .take_while(|g|!matches!(g.2,Fact::Event {what:Event::Leaves {..}|Event::Destruction(_),..}))
+        .any(|g|g.1!=f.1 && g.4.ends_too(&f.4))).collect::<Vec<_>>();
+    for ((index, piece, fact, limit, sentence), later) in facts.into_iter().zip(later) {
+        if later { waiting.push((sentence,index)); continue; }
+        let told = groups.iter().position(|(_,g)|g.ends(&sentence));
+        if told.is_none() && groups.last().is_none_or(|(at,g)| *at != piece ||
             g.facts[0].first.sentence.when != sentence.when) {
             groups.push((piece, Group::default()));
         }
-        let group = &mut groups.last_mut().unwrap().1;
+        let at = told.unwrap_or(groups.len()-1);
+        let group = &mut groups[at].1;
         if let Some(then)=outcome(fact) {
             group.facts.push(Statement {
                 first:Explanation::of(sentence,index,false),
                 outcome:Some(Explanation::of(then,index,true)),
             });
         } else {
+            waiting.retain(|(s,i)|{
+                let here=sentence.ends_too(s);
+                if here {group.add(s.clone(),None,*i);}
+                !here
+            });
             group.add(sentence,limit,index);
             if let Fact::State(Stretch::Here(State::Moved{also,may,whole,until_new,..}))=fact {
                 for parts in also {
@@ -427,12 +454,12 @@ mod tests {
         for may in [false,true] {
             let end = |id| Fact::<()>::Event {
                 what: Event::End {
-                    cause: EndCause::Bare,
+                    cause: Some(if may { EndCause::Sometimes(Some(Fork {
+                        kind:ForkKind::If,source:[1,7],at:id,along:[1,2],entering:false,failure_only:false
+                    })) } else {EndCause::Every}),
                     loan: Loan::record("q".into(),How::Shared,Some(id)),
                 },
-                when:None, may:if may { Certainty::Possible(Fork {
-                    kind:ForkKind::If,source:[1,7],at:0,along:[1,2],entering:false,failure_only:false
-                }) } else {Certainty::Certain},
+                when:None, may:Certainty::Certain,
             };
             let c = caption([&end(3), &end(7), &end(3)]);
             let verb = if may { "may end" } else { "ends" };
@@ -447,25 +474,38 @@ mod tests {
     fn endings_with_distinct_subjects_share_a_list_only_on_their_own_piece() {
         let end = |name: &str| Fact::<()>::Event {
             what: Event::End {
-                cause: EndCause::Bare, loan: Loan::of_a_test(name, How::Shared),
+                cause: Some(EndCause::Every), loan: Loan::of_a_test(name, How::Shared),
             },
             when: None,
             may: Certainty::Certain,
         };
         let (x, y) = (end("x"), end("y"));
         let separate = with_limits([(1,&x,None), (2,&y,None), (3,&x,None)].into_iter());
-        assert_eq!(separate.words(), "The immutable borrow of x ends here. The immutable borrow of y ends here.");
+        assert_eq!(separate.words(), "The immutable borrow of y ends here. The immutable borrow of x ends here.");
         let bullets = separate.bullets();
-        assert_eq!(bullets[0].inputs, [0,2]);
-        assert_eq!(bullets[1].inputs, [1]);
+        assert_eq!(bullets[0].inputs, [1]);
+        assert_eq!(bullets[1].inputs, [0,2]);
         let together = with_limits([(1,&x,None), (1,&y,None)].into_iter());
         assert_eq!(together.words(), "The immutable borrow of x and y ends here.");
+    }
+    #[test]
+    fn a_certain_end_is_told_behind_the_last_piece_which_takes_part() {
+        let end = Fact::<()>::Event {
+            what: Event::End { cause: Some(EndCause::Every), loan: Loan::of_a_test("x", How::Shared) },
+            when: None, may: Certainty::Certain,
+        };
+        let read = Fact::<()>::Event {
+            what: Event::Inspect { what: "r".into(), discriminant: false }, when: None, may: Certainty::Certain,
+        };
+        let told = with_limits([(1,&end,None), (2,&read,None), (3,&end,None)].into_iter());
+        assert_eq!(told.words(), "r is read. The immutable borrow of x ends here.");
+        assert_eq!(told.bullets()[1].inputs, [0,2]);
     }
     #[test]
     fn two_separate_issues_of_a_loan_name_their_own_ends() {
         let lend = |n| Loan::record("s".into(), How::Shared, Some(n));
         let end = |n| Fact::<()>::Event {
-            what: Event::End { cause: EndCause::Bare, loan: lend(n) },
+            what: Event::End { cause: Some(EndCause::Every), loan: lend(n) },
             when: None, may: Certainty::Certain,
         };
         let (x, y) = (end(3), end(7));

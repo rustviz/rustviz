@@ -1,0 +1,162 @@
+//! Does any way leave this row with the loan still in force? One answer
+//! for a loan and a drawn row, for both of its dots and their arrow.
+//! Rows never go back up, so a way that has left does not come back.
+use super::{graph_lines::lines::Visit,ledger::*};
+use crate::checker::*;
+use rustviz_words::{EndCause,Keeper};
+use std::collections::{BTreeMap,BTreeSet};
+
+/// A connected part of a row. Alternatives which never meet on their
+/// shared row have lanes of their own, and so do implicit ways out.
+type Lane=(usize,(usize,Option<Point>),Option<usize>);
+
+/// A visit of a release, on one end of its arrow.
+struct Release {
+    id:usize,
+    column:usize,
+    step:usize,
+    jump:Option<Point>,
+}
+
+struct Question<'a> {
+    row:&'a [Visit],
+    releases:Vec<Release>,
+}
+
+/// Ways on this row carrying the loan. One made again in a loop is
+/// another borrow, even if it is the same instruction.
+#[derive(Clone,Copy,Default)]
+struct Carried {
+    earlier:Option<Trail>,
+    fresh:Option<Trail>,
+}
+impl Carried {
+    fn ways(self)->[Option<Trail>;2] {[self.earlier,self.fresh]}
+}
+
+#[derive(Default)]
+pub(super) struct Ends<'a> {
+    asked:BTreeMap<(usize,Lane),Question<'a>>,
+}
+
+pub(super) type Answers=BTreeMap<(usize,Key,usize,Option<Point>),EndCause>;
+
+fn parts(row:&[Visit])->Vec<usize> {
+    let mut of=(0..row.len()).collect::<Vec<_>>();
+    for (k,step) in row.iter().enumerate() {
+        for i in step.inputs.iter().filter_map(|&(i,..)|i) {
+            let (a,b)=(of[i].min(of[k]),of[i].max(of[k]));
+            for x in &mut of[..=k] {if *x==b {*x=a;}}
+        }
+    }
+    of
+}
+
+impl<'a> Ends<'a> {
+    pub fn column(&mut self,t:&Table,column:usize,rows:&'a BTreeMap<usize,Vec<Visit>>,pins:&[Reason]) {
+        for (&row,steps) in rows {
+            let mut connected=None;
+            for (step,visit) in steps.iter().enumerate() {
+                for r in visit.pins.iter().map(|&p|&pins[p]) {
+                    let Key::End(id)=r.fact else {continue};
+                    let first=connected.get_or_insert_with(||parts(steps))[step];
+                    let first=(steps[first].point,steps[first].jump);
+                    let lane=t.source.lane_on(&r.arms,r.at,visit.jump,row);
+                    self.asked.entry((t.relations.ends[id].loan,(row,first,lane)))
+                        .or_insert_with(||Question {row:steps,releases:vec![]})
+                        .releases.push(Release {id,column,step,jump:visit.jump});
+                }
+            }
+        }
+    }
+
+    pub fn answer(self,t:&Table)->Answers {
+        let mut trails=Trails::new(t);
+        let mut out=Answers::new();
+        for ((loan,(row,_,lane)),q) in self.asked {
+            let cause=q.cause(t,&mut trails,loan,lane);
+            for r in q.releases {
+                out.insert((r.column,Key::End(r.id),row,r.jump),cause.clone());
+            }
+        }
+        out
+    }
+}
+
+impl Question<'_> {
+    fn cause(&self,t:&Table,trails:&mut Trails<'_>,loan:usize,lane:Option<usize>)->EndCause {
+        let of=parts(self.row);
+        let here=of[self.releases[0].step];
+        // A row where the arm is still being chosen is not only the arm's.
+        let lane=lane.filter(|&a|t.source.arms[a].lane.is_some() || !self.row.iter().zip(&of).any(|(s,&k)|
+            k==here && t.source.sites.get(s.point).is_some_and(|q|!q.arms.contains(&a))));
+        let inside=|n:Point,e:Option<Way>|lane.is_none_or(|a|
+            t.source.sites.get(n).is_some_and(|s|s.arms.contains(&a)) ||
+            e.and_then(|e|t.source.edges.get(e)).is_some_and(|arms|arms.contains(&a)));
+        let alive=|e:Way|e<t.graph.edges.len() && t.flow.loans(At::Along(e)).iter().any(|l|l.id==loan);
+        // The layout draws neither the way back into a loop's head nor
+        // the next pass after its test is repeated at the end. A borrow
+        // made by that test belongs to the row where the loop starts.
+        let drawn=self.row.iter().flat_map(|s|s.inputs.iter().map(|&(_,e,_)|e)
+            .chain(s.exits.iter().copied().flatten())).collect::<BTreeSet<_>>();
+        let edges=|n:Point,after:bool|t.graph.nodes.get(n).into_iter()
+            .flat_map(move |q|if after {&q.after} else {&q.before}).copied();
+        let mut at=Vec::<Carried>::with_capacity(self.row.len());
+        let mut left=[None;2];
+        for (k,step) in self.row.iter().enumerate() {
+            let mut ways=Carried::default();
+            if of[k]==here {
+                for &(prev,e,_) in &step.inputs {
+                    let from=prev.map_or(Carried {earlier:Some(Trail::default()),fresh:None},|i|at[i]);
+                    // The step at a release still knows its own way in.
+                    if !alive(e) && !step.pins.is_empty() && self.releases.iter().any(|r|
+                        r.step==k && t.relations.ends[r.id].edge==Some(e)) || alive(e) {
+                        ways.earlier=ways.earlier.or_else(||from.earlier.map(|w|trails.cross(w,e)));
+                        ways.fresh=ways.fresh.or_else(||from.fresh.map(|w|trails.cross(w,e)));
+                    }
+                }
+            }
+            if of[k]!=here {at.push(ways);continue}
+            for e in edges(step.point,false).filter(|&e|t.graph.edges[e].again && !drawn.contains(&e) && alive(e)) {
+                ways.earlier=ways.earlier.or_else(||Some(trails.cross(Trail::default(),e)));
+            }
+            at.push(ways);
+            let mut onward=ways;
+            if t.steps.get(step.point).is_some_and(|s|s.loan==Some(loan)) {
+                onward=Carried {earlier:None,fresh:Some(ways.earlier.or(ways.fresh).unwrap_or_default())};
+                at[k]=onward;
+            }
+            let again=edges(step.point,true).filter(|e|!drawn.contains(e)).map(|e|(Some(e),Carried {fresh:None,..onward}));
+            for (exit,onward) in step.exits.iter().map(|&e|(e,onward)).chain(again) {
+                if !inside(step.point,exit) {continue}
+                let leaves=match exit {
+                    Some(e)=>alive(e),
+                    None=>t.relations.returned.contains(&loan),
+                };
+                if !leaves {continue}
+                for (i,way) in onward.ways().into_iter().enumerate() {
+                    if left[i].is_none() {
+                        left[i]=way.map(|w|exit.map_or(w,|e|trails.cross(w,e)));
+                    }
+                }
+            }
+        }
+        for r in &self.releases {
+            let end=&t.relations.ends[r.id];
+            for (ended,kept) in at[r.step].ways().into_iter().zip(left) {
+                let (Some(ended),Some(kept))=(ended,kept) else {continue};
+                let ended=end.edge.map_or(ended,|e|trails.cross(ended,e));
+                return EndCause::Sometimes(trails.split(ended,kept));
+            }
+        }
+        let holder=|r:&Release|t.limits.ends[r.id].named(t);
+        let Some(last)=holder(&self.releases[0]) else {return EndCause::Every};
+        if !self.releases.iter().all(|r|holder(r)==Some(last)) {return EndCause::Every}
+        // The choice stands above this row, and its other ways keep the loan.
+        let branch=self.releases.iter().any(|r| {
+            let end=&t.relations.ends[r.id];
+            !end.certain && !self.row.iter().any(|s|s.point==end.at)
+        });
+        EndCause::Last {holder:Keeper(t.vars[last].name.clone()),branch}
+    }
+}

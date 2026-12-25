@@ -3,7 +3,7 @@
 //! appearance table and the words layer.
 use super::{explain::*, ledger::*};
 use crate::checker::*;
-use rustviz_words::{Assignment,Passing,How,By,Duration,EndCause,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
+use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
 use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
@@ -317,21 +317,19 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     let mut e=Entry::new(Key::End(i),n,s);
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) {return e;}
     if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
-    let reason=&t.limits.ends[i];
-    let cause=match reason.last.as_slice() {
-        [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() =>
-            EndCause::Last { holder:Keeper(name(t,*l)), branch:reason.branch },
-        _ => EndCause::Bare,
-    };
     let edge=r.edge.filter(|_|!r.certain);
-    let site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
+    let mut site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
+    // The same code makes this borrow again further on. Another pass
+    // made the one that ends here.
+    let to=t.graph.at(site.at);
+    site.entering|=edge.is_some() && to.block==b.made.block && to.statement_index<b.made.statement_index;
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
-    let ending=match reason.last.as_slice() {
+    let ending=match t.limits.ends[i].last.as_slice() {
         [from] if *from!=s => Event::Transfer(Passage::Back {
-            from:Located::new(Tip::Column(*from,at),cause),to:Located::new(Tip::Column(s,at),loan),
+            from:Located::new(Tip::Column(*from,at),None),to:Located::new(Tip::Column(s,at),loan),
         }),
-        _=>Event::End {cause,loan},
+        _=>Event::End {cause:None,loan},
     };
     e.facts.push(event(t,site,ending));
     e

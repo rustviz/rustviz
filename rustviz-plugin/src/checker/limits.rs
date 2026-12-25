@@ -96,9 +96,16 @@ pub(crate) struct EndReason {
     /// obtained by looking inside this value need not outlive it.
     pub drop: Option<Slot>,
     pub visible: bool,
-    pub branch: bool,
     /// Other loans of this place that reach the next gap on this exit.
     pub continuing: BTreeSet<usize>,
+}
+
+impl EndReason {
+    /// The one variable whose last use ends the loan here.
+    pub fn named(&self,t:&Table)->Option<Slot> {
+        let [l]=self.last[..] else {return None};
+        (self.unused_after && self.drop.is_none() && !t.vars[l].temporary()).then_some(l)
+    }
 }
 
 /// A notice about reads during a reservation does not explain
@@ -199,9 +206,8 @@ pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[B
         };
         let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
         let visible=source.release(r);
-        let branch=!r.certain && source.divides(g,r.at);
         let continuing=continuing(g,source,steps,flow,borrows,r);
-        ends.push(EndReason {last,unused_after,drop,visible,branch,continuing});
+        ends.push(EndReason {last,unused_after,drop,visible,continuing});
         if !borrows[id].tracked { continue; }
         g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
             future[n].entry(id).or_default().insert(i);
@@ -267,20 +273,13 @@ impl Table {
     /// this edge and survives a sibling. Its value must have reached
     /// the choice. A subsequent conflicting write on the unused way
     /// ends the stroke just as a last use on the other way would.
-    pub fn release_fork(&self,i:usize,after:&Interval)->Option<rustviz_words::Fork> {
+    pub fn stops_at_choice(&self,i:usize,after:&Interval)->bool {
         let r=&self.relations.ends[i];
-        let why=&self.limits.ends[i];
         // Tenure is about this value. A later declaration or write
         // to the same name can prevent "isn't used after this" but
         // cannot keep the present value on this outgoing edge.
-        if r.certain || why.drop.is_some() ||
-            after.tenure==Tenure::Within || !after.state.blocked.is_empty() {return None;}
-        let edge=r.edge?;
-        let other=self.graph.nodes[r.at].after.iter().copied().find(|&e|
-            self.flow.loans(At::Along(e)).iter().any(|l|l.id==r.loan))?;
-        let block=|n|self.graph.at(n).block.as_u32() as usize;
-        let path=|e:Way|[block(r.at),block(self.graph.edges[e].to)];
-        self.source.forks.between(&path(edge),&path(other))
+        !r.certain && self.limits.ends[i].drop.is_none() && r.edge.is_some() &&
+            after.tenure!=Tenure::Within && after.state.blocked.is_empty()
     }
 
     /// StorageLive precedes evaluation of an initializer. An early

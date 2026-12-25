@@ -72,9 +72,9 @@ def event(x, may):
         return 'BorrowMade', dict(loan, then=b['then'], **({'reborrow': True} if b['reborrow'] else {}))
     if name in ('Back', 'End'):
         loan = y['to']['value'] if name == 'Back' else y['loan']
-        last = y['from']['value'] if name == 'Back' else y['last']
-        return 'BorrowEnds', dict(how=loan['how'], what=loan['what'], last=None if may else last,
-                                  branch=not may and y['branch'],**({'also':loan['also']} if 'also' in loan else {}))
+        cause = y['from']['value'] if name == 'Back' else y
+        return 'BorrowEnds', dict(how=loan['how'], what=loan['what'], last=cause['last'],
+                                  branch=cause['branch'],**({'also':loan['also']} if 'also' in loan else {}))
     if name == 'Inspect':
         return 'Reads', y
     if name == 'Change':

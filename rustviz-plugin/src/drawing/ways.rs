@@ -4,7 +4,7 @@
 use super::{graph_lines::lines::Visit, ledger::*};
 use crate::checker::*;
 use rustviz_page::rows::ModelRow;
-use rustviz_words::{By,Destruction,Duration,Event,Fact,How,Method,Name,Passage,Receipt,ScopeDrop,To};
+use rustviz_words::{By,Destruction,Duration,Event,Fact,How,Located,Method,Name,Passage,Receipt,ScopeDrop,To};
 use std::collections::{BTreeMap,BTreeSet};
 
 /// A receipt is independent of the instruction that supplied its
@@ -16,10 +16,9 @@ enum Meaning<'a> {
     Lend(&'a Name,&'a [Name],How,&'a By,&'a Duration),
     Read(&'a Name),
     Exit(&'a Name),
-    End(usize),
     Other(&'a Event<Tip>),
 }
-fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
+fn meaning<'a>(r:&'a Reason)->Option<Meaning<'a>> {
     let Fact::Event {what,..}=&r.data else {return None};
     Some(match what {
         Event::Transfer(Passage::Result {to,..})=>Meaning::Receipt(&to.value),
@@ -31,7 +30,9 @@ fn meaning<'a>(t:&Table,r:&'a Reason)->Option<Meaning<'a>> {
         Event::Leaves {what,..}=>Meaning::Exit(what.name()),
         // This restriction belongs to the loan at the same access.
         Event::UntilDrop {..}=>return None,
-        _=>if let Key::End(i)=r.fact {Meaning::End(t.relations.ends[i].loan)} else {Meaning::Other(what)},
+        // The row decides whether a loan ends on every way.
+        Event::End {..}|Event::Transfer(Passage::Back {..})=>return None,
+        _=>Meaning::Other(what),
     })
 }
 
@@ -43,11 +44,8 @@ pub(super) fn same_transfer(t:&Table,a:&Reason,b:&Reason)->bool {
     matches!(&b.data,Fact::Event {may:m,when:w,..} if m==may && w==when)
         && a.row==b.row && a.arms==b.arms && a.jump==b.jump && a.way==b.way
         && t.same_origin(a.at,b.at)
-        && matches!(meaning(t,a),Some(x @ Meaning::Give(..)) if Some(x)==meaning(t,b))
+        && matches!(meaning(a),Some(x @ Meaning::Give(..)) if Some(x)==meaning(b))
 }
-
-#[derive(Clone,Copy,PartialEq,Eq,PartialOrd,Ord)]
-enum Encounter { Event(usize), Gap(At), Rejoin(At) }
 
 /// At each join keep a representative path and the first pair of
 /// differing paths for each event lost from the intersection. An
@@ -55,7 +53,7 @@ enum Encounter { Event(usize), Gap(At), Rejoin(At) }
 #[derive(Clone,Default)]
 struct Observed {
     path:Trail,
-    common:BTreeSet<Encounter>,
+    common:BTreeSet<usize>,
     different:BTreeMap<usize,(Trail,Trail)>,
 }
 impl Observed {
@@ -64,7 +62,7 @@ impl Observed {
             self.different.entry(id).or_insert(proof);
         }
         for event in self.common.symmetric_difference(&other.common) {
-            let Encounter::Event(id)=*event else {continue;};
+            let id=*event;
             let pair=if self.common.contains(event) {(self.path,other.path)} else {(other.path,self.path)};
             self.different.entry(id).or_insert(pair);
         }
@@ -91,21 +89,6 @@ impl Paths {
     fn along(&mut self,paths:&mut Trails<'_>,e:Way) {
         if let Some(prev)=&mut self.absent {*prev=paths.cross(*prev,e);}
         if let Some(seen)=&mut self.seen {seen.path=paths.cross(seen.path,e);}
-    }
-
-    fn cross(&mut self,t:&Table,op:Option<StatementId>,way:Way) {
-        if let Some(events)=&mut self.seen {
-            let Some(id)=op else {return};
-            // A common future gap is still ahead of releases made
-            // in the operand. An actual crossing is behind them.
-            if let Some(at)=t.source.ops.rejoin(id,t.graph.edges[way].from) {
-                events.common.insert(Encounter::Rejoin(at));
-            }
-            if let Some(at)=t.source.ops.leaving(&t.graph,id,way) {
-                events.common.remove(&Encounter::Rejoin(at));
-                events.common.insert(Encounter::Gap(at));
-            }
-        }
     }
 
     fn present(&mut self) {
@@ -155,7 +138,7 @@ impl Visits {
     fn record(&mut self, id:usize) {
         for paths in self.within.values_mut().chain([&mut self.any]) {
             if let Some(events)=&mut paths.seen {
-                events.common.insert(Encounter::Event(id));
+                events.common.insert(id);
                 events.different.remove(&id);
             }
         }
@@ -181,7 +164,7 @@ impl Outgoing {
 
     fn possible(&self,id:usize,lane:Option<usize>,routes:&Trails<'_>)->Option<rustviz_words::Fork> {
         let paths=self.continuing(lane).unwrap();
-        if paths.common.contains(&Encounter::Event(id)) {return None;}
+        if paths.common.contains(&id) {return None;}
         if let Some(&(yes,no))=paths.different.get(&id) {
             return Some(routes.split(yes,no).unwrap());
         }
@@ -211,8 +194,8 @@ pub(super) struct Occurrences {
     /// A shared cleanup may run on the way out of several jumps.
     /// An arrow belongs to a visit of its transfer, just like a dot.
     pub transfers:BTreeMap<Key,BTreeSet<(usize,Option<Point>)>>,
-    /// A common gap after the alternatives of this operation meet.
-    pub joined:BTreeMap<usize,At>,
+    /// The one answer for each loan, row and lane where it ends.
+    pub causes:super::ends::Answers,
     /// A possible write and its definite consequence are one group.
     /// The second key places the consequence directly after that write.
     pub replacement:BTreeMap<(Key,Option<Point>),(usize,bool)>,
@@ -379,7 +362,6 @@ impl Occurrences {
                 let mut ways=prev.map(|i|at[i].clone()).unwrap_or_else(|| Visits {any:Paths {absent:Some(Trail::default()),seen:None}, ..Visits::default()});
                 ways.along(routes,e);
                 if live {ways.present();}
-                if prev.is_some() {ways.any.cross(t,op,e);}
                 here.include(&ways);
             }
             if step.inputs.is_empty() {here.any.absent=Some(Trail::default());}
@@ -398,7 +380,7 @@ impl Occurrences {
                 let r=&pins[pin];
                 if self.receipts.contains_key(&r.fact) {continue;}
                 if column.is_some_and(|c|c.marks[pin].what=="gives") != self.at_drop.contains(&r.fact) {continue;}
-                let Some(event)=meaning(t,r) else {continue};
+                let Some(event)=meaning(r) else {continue};
                 let lane=t.source.occurrence(&mut r.arms.clone(),r.at,step.jump);
                 let pair=(event,lane);
                 let id=classes.iter().position(|p|*p==pair).unwrap_or_else(||{
@@ -427,9 +409,6 @@ impl Occurrences {
                 here.lane(lane);
                 let paths=here.any.seen.as_mut().unwrap();
                 let seen=&mut paths.common;
-                if matches!(r.fact,Key::End(_)) {
-                    seen.retain(|x|!matches!(x,Encounter::Gap(_)));
-                }
                 if let Fact::Event{what:Event::Leaves {then,..},..}=&r.data {
                     let path=paths.different.get(&id).map_or(paths.path,|p|p.1);
                     let end=Boundary::of(t,r,step.jump,lane);
@@ -439,7 +418,7 @@ impl Occurrences {
                         Key::FieldEnd(i)=>t.cleanup[t.field_ends[i].cleanup].contents_of(end.owner),
                         _=>None,
                     }.map(|v|v.slot);
-                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path,value));
+                    let effect=leaving.entry(end).or_insert((then,seen.contains(&id),path,value));
                     if !matches!(then,ScopeDrop::None) {effect.0=then;effect.3=value;}
                 }
                 // Testing a payload can bypass destruction of that
@@ -452,7 +431,7 @@ impl Occurrences {
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
-                if let Some(e)=exit {end.along(routes,e);end.any.cross(t,op,e);}
+                if let Some(e)=exit {end.along(routes,e);}
                 let fails=match exit {
                     None=>t.steps.get(step.point).is_some_and(|s|s.form==Form::Diverge),
                     Some(e)=>op.zip(t.graph.edges.get(e)).is_some_and(|(id,w)|
@@ -466,9 +445,6 @@ impl Occurrences {
             }
             at.push(here);
         }
-        let joined=exits_by_kind.continuing(None).into_iter().flat_map(|x|&x.common).find_map(|x|match x {
-            Encounter::Gap(at)|Encounter::Rejoin(at)=>Some(*at), _=>None,
-        });
         // Several writes can have one receipt. "If it does" is true
         // only if every write behind it drops that place for certain.
         let choices:Vec<_>=classes.iter().enumerate().map(|(id,(_,lane))|
@@ -486,26 +462,15 @@ impl Occurrences {
             if linked.contains(&id) {self.replacement.insert((r.fact,jump),(id,false));}
             let Some(split)=choices[id] else {continue;};
             self.possible.insert((r.fact,jump),split);
-            if let (Key::End(i),Some(at))=(r.fact,joined) {self.joined.insert(i,at);}
         }
     }
-    /// An edge return has one occurrence. Its holder can stop
-    /// above the written arm, at a fork with its own conditions
-    /// (e.g. a ? in an if guard). Both cases and deadlines belong
-    /// to the transfer, regardless of where its strokes stop.
-    pub fn position(&self,r:&Reason,row:usize,jump:Option<Point>)->usize {
-        if r.way.is_some() && matches!(&r.data,Fact::Event{
-            what:Event::Transfer(Passage::Back{..}),..}) {
-            // The projected arrow uses that same exit.
-            return self.transfers[&r.fact].iter().find(|(_,exit)|*exit==jump).unwrap().0;
-        }
-        row
-    }
-
-    pub fn place(&self,t:&Table,r:Reason,row:usize,jump:Option<Point>,nodes:&BTreeSet<Point>)->Reason {
+    pub fn place(&self,t:&Table,column:Option<usize>,r:Reason,row:usize,jump:Option<Point>,nodes:&BTreeSet<Point>)->Reason {
         let mut r=placed(r,t,jump);
         if self.receipts.contains_key(&r.fact) {r.site.row=row;}
         if let Fact::Event {may,what,..}=&mut r.data {
+            if let Event::End {cause,..}|Event::Transfer(Passage::Back {from:Located {value:cause,..},..})=what {
+                *cause=Some(self.causes[&(column.unwrap(),r.site.fact,row,jump)].clone());
+            }
             if let Event::Leaves {then,part,noun,..}=what {
                 let exit=&self.exits[&(r.site.fact,jump)];
                 *then=exit.on(nodes);

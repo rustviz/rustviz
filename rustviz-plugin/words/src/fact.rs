@@ -139,20 +139,22 @@ pub enum Duration {
     Reserved,
 }
 
-/// Why a borrow ends: either a named last holder isn't used after this
-/// (globally or on this branch), or the end is bare (no holder named).
-/// A bare end cannot carry a branch flag.
+/// What is true where a loan ends on a row, over all its ways through
+/// the row. A holder is named only if it is the last one on all of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EndCause {
-    Bare,
+    Every,
     Last { holder: Keeper, branch: bool },
+    /// Another way leaves the row with the loan in force. That way is
+    /// the reason. The choice between the two is only for the checks.
+    Sometimes(Option<Fork>),
 }
 impl Serialize for EndCause {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> { last: Option<&'a Keeper>, branch: bool }
         match self {
-            Self::Bare => Wire { last: None, branch: false },
+            Self::Every | Self::Sometimes(_) => Wire { last: None, branch: false },
             Self::Last { holder, branch } => Wire { last: Some(holder), branch: *branch },
         }.serialize(s)
     }
@@ -164,7 +166,8 @@ impl Serialize for EndCause {
 pub enum Passage<A> {
     Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
     Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
-    Back { from:Located<A,EndCause>, to:Located<A,Loan> },
+    /// The cause is known only on a row, with all its ways.
+    Back { from:Located<A,Option<EndCause>>, to:Located<A,Loan> },
     Parameter { from:A, to:Located<A,Name>, noun:TypeName, passing:Passing },
     Result { from:A, to:Located<A,Receipt>, method:Method },
 }
@@ -253,7 +256,7 @@ pub enum Event<A> {
     Inspect { what:Name, discriminant:bool },
     Change { what:Name, noun:TypeName, through:Option<Name> },
     /// No named holder to give this loan back.
-    End { #[serde(flatten)] cause:EndCause, loan:Loan },
+    End { #[serde(flatten)] cause:Option<EndCause>, loan:Loan },
     Leaves { what:ScopedName, part:Option<Name>, noun:TypeName, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },
@@ -280,19 +283,53 @@ pub enum Rule {
 }
 
 /// An implicit event can be absent on some ways through the evaluation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// The end of a loan carries its own answer in its cause.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fact<A> {
     Event { what:Event<A>, when:Option<Case>, may:Certainty },
     State(Stretch),
     Rule(Rule),
 }
 
+impl<A:Serialize> Serialize for Fact<A> {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        enum Wire<'a,A> {
+            Event { what:&'a Event<A>, when:&'a Option<Case>, may:bool },
+            State(&'a Stretch),
+            Rule(&'a Rule),
+        }
+        match self {
+            Self::Event {what,when,..}=>Wire::Event {what,when,may:self.possible()},
+            Self::State(x)=>Wire::State(x),
+            Self::Rule(x)=>Wire::Rule(x),
+        }.serialize(s)
+    }
+}
+
 /// Event occurrence and disposition of the value are independent.
 /// The same dot can have one witness for each.
 impl<A> Fact<A> {
+    pub fn ending(&self)->Option<&EndCause> {
+        match self {
+            Self::Event{what:Event::End{cause,..}|Event::Transfer(Passage::Back{from:Located{value:cause,..},..}),..}=>cause.as_ref(),
+            _=>None,
+        }
+    }
+
+    pub fn possible(&self)->bool {
+        match self {
+            Self::Event{may,..}=>may.possible() || matches!(self.ending(),Some(EndCause::Sometimes(_))),
+            _=>false,
+        }
+    }
+
     pub fn forks(&self)->impl Iterator<Item=Fork> {
         let timing=match self {
-            Self::Event{may,..}=>may.witness(),
+            Self::Event{may,..}=>match self.ending() {
+                Some(EndCause::Sometimes(fork))=>*fork,
+                _=>may.witness(),
+            },
             Self::State(Stretch::Here(
                 State::Empty{may,..}|State::Moved{may,..}|State::Lent(Lending{may,..})
             ))=>may.witness(),
