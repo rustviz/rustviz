@@ -1,0 +1,152 @@
+{
+ "focus drawing": {
+  "before": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "state-misdrawn": 523,
+    "line-loose": 145,
+    "fork-without-dot": 169,
+    "pointer-misses": 641,
+    "mark-without-text": 690,
+    "same-head": 7,
+    "bracket-loose": 17,
+    "borrow-unsaid": 2,
+    "arrow-backtracks": 2,
+    "move-unsaid": 1
+   },
+   "mutations": 519,
+   "misses": []
+  },
+  "after": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "state-misdrawn": 523,
+    "line-loose": 145,
+    "fork-without-dot": 169,
+    "pointer-misses": 641,
+    "mark-without-text": 690,
+    "same-head": 7,
+    "bracket-loose": 17,
+    "borrow-unsaid": 2,
+    "arrow-backtracks": 2,
+    "move-unsaid": 1
+   },
+   "mutations": 519,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ },
+ "focus drawing_routes": {
+  "before": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "partly-wrong": 39,
+    "way-broken": 58,
+    "way-impossible": 97,
+    "event-without-dot": 184,
+    "dot-on-another-row": 390,
+    "dot-without-event": 53,
+    "gone-looks-alive": 45,
+    "triangle-missing": 16,
+    "goes-unsaid": 3,
+    "triangle-false": 4,
+    "value-not-drawn": 38
+   },
+   "mutations": 80,
+   "misses": []
+  },
+  "after": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "partly-wrong": 39,
+    "way-broken": 58,
+    "way-impossible": 97,
+    "event-without-dot": 184,
+    "dot-on-another-row": 390,
+    "dot-without-event": 53,
+    "gone-looks-alive": 45,
+    "triangle-missing": 16,
+    "goes-unsaid": 3,
+    "triangle-false": 4,
+    "value-not-drawn": 38
+   },
+   "mutations": 80,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ },
+ "examples drawing": {
+  "before": {
+   "pages": 1,
+   "arrows": 35,
+   "hops": 0,
+   "issues": {
+    "state-misdrawn": 16,
+    "line-loose": 4,
+    "fork-without-dot": 6,
+    "pointer-misses": 9,
+    "mark-without-text": 9
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 1,
+   "arrows": 35,
+   "hops": 0,
+   "issues": {
+    "state-misdrawn": 16,
+    "line-loose": 4,
+    "fork-without-dot": 6,
+    "pointer-misses": 9,
+    "mark-without-text": 9
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ },
+ "examples drawing_routes": {
+  "before": {
+   "pages": 1,
+   "arrows": 35,
+   "hops": 0,
+   "issues": {
+    "gone-looks-alive": 2,
+    "partly-wrong": 4,
+    "dot-on-another-row": 16,
+    "way-broken": 1,
+    "way-impossible": 2
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 1,
+   "arrows": 35,
+   "hops": 0,
+   "issues": {
+    "gone-looks-alive": 2,
+    "partly-wrong": 4,
+    "dot-on-another-row": 16,
+    "way-broken": 1,
+    "way-impossible": 2
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [],
+  "added": []
+ }
+}

@@ -14,3 +14,11 @@ A payload now has its own incoming move paths even if the allocation exists on o
 The [raw strict check](after/truth-all.json) still has 312,363 confirmations, 12,379 contradictions and 2,615 undecided questions. The three new move explanations are unread `PartMoved` claims, bringing unread fragments from 904 to 907 on 511 pages. `no_crash/type_names_itself` remains unchecked.
 
 [Pairing the three renamed dots](after/strict-changes.json) leaves 327,353 unchanged verdicts. Three undecided drops became unread moves and one confirmed conditional drop changed its noun. The matched and frozen reviews remain at 10,590 and 9,990. [Six rules](after/review6.json) leave 8,582 questions, [nine](after/review9.json) leave 5,721 on 1,585 pages. All 27,084 planted changes in the latter run were caught.
+
+## Further checks on 8282a17ef
+
+The [reverse count](after/drop-census.json) fell by three to 12,995 out of 14,001. The only new entries in [the list](after/main-drops.json.gz) compared to [the preceding build](before/main-drops.json.gz) are the Box calls at blocks 15, 19 and 19 for the empty scopes above. Additional programs remain at 233 out of 272. All [1,033 main](after/drop-paths.json) and [39 additional](after/extra/drop-paths.json) positive occurrences passed. The separate [allocation test](after/box-allocation.json) found 133 compiler calls and rejected 665 alterations.
+
+[Cross-column findings](after/neighbours.json) stayed at 583 and 13. [Chromium](after/focus.browser.json) agreed on 10,071 targets in 122 programs and [179 control targets](after/examples.browser.json). The [geometry readers](after/geometry.json) kept 2,197 drawing and 927 routing findings on the focused set and 44 and 25 on the control. Both readers still fail with findings. The two damage tests and clippy passed.
+
+The [additional controls](optional/missing.rs) found another distinction. In the first three functions the Box may never have been initialized. On the initialized path it has been emptied or moved. The [recorded page](optional/missing.json.gz) still suggests a possible Box drop. Neither a drop nor a move on every path is justified. The fourth function has a surviving second field on the initialized path. Its sibling and the whole Box currently get a conditional claim. Both problems remain open on this build.

@@ -1,0 +1,37 @@
+{
+ "programs": 1,
+ "calls": 5,
+ "states": {
+  "owner may be absent": 5
+ },
+ "owners": {
+  "local": 4,
+  "argument": 1
+ },
+ "split": [
+  [
+   [
+    "owner may be absent",
+    "no payload drop",
+    "replacement"
+   ],
+   1
+  ],
+  [
+   [
+    "owner may be absent",
+    "no payload drop",
+    "scope"
+   ],
+   3
+  ],
+  [
+   [
+    "owner may be absent",
+    "payload drop",
+    "scope"
+   ],
+   1
+  ]
+ ]
+}
