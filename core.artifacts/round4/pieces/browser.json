@@ -1,0 +1,26 @@
+{
+  "mode": "wrapper",
+  "counts": {
+    "pages": 4706,
+    "triggers": 326710,
+    "header": 35611,
+    "pieces": 344055,
+    "items": 382598,
+    "bullets": 43679,
+    "line": 70070,
+    "bracket": 10028,
+    "arrow": 48142,
+    "headings": 5916,
+    "dot": 111691,
+    "numbered": 13407,
+    "call": 20914,
+    "fn": 19149,
+    "sample thin": 14,
+    "grid witnesses": 17,
+    "closure_frame": 805,
+    "branch_line": 10300,
+    "sample covered": 3
+  },
+  "issues": {},
+  "failures": []
+}

@@ -161,10 +161,20 @@ pub(crate) struct Binding {
     pub name: String,
 }
 
+pub(crate) struct Closure {
+    pub first:usize,
+    pub last:usize,
+    pub body:rustviz_words::ClosureBody,
+    pub span:Span,
+    pub captures:Vec<Capture>,
+}
+
 pub(crate) struct BodySource {
+    file:std::sync::Arc<rustc_span::SourceFile>,
+    fields:BTreeMap<(BytePos,BytePos,usize),Span>,
     pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
-    pub frame: Option<Frame>,
+    pub frame: Option<Closure>,
     pub ops:Operations,
     /// First written gaps on each way, including the end of a block.
     /// An exit without a following gap cannot show a loan ending.
@@ -235,6 +245,29 @@ pub(crate) enum Region {
 pub(crate) enum Phase { Binding, Guard, Body }
 
 impl BodySource {
+    fn arm_phase(&self,s:&Site)->Option<(usize,Phase)> {
+        s.arms.iter().rev().find_map(|&i| {
+            let a=&self.arms[i];
+            if a.lane.is_some() {return None}
+            let phase=match a.pattern {
+                Some(p) if contains(p.span,s.span)=>Phase::Binding,
+                Some(p) if p.guard.is_some_and(|g|contains(g,s.span))=>Phase::Guard,
+                _=>Phase::Body,
+            };
+            Some((i,phase))
+        })
+    }
+
+    /// The operand written for a pattern binding is its pattern.
+    /// In a guarded arm the move occurs later than the pattern text.
+    pub fn operand(&self,n:Point)->Span {
+        let site=&self.sites[n];
+        match self.arm_phase(site) {
+            Some((i,Phase::Binding))=>self.arms[i].pattern.unwrap().span,
+            _=>site.span,
+        }
+    }
+
     pub fn region(&self,n:Point,jump:Option<Point>)->Region {
         if let Some(j)=jump {return Region::Jump(j)}
         let s=&self.sites[n];
@@ -246,16 +279,7 @@ impl BodySource {
         // An invisible choice made by a library macro belongs to
         // its invocation. There is no arm a reader can point to.
         if let Some(pos)=self.forks.expansion(s.span) {return Region::Expansion(pos)}
-        let arm=s.arms.iter().rev().find_map(|&i| {
-            let a=&self.arms[i];
-            if a.lane.is_some() {return None}
-            let phase=match a.pattern {
-                Some(p) if contains(p.span,s.span)=>Phase::Binding,
-                Some(p) if p.guard.is_some_and(|g|contains(g,s.span))=>Phase::Guard,
-                _=>Phase::Body,
-            };
-            Some((i,phase))
-        });
+        let arm=self.arm_phase(s);
         // Each operand is evaluated on its own piece of written
         // source. A result following a nested poll or a guard starts
         // only after control has reached that expression.
@@ -295,6 +319,26 @@ impl BodySource {
             let a=&self.arms[id];
             (a.lane.is_none() && !a.span.is_empty() && !before.contains(&id)).then_some(Region::Enter(id))
         })
+    }
+
+    pub fn piece(&self,span:Span,ending:bool)->Option<rustviz_page::plan::Piece> {
+        let span=span.source_callsite();
+        if span.is_dummy() || !self.file.contains(span.lo()) || !self.file.contains(span.hi()) {
+            return None;
+        }
+        let lo=(span.lo()-self.file.start_pos).0 as usize;
+        let hi=(span.hi()-self.file.start_pos).0 as usize;
+        if ending || lo==hi {
+            let text=self.file.src.as_ref()?;
+            let (at,_)=text.get(..hi)?.char_indices().next_back()?;
+            return Some(rustviz_page::plan::Piece(at,hi))
+        }
+        Some(rustviz_page::plan::Piece(lo,hi))
+    }
+
+    pub fn component(&self,n:Point,index:usize)->Option<Span> {
+        let site=self.sites[n].span;
+        self.fields.get(&(site.lo(),site.hi(),index)).copied()
     }
 
     pub fn row(&self,n:Point) -> usize {self.sites[n].row}
@@ -355,6 +399,8 @@ impl BodySource {
 }
 
 pub(super) struct Surface<'tcx> {
+    pub(super) captures:Vec<Capture>,
+    fields:BTreeMap<(BytePos,BytePos,usize),Span>,
     choices:forks::Choices,
     /// Anonymous constants can belong to a struct or enum in the HIR.
     /// The body being drawn owns their type results, not the enclosing item.
@@ -449,6 +495,22 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         self.choices.expression(e);
+        // MIR omits constants from its place operands and writes
+        // operands in field order. HIR names the source for each
+        // component even with shorthand or reordered fields.
+        let expr=e.span.source_callsite();
+        let key=|i|(expr.lo(),expr.hi(),i);
+        match e.kind {
+            E::Struct(_,fields,_)=>for field in fields {
+                if let Some(index)=self.types.opt_field_index(field.hir_id) {
+                    self.fields.insert(key(index.index()),field.span.source_callsite());
+                }
+            }
+            E::Tup(fields)=>for (i,field) in fields.iter().enumerate() {
+                self.fields.insert(key(i),field.span.source_callsite());
+            }
+            _=>{}
+        }
         self.calls.record(self.tcx,self.types,e);
         self.tokens.expression(self.tcx,self.types,e);
         match e.kind {
@@ -676,7 +738,7 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {captures:vec![],fields:Default::default(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],lets:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     // A gap reaching from the opening brace to a statement has
@@ -706,12 +768,19 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         };
         let begin=if body.params.is_empty() { at.map_or(first,|s|first.max(syntax.start(s))) } else {first};
         let id=tcx.local_def_id_to_hir_id(d);
-        let label=match tcx.parent_hir_node(id) {
+        use rustviz_words::ClosureBody;
+        let owner=match tcx.parent_hir_node(id) {
             hir::Node::LetStmt(l) if l.init.is_some_and(|e|e.hir_id==id)
-                && matches!(l.pat.kind,hir::PatKind::Binding(..))=>names.binding_name(&tcx,l.pat.hir_id),
-            _=>"closure".into(),
+                && matches!(l.pat.kind,hir::PatKind::Binding(..))=>{
+                    let label=names.binding_name(&tcx,l.pat.hir_id);
+                    ClosureBody::Named(Name::from(names::display_text(&label)))
+                }
+            hir::Node::Expr(e)=>calls::recipient(tcx,syntax.types,e,id)
+                .map_or(ClosureBody::Anonymous,ClosureBody::Passed),
+            _=>ClosureBody::Anonymous,
         };
-        Frame {first:begin,last:begin.max(syntax.end(body.value.span)),label}
+        Closure {first:begin,last:begin.max(syntax.end(body.value.span)),span:body.value.span,
+            body:owner,captures:std::mem::take(&mut syntax.captures)}
     });
     let bindings=std::mem::take(&mut syntax.named);
     let parameters=steps.iter().enumerate().filter_map(|(n,step)| {
@@ -900,7 +969,8 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let mut source=BodySource {forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let file=tcx.sess.source_map().lookup_source_file(span.lo());
+    let mut source=BodySource {file,fields:syntax.fields,forks:Forks::new(b,&syntax.choices),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

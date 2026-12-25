@@ -1,0 +1,126 @@
+{
+  "additional input": [
+    1507,
+    545
+  ],
+  "arrow": [
+    48142,
+    4673
+  ],
+  "bracket": [
+    10028,
+    2554
+  ],
+  "branch_line": [
+    10300,
+    2321
+  ],
+  "call": [
+    20914,
+    4178
+  ],
+  "closure_frame": [
+    805,
+    530
+  ],
+  "disjoint out of order": [
+    260,
+    138
+  ],
+  "dot": [
+    111691,
+    4704
+  ],
+  "equal at endpoint": [
+    370,
+    223
+  ],
+  "extra underline": [
+    29,
+    1
+  ],
+  "fn": [
+    19149,
+    4205
+  ],
+  "header": [
+    35611,
+    4699
+  ],
+  "items": [
+    382598,
+    4706
+  ],
+  "line": [
+    70070,
+    4678
+  ],
+  "missing input": [
+    1,
+    1
+  ],
+  "no underline": [
+    27,
+    1
+  ],
+  "no visible text": [
+    32,
+    1
+  ],
+  "now causes": [
+    514113,
+    4706
+  ],
+  "now lines": [
+    97090,
+    4681
+  ],
+  "pieces": [
+    344055,
+    4706
+  ],
+  "possible Back": [
+    1991,
+    514
+  ],
+  "possible End": [
+    366,
+    268
+  ],
+  "possible Give": [
+    8,
+    3
+  ],
+  "possible Inspect": [
+    12,
+    12
+  ],
+  "possible Leaves": [
+    4,
+    2
+  ],
+  "possible Lend": [
+    22,
+    7
+  ],
+  "possible Store": [
+    3,
+    3
+  ],
+  "previous causes": [
+    512607,
+    4706
+  ],
+  "previous lines": [
+    185916,
+    4681
+  ],
+  "triggers": [
+    326710,
+    4706
+  ],
+  "unmatched source line": [
+    31,
+    16
+  ]
+}

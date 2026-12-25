@@ -60,6 +60,12 @@ impl Callee {
     pub fn is_index(&self) -> bool {
         matches!(self.0, Operation::Operator("[]"))
     }
+    pub fn spelling(&self) -> &str {
+        match &self.0 {
+            Operation::Written(w) => w,
+            _ => self.label(),
+        }
+    }
     pub fn label(&self) -> &str {
         match &self.0 {
             Operation::Written(w) if w == "for" => "the loop",

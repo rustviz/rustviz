@@ -1,0 +1,149 @@
+{
+  "cases": {
+    "exit to gap": [
+      493,
+      50
+    ],
+    "exit to no gap": [
+      94,
+      19
+    ],
+    "inside operation": [
+      631,
+      63
+    ],
+    "operations": [
+      544,
+      67
+    ],
+    "partial join": [
+      2,
+      1
+    ],
+    "plain event": [
+      3259,
+      67
+    ],
+    "possible event": [
+      21,
+      10
+    ],
+    "resumed operands": [
+      4,
+      2
+    ],
+    "statement state": [
+      1447,
+      67
+    ],
+    "through live operand": [
+      1,
+      1
+    ],
+    "visible end": [
+      274,
+      35
+    ]
+  },
+  "examples": {
+    "operations": [
+      "anonymous_part_drop",
+      [
+        3,
+        0
+      ]
+    ],
+    "inside operation": [
+      "anonymous_part_drop",
+      [
+        3,
+        8,
+        11
+      ]
+    ],
+    "plain event": [
+      "anonymous_part_drop",
+      [
+        "String::new>t.0@L4:arrow:move",
+        3,
+        {
+          "Access": {
+            "at": 2,
+            "index": 0
+          }
+        }
+      ]
+    ],
+    "statement state": [
+      "anonymous_part_drop",
+      [
+        "t@L4-5:line:partial_privilege",
+        3,
+        5,
+        {
+          "Before": 19
+        }
+      ]
+    ],
+    "exit to gap": [
+      "anonymous_types",
+      [
+        14,
+        0
+      ]
+    ],
+    "visible end": [
+      "anonymous_types",
+      [
+        "s>a.0@L10:arrow:static_die",
+        14,
+        0
+      ]
+    ],
+    "exit to no gap": [
+      "argument_of_failing_operation",
+      [
+        5,
+        0
+      ]
+    ],
+    "possible event": [
+      "argument_of_failing_operation",
+      [
+        "s@b6_p3>drop@L17:arrow:move",
+        6,
+        {
+          "Access": {
+            "at": 8,
+            "index": 1
+          }
+        }
+      ]
+    ],
+    "partial join": [
+      "body_selection",
+      [
+        12,
+        7,
+        32
+      ]
+    ],
+    "resumed operands": [
+      "guard_exit_selection",
+      [
+        10,
+        14,
+        17,
+        9
+      ]
+    ],
+    "through live operand": [
+      "guard_exit_selection",
+      [
+        10,
+        14,
+        33
+      ]
+    ]
+  }
+}

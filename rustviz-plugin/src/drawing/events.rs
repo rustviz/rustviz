@@ -158,7 +158,19 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
 
 fn received(t:&Table,e:&mut Entry) {
     for &supply in t.routes.suppliers(e.at,e.slot) {
-        e.event(t,Event::Store(receipt(t,e.slot,supply)));
+        let mut site=e.site(t);
+        // A store shared by several suppliers retains each expression.
+        // A constant in the aggregate itself already has its field span.
+        let at=match supply {
+            Supplier::Call(n)|Supplier::Literal(n)|Supplier::Reference(n)=>n,
+            Supplier::Operand(i)=>i.at,
+            Supplier::InPlace=>e.at,
+        };
+        if at!=e.at {
+            let span=t.steps[at].invocation().map_or(t.source.sites[at].span,|f|f.expression);
+            site.piece=t.source.piece(span,false);
+        }
+        e.facts.push(event(t,site,Event::Store(receipt(t,e.slot,supply))));
     }
 }
 

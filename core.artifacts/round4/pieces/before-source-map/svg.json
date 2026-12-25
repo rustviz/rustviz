@@ -1,0 +1,48 @@
+{
+  "counts": {
+    "bad.lost-line": 8,
+    "bad.state-identity": 32354,
+    "elements.arrow": 48142,
+    "elements.bracket": 10926,
+    "elements.call": 20914,
+    "elements.dot": 111691,
+    "elements.fn": 19149,
+    "elements.line": 97090,
+    "inside-expression": 16720,
+    "inside-strand": 898,
+    "raw.bracket-count": 898,
+    "raw.no-text-bracket": 898,
+    "raw.no-text-line": 16720,
+    "raw.silent-bracket": 898,
+    "raw.silent-line": 16720,
+    "raw.states": 16720,
+    "verified.guard-companion": 2,
+    "verified.guard-start": 277,
+    "wanted.arrow": 48637,
+    "wanted.bracket": 10926,
+    "wanted.call": 21479,
+    "wanted.dot": 154980,
+    "wanted.fn": 19149,
+    "wanted.line": 185916
+  },
+  "examples": {
+    "lost-line": [
+      "edition2024__progen_1968_6607_stored_borrow_before_closure_move",
+      [
+        "line",
+        3,
+        "{\"Column\":1}",
+        "{\"Line\":[1,{\"Before\":39}]}"
+      ]
+    ],
+    "state-identity": [
+      "adapter_loops_on_mut_1066",
+      "i@b9_p0@L14-16:line:partial_privilege"
+    ]
+  },
+  "files": 4706,
+  "programs": {
+    "lost-line": 5,
+    "state-identity": 4295
+  }
+}

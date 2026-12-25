@@ -91,12 +91,22 @@ def audit(page):
         inside=None
         if k=='line':
             if len(claims)!=1:counts['raw.states']+=1
-            if len(parts)==1 and len(parts[0][1]['causes'])==1:
+            if len(parts)==1 and parts[0][1]['causes']:
                 body,part=parts[0]
-                cause=part['causes'][0]
-                state=cause['data'].get('State')
-                if state is None or 'Line' not in cause['fact']:miss('untyped-state',mid)
-                elif isinstance(state,dict):inside=state.get('Inside')
+                a,b=mark['rows']
+                cursor=a
+                for cause in part['causes']:
+                    state=cause['data'].get('State')
+                    if state is None or 'Line' not in cause['fact']:miss('untyped-state',mid)
+                    elif isinstance(state,dict):inside=state.get('Inside')
+                    # Exactly one state on the entire stretch. Even two
+                    # identical slots must justify their separate rows.
+                    x,y=cause.get('interval',(a,b))
+                    if (x!=cursor or y<=x or y>b or
+                            cause['data']!=part['causes'][0]['data']):
+                        miss('state-identity',mid)
+                    cursor=y
+                if cursor!=b:miss('state-identity',mid)
             else:miss('state-identity',mid)
         if k=='bracket':
             if len(claims)!=1:counts['raw.bracket-count']+=1
@@ -185,7 +195,10 @@ def audit(page):
         for body,reason in parts:
             reasons=reason['causes']
             if not reasons: miss('empty-'+k,mid)
-            for fact in set(identify(c['fact']) for c in reasons):
+            # The expected line inventory above counts occurrences,
+            # including adjacent uses of the *same* MIR location.
+            facts=[identify(c['fact']) for c in reasons]
+            for fact in (facts if k=='line' else set(facts)):
                 actual[(k,body,*sides,fact)]+=1
     for delta,kind in ((expected-actual,'lost-'),(actual-expected,'extra-')):
         for key,n in delta.items():

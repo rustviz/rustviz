@@ -102,12 +102,45 @@ pub struct Caption(Vec<Explanation>);
 struct Explanation {
     #[serde(flatten)]
     sentence:Sentence,
+    /// Positions in the input stream. They stay meaningful when
+    /// equal claims have been collected into one explanation.
+    #[serde(skip)]
+    inputs:Vec<usize>,
+    #[serde(skip)]
+    consequence:bool,
     /// Further evidence for the same sentence. The receiver, names or
     /// loan ids can be different without changing what the reader sees.
     #[serde(skip_serializing_if="Vec::is_empty")]
     also:Vec<Claim>,
 }
+/// A claim and its immediate consequence. The words layer never
+/// needs to know how its input positions map to source code.
+#[derive(Debug,PartialEq,Eq)]
+pub struct Bullet {
+    pub heading:Option<&'static str>,
+    pub text:String,
+    pub inputs:Vec<usize>,
+}
 impl Caption {
+    pub fn bullets(&self)->Vec<Bullet> {
+        let mut result=Vec::<Bullet>::new();
+        for e in &self.0 {
+            let heading=e.sentence.when.map(|w|w.words().trim_end_matches(", "));
+            let text=crate::claim::print([&Sentence {when:None,..e.sentence.clone()}]);
+            if e.consequence {
+                if let Some(prior)=result.iter_mut().rev().find(|b| b.heading==heading &&
+                    b.inputs.iter().any(|i|e.inputs.contains(i))) {
+                    prior.text.push(' ');
+                    prior.text.push_str(&text);
+                    for &i in &e.inputs {if !prior.inputs.contains(&i) {prior.inputs.push(i);}}
+                    continue;
+                }
+            }
+            result.push(Bullet {heading,text,inputs:e.inputs.clone()});
+        }
+        result
+    }
+
     pub fn words(&self) -> String { crate::claim::print(self.0.iter().map(|s|&s.sentence)) }
     pub fn wordings(&self) -> impl Iterator<Item=Wording> + '_ {self.0.iter().map(|s|s.sentence.claim.wording(s.sentence.may))}
     pub fn is_empty(&self) -> bool {self.0.is_empty()}
@@ -139,79 +172,130 @@ fn subjects(mut sentence: Sentence)->impl Iterator<Item=Sentence> {
     }))
 }
 
+/// Two exits from a scope can share a mark. They can share a bullet
+/// only when they agree about what happened to the value as well.
+struct Statement {
+    first: Explanation,
+    outcome: Option<Explanation>,
+}
+impl Statement {
+    fn same_wording(&self, other:&Self) -> bool {
+        self.first.consequence == other.first.consequence &&
+        self.first.sentence.same_wording(&other.first.sentence) &&
+        match (&self.outcome,&other.outcome) {
+            (None,None)=>true,
+            (Some(a),Some(b))=>a.sentence.same_wording(&b.sentence),
+            _=>false,
+        }
+    }
+
+    fn merge(&mut self, other:Self) {
+        self.first.merge(other.first);
+        if let (Some(a),Some(b))=(&mut self.outcome,other.outcome) { a.merge(b); }
+    }
+}
+
 #[derive(Default)]
 struct Group {
-    facts: Vec<Sentence>,
-    limits: Vec<(usize,Sentence)>,
+    facts:Vec<Statement>,
+    limits:Vec<(usize,Explanation)>,
+}
+impl Explanation {
+    fn of(sentence:Sentence,index:usize,consequence:bool)->Self {
+        Self {sentence,inputs:vec![index],consequence,also:vec![]}
+    }
+
+    fn include(&mut self,index:usize) {
+        if !self.inputs.contains(&index) {self.inputs.push(index);}
+    }
+
+    fn merge(&mut self,other:Self) {
+        for i in other.inputs {self.include(i);}
+        let claim=other.sentence.claim;
+        if self.sentence.claim!=claim && !self.also.contains(&claim) {self.also.push(claim);}
+    }
 }
 impl Group {
-    fn record(&mut self,sentence:Sentence) -> usize {
+    fn record(&mut self,sentence:Sentence,index:usize) -> usize {
         if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
-            for (i,s) in self.facts.iter_mut().enumerate() {
+            for (i,item) in self.facts.iter_mut().enumerate() {
+                let s=&mut item.first.sentence;
                 let Claim::BorrowEnds {last:k,loans:to,branch:b}=&mut s.claim else {continue};
                 if s.may!=sentence.may || k!=last || b!=branch || to.how()!=loans.how() {continue;}
                 if s.may && to.names()!=loans.names() {continue;}
-                for loan in loans.iter() {
-                    to.push(loan.clone());
-                }
+                for loan in loans.iter() { to.push(loan.clone()); }
+                item.first.include(index);
                 return i;
             }
         }
-        if let Some(i)=self.facts.iter().position(|s|s==&sentence) {return i;}
-        self.facts.push(sentence);
+        if let Some(i)=self.facts.iter().position(|e|e.outcome.is_none() && e.first.sentence==sentence) {
+            self.facts[i].first.include(index);
+            return i;
+        }
+        self.facts.push(Statement { first:Explanation::of(sentence,index,false), outcome:None });
         self.facts.len()-1
     }
 
-    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>) {
+    fn add(&mut self,sentence:Sentence,limit:Option<&Lending>,index:usize) {
         let mut i=0;
-        for s in subjects(sentence) { i=self.record(s); }
+        for s in subjects(sentence) {i=self.record(s,index);}
         if let Some(limit)=limit {
             for next in subjects(Sentence::from(borrowed(limit.clone()))) {
-            if let Some((at,_))=self.limits.iter_mut().find(|(_,s)|*s==next) {
-                *at=(*at).max(i);
-            } else {
-                self.limits.push((i,next));
-            }
+                if let Some((at,e))=self.limits.iter_mut().find(|(_,e)|e.sentence==next) {
+                    *at=(*at).max(i);
+                    e.include(index);
+                } else {self.limits.push((i,Explanation::of(next,index,true)));}
             }
         }
     }
 
-    fn ordered(mut self)->Vec<Sentence> {
+    fn ordered(mut self)->Vec<Statement> {
         self.limits.sort_by_key(|(i,_)|*i);
-        for (i,s) in self.limits.into_iter().rev() {self.facts.insert(i+1,s);}
+        for (i,first) in self.limits.into_iter().rev() {
+            self.facts.insert(i+1,Statement { first, outcome:None });
+        }
         self.facts
     }
+}
+
+fn outcome<A>(fact:&Fact<A>) -> Option<Sentence> {
+    let Fact::Event {what:Event::Leaves {noun,part,then,..},when,may}=fact else {return None};
+    let claim=match then {
+        ScopeDrop::None|ScopeDrop::Partial{..}=>return None,
+        ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
+        ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere {noun:noun.clone()},
+        ScopeDrop::Moved {lines}=>match part {
+            Some(what)=>Claim::PartMoved {what:what.clone(),lines:lines.as_slice().to_vec()},
+            None=>Claim::ItMovedOut {noun:noun.clone(),lines:lines.as_slice().to_vec()},
+        },
+    };
+    Some(Sentence {when:*when,may:may.possible(),claim})
 }
 
 pub fn with_limits<'a,A:Clone+'a>(
     facts:impl Iterator<Item=(&'a Fact<A>,Option<&'a Lending>)>
 ) -> Caption {
     let mut groups:Vec<Group>=vec![];
-    for (fact,limit) in facts {
+    for (index,(fact,limit)) in facts.enumerate() {
         let Some(sentence)=say(fact) else {continue};
-        let n=groups.iter().position(|g|g.facts[0].when==sentence.when)
+        let n=groups.iter().position(|g|g.facts[0].first.sentence.when==sentence.when)
             .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
-        groups[n].add(sentence,limit);
-        if let Fact::Event {what:Event::Leaves {noun,part,then,..},when,may}=fact {
-            let claim=match then {
-                ScopeDrop::None|ScopeDrop::Partial{..}=>continue,
-                ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
-                ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere {noun:noun.clone()},
-                ScopeDrop::Moved {lines}=>match part {
-                    Some(what)=>Claim::PartMoved {what:what.clone(),lines:lines.as_slice().to_vec()},
-                    None=>Claim::ItMovedOut {noun:noun.clone(),lines:lines.as_slice().to_vec()},
-                },
-            };
-            groups[n].add(Sentence {when:*when,may:may.possible(),claim},None);
+        if let Some(then)=outcome(fact) {
+            groups[n].facts.push(Statement {
+                first:Explanation::of(sentence,index,false),
+                outcome:Some(Explanation::of(then,index,true)),
+            });
+        } else {
+            groups[n].add(sentence,limit,index);
         }
     }
-    let mut ordered=Vec::<Explanation>::new();
-    for sentence in groups.into_iter().flat_map(Group::ordered) {
-        if let Some(s)=ordered.iter_mut().find(|s|s.sentence.same_wording(&sentence)) {
-            if s.sentence.claim!=sentence.claim && !s.also.contains(&sentence.claim) {s.also.push(sentence.claim);}
-        } else {ordered.push(Explanation{sentence,also:vec![]});}
+    let mut ordered=Vec::<Statement>::new();
+    for item in groups.into_iter().flat_map(Group::ordered) {
+        if let Some(s)=ordered.iter_mut().find(|s|s.same_wording(&item)) {
+            s.merge(item);
+        } else {ordered.push(item);}
     }
-    Caption(ordered)
+    Caption(ordered.into_iter().flat_map(|s|std::iter::once(s.first).chain(s.outcome)).collect())
 }
 
 #[cfg(test)]

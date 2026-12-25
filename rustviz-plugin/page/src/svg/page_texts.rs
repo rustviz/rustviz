@@ -18,15 +18,20 @@ impl Texts {
 }
 
 // Attributes carry HTML inside XML. Only a complete caption reaches the page.
-fn hover(out:&mut String, caption:&Caption) {
+fn hover(out:&mut String, text:&str) {
     out.push_str("data-tooltip-text=\"");
-    out.push_str(&super::names::escape_tooltip_name(&caption.words()));
+    out.push_str(&super::names::escape_tooltip_name(text).replace('\n',"&#10;"));
     out.push('"');
 }
 
 const SLOT: &str = "data-rv-hover=\"";
 
-pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
+#[cfg(test)]
+fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
+    put_at(svg, marks, texts, None)
+}
+
+pub(crate) fn put_at(svg: &str, marks: &Marks, texts: &Texts, source: Option<&super::pieces::Written<'_>>) -> String {
     let of: HashMap<&str, usize> = marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect();
     let mut out = String::with_capacity(svg.len() * 2);
     let mut rest = svg;
@@ -42,13 +47,20 @@ pub(crate) fn put(svg: &str, marks: &Marks, texts: &Texts) -> String {
             of.get(id.as_str()).or_else(|| of.get(id.rsplit_once('/')?.0)).copied()
         });
         let Some((from,to))=value(SLOT) else {out.push_str(tag);continue};
-        let caption=&texts.of[mark.expect("data-rv-id")];
+        let i=mark.expect("data-rv-id");
+        let caption=&texts.of[i];
         let start=&tag[..from-SLOT.len()];
         if caption.is_empty() {
             out.push_str(start.replace("tooltip-trigger", "").replacen(' ', " pointer-events=\"none\" ", 1).trim_end());
         } else {
             out.push_str(start);
-            hover(&mut out,caption);
+            if let Some(written) = source {
+                let (text,details) = written.explain(&marks.list[i],caption);
+                details.attribute(&mut out);
+                hover(&mut out,&text);
+            } else {
+                hover(&mut out,&caption.words());
+            }
         }
         out.push_str(&tag[to+1..]);
     }

@@ -9,6 +9,36 @@ pub(crate) use rustviz_page::plan::{Arrow,End,Following,Line,Mark,Picture,Sectio
 use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
 
+/// Like a header, a closure's border explains a declaration. It
+/// belongs to the inline body even when two frames share one border.
+pub(crate) fn closure_frame(t:&Table)->Result<Option<rustviz_page::plan::Frame>,Incomplete> {
+    use rustviz_words::{Rule,ClosureBody,Name};
+    let Some(frame)=&t.source.frame else {return Ok(None)};
+    let by=match &frame.body {
+        ClosureBody::Named(name)=>name.clone(),
+        _=>Name::closure(),
+    };
+    let mut mark=Mark::default();
+    let mut add=|key,span,rule| {
+        let mut site=evidence(t,key,0,None);
+        site.piece=t.source.piece(span,false);
+        site.row=frame.first;
+        mark.causes.push(Reason {site,data:Fact::Rule(rule)});
+    };
+    add(Key::Closure,frame.span,Rule::Body(frame.body.clone()));
+    for (i,c) in frame.captures.iter().enumerate() {
+        if c.subjects.is_empty() {return Err(Incomplete::Capture(i))}
+        for (n,(place,span)) in c.subjects.iter().enumerate() {
+            add(Key::Capture(i,n),*span,Rule::Capture {by:by.clone(),place:place.clone(),mode:c.mode});
+        }
+    }
+    let label=match &frame.body {
+        ClosureBody::Named(c)=>c.text.clone(),
+        _=>"closure".into(),
+    };
+    Ok(Some(rustviz_page::plan::Frame {first:frame.first,last:frame.last,label,mark}))
+}
+
 #[derive(Clone)]
 pub(super) struct GapAnswer {
     pub status:rustviz_words::State,
@@ -223,6 +253,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
 
 #[derive(Debug,Serialize)]
 pub(crate) enum Incomplete {
+    Capture(usize),
     Endpoint {key:Key,tip:Tip},
     ScopeChoice([Point;2]),
     Drop(UnprovedDrop),

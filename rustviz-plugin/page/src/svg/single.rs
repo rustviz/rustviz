@@ -124,13 +124,19 @@ mod tests {
             let body=test_body(index,name);
             use rustviz_words::{Fact,Event,Passage,Method,Located,To};
             let site=drawing::Evidence { fact:drawing::Key::Access(crate::plan::Input {at:0,index:0}),
-                at:0,way:None,arms:vec![],row:1,jump:None };
+                at:0,way:None,arms:vec![],row:1,jump:None,piece:None,sign:None,interval:None };
             let reason=drawing::Reason {site,data:Fact::Event {when:None,may:rustviz_words::Certainty::Certain,what:Event::Transfer(
                 Passage::Give {from:Located::new(drawing::Tip::Column(1,0),"v".into()),
                     to:Located::new(drawing::Tip::Call(0),To::Into(rustviz_words::Callee::written("drop",0..4).unwrap())),method:Method::Move})}};
             Identity::of(body.0,&drawing::Mark { causes:vec![reason],..Default::default() })
         };
         let (a,b)=(effect(1,"first"),effect(2,"second"));
+        let mut quiet=a.clone();
+        let mark=&mut quiet.parts[0].1;
+        mark.omitted.insert(mark.causes[0].fact);
+        assert!(Identity::merge([quiet.clone(),quiet.clone()]).text().is_empty());
+        assert_eq!(Identity::merge([quiet.clone(),a.clone()]).text().words(),a.text().words());
+        assert_eq!(Identity::merge([a.clone(),quiet]).text().words(),a.text().words());
         let both=Identity::merge([a,b.clone(),b]);
         assert_eq!(both.parts.iter().map(|(id,m)|(*id,m.causes.len())).collect::<Vec<_>>(),[(1,1),(2,1)]);
     }

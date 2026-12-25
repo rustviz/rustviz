@@ -112,6 +112,76 @@ impl Variable {
     }
 }
 
+pub(crate) struct Capture {
+    name:Name,
+    pub mode:rustviz_words::Captured,
+    pub subjects:Vec<(Name,Span)>,
+    label:String,
+    fields:Vec<usize>,
+}
+
+/// Use the actual projected HIR place. The debug spelling joins
+/// fields with two underscores and loses the dereferences.
+fn describe_capture<'tcx>(tcx:TyCtxt<'tcx>,names_in_body:&names::BindingNameCache,
+                          upvar:&ty::CapturedPlace<'tcx>,ty:&Type)->Capture {
+    use rustviz_words::{Captured,Method};
+    let root=upvar.get_root_variable();
+    let heading=names_in_body.binding_name(&tcx,root);
+    let mut text=Name::from(super::names::display_text(&heading));
+    let mut label=tcx.hir_name(root).to_string();
+    let place=&upvar.place;
+    // Rust field access auto-dereferences the base. Only
+    // dereferences following the last field name the referent.
+    let mut fields=vec![];
+    let mut tail=0;
+    for (i,p) in place.projections.iter().enumerate() {
+        use rustc_middle::hir::place::ProjectionKind::*;
+        match p.kind {
+            Field(index, variant) => {
+                fields.push(index.index());
+                let field=match *place.ty_before_projection(i).kind() {
+                    ty::Adt(def,_) => names::member(tcx,&def.variant(variant).fields[index]),
+                    ty::Tuple(_) => index.index().to_string(),
+                    _ => unreachable!(),
+                };
+                label.push('.');
+                label.push_str(&field);
+                text.text.push('.');
+                text.text.push_str(&field);
+                tail=i+1;
+            }
+            Deref | OpaqueCast | UnwrapUnsafeBinder => {}
+            Index | Subslice => unreachable!(),
+        }
+    }
+    let mut depth=0;
+    for (i,p) in place.projections.iter().enumerate().skip(tail) {
+        if p.kind!=rustc_middle::hir::place::ProjectionKind::Deref {continue}
+        if place.ty_before_projection(i).is_box() {
+            for _ in 0..depth {text=text.pointed_to();}
+            text=text.inside();
+            depth=0;
+        } else {depth+=1;}
+    }
+    if depth>1 && ty.reference.is_none() {
+        text=text.transitively_pointed_to();
+    } else {
+        for _ in 0..depth {text=text.pointed_to();}
+    }
+    text.var=Some(label.clone());
+    let mode=match upvar.info.capture_kind {
+        ty::UpvarCapture::ByRef(ty::BorrowKind::Immutable)=>Captured::Reference(How::Shared),
+        ty::UpvarCapture::ByRef(_)=>Captured::Reference(How::Mutable),
+        ty::UpvarCapture::ByUse|ty::UpvarCapture::ByValue=>
+            Captured::Value(if ty.copy {Method::Copy} else {Method::Move}),
+    };
+    let subjects=match upvar.info.capture_kind {
+        ty::UpvarCapture::ByRef(ty::BorrowKind::UniqueImmutable)=>vec![],
+        _=>vec![(text.clone(),upvar.get_path_span(tcx))],
+    };
+    Capture {name:text,mode,label,fields,subjects}
+}
+
 pub(super) struct Places<'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'tcx Body<'tcx>,
@@ -305,7 +375,8 @@ fn describe<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ty: Ty<'tcx>) -> Type {
 
 impl<'tcx> Places<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>, syntax:&mut source::Surface<'tcx>,
-               names_in_body:&super::names::BindingNameCache) -> Self {
+               sources:&Sources<'tcx>) -> Self {
+        let names_in_body=&sources.names;
         let mut p = Self { tcx, body, raw: vec![], vars: vec![], slots: Default::default(), paths: Default::default(), statics: Default::default(), types: Default::default() };
         let mut names = BTreeMap::new();
         let mut captures = Vec::new();
@@ -361,80 +432,51 @@ impl<'tcx> Places<'tcx> {
         // environment alone says nothing about the mutability of a binding
         // in it. The checker tests both (MirBorrowckCtxt::is_mutable).
         let upvars = tcx.closure_captures(body.source.def_id().expect_local());
+        // Debug records link a captured name to a local. Only
+        // closure_captures enumerates every captured place.
+        syntax.captures=upvars.iter().map(|upvar| {
+            let ty=p.ty(upvar.place.ty());
+            describe_capture(tcx,names_in_body,upvar,&ty)
+        }).collect();
         for (q,label) in captures {
             if p.vars[q.local.index()].storage != Storage::Capture { continue; }
             let id = p.intern(q);
             let v = &mut p.vars[id];
-            let (label,text)=if let Some(upvar) = q.projection.iter().find_map(|part| match part {
-                Projection::Field(i, _) => upvars.get(i.index()),
+            let (label,text)=if let Some(field) = q.projection.iter().find_map(|part| match part {
+                Projection::Field(i, _) if i.index()<upvars.len() => Some(i.index()),
                 _ => None,
             }) {
+                let upvar=upvars[field];
                 let mutable = upvar.mutability.is_mut();
                 v.writable &= mutable;
                 v.binding = upvar.place.projections.is_empty().then_some(
                     if mutable { Binding::Mutable { used:None } } else { Binding::Fixed }
                 );
-                v.capture=match upvar.info.capture_kind {
-                    ty::UpvarCapture::ByRef(ty::BorrowKind::Immutable)=>Some(How::Shared),
-                    ty::UpvarCapture::ByRef(_)=>Some(How::Mutable),
-                    ty::UpvarCapture::ByUse|ty::UpvarCapture::ByValue=>None,
+                v.capture=match syntax.captures[field].mode {
+                    rustviz_words::Captured::Reference(how)=>Some(how),
+                    rustviz_words::Captured::Value(_)=>None,
                 };
-                // Debug info joins captured fields with two underscores.
-                // The projected HIR place keeps the actual field names.
                 let root=upvar.get_root_variable();
                 if names_in_body.binding_names(&tcx,root.owner).forwarded.get(&root)
                     .is_some_and(|&target|syntax.forward(id,target)) {continue}
-                let heading=names_in_body.binding_name(&tcx,root);
-                let mut text=v.name.clone();
-                text.text=super::names::display_text(&heading);
-                let mut label=tcx.hir_name(root).to_string();
-                let place=&upvar.place;
-                // Rust field access auto-dereferences the base. Only
-                // dereferences following the last field name the referent.
-                let mut fields=vec![];
-                let mut tail=0;
-                for (i,p) in place.projections.iter().enumerate() {
-                    use rustc_middle::hir::place::ProjectionKind::*;
-                    match p.kind {
-                        Field(index, variant) => {
-                            fields.push(index.index());
-                            let field=match *place.ty_before_projection(i).kind() {
-                                ty::Adt(def,_) => names::member(tcx,&def.variant(variant).fields[index]),
-                                ty::Tuple(_) => index.index().to_string(),
-                                _ => unreachable!(),
-                            };
-                            label.push('.');
-                            label.push_str(&field);
-                            text.text.push('.');
-                            text.text.push_str(&field);
-                            tail=i+1;
-                        }
-                        Deref | OpaqueCast | UnwrapUnsafeBinder => {}
-                        Index | Subslice => unreachable!(),
-                    }
-                }
-                let mut depth=0;
-                for (i,p) in place.projections.iter().enumerate().skip(tail) {
-                    if p.kind!=rustc_middle::hir::place::ProjectionKind::Deref {continue}
-                    if place.ty_before_projection(i).is_box() {
-                        for _ in 0..depth {text=text.pointed_to();}
-                        text=text.inside();
-                        depth=0;
-                    } else {depth+=1;}
-                }
-                if depth>1 && v.ty.reference.is_none() {
-                    text=text.transitively_pointed_to();
-                } else {
-                    for _ in 0..depth {text=text.pointed_to();}
-                }
-                syntax.tokens.capture(id,root,fields);
-                (label,text.text)
+                let described=&syntax.captures[field];
+                syntax.tokens.capture(id,root,described.fields.clone());
+                (described.label.clone(),described.name.text.clone())
             } else {(label.clone(),label)};
             v.captured=Some(id);
             v.name.text=text;
             v.label=label.clone();
             v.name.var=Some(label);
             v.field=false;
+        }
+        // A unique capture of a fixed binding writes through the
+        // reference. The environment field may cover several referents.
+        for (i,c) in syntax.captures.iter_mut().enumerate() {
+            if !c.subjects.is_empty() {continue}
+            for u in sources.writes.of(tcx,body.source.def_id().expect_local()).iter().filter(|u|u.field==i) {
+                let slot=p.intern(u.place);
+                c.subjects.push((p.vars[slot].name.clone(),u.span));
+            }
         }
         syntax.headings(&mut p.vars,names_in_body);
         p

@@ -73,6 +73,8 @@ replay.stages = {
         "previous",
         "nested cleanup, written ends and the last use of each reference",
     ],
+    "fields": ["previous", "write and release each field"],
+    "pieces": ["previous", "source pieces, closure borders and continuous stretches"],
     "word": ["previous", "written operation"],
 }[step]
 

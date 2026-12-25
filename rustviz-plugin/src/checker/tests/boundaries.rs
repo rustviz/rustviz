@@ -1598,6 +1598,26 @@ fn two_breaks_visit_one_drop_and_each_return_can_be_checked() {
     });
 }
 
+// The call evaluates the new String into a temporary. On normal
+// return the Drop of the old s leads directly to the store of the new
+// s. In the written assignment the left side precedes the call.
+fn replacement_first(t:&Table,mark:&rustviz_page::plan::Mark,want:usize) {
+    use rustviz_words::{Destruction,Event,Fact};
+    let mut seen=0;
+    for drop in mark.causes.iter().filter(|r|matches!(r.data,
+        Fact::Event {what:Event::Destruction(Destruction::Old{..}),..})) {
+        let [e]=t.graph.nodes[drop.at].after[..] else {panic!("replacement exit")};
+        let at=t.graph.edges[e].to;
+        assert_eq!(t.steps[at].dest(),Some(var(t,"s")));
+        let store=mark.causes.iter().find(|r|r.at==at && matches!(r.data,
+            Fact::Event {what:Event::Store(_),..})).unwrap();
+        let (lhs,rhs)=(drop.piece.unwrap(),store.piece.unwrap());
+        assert!(lhs.0<rhs.0 && lhs.1==rhs.1);
+        seen+=1;
+    }
+    assert_eq!(seen,want);
+}
+
 #[test]
 fn a_selected_replacement_can_still_find_no_old_value() {
     use rustviz_words::{Destruction,Event,Fact,Frequency};
@@ -1609,7 +1629,8 @@ fn a_selected_replacement_can_still_find_no_old_value() {
                 frequency:Frequency::Conditional(_),..}),..}))).unwrap();
         let proof=mark.causes.iter().flat_map(|r|r.data.forks()).next().unwrap();
         assert_ne!(proof.along[0],proof.along[1]);
-        assert_eq!(mark.text().words(),"String::new moves a String into s. If s still owns a String, that is dropped here.");
+        replacement_first(t,mark,1);
+        assert_eq!(mark.text().words(),"If s still owns a String, that is dropped here. String::new moves a String into s.");
     });
 }
 
@@ -1635,7 +1656,8 @@ fn two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment() {
             else {panic!("{writes:?}")};
         assert!(a<b && first!=second);
         assert_ne!(proof.along[0],proof.along[1]);
-        assert_eq!(mark.text().words(),"String::new moves a String into s. String::from moves a String into s. If s still owns a String, that is dropped here. The String that s owned is dropped here.");
+        replacement_first(t,mark,2);
+        assert_eq!(mark.text().words(),"If s still owns a String, that is dropped here. String::new moves a String into s. The String that s owned is dropped here. String::from moves a String into s.");
     });
 }
 
@@ -3381,6 +3403,102 @@ fn a_literal_can_reach_the_same_field_as_a_call_result() {
         }));
         for l in tail.lines.iter().flatten().chain(tail.strand.iter().map(|s|&s.line)) {
             assert!(!l.mark().text().words().contains("that borrows x"));
+        }
+    });
+}
+
+#[test]
+fn closure_border_uses_the_declared_body_and_the_captured_places() {
+    for (fixture,words) in [
+        ("book/c13_03_fnmut_counter",
+            "The body of the closure inc. inc captures count by mutable reference."),
+        ("book/c13_06_iter_map_collect","The body of the closure passed to map."),
+        ("rare/captured_referent",
+            "The body of the closure edit. edit captures what r points to by mutable reference."),
+        ("closure_move_multi",
+            "The body of the closure f. f captures s by value, so s moves into f. f captures t by value, so t moves into f."),
+    ] {
+        in_body(fixture,"main::{closure#0}",move |t| {
+            let mark=crate::drawing::closure_frame(t).unwrap().unwrap().mark;
+            assert_eq!(mark.text().words(),words);
+            assert_eq!(mark.causes.len(),mark.text().bullets().len());
+            for c in &mark.causes {assert!(c.site.piece.is_some(),"{fixture}")};
+        });
+    }
+}
+
+#[test]
+fn two_writes_through_one_fixed_capture_have_their_own_places_and_pieces() {
+    in_body("rare/exclusive_capture_fields","main::{closure#0}",|t| {
+        let mark=crate::drawing::closure_frame(t).unwrap().unwrap().mark;
+        assert_eq!(mark.text().words(),
+            "The body of the closure edit. edit captures what h.left points to by mutable reference. edit captures what h.right points to by mutable reference.");
+        let pieces=mark.causes.iter().map(|c|c.site.piece.unwrap()).collect::<Vec<_>>();
+        let bullets=mark.text().bullets();
+        assert_eq!(bullets.len(),3);
+        assert_eq!(pieces.len(),3);
+        assert_ne!(pieces[1],pieces[2]);
+        assert_ne!(bullets[1].inputs,bullets[2].inputs);
+    })
+}
+
+#[test]
+fn the_guarded_receipt_is_read_in_source_order_without_moving_the_use() {
+    let path="inline/scope_conditions_a_guard_can_leave_the_payload_in_place";
+    in_body(path,"f",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let column=picture.columns.iter().find(|c|c.slot==var(t,"s")).unwrap();
+        let dot=column.dots.iter().find(|m|m.text().words().contains("is_empty")).unwrap();
+        let caption=dot.text();
+        let bullets=caption.bullets();
+        assert_eq!(bullets.len(),4);
+        assert_eq!(bullets[0].text,"The value inside Some moves into s.");
+        assert_eq!(bullets[1].text,"is_empty borrows s immutably until it returns.");
+        assert_eq!(bullets[2].text,"len borrows s immutably until it returns.");
+        assert_eq!(bullets[3].text,"s goes out of scope. The String it owns is dropped here.");
+        let program=include_str!("../../../tests/inline/scope_conditions_a_guard_can_leave_the_payload_in_place.rs");
+        let mut written=dot.causes.iter().map(|r|{
+            let p=r.site.piece.unwrap();
+            &program[p.0..p.1]
+        }).collect::<Vec<_>>();
+        // In borrowck's record, matching tentatively comes before the
+        // guard and taking the String for the arm only comes after it.
+        assert!(written.contains(&"Some(s)"));
+        assert!(written.contains(&"s.is_empty()"));
+        assert!(written.contains(&"s.len()"));
+        written.dedup();
+        assert_ne!(written[0],"Some(s)");
+    });
+}
+
+#[test]
+fn separate_breaks_have_separate_scope_outcomes_on_the_same_dot() {
+    with("loop_break_several_locals",|t| {
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let program=include_str!("../../../tests/loop_break_several_locals.rs");
+        for (name,which) in [("k",0),("j",1)] {
+            let column=picture.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let dot=column.dots.iter().find(|m|m.text().words().contains("moves into r")).unwrap();
+            let bullets=dot.text().bullets();
+            assert_eq!(bullets.len(),3,"{name}: {bullets:?}");
+            let movement=format!("{name} moves into r.");
+            let empty=format!("{name} goes out of scope. Its String moved on L11, so it owns nothing to drop.");
+            let drop=format!("{name} goes out of scope. The String it owns is dropped here.");
+            let expected=if which==0 {[&movement,&empty,&drop]} else {[&drop,&movement,&empty]};
+            // The StorageDead access and elaborated cleanup both
+            // attest to each exit. Only the transfer has one witness.
+            let inputs=if which==0 {[&[0][..],&[1,2],&[3,4]]} else {[&[0,1][..],&[2],&[3,4]]};
+            for ((b,text),indices) in bullets.iter().zip(expected).zip(inputs) {
+                assert_eq!(&b.text,text);
+                assert_eq!(b.inputs,indices);
+            }
+            let mut jumps=dot.causes.iter().filter_map(|r| {
+                let p=r.site.piece.unwrap();
+                let text=&program[p.0..p.1];
+                text.starts_with("break ").then_some(text)
+            }).collect::<Vec<_>>();
+            jumps.sort();
+            assert_eq!(jumps,["break j","break j","break k","break k"]);
         }
     });
 }

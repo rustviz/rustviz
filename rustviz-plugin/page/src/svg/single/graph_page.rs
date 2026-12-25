@@ -114,6 +114,44 @@ fn events(what: &BTreeSet<String>, owns: bool) -> Vec<&'static str> {
     })).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+/// Join only consecutive parts of one lane. The drawing is allowed
+/// to change the ink at a dot independently of changing a reason.
+/// All contributing points must remain available to the page reader.
+fn stretches(c:&Shown, strokes:Vec<Stroke>)->Vec<(Stroke,drawing::Mark)> {
+    let line=|s:&Stroke|&c.lines[s.of.0][s.of.1];
+    let lane=|s:&Stroke|c.drawn.pieces[s.of.0].lane;
+    let mut sections=Vec::<(Stroke,drawing::Mark)>::new();
+    let mut ends=BTreeMap::new();
+    let mut order=strokes;
+    order.sort_by_key(|s|s.rows.0);
+    for s in order {
+        let start=(s.rows.0,lane(&s));
+        let end=(s.rows.1,lane(&s));
+        let mut mark=line(&s).mark();
+        for cause in &mut mark.causes {
+            cause.site.interval=Some((ModelRow(s.rows.0),ModelRow(s.rows.1)));
+        }
+        let prev:Option<usize>=ends.remove(&start);
+        if let Some(i)=prev {
+            let (above,why)=&mut sections[i];
+            if above.points.last()==s.points.first() &&
+                above.waits==s.waits && above.dim==s.dim && above.brush==s.brush &&
+                line(above).stretch==line(&s).stretch
+            {
+                above.points.extend(s.points.into_iter().skip(1));
+                above.inlets.extend(s.inlets);
+                above.rows.1=s.rows.1;
+                why.causes.append(&mut mark.causes);
+                ends.insert(end,i);
+                continue;
+            }
+        }
+        ends.insert(end,sections.len());
+        sections.push((s,mark));
+    }
+    sections
+}
+
 /// Draws the columns of every body and says where their dots are.
 pub(super) fn draw(rs: &mut RenderState<'_>) {
     for body in rs.bodies {
@@ -136,15 +174,19 @@ fn column(rs: &mut RenderState<'_>, body: &SingleBody, n: usize, c: &Shown) {
 
     let name = &d.name;
     let mut ink = String::new();
-    for s in strokes(d, &x, &y) {
+    let strokes=strokes(d,&x,&y);
+    // Arrow layout uses exactly the unjoined segments, in their
+    // original order, including the inlets at a meeting of paths.
+    for s in &strokes {
+        rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
+        rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
+    }
+    for (s,mark) in stretches(c,strokes) {
         let line=&c.lines[s.of.0][s.of.1];
         let interactive=!matches!(line.stretch,rustviz_words::Stretch::Inside{..});
-        let mark=line.mark();
         let kind = if d.pieces[s.of.0].lane > 0 { rv_attrs::BRANCH_LINE } else { rv_attrs::LINE };
         let rv = rs.rctx.drawing.slot(Rv::new(kind).state(&state(&s)).var_for(hash, name, &rs.rctx.column_ids).rows(place(s.rows.0), place(s.rows.1)).standing_for(Some(mark)));
         ink.push_str(&paint(&s, hash, &rv,interactive));
-        rs.strokes.extend(s.inlets.iter().map(|p|(p[0],p[1])));
-        rs.strokes.extend(s.points.windows(2).map(|w| (w[0], w[1])));
     }
     let mut rails = String::new();
     for b in brackets(d, &x, &y) {

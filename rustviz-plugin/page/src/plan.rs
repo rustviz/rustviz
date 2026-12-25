@@ -13,6 +13,7 @@ pub type Slot = usize;
 /// Source extent of an inline body, before panel rows are numbered.
 #[derive(Clone, Debug, Serialize)]
 pub struct Frame {
+    pub mark:Mark,
     pub first: usize,
     pub last: usize,
     pub label: String,
@@ -45,6 +46,8 @@ impl At {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Key {
+    Closure,
+    Capture(usize,usize),
     Strand {
         slot: Slot,
         above: usize,
@@ -82,8 +85,26 @@ pub enum What {
     Back { mutable: bool },
 }
 
+/// Byte range in the compiler's normalized input file. Rendering
+/// maps it through the same source lines as the code panel.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
+pub struct Piece(pub usize,pub usize);
+
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub struct Sign {
+    pub name:String,
+    pub token:Option<Piece>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Evidence {
+    pub piece:Option<Piece>,
+    /// The exact rows justified by this compiler position, even
+    /// when one visible stretch crosses several statement boundaries.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub interval:Option<(crate::rows::ModelRow,crate::rows::ModelRow)>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub sign:Option<Sign>,
     pub fact: Key,
     pub at: Point,
     pub way: Option<Way>,
@@ -219,8 +240,18 @@ impl Mark {
         }
         (main,exit)
     }
-    fn explained(&self) -> impl Iterator<Item=&Reason> {
-        self.causes.iter().filter(|r| !self.omitted.contains(&r.fact) && explanation(r))
+    pub(crate) fn explained(&self) -> impl Iterator<Item=&Reason> {
+        // The reader follows the written pieces. Preserve the execution
+        // order of the evidence itself and of facts on the same piece.
+        let mut facts:Vec<_>=self.causes.iter()
+            .filter(|r| !self.omitted.contains(&r.fact) && explanation(r)).collect();
+        // Leaving through a written jump happens at its end, after
+        // evaluating any operand inside it.
+        facts.sort_by_key(|r|r.piece.map_or(usize::MAX,|p|match r.data {
+            Fact::Event {what:rustviz_words::Event::Leaves {..},..} => p.1,
+            _=>p.0,
+        }));
+        facts.into_iter()
     }
     pub fn text(&self) -> Caption {
         Self::together(std::iter::once(self))

@@ -11,6 +11,9 @@ from pathlib import Path
 def inspect(pair):
     root,key=pair
     doc=json.load(gzip.open(root/'pages'/(key+'.json.gz')))
+    return inspect_document(key,doc)
+
+def inspect_document(key,doc):
     info=doc['checks']
     marks=info['marks']
     counts=Counter()
@@ -98,6 +101,20 @@ def inspect(pair):
         for body,part in item['reason']['parts']:
             if body not in tables:continue
             w,lines,incoming,leads=tables[body]
+            # One stretch can cross several statement boundaries.
+            # First prove that its compiler reasons jointly cover the
+            # entire interval, without a gap or overlap. Each reason
+            # must then explain *every* row of its own section.
+            sections=[c for c in part['causes'] if 'Line' in c['fact']]
+            if sections:
+                a,b=item['rows']
+                cursor=a
+                for c in sections:
+                    x,y=c.get('interval',(a,b))
+                    if x!=cursor or x>=y or y>b or c['data']!=sections[0]['data']:
+                        note('error line partition',[mid,body,a,b,cursor,x,y])
+                    cursor=y
+                if cursor!=b:note('error missing suffix',[mid,body,cursor,b])
             for r in part['causes']:
                 fact=r['fact'];data=r['data']
                 if 'End' in fact:
@@ -105,7 +122,7 @@ def inspect(pair):
                     if w['releases'][idx]['edge'] not in leads:note('error invisible end',[mid,body,idx])
                     else:note('visible end',[mid,body,idx])
                 if 'Line' in fact and 'Here' in data['State']:
-                    a,b=item['rows']
+                    a,b=r.get('interval',item['rows'])
                     slot,at=fact['Line']
                     if a>=b:note('error empty claim',mid)
                     for z in range(a+1,b+1):

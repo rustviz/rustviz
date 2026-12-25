@@ -1,0 +1,13 @@
+{
+  "counts": {
+    "no such run": 11,
+    "original": 56,
+    "omitted section": 56,
+    "repeated section": 56,
+    "shifted boundary": 56,
+    "different state": 56,
+    "different side": 56
+  },
+  "failures": 0,
+  "examples": []
+}

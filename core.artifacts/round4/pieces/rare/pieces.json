@@ -1,0 +1,98 @@
+{
+  "additional input": [
+    39,
+    15
+  ],
+  "arrow": [
+    717,
+    67
+  ],
+  "bracket": [
+    96,
+    29
+  ],
+  "branch_line": [
+    92,
+    19
+  ],
+  "call": [
+    179,
+    46
+  ],
+  "closure_frame": [
+    15,
+    15
+  ],
+  "disjoint out of order": [
+    2,
+    2
+  ],
+  "dot": [
+    1408,
+    67
+  ],
+  "equal at endpoint": [
+    1,
+    1
+  ],
+  "fn": [
+    246,
+    61
+  ],
+  "header": [
+    449,
+    66
+  ],
+  "items": [
+    4821,
+    67
+  ],
+  "line": [
+    859,
+    67
+  ],
+  "missing input": [
+    5,
+    1
+  ],
+  "now causes": [
+    6232,
+    67
+  ],
+  "now lines": [
+    1295,
+    67
+  ],
+  "pieces": [
+    4360,
+    67
+  ],
+  "possible Back": [
+    12,
+    6
+  ],
+  "possible Give": [
+    3,
+    1
+  ],
+  "possible Inspect": [
+    4,
+    4
+  ],
+  "possible Lend": [
+    2,
+    1
+  ],
+  "previous causes": [
+    6198,
+    67
+  ],
+  "previous lines": [
+    1923,
+    67
+  ],
+  "triggers": [
+    4061,
+    67
+  ]
+}

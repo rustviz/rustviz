@@ -1,0 +1,29 @@
+{
+  "counts": {
+    "elements.arrow": 48142,
+    "elements.bracket": 10926,
+    "elements.call": 20914,
+    "elements.dot": 111691,
+    "elements.fn": 19149,
+    "elements.line": 97090,
+    "inside-expression": 16720,
+    "inside-strand": 898,
+    "raw.bracket-count": 898,
+    "raw.no-text-bracket": 898,
+    "raw.no-text-line": 16720,
+    "raw.silent-bracket": 898,
+    "raw.silent-line": 16720,
+    "raw.states": 16720,
+    "verified.guard-companion": 2,
+    "verified.guard-start": 277,
+    "wanted.arrow": 48637,
+    "wanted.bracket": 10926,
+    "wanted.call": 21479,
+    "wanted.dot": 154980,
+    "wanted.fn": 19149,
+    "wanted.line": 185916
+  },
+  "examples": {},
+  "files": 4706,
+  "programs": {}
+}

@@ -36,7 +36,7 @@ function helpers(classname) {
             || document.querySelector('#page-wrapper');
     let tooltip = document.getElementById('svg_tooltip');
     if (!tooltip) {
-        tooltip = document.createElement('p');
+        tooltip = document.createElement('div');
         tooltip.id = 'svg_tooltip';
         // max-width + overflow-wrap let the browser wrap long
         // tooltips for us — `breakText` used to do this in JS but
@@ -118,6 +118,92 @@ function sizeToFit(object) {
 }
 
 
+// A claim carries the indices of its own source pieces. The words layer
+// has already kept each consequence with its claim and named each case.
+function showClaims(tooltip, details) {
+    const numbered = details.pieces.length > 1;
+    const multiple = details.items.length > 1;
+    tooltip.replaceChildren();
+    let heading, list;
+    for (const item of details.items) {
+        if (heading !== item.heading || !list) {
+            heading = item.heading;
+            if (heading) {
+                const title = document.createElement('strong');
+                title.style.display = 'block';
+                title.textContent = heading;
+                tooltip.append(title);
+            }
+            list = multiple ? document.createElement('ul') : tooltip;
+            if (multiple) {
+                list.style.cssText = 'margin: 0.15em 0; padding-inline-start: 1.25em; list-style: disc;';
+                tooltip.append(list);
+            }
+        }
+        const entry = multiple ? document.createElement('li') : list;
+        if (multiple) list.append(entry);
+        if (numbered && item.pieces.length) {
+            const badge = document.createElement('sup');
+            badge.style.cssText = 'font-size: 0.83em; font-weight: bold; margin-right: .35em;';
+            badge.textContent = item.pieces.join(', ');
+            entry.append(badge);
+        }
+        entry.append(item.text);
+    }
+}
+
+// Code offsets are UTF-16 positions in the displayed Rust text. SVG measures
+// the actual glyphs, including tabs, non-ASCII names and bold keywords.
+// The gutter and the initial space live outside the indexed text.
+function underlinePieces(code, pieces) {
+    const svg = (tag) => code.ownerDocument.createElementNS('http://www.w3.org/2000/svg', tag);
+    const row = new Map();
+    const annotations = svg('g');
+    annotations.classList.add('rv-pieces');
+    annotations.style.pointerEvents = 'none';
+    const labels = [];
+    for (const [i, ranges] of pieces.entries()) {
+        for (const [j, [n, from, to]] of ranges.entries()) {
+            if (!row.has(n)) {
+                const text = code.querySelector('text[data-rv-line="' + n + '"]');
+                if (!text) continue;
+                const gutter = text.querySelector('.line-number');
+                const skip = gutter ? text.firstChild.textContent.length + gutter.textContent.length : 0;
+                row.set(n, { text, skip });
+            }
+            const {text, skip} = row.get(n);
+            if (from >= to || skip + to > text.getNumberOfChars()) continue;
+            const a = text.getStartPositionOfChar(skip + from);
+            const b = text.getEndPositionOfChar(skip + to - 1);
+            const line = svg('line');
+            line.setAttribute('class', 'code emph');
+            line.setAttribute('data-rv-piece', i + 1);
+            line.setAttribute('x1', a.x);
+            line.setAttribute('x2', b.x);
+            line.setAttribute('y1', a.y + 4);
+            line.setAttribute('y2', a.y + 4);
+            line.setAttribute('stroke-width', 2);
+            annotations.append(line);
+            if (pieces.length > 1 && j === 0) labels.push({number: i + 1, x: a.x, y: a.y});
+        }
+    }
+    // If two spans start at the same character, keep both numbers readable.
+    labels.sort((a, b) => a.y - b.y || a.x - b.x);
+    let previousY, next;
+    for (const {number, x, y} of labels) {
+        const badge = svg('text');
+        const start = previousY === y ? Math.max(x, next) : x;
+        badge.setAttribute('x', start);
+        badge.setAttribute('y', y + 14);
+        badge.style.cssText = 'fill: var(--rv-underline, currentColor); font: bold 10px sans-serif;';
+        badge.textContent = number;
+        annotations.append(badge);
+        previousY = y;
+        next = start + String(number).length * 7 + 2;
+    }
+    code.append(annotations);
+}
+
 function displayTooltip(tooltip, classname) {
     let tl_obj = document.getElementsByClassName(classname)[1];
     let tl_svg = panelRoot(tl_obj);
@@ -126,7 +212,16 @@ function displayTooltip(tooltip, classname) {
     let shared = textsOfOneSpot(triggers);
     giveSignsRoom(tl_svg);
 
-    var time_start = null;
+    let time_start = null;
+    let active;
+    const byMark = new WeakMap();
+    function details(mark) {
+        if (!byMark.has(mark)) {
+            const raw = mark.getAttribute('data-rv-details');
+            byMark.set(mark, raw ? JSON.parse(raw) : null);
+        }
+        return byMark.get(mark);
+    }
 
     for (let i = 0; i < triggers.length; i++) {
         // prevent adding duplicate listeners
@@ -143,11 +238,19 @@ function displayTooltip(tooltip, classname) {
 
         // Fill in the text and show the box first: its size decides where it
         // can go without leaving the viewport.
-        let text = shared.get(e.currentTarget) || e.currentTarget.getAttribute('data-tooltip-text');
-        if (!text) return;
-        tooltip.innerHTML = text;
-        themeTooltip(tooltip, tl_svg);
-        tooltip.style.display = "block";
+        const mark = e.currentTarget;
+        if (mark !== active) {
+            const claims = details(mark);
+            if (claims) showClaims(tooltip, claims);
+            else {
+                const text = shared.get(mark) || mark.getAttribute('data-tooltip-text');
+                if (!text) return;
+                tooltip.innerHTML = text;
+            }
+            active = mark;
+            themeTooltip(tooltip, tl_svg);
+            tooltip.style.display = "block";
+        }
 
         let pos = placeTooltip(tooltip, mousePos(e, tl_obj));
         tooltip.style.transform = "translate(" + pos.x + "px, " + pos.y + "px)";
@@ -157,7 +260,8 @@ function displayTooltip(tooltip, classname) {
 
     function hideTooltip(e) {
         tooltip.style.display = 'none';
-        tooltip.innerHTML = '';
+        tooltip.replaceChildren();
+        active = null;
 
         // Telemetry hook, a no-op by default. RustViz 1 sent every hover
         // to Google Analytics here; that is gone. Only a page that loads
@@ -181,6 +285,11 @@ function displayTooltip(tooltip, classname) {
         // Element-scoped lookup (querySelector) works on both SVG
         // root elements and Document, unlike getElementById.
         let code_g = code_root.querySelector('#code');
+        if (!code_g) return;
+        removeUnderline(e, classname);
+        const claims = details(e.currentTarget);
+        if (claims) return underlinePieces(code_g, claims.pieces);
+        // Compatibility with saved SVGs from before piece-level underlines.
         for (const text of [...code_g.children]) {
             // (A row's dots stand 5 above the foot of its text.)
             let y = parseInt(text.getAttribute('y'));
@@ -220,7 +329,12 @@ function giveSignsRoom(tl_svg) {
     const shafts = [...tl_svg.querySelectorAll('.arrow-shaft')].map(l => (l.getAttribute('points') || l.getAttribute('d')).match(/-?[\d.]+/g).map(Number));
     for (const sign of tl_svg.querySelectorAll('use.tooltip-trigger')) {
         const at = [sign.getAttribute('x'), sign.getAttribute('y')];
-        if (dots.has(at.join(' ')) || shafts.some(p => passes(p, Number(at[0]), Number(at[1]), 7))) continue;
+        if (dots.has(at.join(' '))) {
+            // Keep an exposed rim on the dot. It has its own claim.
+            if (sign.hasAttribute('data-rv-details')) sign.style.setProperty('--sign-size', '0.45');
+            continue;
+        }
+        if (shafts.some(p => passes(p, Number(at[0]), Number(at[1]), 7))) continue;
         sign.style.setProperty('--sign-size', '0.6');
     }
 }
@@ -235,12 +349,12 @@ function passes(points, x, y, far) {
     return false;
 }
 
-// Dots and call signs drawn on one spot: the pointer finds only the last, so
-// it says what all of them say, each sentence once. (The plugin already gives
-// a dot and the one sign on it the same text.)
+// Older panels used one shared caption for overlapping dots and signs.
+// Current panels supply their own distinct claims and function labels.
 function textsOfOneSpot(triggers) {
     const spots = new Map();
     for (const mark of triggers) {
+        if (mark.hasAttribute('data-rv-details')) continue;
         if (!/^(dot|call)$/.test(mark.getAttribute('data-rv-kind'))) continue;
         const at = mark.matches('circle, use') ? mark : mark.querySelector('circle, use');
         if (!at) continue;
@@ -251,8 +365,7 @@ function textsOfOneSpot(triggers) {
     for (const marks of spots.values()) {
         const texts = new Set(marks.map(m => m.getAttribute('data-tooltip-text')).filter(t => t));
         if (texts.size < 2) continue;
-        const sentences = new Set([...texts].flatMap(t => t.replace(/\. /g, '.\n').split('\n')));
-        for (const m of marks) shared.set(m, [...sentences].join(' '));
+        for (const m of marks) shared.set(m, [...texts].join(' '));
     }
     return shared;
 }
@@ -328,6 +441,7 @@ function removeUnderline(e, classname) {
     let code_obj = document.getElementsByClassName(classname + ' code_panel')[0];
     let code_root = panelRoot(code_obj);
     if (!code_root) return;
+    for (const group of code_root.querySelectorAll('.rv-pieces')) group.remove();
     let arr = code_root.getElementsByClassName('emph');
     for (let i = arr.length-1; i >= 0; --i) {
         arr[i].remove();

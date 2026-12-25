@@ -13,7 +13,7 @@ pub use type_name::{RustType,TypeName,TypeForm,Parameter,ConstExpr,Bounds,Refine
 mod fact;
 pub use fact::*;
 mod say;
-pub use say::{caption,with_limits,Caption};
+pub use say::{caption,with_limits,Bullet,Caption};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 
 use std::num::NonZeroUsize;

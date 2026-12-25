@@ -100,9 +100,30 @@ impl<'a> RenderState<'a> {
 }
 
 
-/// Stage 6: merges co-located terminal dots, applies approximation notes and
-/// per-column sentence tagging, paints all `pending_dots` into `output`, runs
-/// contract censuses, and renders all `GivenArrow`s.
+/// Distinct points in the graph can land on one physical dot. Keep
+/// every endpoint in the layout and every reason in the hover. Equal
+/// spelling or a common row alone is not evidence of a shared dot.
+fn shared_dots(dots:Vec<SingleDot>)->Vec<SingleDot> {
+    let mut at=BTreeMap::new();
+    let mut out:Vec<SingleDot>=Vec::new();
+    for d in dots {
+        let key=(d.hash,d.x,d.y,d.row,d.drop,d.dead);
+        if let Some(&i)=at.get(&key) {
+            let point:&mut SingleDot=&mut out[i];
+            for event in d.events {
+                if !point.events.contains(&event) {point.events.push(event)}
+            }
+            point.identity=Identity::merge([std::mem::take(&mut point.identity),d.identity]);
+        } else {
+            at.insert(key,out.len());
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Keep the graph endpoints for layout even when several use the
+/// same painted glyph.
 fn finalize_dots_and_render_arrows(
     rs: RenderState<'_>,
     arrows: ModelArrows,
@@ -111,9 +132,8 @@ fn finalize_dots_and_render_arrows(
         output, vd, layout, registry, width, rctx, bottom, mut painted,
         arrow_lanes, pending_dots, strokes, mut own_marks, ..
     } = rs;
-    // A static a binding holds a reference to is said on the binding's dot.
-    // Any other use of one has a label of its own.
-    for dot in pending_dots {
+    painted.dots.extend(pending_dots.iter().map(|d|(d.hash,d.x,d.y,d.row)));
+    for dot in shared_dots(pending_dots) {
         let pale=dot.dead;
         let rv = rctx.drawing.slot(Rv::new(rv_attrs::DOT).events(&dot.events).var_for(dot.hash, &dot.var, &rctx.column_ids).row(dot.row).drop(dot.drop)
             .identity(&dot.identity));
@@ -123,9 +143,6 @@ fn finalize_dots_and_render_arrows(
         // `f` on this dot is painted over it, D42.1.)
         ensure_owner_entry(output, dot.owner_key);
         painted.glyphs.push(PaintedGlyph { hash: dot.hash, x: dot.x, y: dot.y, owner_key: dot.owner_key, is_member: dot.is_member, drop: dot.drop, rv });
-        // (Every dot painted is one the arrows keep clear of, an exit's
-        // drop dot too: what the arrow invariants read, `arrow_cost`.)
-        painted.dots.push((dot.hash, dot.x, dot.y, dot.row));
     }
     // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the

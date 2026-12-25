@@ -8,9 +8,33 @@ use std::marker::PhantomData;
 
 pub(crate) use rustviz_page::plan::{Evidence,Key,Reason,Tip,What};
 
+fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
+    use rustviz_words::Part;
+    let src=&t.source;
+    let site=&src.sites[n];
+    let (span,end)=match key {
+        Key::Entry(s)|Key::Header(s)|Key::Strand {slot:s,..}|Key::Line(s,_)=>{
+            let v=&t.vars[s];
+            (src.bindings.get(&v.root()).map_or(v.span,|b|b.span),false)
+        }
+        Key::Field(_,s)=>{
+            let owner=t.steps[n].dest().unwrap();
+            let projection=&t.vars[s].key.projection;
+            let field=match projection.get(t.vars[owner].key.projection.len()) {
+                Some(Part::Field(i))=>src.component(n,*i),
+                _=>None,
+            };
+            (field.unwrap_or(site.span),false)
+        }
+        _ if site.position==Position::ScopeEnd=>(site.span,true),
+        _=>(src.operand(n),false),
+    };
+    src.piece(span,end)
+}
+
 pub(super) fn evidence(t:&Table, fact:Key, at:Point, way:Option<Way>) -> Evidence {
     let (row,arms)=t.source.event(at,way);
-    Evidence {fact,at,way,arms,row,jump:None}
+    Evidence {piece:written(t,fact,at),sign:None,interval:None,fact,at,way,arms,row,jump:None}
 }
 pub(super) fn crossing(t:&Table,fact:Key,way:Way) -> Evidence {
     Evidence {row:t.source.entrance(&t.graph,way),
@@ -22,6 +46,17 @@ pub(super) fn event(t:&Table,mut site:Evidence,what:Event<Tip>) -> Reason {
     if let Event::Transfer(Passage::Result {to,..})=&what {
         if let Tip::Column(_,at)=to.at {
             t.source.receipt(&mut site.arms,at);
+        }
+    }
+    if let Event::Transfer(p)=&what {
+        let (from,to)=p.ends();
+        if let Some(call)=[from,to].into_iter().find_map(|tip|match tip {
+            Tip::Call(n)=>t.steps[*n].invocation(),_=>None
+        }) {
+            let (name,span)=call.spelling();
+            site.sign=Some(rustviz_page::plan::Sign {name:name.to_owned(),
+                token:t.source.piece(span,false)});
+            site.piece=t.source.piece(call.expression,false);
         }
     }
     let when=t.source.lane(&site.arms,site.at);
@@ -40,6 +75,9 @@ pub(super) enum Appearance<'a> {
 /// A shared exit can be entered on different jumps.
 pub(super) fn placed(mut r:Reason,t:&Table,jump:Option<Point>) -> Reason {
     r.site.jump=jump;
+    if let Some(n)=jump {
+        r.site.piece=t.source.piece(t.source.sites[n].span,false);
+    }
     if let Fact::Event {when,..}=&mut r.data {
         *when=t.source.occurrence(&mut r.site.arms,r.site.at,jump);
     }
