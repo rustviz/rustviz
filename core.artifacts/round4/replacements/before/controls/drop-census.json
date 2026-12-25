@@ -1,0 +1,70 @@
+{
+ "all Drop": [
+  99,
+  7
+ ],
+ "unwind Drop": [
+  56,
+  7
+ ],
+ "normal Drop": [
+  43,
+  6
+ ],
+ "place temporary": [
+  36,
+  6
+ ],
+ "missing replacement through reference": [
+  35,
+  6
+ ],
+ "missing replacement through reference / temporary": [
+  35,
+  6
+ ],
+ "said": [
+  7,
+  4
+ ],
+ "rejected empty claim": [
+  7,
+  4
+ ],
+ "rejected empty hover": [
+  7,
+  4
+ ],
+ "rejected other place": [
+  7,
+  4
+ ],
+ "place argument": [
+  4,
+  3
+ ],
+ "said / argument": [
+  4,
+  3
+ ],
+ "place local": [
+  3,
+  2
+ ],
+ "said / local": [
+  2,
+  1
+ ],
+ "said / temporary": [
+  1,
+  1
+ ],
+ "hidden Desugaring(ForLoop)": [
+  1,
+  1
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  1,
+  1
+ ]
+}

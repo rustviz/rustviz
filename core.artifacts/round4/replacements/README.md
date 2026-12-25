@@ -25,3 +25,11 @@ Unmodified frozen judge from j7307-g1, using a private copy of its source-keyed 
 | [Nine rules](before/review9.json) | 5,807 | 1,614 |
 
 To repeat the drop counts, use `pages.py --checks` and run `python3 -IB core.artifacts/tools/drop_census.py PAGES` and `python3 -IB core.artifacts/tools/drop_paths.py PAGES` in one Steve allocation. The sources listed in `PAGES/sources.json` must be readable.
+
+## Further controls
+
+[Seven small inputs](controls/) exercise shadowed bindings and fields, closure captures, two identical subscripts on a row with a change of index between them, nested and destructuring assignments, a branch, a loop, two uses of `?`, references and boxes, and macros. Two cases put a comment in a subscript and comment delimiters inside a literal. The negative controls use `ManuallyDrop`, a plain struct, integers, a first initialization, and `mem::replace` returning its displaced value.
+
+The saved 935ed3667 driver drew [all seven](before/controls/summary.json). Of [43 normal drops](before/controls/drop-census.json), seven had explanations, 35 replacements had none, and one hidden drop belongs to the iterator introduced by `for`. No control was run.
+
+[Mark comparison](../../tools/mark_pairs.py) accepts two complete snapshots with the same program keys and source bytes. It checks the raw compiler evidence and each rendered mark, reason, claim and browser caption. It preserves both sides of every difference. A newly added action changes the ID of a dot. Such dots are paired only if body, row interval and primary place agree uniquely. Unlabelled code tokens are paired by body, row, token extent and primary place after subtracting exact matches. The [verdict comparison](../../tools/strict_changes.py) counts repetitions, including separate questions for each endpoint and each sign. It accounts for changed dot IDs using only those pairs. Neither comparison changes the judge.
