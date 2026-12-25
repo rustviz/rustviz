@@ -30,6 +30,8 @@ The [intact field check](core.artifacts/round4/intact/README.md) restored a page
 
 [The revised arrows](core.artifacts/round4/routing13/README.md) preserved all 2,831,601 marks, including 387,028 arrows, on 24,310 drawings. No drawing timed out. The geometry rules found 6,028 faults on 2,774 pages, down from 143,242 on 20,125. The Book's 127 pages had none. Reversals rose from 2,459 to 3,538. Crowded cases still have overlaps, and one browser target is hard to reach. The slowest of 15 timed inputs took 2.47 seconds, up from 0.24.
 
+The shared end of two alternative loans now keeps the restriction that survives either choice. Two of 2,399 pages changed. All 460 compiler checks agreed, including separate writes in each arm. The [comparison and controls](core.artifacts/round4/alternatives/README.md) explain the change to the shared dot test.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

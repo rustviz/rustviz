@@ -8321,3 +8321,7 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T06:30:40Z On 2310 macro samples scratch 70i agrees with all 2380 loan checks. #122 scratch 74b fixes 28/29 but fails a shared dot check so held. R13 at 12500 additional drawings, unchanged paint. Slowest of 15 timing pairs 2.47s vs 0.24s. loans_many_in_one_variable 0.55s.
 2026-12-25T06:36:57Z R13 before and after now agree on 2831601 marks, 387028 arrows across 24310 drawings, 14 unchanged refusals. No timeouts. Geometry 143242 findings to 6028 on 2774 pages. Reversals 2459 to 3538. Browser 331580 targets in 4776 main and rare, one thin target. Isolation tests and final checks next.
 2026-12-25T06:43:56Z Route every arrow and check the painted marks against the drawing
+2026-12-25T06:43:56Z eace2398762e884c9a7c2c4a6dac14ffbf194378 Route every arrow and check the painted marks against the drawing
+2026-12-25T06:56:12Z 76 drawing damage now catches 5847 of 5847 planted changes. Investigating 367 extra reports on the same 4706 main drawings. Route test editing an obsolete role field now plants a typed drop instead.
+2026-12-25T06:58:38Z Saved 74b patch as asked in #123. It fixes 28 of 29 but fails the common gap test. 74c separate certainty repair supported by 448 rustc controls.
+2026-12-25T07:00:08Z Keep the surviving loan when either arm borrows the same owner

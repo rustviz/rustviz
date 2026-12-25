@@ -1,0 +1,948 @@
+{
+  "arm_binding_value_1327": {
+    "claims": [
+      [
+        "d2>s2@L17:arrow:static_die",
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "d2@L17:dot:duplicate+return",
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "CopiedTo": {
+                "into": false,
+                "to": {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "r2",
+                  "var": "r2"
+                },
+                "what": {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "d2",
+                  "var": "d2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "CopiedTo": {
+                "into": false,
+                "to": {
+                  "place": {
+                    "local": 6,
+                    "projection": []
+                  },
+                  "text": "r2",
+                  "var": "r2"
+                },
+                "what": {
+                  "place": {
+                    "local": 2,
+                    "projection": []
+                  },
+                  "text": "d2",
+                  "var": "d2"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "o2>s2@L17:arrow:static_die",
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  1
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  1
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "o2@L17:dot:duplicate+return+test",
+        [
+          {
+            "claim": {
+              "CopiedTo": {
+                "into": false,
+                "to": {
+                  "place": {
+                    "local": 8,
+                    "projection": []
+                  },
+                  "text": "x2",
+                  "var": "x2"
+                },
+                "what": {
+                  "place": {
+                    "local": 3,
+                    "projection": [
+                      {
+                        "downcast": 1
+                      },
+                      {
+                        "field": 0
+                      }
+                    ]
+                  },
+                  "text": "the value inside Some",
+                  "var": "o2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "Reads": {
+                "discriminant": true,
+                "what": {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "o2",
+                  "var": "o2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  1
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "CopiedTo": {
+                "into": false,
+                "to": {
+                  "place": {
+                    "local": 8,
+                    "projection": []
+                  },
+                  "text": "x2",
+                  "var": "x2"
+                },
+                "what": {
+                  "place": {
+                    "local": 3,
+                    "projection": [
+                      {
+                        "downcast": 1
+                      },
+                      {
+                        "field": 0
+                      }
+                    ]
+                  },
+                  "text": "the value inside Some",
+                  "var": "o2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "Reads": {
+                "discriminant": true,
+                "what": {
+                  "place": {
+                    "local": 3,
+                    "projection": []
+                  },
+                  "text": "o2",
+                  "var": "o2"
+                }
+              }
+            }
+          },
+          {
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  1
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "s2@L17-18:line:partial_privilege",
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "s2@L17:dot:return",
+        [
+          {
+            "also": [
+              {
+                "BorrowEnds": {
+                  "branch": false,
+                  "how": "Shared",
+                  "last": null,
+                  "loans": [
+                    1
+                  ],
+                  "of": [
+                    {
+                      "place": {
+                        "local": 1,
+                        "projection": []
+                      },
+                      "text": "s2",
+                      "var": "s2"
+                    }
+                  ]
+                }
+              }
+            ],
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "also": [
+              {
+                "BorrowEnds": {
+                  "branch": false,
+                  "how": "Shared",
+                  "last": null,
+                  "loans": [
+                    1
+                  ],
+                  "of": [
+                    {
+                      "place": {
+                        "local": 1,
+                        "projection": []
+                      },
+                      "text": "s2",
+                      "var": "s2"
+                    }
+                  ]
+                }
+              }
+            ],
+            "claim": {
+              "BorrowEnds": {
+                "branch": false,
+                "how": "Shared",
+                "last": null,
+                "loans": [
+                  0
+                ],
+                "of": [
+                  {
+                    "place": {
+                      "local": 1,
+                      "projection": []
+                    },
+                    "text": "s2",
+                    "var": "s2"
+                  }
+                ]
+              }
+            },
+            "may": true
+          },
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "r2",
+                    "var": "r2"
+                  }
+                ],
+                "how": "Shared",
+                "line": 18,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "s2",
+                  "var": "s2"
+                }
+              }
+            }
+          }
+        ]
+      ]
+    ],
+    "fields": [
+      "claims",
+      "timeline_panel",
+      "checks"
+    ],
+    "marks": [
+      "list"
+    ],
+    "proof": [
+      "marks",
+      "witnesses"
+    ]
+  },
+  "learner__lets_block_value_borrow": {
+    "claims": [
+      [
+        "words@L11-12:line:partial_privilege",
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "longest",
+                    "var": "longest"
+                  }
+                ],
+                "how": "Shared",
+                "line": 12,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "words",
+                  "var": "words"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "longest",
+                    "var": "longest"
+                  }
+                ],
+                "how": "Shared",
+                "line": 12,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "words",
+                  "var": "words"
+                }
+              }
+            }
+          }
+        ]
+      ],
+      [
+        "words@L7-10:line:partial_privilege",
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "longest",
+                    "var": "longest"
+                  }
+                ],
+                "how": "Shared",
+                "line": 12,
+                "loan": 0,
+                "may": true,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "words",
+                  "var": "words"
+                }
+              }
+            }
+          }
+        ],
+        [
+          {
+            "claim": {
+              "Borrowed": {
+                "by": [
+                  {
+                    "place": {
+                      "local": 6,
+                      "projection": []
+                    },
+                    "text": "longest",
+                    "var": "longest"
+                  }
+                ],
+                "how": "Shared",
+                "line": 12,
+                "loan": 0,
+                "may": false,
+                "what": {
+                  "place": {
+                    "local": 1,
+                    "projection": []
+                  },
+                  "text": "words",
+                  "var": "words"
+                }
+              }
+            }
+          }
+        ]
+      ]
+    ],
+    "fields": [
+      "claims",
+      "timeline_panel",
+      "checks"
+    ],
+    "marks": [
+      "list"
+    ],
+    "proof": [
+      "marks",
+      "witnesses"
+    ]
+  }
+}

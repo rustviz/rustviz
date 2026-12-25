@@ -1130,11 +1130,18 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
 fn a_shared_end_dot_uses_the_common_gap_after_both_alternatives() {
     in_body("arm_binding_value_1327","if_let_ref_default",|t| {
         let s=var(t,"s2");
+        // The arm chooses which loan ends and which reaches r2.
+        // Inserting s2.clear() before either result is E0502.
+        let intervals=t.intervals(s);
+        let joined=t.interval(s,At::Before(t.source.insertions[&18]),&intervals);
+        assert_eq!(joined.group(t).count(),2);
+        assert!(joined.group(t).all(|l|l.by==[var(t,"r2")]));
+        assert!(!joined.may);
         let p=crate::drawing::project(t).draw(t).unwrap();
         let col=p.columns.iter().find(|c|c.slot==s).unwrap();
         let mark=col.dots.iter().find(|m|m.following.len()==2).unwrap();
         let text=mark.text().words();
-        let expected="The immutable borrow of s2 may end here. s2 may be borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably.";
+        let expected="The immutable borrow of s2 may end here. s2 is borrowed immutably by r2. Until L18, you can only read s2 or borrow it immutably.";
         assert_eq!(text,expected);
         let arrows=p.arrows.iter().filter(|a|a.mark.following.keys().any(|k|mark.following.contains_key(k))).collect::<Vec<_>>();
         assert_eq!(arrows.len(),2);

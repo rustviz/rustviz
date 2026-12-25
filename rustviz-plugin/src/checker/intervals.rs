@@ -44,6 +44,15 @@ pub(super) fn certain(g:&Graph,flow:&Flow,steps:&[Step],borrows:&[Borrow])->Vec<
         if let Some(proof)=&mut Rc::make_mut(out).0 {
             proof.single.retain(alive);
             proof.alternatives.retain(|_,ids|ids.iter().all(alive));
+            // Losing the newest loan does not undo a restriction
+            // still imposed by a surviving earlier loan. Carry that
+            // witness to the join before intersecting loan numbers.
+            for &id in &proof.single {
+                let place=borrows[id].place;
+                if repeated.contains(&place) {
+                    proof.alternatives.entry(place).or_insert_with(||BTreeSet::from([id]));
+                }
+            }
             if let Some(id)=made {
                 proof.single.insert(id);
                 let place=borrows[id].place;
