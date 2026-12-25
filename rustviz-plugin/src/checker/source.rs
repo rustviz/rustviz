@@ -179,6 +179,9 @@ pub(crate) struct BodySource {
     /// Written receivers of non-movable destinations with a column
     /// of their own, e.g. the call returning a mutable reference.
     pub receivers: BTreeMap<Slot, Name>,
+    /// Written names for indirect write destinations (e.g. `v[0] = a`)
+    /// that do not need a column of their own.
+    pub write_targets: BTreeMap<Slot, Name>,
     pub forks:Forks,
     pub(super) tokens:tokens::Tokens,
     pub frame: Option<Closure>,
@@ -1039,6 +1042,11 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
                 site.row=syntax.end(assignment);
                 targets.record(&map,n,left);
             }
+        } else if steps[n].form==Form::Assign {
+            let scope=b.source_info(g.at(n)).scope;
+            if let Some((assignment,left))=map.assignment[scope.index()] {
+                targets.record_write(&map,n,assignment,left);
+            }
         }
         // The span of an enclosing scope can start at the declaration
         // itself. A close is at the far end, unless a jump took us out.
@@ -1047,9 +1055,9 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
         }
         site.row=site.row.clamp(first.max(1),last.max(1));
     }
-    let receivers=targets.name(&syntax,vars,&bindings);
+    let (receivers,write_targets)=targets.name(&syntax,vars,&bindings);
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,receivers,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {file,receivers,write_targets,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }

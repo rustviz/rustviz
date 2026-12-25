@@ -4175,3 +4175,23 @@ fn array_rest_pattern_names_part_of_the_array_not_a_slice() {
         assert!(pic.arrows.iter().any(|a| a.mark.text().words().contains("a slice of what v points to")));
     });
 }
+
+#[test]
+fn operator_operands_are_read_and_indexed_writes_name_their_target() {
+    with("book/m_11_unreachable_arm",|t| {
+        let n=var(t,"n");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==n).unwrap();
+        let dot=col.dots.iter().find(|m|m.causes.iter().any(|c|c.row==3)).unwrap();
+        assert_eq!(dot.text().words(),"n is read.");
+    });
+    with("edition2024/if_let_chain_elem_write",|t| {
+        let a=var(t,"a");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==a).unwrap();
+        let dot=col.dots.iter().find(|m|m.causes.iter().any(|c|c.row==7)).unwrap();
+        let words=dot.text().words();
+        assert!(words.contains("a is copied into v[0]."),"{words}");
+        assert!(!words.contains("the new i32"),"{words}");
+    });
+}

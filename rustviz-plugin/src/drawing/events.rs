@@ -12,7 +12,7 @@ fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
     loop {
         match sink {
             Sink::Place(0)|Sink::Caller => return Tip::Caller,
-            Sink::Place(s)|Sink::Value(s) => return Tip::Column(s,n),
+            Sink::Place(s)|Sink::Target(s)|Sink::Value(s) => return Tip::Column(s,n),
             Sink::Call(f) => return Tip::Call(f),
             Sink::Component {at,of} => {
                 if !visited.insert(at) {return Tip::Column(of,at);}
@@ -28,6 +28,7 @@ fn terminal(t:&Table, mut sink:Sink, mut n:Point) -> Tip {
 fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
     let n=r.via.last().unwrap().at;
     let to=match r.to {
+        Sink::Target(s) => To::Place(t.source.write_targets[&s].clone()),
         Sink::Value(s) => To::New {noun:t.vars[s].ty.noun.clone()},
         Sink::Caller => To::Caller,
         Sink::Call(f) => To::Into(call_name(t,f)),
@@ -186,7 +187,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     let init=t.flow.certainty(&t.graph,s,At::Before(n));
     if step.invocation().is_some() && !v.ty.unit {
         let target=match t.routes.result[n] {
-            Some(Sink::Read|Sink::Value(_))|None => Tip::Column(s,n),
+            Some(Sink::Read|Sink::Target(_)|Sink::Value(_))|None => Tip::Column(s,n),
             Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),
         };
         // The call supplies a component rather than the whole

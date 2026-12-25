@@ -6,6 +6,8 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Sink {
     Place(Slot),
+    /// An existing unnamed destination (e.g. `v[0] = a`) with no column of its own.
+    Target(Slot),
     Value(Slot),
     Caller,
     Call(Point),
@@ -90,6 +92,7 @@ struct Index<'a> {
     vars: &'a [Variable],
     steps: &'a [Step],
     temporaries: &'a Temporaries,
+    write_targets: &'a BTreeMap<Slot, Name>,
     uses: Vec<Uses>,
     /// Candidate uses of this store, including resumed operands and
     /// stopping at destruction or reassignment. One slot may have several
@@ -184,6 +187,10 @@ impl Index<'_> {
                 if self.vars[dst].storage==Storage::Indirect && path.iter().any(|p|matches!(p,Part::Field(_))) {
                     return Sink::Component {at:n,of:dst};
                 }
+                if self.steps[start.at].uses[start.index].op==Operation::Copy
+                    && self.only_read(n,dst,&mut BTreeSet::new()) {
+                    return Sink::Read;
+                }
                 return self.stored(dst);
             };
             if via.contains(&next) {return Sink::Place(dst);}
@@ -214,9 +221,26 @@ impl Index<'_> {
         None
     }
 
+    fn only_read(&self,store:Point,slot:Slot,seen:&mut BTreeSet<Point>) -> bool {
+        if !self.temporaries.hidden(&self.vars[slot]) || !seen.insert(store) {return false;}
+        let readers=&self.readers[store];
+        !readers.is_empty() && readers.iter().all(|r| {
+            let step=&self.steps[r.at];
+            if step.invocation().is_some() || matches!(step.form,Form::Aggregate|Form::Return|Form::Raw) {
+                return false;
+            }
+            if step.adjustment() || step.form==Form::Assign {
+                step.dest().is_some_and(|d| self.only_read(r.at,d,seen))
+            } else { true }
+        })
+    }
+
     fn stored(&self,slot:Slot) -> Sink {
         let v=&self.vars[slot];
         if self.temporaries.hidden(v) {
+            if self.write_targets.contains_key(&slot) {
+                return Sink::Target(slot);
+            }
             // A discarded value, or a value consumed by an operation
             // with no addressable destination. It has no second column.
             Sink::Value(slot)
@@ -254,7 +278,7 @@ impl Index<'_> {
 }
 
 pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], steps: &[Step], drops: &BTreeMap<Point,Destruction>,
-                      temporaries:&Temporaries) -> Routes {
+                      temporaries:&Temporaries,write_targets:&BTreeMap<Slot,Name>) -> Routes {
     let mut uses: Vec<_> = (0..vars.len()).map(|_| Uses::default()).collect();
     for (n, step) in steps.iter().enumerate() {
         if step.check() { continue; }
@@ -303,7 +327,7 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
             field=up;
         }
     }
-    let idx = Index { vars, steps, uses, temporaries, readers, fields };
+    let idx = Index { vars, steps, uses, temporaries, write_targets, readers, fields };
     let mut paths = BTreeMap::new();
     let mut reborrowed=BTreeMap::new();
     for u in &idx.uses {

@@ -5,7 +5,10 @@ use super::*;
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(super) struct Targets<'tcx>(BTreeMap<Slot, Option<&'tcx hir::Expr<'tcx>>>);
+pub(super) struct Targets<'tcx> {
+    replaces: BTreeMap<Slot, Option<&'tcx hir::Expr<'tcx>>>,
+    writes: BTreeMap<Slot, Option<&'tcx hir::Expr<'tcx>>>,
+}
 
 impl<'tcx> Targets<'tcx> {
     pub(super) fn record(
@@ -38,7 +41,36 @@ impl<'tcx> Targets<'tcx> {
             .iter()
             .all(|&p| map.graph.nodes[p].span.source_equal(left.span))
             .then_some(left);
-        self.0
+        self.replaces
+            .entry(s)
+            .and_modify(|prior| {
+                if prior.map(|e| e.hir_id) != target.map(|e| e.hir_id) {
+                    *prior = None;
+                }
+            })
+            .or_insert(target);
+    }
+
+    pub(super) fn record_write(
+        &mut self,
+        map: &Lowering<'_, 'tcx>,
+        store: Point,
+        assignment: Span,
+        left: &'tcx hir::Expr<'tcx>,
+    ) {
+        let Some(s) = map.steps[store].dest() else {
+            return;
+        };
+        let v = &map.vars[s];
+        if v.storage != Storage::Temporary
+            || v.behind_ref != Some(How::Mutable)
+            || map.vars[v.root()].ty.reference != Some(How::Mutable)
+        {
+            return;
+        }
+        let span = map.graph.nodes[store].span;
+        let target = (span.source_equal(left.span) || span.source_equal(assignment)).then_some(left);
+        self.writes
             .entry(s)
             .and_modify(|prior| {
                 if prior.map(|e| e.hir_id) != target.map(|e| e.hir_id) {
@@ -53,13 +85,14 @@ impl<'tcx> Targets<'tcx> {
         syntax: &Surface<'tcx>,
         vars: &mut [Variable],
         bindings: &BTreeMap<Slot, Binding>,
-    ) -> BTreeMap<Slot, Name> {
+    ) -> (BTreeMap<Slot, Name>, BTreeMap<Slot, Name>) {
         let mut receivers = BTreeMap::new();
-        if self.0.is_empty() {
-            return receivers;
+        let mut write_targets = BTreeMap::new();
+        if self.replaces.is_empty() && self.writes.is_empty() {
+            return (receivers, write_targets);
         }
         let slots = syntax.tokens.destinations(vars, bindings);
-        for (s, target) in self.0 {
+        for (s, target) in self.replaces {
             let Some(left) = target else { continue };
             let Some(Destination { column, text, through }) = destination(syntax, vars, &slots, left) else {
                 continue;
@@ -87,7 +120,22 @@ impl<'tcx> Targets<'tcx> {
             v.span = left.span;
             v.row = syntax.start(left.span);
         }
-        receivers
+        for (s, target) in self.writes {
+            if vars[s].storage != Storage::Temporary {
+                continue;
+            }
+            let Some(left) = target else { continue };
+            let Some(Destination { column, text, .. }) = destination(syntax, vars, &slots, left) else {
+                continue;
+            };
+            let var = column.and_then(|owner| vars[owner].name.var.clone());
+            write_targets.insert(s, Name {
+                text,
+                place: Some(vars[s].key.source()),
+                var,
+            });
+        }
+        (receivers, write_targets)
     }
 }
 
