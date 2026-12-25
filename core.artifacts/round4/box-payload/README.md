@@ -49,7 +49,7 @@ The [cross-column findings](scope/neighbours.json) stayed identical on all four 
 
 ### A test that does not reach the assertions
 
-With `RV3_ISSUES_STRICT=1`, the [14 affected issue cases](scope/issue-report.txt) stop in `load_facts`. That test expects versions 1 through 6 of the old fact format. The plugin writes the checker's inventory and the column identities without a version. Zero assertions ran in this strict invocation. The coordinator's round on `8f55f5301` reports the suite green. I have asked about the difference and left the shared tests intact.
+With `RV3_ISSUES_STRICT=1`, the [14 affected issue cases](scope/issue-report.txt) stop in `load_facts`. That test expects versions 1 through 6 of the old fact format. The plugin writes the checker's inventory and the column identities without a version. Zero assertions ran in this strict invocation. The coordinator confirmed in note 126 that the round on `8f55f5301` ran without strict mode and also checked no assertions. The test port is with the other session. The shared tests are untouched.
 
 Running the same strict check with the previous build, `03256c4a3`, produced the identical error report. I saved both sets with `RV3_FACTS_SAVE`. Each pair of files is byte-for-byte identical. [The sizes and SHA-256 hashes](scope/issue-inventories.json) cover all 14 pairs.
 
@@ -69,7 +69,7 @@ An [early return](fields/part-5.png) still has its own branch. In [one trial](tr
 
 In `inline/drop_order_partial_or_whole_move_keeps_the_payload_guard` the pattern has an imaginary edge from block 2 to 1. The replay requires both checked outcomes there. It also proves opposite outcomes on ordinary paths, through 0, 1, 4, 9, 3, 12 with the field present and 0, 2, 5, 6, 7, 12 with the field gone.
 
-[Two siblings of the same type](fields/part-4.png) still need attention. The only written field is `chest.1`. Two distinct String drops reach the owner at blocks 0 and 10. Both have their own cause. Their identical wording appears once. The reader cannot tell how many Strings remain from the sentence alone. The agreed forms have been kept and this question is with the coordinator.
+[Two siblings of the same type](fields/part-4.png) still need attention. The only written field is `chest.1`. Two distinct String drops reach the owner at blocks 0 and 10. Both have their own cause. Their identical wording appears once. The reader cannot tell how many Strings remain from the sentence alone. In note 126, the coordinator confirmed that kind 15 can name these fields directly.
 
 ### All changes to the main drawings
 
