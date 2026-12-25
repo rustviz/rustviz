@@ -4267,3 +4267,25 @@ fn shared_reference_header_does_not_certify_read_only_across_interior_mutability
         assert!(header_for(t,s).contains("you can only read what self points to."));
     });
 }
+
+#[test]
+fn non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move() {
+    in_body("book/c10_03_trait_impl","<Tweet as Summary>::summarize",|t| {
+        let u=var(t,"self.username");
+        assert_eq!(header_for(t,u),"self.username can’t be moved out through self.");
+    });
+    in_body("alias_d_capture","main::{closure#0}",|t| {
+        let slot=var(t,"t");
+        let h=header_for(t,slot);
+        assert!(!h.contains("moves it"),"{h}");
+        assert!(h.contains("t can’t be moved out through the closure."),"{h}");
+    });
+    in_body("field_mut_borrow_through_ref","edit",|t| {
+        let v=var(t,"p.inner.v");
+        assert_eq!(header_for(t,v),"p.inner.v can’t be moved out through p.");
+    });
+    with("rc_inside",|t| {
+        let n0=var(t,"n.0");
+        assert_eq!(header_for(t,n0),"Noisy has its own Drop, so its parts can’t be moved out.");
+    });
+}

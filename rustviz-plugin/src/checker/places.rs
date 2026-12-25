@@ -117,10 +117,6 @@ impl Variable {
         self.field && !self.temporary() && self.captured.is_none() && self.name.var.is_some()
     }
 
-    pub fn borrowed_capture(&self, slot: Slot) -> bool {
-        self.captured == Some(slot) && self.behind_ref.is_some() && !self.can_move_out && !self.ty.copy
-    }
-
     pub fn root(&self) -> Slot { self.key.local.index() }
     pub fn temporary(&self) -> bool {
         matches!(self.storage, Storage::Temporary | Storage::Generated)

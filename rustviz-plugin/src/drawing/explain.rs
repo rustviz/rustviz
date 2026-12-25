@@ -1,7 +1,7 @@
 //! Select typed reasons for a particular edge of a column. No access to
 //! the page, to other marks, or to the text made from these reasons.
 use crate::checker::*;
-use rustviz_words::{TypeName,TypeForm,Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name};
+use rustviz_words::{TypeName,TypeForm,Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name,Part};
 use std::collections::BTreeSet;
 
 pub(super) fn noun(v: &Variable) -> TypeName {
@@ -14,32 +14,93 @@ pub(super) fn point_to(v:&Variable) -> Name {
     v.name.pointed_to()
 }
 
-pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
+/// How a place itself behaves when assigned or passed — mutually exclusive
+/// by construction so a header can never claim a move and forbid it at once.
+enum Transfer {
+    Copy(TypeName),
+    Move(TypeName),
+    MutableRef,
+    Blocked(Rule),
+    None,
+}
+
+fn blocking_rule(t:&Table,s:Slot) -> Option<Rule> {
     let v = &t.vars[s];
     let what = &v.name;
-    let mut rules = Vec::new();
-    if !v.temporary() && !matches!(v.storage,Storage::Static|Storage::Indirect) {
-        let binding = v.binding;
-        if v.ty.reference==Some(How::Mutable) {
-            rules.push(Rule::PassingMutable {what:what.clone(),binding});
-        } else if let Some(ty)=&v.ty.assignment_type {
-            rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy,binding});
-        }
-    }
-    if v.binding == Some(rustviz_words::Binding::Fixed) {
-        rules.push(Rule::Immutable { what:what.clone() });
-    }
     if let Some(receiver) = t.source.receivers.get(&s) {
-        rules.push(Rule::Declaration {
+        return Some(Rule::Declaration {
             what: receiver.clone(),
             rule: Declaration::BehindReference { target: what.clone() },
         });
     }
-    if v.borrowed_capture(s) {
-        rules.push(Rule::Declaration {
-            what: t.environment.name(),
-            rule: Declaration::BehindReference { target: what.clone() },
-        });
+    let mut chain = vec![s];
+    while let Some(p) = t.vars[*chain.last().unwrap()].parent {
+        chain.push(p);
+    }
+    chain.reverse();
+    if v.behind_ref.is_some() {
+        for w in chain.windows(2) {
+            let (base, child) = (w[0], w[1]);
+            let b = &t.vars[base];
+            if t.vars[child].key.projection.last() == Some(&Part::Deref)
+                && !b.static_address()
+                && b.ty.reference.is_some()
+            {
+                let through = if b.storage == Storage::Capture && b.captured.is_none() {
+                    t.environment.name()
+                } else {
+                    name(t, base)
+                };
+                return Some(Rule::Declaration {
+                    what: through,
+                    rule: Declaration::BehindReference { target: what.clone() },
+                });
+            }
+        }
+    }
+    for w in chain.windows(2) {
+        let (base, child) = (w[0], w[1]);
+        let b = &t.vars[base];
+        if matches!(t.vars[child].key.projection.last(), Some(Part::Field(_)))
+            && b.ty.has_destructor
+            && !b.ty.is_box
+        {
+            return Some(Rule::Declaration {
+                what: name(t, base),
+                rule: Declaration::HasDrop { noun: noun(b) },
+            });
+        }
+    }
+    None
+}
+
+pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
+    let v = &t.vars[s];
+    let what = &v.name;
+    let binding = v.binding;
+    let transfer = if !v.ty.copy && !v.can_move_out {
+        blocking_rule(t, s).map_or(Transfer::None, Transfer::Blocked)
+    } else if v.temporary() || matches!(v.storage,Storage::Static|Storage::Indirect) {
+        Transfer::None
+    } else if v.ty.reference==Some(How::Mutable) {
+        Transfer::MutableRef
+    } else if let Some(ty)=&v.ty.assignment_type {
+        if v.ty.copy { Transfer::Copy(ty.clone()) } else { Transfer::Move(ty.clone()) }
+    } else {
+        Transfer::None
+    };
+    let mut rules = Vec::new();
+    match &transfer {
+        Transfer::Copy(ty) => rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:true,binding}),
+        Transfer::Move(ty) => rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:false,binding}),
+        Transfer::MutableRef => rules.push(Rule::PassingMutable {what:what.clone(),binding}),
+        Transfer::Blocked(_)|Transfer::None => {}
+    }
+    if v.binding == Some(rustviz_words::Binding::Fixed) {
+        rules.push(Rule::Immutable { what:what.clone() });
+    }
+    if let Transfer::Blocked(rule) = transfer {
+        rules.push(rule);
     }
     let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
     if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
