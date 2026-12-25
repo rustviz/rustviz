@@ -1,0 +1,87 @@
+unset RUSTC_BOOTSTRAP RUSTC RUSTDOC
+rustc +stable --version
+cargo +stable test --locked --offline -p rustviz-words -p rustviz-page
+cargo +stable tree --locked --offline --target all --depth 1 -p rustviz-page -p rustviz-words -e normal
+
+rustc 1.100.1 (20ddd0171 2026-11-25)
+   Compiling rustviz-page v0.1.0 (WORKTREE/rustviz-plugin/page)
+    Finished `test` profile [unoptimized] target(s) in 3.75s
+     Running unittests src/lib.rs (RUNDIR/stable-target/debug/build/rustviz-page/de0e707534ff306a/out/rustviz_page-de0e707534ff306a)
+
+running 33 tests
+test code::tests::a_word_is_added_once ... ok
+test code::tests::words_are_wrapped_where_they_stand ... ok
+test rows::tests::added_rows_take_the_nearest_numbered_row ... ok
+test data::tests::a_field_is_a_distinct_endpoint_in_its_parents_header ... ok
+test data::tests::an_inline_header_keeps_the_childs_body_and_source_row ... ok
+test svg::arrow_layout::tests::a_sign_goes_to_the_free_side ... ok
+test svg::arrow_layout::tests::two_arrows_of_one_dot_do_not_leave_on_top_of_each_other ... ok
+test svg::names::tests::escapes_bare_lt_and_amp_without_double_escaping ... ok
+test svg::page_texts::tests::a_sign_lies_on_the_dot_under_it ... ok
+test svg::names::tests::literal_space_runs_are_non_breaking ... ok
+test svg::arrow_layout::tests::the_wide_one_runs_around_the_narrow_one ... ok
+test svg::names::tests::the_end_of_a_nested_array_is_character_data ... ok
+test svg::arrow_layout::tests::two_arrows_between_two_dots_take_two_tracks ... ok
+test svg::names::tests::capitalizes_plain_start_only_and_keeps_code_span_lowercase ... ok
+test svg::templates::tests::caption_is_on_the_column_header_row ... ok
+test svg::rv_attrs::tests::ids_are_built_and_made_unique ... ok
+test svg::rv_attrs::tests::long_ids_are_cut_and_stay_unique ... ok
+test svg::rv_attrs::tests::the_list_is_what_the_page_shows ... ok
+test svg::themes::tests::light_is_the_original_palette ... ok
+test svg::themes::tests::the_hover_box_is_opaque ... ok
+test svg::timeline_panel::single::tests::body_identity_does_not_depend_on_its_diagnostic_label ... ok
+test svg::themes::tests::themed_palettes_have_enough_contrast ... ok
+test svg::page_texts::tests::a_text_goes_on_its_own_element ... ok
+test svg::themes::tests::every_named_theme_has_one_rule ... ok
+test svg::timeline_panel::single::tests::mark_effects_retain_body_identity ... ok
+test width::tests::display_width_counts_columns_not_bytes ... ok
+test svg::themes::tests::print_is_light ... ok
+test svg::themes::tests::every_theme_declares_every_property ... ok
+test svg::templates::tests::a_lent_line_is_not_faded ... ok
+test width::tests::tabs_expand_to_the_next_tab_stop_skipping_markup ... ok
+test svg::timeline_panel::single::render::graph_page::a_target_can_change_on_the_slant ... ok
+test svg::arrow_layout::tests::three_give_way_together_where_two_cross ... ok
+test svg::arrow_layout::tests::a_blank_row_is_asked_for_only_where_every_track_is_taken ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (RUNDIR/stable-target/debug/build/rustviz-words/fa0af5396fa2ed57/out/rustviz_words-fa0af5396fa2ed57)
+
+running 14 tests
+test deadlines_are_strictly_ahead_on_the_visible_panel ... ok
+test claim::coverage::source_is_opaque_and_one_condition_covers_several_facts ... ok
+test claim::tests::possible_scope_and_end ... ok
+test say::tests::movement_and_caption_have_the_same_two_ends ... ok
+test callee::tests::a_call_is_a_path_an_operator_or_an_invocation_of_a_value ... ok
+test say::tests::one_line_one_state_without_a_condition ... ok
+test claim::tests::a_claim_goes_out_as_data ... ok
+test wording::the_whole_list_and_nothing_else ... ok
+test say::tests::two_passes_of_one_variable_preserve_each_loan_on_one_sentence ... ok
+test say::tests::two_loans_of_one_place_have_two_identities_and_one_subject ... ok
+test claim::coverage::capitalize_the_description_without_changing_the_identifier ... ok
+test claim::coverage::each_template_can_be_filled ... ok
+test type_name::tests::compiler_diagnostics_are_not_rust_types ... ok
+test type_name::tests::spelling_keeps_parameters_and_lifetimes ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests rustviz_page
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rustviz_words
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+rustviz-page v0.1.0 (WORKTREE/rustviz-plugin/page)
+├── handlebars v3.5.5
+├── rustviz-words v0.1.0 (WORKTREE/rustviz-plugin/words)
+├── serde v1.0.228
+├── serde_json v1.0.149
+└── unicode-width v0.2.2
+
+rustviz-words v0.1.0 (WORKTREE/rustviz-plugin/words) (*)

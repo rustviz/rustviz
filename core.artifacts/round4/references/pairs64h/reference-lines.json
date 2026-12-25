@@ -1,0 +1,13 @@
+{
+  "pages": 24,
+  "totals": {
+    "all inputs retired": [
+      4,
+      3
+    ],
+    "retired edge": [
+      22,
+      11
+    ]
+  }
+}

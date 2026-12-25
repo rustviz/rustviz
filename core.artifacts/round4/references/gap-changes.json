@@ -1,0 +1,12 @@
+{
+  "previous": 16,
+  "current": 100,
+  "added": 88,
+  "removed": 4,
+  "programs": 64,
+  "rows": 135,
+  "evidence": {
+    "cut": 127,
+    "between expressions": 8
+  }
+}

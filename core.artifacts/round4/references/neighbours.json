@@ -1,0 +1,46 @@
+{
+  "after": {
+    "findings": 660,
+    "programs": 372,
+    "rules": {
+      "borrow_end_holder_still_active": 2,
+      "borrow_lender_holder_not_live": 10,
+      "borrow_unacknowledged_by_lender": 41,
+      "certainty_borrow_end_mismatch": 523,
+      "certainty_borrow_state_mismatch": 6,
+      "move_both_owners": 1,
+      "part_drop_contradicts_live_part": 36,
+      "part_partial_move_disagrees_with_part": 41
+    }
+  },
+  "original_cases": {
+    "findings": 628,
+    "programs": 351,
+    "rules": {
+      "borrow_end_holder_still_active": 2,
+      "borrow_lender_holder_not_live": 10,
+      "borrow_unacknowledged_by_lender": 41,
+      "certainty_borrow_end_mismatch": 491,
+      "certainty_borrow_state_mismatch": 6,
+      "move_both_owners": 1,
+      "part_drop_contradicts_live_part": 36,
+      "part_partial_move_disagrees_with_part": 41
+    }
+  },
+  "previous": {
+    "findings": 924,
+    "programs": 400,
+    "rules": {
+      "borrow_end_holder_still_active": 2,
+      "borrow_lender_holder_not_live": 10,
+      "borrow_unacknowledged_by_lender": 234,
+      "borrow_until_exceeded_by_borrower": 52,
+      "certainty_borrow_end_mismatch": 510,
+      "certainty_borrow_state_mismatch": 6,
+      "move_both_owners": 1,
+      "part_drop_contradicts_live_part": 37,
+      "part_partial_move_disagrees_with_part": 41,
+      "part_whole_plain_while_part_borrows": 31
+    }
+  }
+}

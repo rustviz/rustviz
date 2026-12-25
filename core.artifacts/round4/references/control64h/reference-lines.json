@@ -1,0 +1,25 @@
+{
+  "pages": 708,
+  "totals": {
+    "all inputs retired": [
+      443,
+      180
+    ],
+    "owner still live": [
+      18,
+      5
+    ],
+    "reaches cleanup": [
+      31,
+      5
+    ],
+    "retired edge": [
+      3778,
+      439
+    ],
+    "unwind shared after move": [
+      1,
+      1
+    ]
+  }
+}

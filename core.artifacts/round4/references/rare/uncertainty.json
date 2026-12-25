@@ -1,0 +1,70 @@
+{
+  "files": 66,
+  "counts": {
+    "excluded cancellation": [
+      8,
+      2
+    ],
+    "excluded cleanup": [
+      847,
+      65
+    ],
+    "macro configuration switch": [
+      7,
+      1
+    ],
+    "macro failure argument": [
+      2,
+      1
+    ],
+    "operand only on failing path": [
+      2,
+      1
+    ],
+    "proved cause": [
+      114,
+      19
+    ],
+    "rejected equal edges and empty span": [
+      114,
+      19
+    ],
+    "texts / And": [
+      1,
+      1
+    ],
+    "texts / For": [
+      2,
+      1
+    ],
+    "texts / Guard": [
+      9,
+      3
+    ],
+    "texts / If": [
+      55,
+      13
+    ],
+    "texts / Macro": [
+      8,
+      1
+    ],
+    "texts / Match": [
+      6,
+      3
+    ],
+    "texts / OrPattern": [
+      3,
+      1
+    ],
+    "texts / While": [
+      1,
+      1
+    ],
+    "uncertain texts": [
+      85,
+      19
+    ]
+  },
+  "issues": []
+}

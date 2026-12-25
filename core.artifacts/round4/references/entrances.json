@@ -1,0 +1,61 @@
+{
+  "pages": 4706,
+  "totals": {
+    "active direct": [
+      43129,
+      4381
+    ],
+    "active linear": [
+      106378,
+      4454
+    ],
+    "active sole": [
+      9090,
+      2770
+    ],
+    "carried past an instruction": [
+      106378,
+      4454
+    ],
+    "inside": [
+      16696,
+      2359
+    ],
+    "missing on one way": [
+      4,
+      1
+    ],
+    "no entrance": [
+      4293,
+      900
+    ],
+    "no storage": [
+      354,
+      140
+    ],
+    "one stroke with several possible entries": [
+      4,
+      1
+    ],
+    "other pass": [
+      3,
+      3
+    ],
+    "path through a retired reference": [
+      25,
+      20
+    ],
+    "several entrances": [
+      47,
+      4
+    ],
+    "single position": [
+      160152,
+      4678
+    ],
+    "unrelated ways waiting": [
+      1201,
+      509
+    ]
+  }
+}

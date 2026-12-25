@@ -1,0 +1,21 @@
+{
+  "pages": 66,
+  "totals": {
+    "all inputs retired": [
+      9,
+      3
+    ],
+    "owner still live": [
+      5,
+      1
+    ],
+    "reaches cleanup": [
+      8,
+      1
+    ],
+    "retired edge": [
+      93,
+      27
+    ]
+  }
+}

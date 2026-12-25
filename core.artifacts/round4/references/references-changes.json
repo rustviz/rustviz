@@ -1,0 +1,38 @@
+{
+  "axes": {
+    "claims": 445,
+    "code_panel": 7,
+    "height": 7,
+    "timeline_panel": 446
+  },
+  "baseline": "914c59d4",
+  "by_step": {
+    "nested cleanup, written ends and the last use of each reference": 446
+  },
+  "changed": 446,
+  "compiler_updated": {
+    "cleanup": 23,
+    "decisions": 32
+  },
+  "errors": [],
+  "inputs": {
+    "rare64h-full": {
+      "added": [
+        "guard_exit_selection",
+        "nested_drop_choices",
+        "reference_rebindings",
+        "two_ways_out"
+      ],
+      "compared": 62
+    },
+    "written64h": {
+      "added": [],
+      "compared": 4706
+    }
+  },
+  "order": [
+    "previous",
+    "nested cleanup, written ends and the last use of each reference"
+  ],
+  "pages": 4768
+}

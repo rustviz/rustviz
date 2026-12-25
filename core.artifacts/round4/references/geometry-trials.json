@@ -1,0 +1,15 @@
+{
+  "bracket-pointer": 449,
+  "dot-without-tooltip": 4704,
+  "guard on a different place": 191,
+  "guard without FakeLoan": 191,
+  "junction-dot": 4704,
+  "junction-state": 4704,
+  "missed": 0,
+  "non-event-dot": 4704,
+  "silent-dot": 4704,
+  "silent-hover": 4704,
+  "silent-over-statement": 449,
+  "untyped-junction": 4704,
+  "wrong-junction": 4704
+}

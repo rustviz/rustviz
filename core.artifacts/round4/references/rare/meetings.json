@@ -1,0 +1,22 @@
+{
+  "counts": {
+    "arrive at dot": 57,
+    "branch_line": 156,
+    "continue": 2,
+    "dot": 1307,
+    "ends across from a dot": 59,
+    "line": 1709
+  },
+  "files": 66,
+  "issues": {
+    "stack": [
+      [
+        "guard_after_binding",
+        "t@L10:dot:acquire",
+        "t@L10:dot:borrow",
+        275.0,
+        335.0
+      ]
+    ]
+  }
+}

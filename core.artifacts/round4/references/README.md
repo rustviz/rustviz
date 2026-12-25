@@ -36,3 +36,19 @@ The independent check in note 115 compares statements in different columns. The 
 These are reports, including pairs that describe different positions. Of the 491 arrow and dot pairs, 392 include “on this branch” on the arrow. Among the earlier 510 pairs, 464 did. The other group increased from 46 to 99. Some bindings are read again after reassignment, so saying they are never used on this branch would be wrong. Inspect the two positions and the actual value before judging a pair. The remaining lender reports include statics, fields behind references and captures.
 
 All 708 pages passed the nine audits and the separate check of gap entrances. There were 210 passing plugin unit tests, three ignored helpers, 33 passing page tests and 14 passing wording tests.
+
+## Across all pages
+
+Product `80f765d6` drew all 4,706 main programs, all 66 in the extra set and all 24 paired controls. All nine audits passed. Across the 4,768 pages also present in `914c59d4`, the [replay](references-changes.json) found 446 timeline changes, 445 claim changes and seven changes in page height. Four new test cases are separate. This comparison includes the nested scope and guarded jump changes. The [comparison across columns](neighbours.json) reports 660 findings on 372 pages in the full set. Of these, 32 findings are outside the original 400 pages.
+
+The [37-rule reader](reader-delta.md) went from 1,074 findings on 431 pages to 1,057 on 419. The [49-rule reader](reader2-delta.md) went from 1,261 on 516 pages to 1,305 on 545. Its geometry rule reports 100 timeline gaps, up from 16. Reports of events after scope also rose by one. The reader flags contradictory drops on 14 pages, down from 48.
+
+### Is a stroke missing?
+
+[The comparison](gap-changes.json) kept all the objections. Four previous reports disappeared and 88 appeared, covering 135 source rows in 64 programs. [The check](../../tools/reference_gaps.py) requires the same compiler blocks, variables and events in both dumps. It takes the MIR location from the old stroke and walks all compiler successors until a new store or scope end. **None of these 135 rows had a later read of the old value.** Of these, 127 have an explicit gap whose incoming edges all say the old value has ended. The other eight cross expression or branch boundaries. [The records](gap-changes.json.gz) give each location and its stops.
+
+The [separate whole-set check](../../tools/reference_lines.py) examined 30,062 incoming edges on 2,273 pages. There were 860 positions on 439 pages with no continuing input. None showed the holder as still live. In 27 cases the enclosing local was still live while the part was finished. The [walk through compiler blocks](reference-lines.json.gz) checked the drop requirements on every path. One unwind path joins an earlier cleanup after a move. The last definition reaching that position is a move on every path. The same check passed on 708 controls, 66 extra programs and 24 paired controls.
+
+### Remaining issues
+
+The [truth check](results.json) confirmed 398,805 questions, down 496. It disputed 11,899 on 2,608 programs, down 90 and up one program. Another 1,934 questions on 726 programs remain undecided, down nine. One main program was outside the checker. The [ninth review](review9.json) leaves 4,998 disputed questions on 1,350 programs, down 56 questions and up nine programs. The independent [return check](return-reports.json) verified the compiler endpoints for both retained and new objections. There were 206 removals and 234 additions. A verified endpoint alone does not prove the truth of every other word.

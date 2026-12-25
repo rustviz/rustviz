@@ -1,0 +1,24 @@
+{
+  "start": "914c59d4",
+  "totals": {
+    "before": 11003,
+    "same path": 10797,
+    "moved out": 6,
+    "removed or rewritten": 200,
+    "moved in": 6,
+    "added or rewritten": 764,
+    "after": 11567
+  },
+  "destinations": {
+    "page/src/graph_lines/lines.rs": {
+      "src/checker/tests/boundaries.rs": 1
+    },
+    "src/checker/source.rs": {
+      "src/checker/tests/boundaries.rs": 1
+    },
+    "src/drawing/events.rs": {
+      "src/checker/tests/boundaries.rs": 2,
+      "src/checker/destruction.rs": 2
+    }
+  }
+}

@@ -1,0 +1,307 @@
+{
+  "elapsed_sec": 356.24,
+  "static_sec": 3.43,
+  "pages": 4706,
+  "type_pairs_checked": 73152,
+  "copy_claims_checked": 22929,
+  "ref_target_cases_checked": 3163,
+  "borrow_holder_cases_checked": 6259,
+  "pred_total_eligible": 261861,
+  "pred_eligible_by_place_kind": {
+    "loop": 20936,
+    "straight": 191317,
+    "branch": 43169,
+    "match_arm": 4733,
+    "closure": 1706
+  },
+  "pred_tested": 40197,
+  "pred_skipped": 803,
+  "by_place_kind": {
+    "branch": [
+      11632,
+      0,
+      0
+    ],
+    "straight": [
+      14255,
+      0,
+      0
+    ],
+    "loop": [
+      8412,
+      0,
+      0
+    ],
+    "match_arm": [
+      4205,
+      0,
+      0
+    ],
+    "closure": [
+      1693,
+      7,
+      0
+    ]
+  },
+  "by_op": {
+    "change": [
+      14188,
+      7,
+      0
+    ],
+    "read": [
+      14185,
+      0,
+      0
+    ],
+    "move": [
+      11824,
+      0,
+      0
+    ]
+  },
+  "by_state": {
+    "alive": [
+      13332,
+      2,
+      0
+    ],
+    "lent_imm": [
+      8400,
+      5,
+      0
+    ],
+    "moved": [
+      10381,
+      0,
+      0
+    ],
+    "lent_mut": [
+      5918,
+      0,
+      0
+    ],
+    "uninit": [
+      2166,
+      0,
+      0
+    ]
+  },
+  "by_place_and_op": {
+    "branch:change": [
+      3989,
+      0,
+      0
+    ],
+    "branch:read": [
+      3987,
+      0,
+      0
+    ],
+    "branch:move": [
+      3656,
+      0,
+      0
+    ],
+    "straight:move": [
+      4678,
+      0,
+      0
+    ],
+    "straight:change": [
+      4789,
+      0,
+      0
+    ],
+    "loop:change": [
+      3101,
+      0,
+      0
+    ],
+    "loop:read": [
+      3101,
+      0,
+      0
+    ],
+    "loop:move": [
+      2210,
+      0,
+      0
+    ],
+    "straight:read": [
+      4788,
+      0,
+      0
+    ],
+    "match_arm:move": [
+      1033,
+      0,
+      0
+    ],
+    "match_arm:change": [
+      1586,
+      0,
+      0
+    ],
+    "match_arm:read": [
+      1586,
+      0,
+      0
+    ],
+    "closure:change": [
+      723,
+      7,
+      0
+    ],
+    "closure:move": [
+      247,
+      0,
+      0
+    ],
+    "closure:read": [
+      723,
+      0,
+      0
+    ]
+  },
+  "by_place_and_state": {
+    "branch:alive": [
+      3228,
+      0,
+      0
+    ],
+    "branch:lent_imm": [
+      2879,
+      0,
+      0
+    ],
+    "straight:lent_imm": [
+      3283,
+      0,
+      0
+    ],
+    "straight:alive": [
+      3279,
+      0,
+      0
+    ],
+    "branch:moved": [
+      3285,
+      0,
+      0
+    ],
+    "branch:lent_mut": [
+      1483,
+      0,
+      0
+    ],
+    "loop:alive": [
+      2651,
+      0,
+      0
+    ],
+    "loop:lent_imm": [
+      1684,
+      0,
+      0
+    ],
+    "loop:lent_mut": [
+      925,
+      0,
+      0
+    ],
+    "loop:moved": [
+      2957,
+      0,
+      0
+    ],
+    "straight:moved": [
+      3281,
+      0,
+      0
+    ],
+    "branch:uninit": [
+      757,
+      0,
+      0
+    ],
+    "straight:uninit": [
+      1127,
+      0,
+      0
+    ],
+    "straight:lent_mut": [
+      3285,
+      0,
+      0
+    ],
+    "match_arm:uninit": [
+      87,
+      0,
+      0
+    ],
+    "match_arm:moved": [
+      747,
+      0,
+      0
+    ],
+    "match_arm:lent_mut": [
+      212,
+      0,
+      0
+    ],
+    "match_arm:alive": [
+      2788,
+      0,
+      0
+    ],
+    "loop:uninit": [
+      195,
+      0,
+      0
+    ],
+    "closure:alive": [
+      1386,
+      2,
+      0
+    ],
+    "closure:lent_imm": [
+      183,
+      5,
+      0
+    ],
+    "closure:lent_mut": [
+      13,
+      0,
+      0
+    ],
+    "closure:moved": [
+      111,
+      0,
+      0
+    ],
+    "match_arm:lent_imm": [
+      371,
+      0,
+      0
+    ]
+  },
+  "rule_counts": {
+    "geom_timeline_gap": 100,
+    "agree_column_subject": 265,
+    "source_phantom_column": 44,
+    "story_after_scope_end": 569,
+    "hover_self_transfer": 14,
+    "story_after_move_still_alive": 88,
+    "story_move_line_mismatch": 68,
+    "story_certainty_flip": 14,
+    "hover_contradict_drop": 16,
+    "story_drop_contradicts_state": 5,
+    "source_missing_method_call": 5,
+    "story_until_no_end": 4,
+    "type_rustc_mismatch": 83,
+    "borrow_holder_rustc_mismatch": 20,
+    "ref_target_rustc_mismatch": 3,
+    "predict_rustc_disagree": 7
+  }
+}

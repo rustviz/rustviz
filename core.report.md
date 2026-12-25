@@ -10,6 +10,8 @@ The old `facts` and `account` trees are gone. The new checker and drawing cover 
 
 [Changing a reference](core.artifacts/round4/references/README.md) now leaves a gap after the old value's last use, including when a sibling still needs cleanup. All 50 compiler checks agreed. On the original 400 pages flagged by the comparison across columns, the number of findings fell from 924 to 628. The subgroup of arrow and dot differences without “on this branch” rose from 46 to 99. All 210 active plugin tests passed.
 
+The [new comparison](core.artifacts/round4/references/README.md#across-all-pages) drew all 4,706 main programs. The 37-rule reader went from 1,074 findings to 1,057. The 49-rule reader went from 1,261 to 1,305, including 88 new reports of gaps. A walk from each old stroke through the compiler's blocks found no later read of the old value in any of the 135 affected rows. The ninth truth review still disputes 4,998 questions on 1,350 programs.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
