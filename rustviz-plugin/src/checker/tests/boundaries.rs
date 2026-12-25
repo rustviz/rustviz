@@ -4096,3 +4096,33 @@ fn drops_on_the_owner_identify_both_unmentioned_fields() {
         assert_eq!(scope_words(t,var(t,"t")),["t goes out of scope. If t.1 still owns a String, that is dropped here. If t.2 still owns a String, that is dropped here."]);
     });
 }
+
+#[test]
+fn replacing_an_emptied_box_only_drops_a_surviving_payload() {
+    use rustviz_words::Frequency as Rate;
+    for (body,contents,expected) in [
+        ("emptied",Frequency::Never,"Box::new moves a Box into b."),
+        ("boxes",Frequency::Sometimes,"If b still owns a String, that is dropped here. Box::new moves a Box into b."),
+    ] {
+        in_body("p4_box_join",body,|t| {
+            let b=var(t,"b");
+            let c=t.cleanup.iter().find(|c|c.place==b && t.destruction[&c.at].replaced).unwrap();
+            assert_eq!(c.frequency,Frequency::Always);
+            assert_eq!(c.contents_of(b).unwrap().frequency,contents);
+            match c.outcome {
+                Ok(Outcome::Whole(None))=>assert_eq!(contents,Frequency::Never),
+                Ok(Outcome::Whole(Some(Rate::Conditional(proof))))=>{
+                    assert_eq!(contents,Frequency::Sometimes);
+                    assert_ne!(proof.along[0],proof.along[1]);
+                }
+                _=>panic!("unexpected replacement outcome"),
+            }
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==b).unwrap();
+            let [e]=t.graph.nodes[c.at].after[..] else {panic!("replacement exit")};
+            let store=t.graph.edges[e].to;
+            let dot=col.dots.iter().find(|m|m.causes.iter().any(|r|r.at==store)).unwrap();
+            assert_eq!(dot.text().words(),expected);
+        });
+    }
+}

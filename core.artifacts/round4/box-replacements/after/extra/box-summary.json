@@ -1,0 +1,20 @@
+{
+ "programs": 1,
+ "calls": 1,
+ "states": {
+  "field changes": 1
+ },
+ "owners": {
+  "local": 1
+ },
+ "split": [
+  [
+   [
+    "field changes",
+    "payload drop",
+    "scope"
+   ],
+   1
+  ]
+ ]
+}

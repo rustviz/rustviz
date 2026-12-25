@@ -7,6 +7,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import gzip,json,os,sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else None
 
@@ -50,6 +51,28 @@ def intact_field(table,raw,index):
             if not any(x['place']==field for x in parts) or any(x['absent'] or not x['init'] for x in parts):
                 return False
     return True
+
+def replaced_payload(body,table,w,r,old):
+    """The unconditional receiver is an allocation. Require an actual
+    conditional *payload* and independently walk both compiler paths."""
+    from box_replacements import traces
+    from drop_census import actual
+    v=w['contents']
+    p=v['place']
+    target=w['place']
+    assert w['destructor'] and w['frequency']=='Always' and not w['owner']
+    assert old['of']['place']==target and target!=p and below(target,p)
+    assert set(p['projection'][len(target['projection']):])=={'deref'}
+    assert w['jump'] is None and v['frequency']=='Sometimes'
+    assert [z for z,_ in v['inputs']]==[z for z,_ in w['inputs']]==[{'Before':w['at']}]
+    at=table['locations'][w['at']]
+    site,=[e for e in body['events'] if e['k']=='DropSite' and e['replace'] and e['at']==at]
+    assert p in site['initialized'] and p in site['absent']
+    assert any(z['glue'] and not z['cleanup'] and z['at']==at and actual(body,z)==p for z in body['runtime'])
+    fork,=r['forks']
+    assert traces(body,p,at,fork,{False,True})[0]==p
+    return v['frequency']
+
 
 def audit(key):
     d=json.loads(gzip.decompress((root/'pages'/(key+'.json.gz')).read_bytes()))
@@ -104,6 +127,9 @@ def audit(key):
                     if w['replaced']:
                         old=effect['Old']
                         asserted=mode
+                        if 'contents' in w:
+                            asserted=replaced_payload(raw[b],table,w,r,old)
+                            note('confirmed payload before replacement')
                         if w['owner']:
                             # A complete replacement can have a
                             # conditional test in its internal glue.

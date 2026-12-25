@@ -234,6 +234,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
     let v=&t.vars[s];
     let frequency=match answer {
         Outcome::Whole(rate)=>rate,
+        Outcome::InParts(None) if d.replaced=>return e,
         Outcome::InParts(rate) if joint=>{
             e.includes.push(Key::Member(id));
             rate
@@ -245,7 +246,8 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
     };
     let event=if d.replaced {
         let Some(frequency)=frequency else {return e};
-        Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(v),frequency})
+        let value=c.contents_of(s).map_or(v,|p|&t.vars[p.slot]);
+        Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(value),frequency})
     } else {
         let then=match frequency {
             Some(Rate::Always)=>ScopeDrop::Dropped {
@@ -419,7 +421,14 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     for (id,c) in t.cleanup.iter().enumerate() {
         let joint=shared.contains(&id) && !assigned.contains(&id);
         let outcome=c.outcome?;
-        entries.push(destruction(t,id,c,outcome,joint));
+        let mut cleanup=destruction(t,id,c,outcome,joint);
+        let drop=&t.destruction[&c.at];
+        // A replacement can also drop a field never mentioned
+        // in the source. Keep that event with the written store.
+        if drop.replaced && t.vars[cleanup.slot].named_field() && !members.contains(&cleanup.slot) {
+            cleanup.slot=drop.place;
+        }
+        entries.push(cleanup);
         if joint || assigned.contains(&id) {continue;}
         if let Outcome::InParts(Some(frequency))=outcome {
             let s=c.member_value().0;

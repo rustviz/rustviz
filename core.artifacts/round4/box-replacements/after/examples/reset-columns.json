@@ -1,0 +1,63 @@
+{
+ "counts": {
+  "column or cleanup index only": 99,
+  "updated drop claim": 17,
+  "removed Header": 1,
+  "removed Line": 1,
+  "removed Dot": 1,
+  "always": 1
+ },
+ "errors": [],
+ "records": {
+  "reset": [
+   [
+    "v@b18_p1.note@L58:dot:drop",
+    "v@b18_p1@L58:dot:acquire+drop",
+    {
+     "claim": {
+      "OldDropped": {
+       "conditional": false,
+       "noun": "String",
+       "of": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "field": 1
+          }
+         ]
+        },
+        "text": "v.note",
+        "var": "v"
+       }
+      }
+     }
+    },
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     [
+      [
+       "full",
+       null,
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ }
+}

@@ -1,0 +1,170 @@
+{
+ "counts": {
+  "all": 272,
+  "same status": 272,
+  "hidden stores rechecked": 2
+ },
+ "errors": [],
+ "changes": {},
+ "original": {
+  "nested_drop_choices": [
+   {
+    "body": 40,
+    "block": 1,
+    "row": 66,
+    "place": {
+     "local": 6,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     1,
+     4
+    ],
+    "store": [
+     2,
+     0
+    ],
+    "cleanup": 0,
+    "dot": "slot@b40_p4@L66:dot:acquire+borrow+drop+return",
+    "arrows": [],
+    "routes": [],
+    "column": "slot",
+    "column_hash": 35,
+    "primary": {
+     "local": 1,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "slot",
+    "noun": "Option",
+    "left": "*(&mut slot)",
+    "piece": [
+     1754,
+     1773
+    ],
+    "assignment": "*(&mut slot) = None",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "Option",
+       "supply": "Value",
+       "what": {
+        "place": {
+         "local": 6,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "slot",
+        "var": "slot"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ],
+  "written_signs": [
+   {
+    "body": 7,
+    "block": 9,
+    "row": 16,
+    "place": {
+     "local": 19,
+     "projection": [
+      "deref"
+     ]
+    },
+    "at": [
+     12,
+     1
+    ],
+    "store": [
+     13,
+     0
+    ],
+    "cleanup": 3,
+    "dot": "words@L16:dot:acquire+borrow+drop+return",
+    "arrows": [
+     "String::new>words@L16:arrow:move"
+    ],
+    "routes": [
+     {
+      "chain": [
+       [
+        [
+         10,
+         3
+        ],
+        {
+         "local": 18,
+         "projection": []
+        },
+        "Call",
+        "std::string::String"
+       ],
+       [
+        [
+         13,
+         0
+        ],
+        {
+         "local": 19,
+         "projection": [
+          "deref"
+         ]
+        },
+        "Use",
+        "std::string::String"
+       ]
+      ],
+      "constructors": [],
+      "extracted": []
+     }
+    ],
+    "column": "words",
+    "column_hash": 9,
+    "primary": {
+     "local": 13,
+     "projection": []
+    },
+    "shared": true,
+    "pointer": false,
+    "name": "words[0]",
+    "noun": "String",
+    "left": "words[0]",
+    "piece": [
+     391,
+     415
+    ],
+    "assignment": "words[0] = String::new()",
+    "when": null,
+    "receipt": [
+     {
+      "Into": {
+       "noun": "String",
+       "supply": {
+        "Produced": "String::new"
+       },
+       "what": {
+        "place": {
+         "local": 19,
+         "projection": [
+          "deref"
+         ]
+        },
+        "text": "words[0]",
+        "var": "words"
+       }
+      }
+     }
+    ],
+    "notch": 1
+   }
+  ]
+ }
+}

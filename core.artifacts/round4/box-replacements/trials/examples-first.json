@@ -1,0 +1,25 @@
+{
+ "programs": 0,
+ "counts": {},
+ "errors": [
+  [
+   "remnants",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/box_replacements.py\", line 57, in inspect",
+    "    assert len(stores) == 1, (stores, call[\"function\"], at, site[\"normal\"])",
+    "           ^^^^^^^^^^^^^^^^",
+    "AssertionError: ({'b@b7_p0@L5:dot:acquire+drop', 'b@b7_p0.tea@L5:dot:acquire'}, 'survives', [0, 5], [1, 0])"
+   ]
+  ],
+  [
+   "reset",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/box_replacements.py\", line 85, in inspect",
+    "    assert status == \"field changes\" and c[\"in_parts\"]",
+    "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ]
+  ]
+ ],
+ "records": {}
+}

@@ -72,6 +72,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Fields without their own columns](core.artifacts/round4/owned-fields/README.md) now appear by name on the owner’s dot. All 4,706 main and 73 additional programs drew. Of 592,023 marks, 165 dots changed. Two dots gained hollow triangles. Rustc accepted 12 inserted uses and rejected 28 for earlier moves. The raw strict count had 131 fewer contradictions and 142 more undecided questions. The ninth review fell by 131 to 5,721 on 1,585 programs. All 333 active unit tests passed.
 
+[Replacing a Box](core.artifacts/round4/box-replacements/README.md) now reports only the values still present. All 19 empty, nine conditional and two partly moved replacements passed independent replay. Rustc agreed with 64 inserted uses. Seventeen fields lost columns that only held their replacement dots. Their sentences now accompany the store. This removed 38 strict confirmations and the reverse count fell by 23. The ninth review stayed at 5,721. The replay found two additional scope triangles on one-line returns to investigate.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

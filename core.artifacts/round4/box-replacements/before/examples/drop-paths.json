@@ -1,0 +1,14 @@
+{
+ "cases": {
+  "occurrences": [16,2],
+  "confirmed destructor call": [13,2],
+  "confirmed by second compiler dump": [3,1],
+  "field": [2,1]
+ },
+ "examples": {
+  "occurrences": ["remnants","b@b7_p0@L5:dot:acquire+drop",7,0,{"at":5,"blocks":[8],"destructor":true,"frequency":"Always","guarded":false,"in_parts":false,"inputs":[[{"Before":5},{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}]],"jump":null,"ladder":"Always","member":false,"moves":[],"original":"Always","owner":null,"owner_inputs":[{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}],"place":{"local":1,"projection":[]},"replaced":true,"variants":null,"whole":{"local":1,"projection":[]}},{"Old":{"frequency":"Always","noun":"Box","of":{"place":{"local":1,"projection":[]},"text":"b","var":"b"}}}],
+  "confirmed destructor call": ["remnants","b@b7_p0@L5:dot:acquire+drop",7,0,{"at":5,"blocks":[8],"destructor":true,"frequency":"Always","guarded":false,"in_parts":false,"inputs":[[{"Before":5},{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}]],"jump":null,"ladder":"Always","member":false,"moves":[],"original":"Always","owner":null,"owner_inputs":[{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}],"place":{"local":1,"projection":[]},"replaced":true,"variants":null,"whole":{"local":1,"projection":[]}},{"Old":{"frequency":"Always","noun":"Box","of":{"place":{"local":1,"projection":[]},"text":"b","var":"b"}}}],
+  "confirmed by second compiler dump": ["reset","b@b12_p2@L25:dot:acquire+drop",12,2,{"at":14,"blocks":[2],"destructor":false,"frequency":"Always","guarded":false,"in_parts":false,"inputs":[[{"Before":14},{"absent":false,"ever":true,"partial":false,"present":true,"stored":true}]],"jump":null,"ladder":"Always","member":false,"moves":[],"original":"Always","owner":null,"owner_inputs":[{"absent":false,"ever":true,"partial":false,"present":true,"stored":true}],"place":{"local":1,"projection":[]},"replaced":true,"variants":null,"whole":{"local":1,"projection":[]}},{"Old":{"frequency":"Always","noun":"Box","of":{"place":{"local":1,"projection":[]},"text":"b","var":"b"}}}],
+  "field": ["reset","v@b18_p1.inner@L58:dot:acquire+drop",18,0,{"at":8,"blocks":[1],"destructor":true,"frequency":"Always","guarded":false,"in_parts":false,"inputs":[[{"Before":8},{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}]],"jump":null,"ladder":"Always","member":false,"moves":[],"original":"Always","owner":null,"owner_inputs":[{"absent":false,"ever":true,"partial":true,"present":true,"stored":true}],"place":{"local":1,"projection":[{"field":0}]},"replaced":true,"variants":null,"whole":{"local":1,"projection":[]}},{"Old":{"frequency":"Always","noun":"Box","of":{"place":{"local":1,"projection":[{"field":0}]},"text":"v.inner","var":"v"}}}]
+ }
+}

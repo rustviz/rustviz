@@ -445,15 +445,15 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let inputs=entries.iter().copied().collect::<Vec<_>>();
             let mut opened=BTreeSet::new();
             let mut payloads=BTreeMap::new();
-            if !drop.replaced {
-                for (&owner,method) in &drop.destructors {
-                    if method.frequency==Frequency::Never || !incoming(owner).all(|v|v.present && !v.absent) {continue}
-                    let Some(slot)=drop.payload(&pointees,owner) else {continue};
-                    if incoming(slot).any(|v|v.partial) {
-                        if t.separate_fields(drop,slot,&inputs) {opened.insert(owner);}
-                    } else if let Some(contents)=t.remaining(drop,slot,&inputs) {
-                        payloads.insert(owner,contents);
-                    }
+            // Replacing a Box and leaving its scope both release the
+            // allocation. The payload can already have moved in either case.
+            for (&owner,method) in &drop.destructors {
+                if method.frequency==Frequency::Never || !incoming(owner).all(|v|v.present && !v.absent) {continue}
+                let Some(slot)=drop.payload(&pointees,owner) else {continue};
+                if incoming(slot).any(|v|v.partial) {
+                    if t.separate_fields(drop,slot,&inputs) {opened.insert(owner);}
+                } else if let Some(contents)=t.remaining(drop,slot,&inputs) {
+                    payloads.insert(owner,contents);
                 }
             }
             let start=effects.len();
@@ -516,6 +516,11 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             // them to the one local whose storage ends. A replacing
             // drop has no such effect on the local's scope.
             if drop.replaced {
+                // The field instructions already account for every
+                // value that survives in an opened allocation.
+                for c in &mut effects[start..] {
+                    c.in_parts=opened.contains(&c.place);
+                }
                 // If the entire old value is intact, internal choices
                 // in its drop glue cannot make replacement optional.
                 if incoming(drop.place).all(Value::whole) {

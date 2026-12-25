@@ -1,0 +1,578 @@
+[
+ {
+  "file": "reset.rs",
+  "marker": "empty",
+  "probe": "previous",
+  "expected": "accepted",
+  "span": [185,206],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "empty",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [185,199],
+  "errors": [["E0382","use of moved value: `b`",[[false,177,179,"value moved here"],[true,197,198,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "empty",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [185,200],
+  "errors": [["E0382","use of moved value: `*b`",[[false,177,179,"value moved here"],[true,197,199,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "now",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [214,228],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "now",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [214,229],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "gone",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [313,327],
+  "errors": [["E0382","use of moved value: `b`",[[false,300,302,"value moved here"],[true,325,326,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "gone",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [313,328],
+  "errors": [["E0382","use of moved value: `*b`",[[false,300,302,"value moved here"],[true,325,327,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "kept",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [345,359],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "kept",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [345,360],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "join",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [366,380],
+  "errors": [["E0382","use of moved value: `b`",[[false,300,302,"value moved here"],[true,378,379,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "join",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [366,381],
+  "errors": [["E0382","use of moved value: `*b`",[[false,300,302,"value moved here"],[true,378,380,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "again",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [414,428],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "again",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [414,429],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "refilled",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [522,536],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "refilled",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [522,537],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "in_place",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [617,631],
+  "errors": [["E0382","use of moved value: `b`",[[false,608,610,"value moved here"],[true,629,630,"value used here after move"]]],["E0382","use of moved value: `b`",[[false,629,630,"value moved here"],[true,650,652,"value used here after move"],[false,564,569,"move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "in_place",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [617,632],
+  "errors": [["E0382","use of moved value: `*b`",[[false,608,610,"value moved here"],[true,629,631,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "twice",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [750,764],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,738,741,"value partially moved here"],[true,762,763,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "twice",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [750,765],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,738,741,"value partially moved here"],[true,762,764,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "twice",
+  "probe": "**b",
+  "expected": "E0382",
+  "span": [750,766],
+  "errors": [["E0382","use of moved value: `**b`",[[false,738,741,"value moved here"],[true,762,765,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "record",
+  "probe": "v.note",
+  "expected": "accepted",
+  "span": [852,871],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "record",
+  "probe": "v",
+  "expected": "E0382",
+  "span": [852,866],
+  "errors": [["E0382","use of partially moved value: `v`",[[false,838,846,"value partially moved here"],[true,864,865,"value used here after partial move"]]],["E0382","assign to part of moved value: `v`",[[false,864,865,"value moved here"],[true,883,890,"value partially assigned here after move"],[false,787,792,"move occurs because `v` has type `Parcel`, which does not implement the `Copy` trait"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "record",
+  "probe": "v.inner",
+  "expected": "E0382",
+  "span": [852,872],
+  "errors": [["E0382","use of partially moved value: `v.inner`",[[false,838,846,"value partially moved here"],[true,864,871,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "record",
+  "probe": "*v.inner",
+  "expected": "E0382",
+  "span": [852,873],
+  "errors": [["E0382","use of moved value: `*v.inner`",[[false,838,846,"value moved here"],[true,864,872,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "now_inner",
+  "probe": "v",
+  "expected": "accepted",
+  "span": [888,902],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "now_inner",
+  "probe": "v.inner",
+  "expected": "accepted",
+  "span": [888,908],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "now_inner",
+  "probe": "*v.inner",
+  "expected": "accepted",
+  "span": [888,909],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "late",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [1026,1040],
+  "errors": [["E0382","use of moved value: `b`",[[false,1015,1017,"value moved here"],[true,1038,1039,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "late",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [1026,1041],
+  "errors": [["E0382","use of moved value: `*b`",[[false,1015,1017,"value moved here"],[true,1038,1040,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "done",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [1070,1084],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "done",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [1070,1085],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "copy",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [1174,1188],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "copy",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [1174,1189],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "outer",
+  "probe": "v.note",
+  "expected": "accepted",
+  "span": [1263,1282],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "outer",
+  "probe": "v",
+  "expected": "E0382",
+  "span": [1263,1277],
+  "errors": [["E0382","use of partially moved value: `v`",[[false,1248,1256,"value partially moved here"],[true,1275,1276,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "outer",
+  "probe": "v.inner",
+  "expected": "E0382",
+  "span": [1263,1283],
+  "errors": [["E0382","use of partially moved value: `v.inner`",[[false,1248,1256,"value partially moved here"],[true,1275,1282,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "outer",
+  "probe": "*v.inner",
+  "expected": "E0382",
+  "span": [1263,1284],
+  "errors": [["E0382","use of moved value: `*v.inner`",[[false,1248,1256,"value moved here"],[true,1275,1283,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "choice",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [1408,1422],
+  "errors": [["E0382","use of moved value: `b`",[[false,1382,1384,"value moved here"],[true,1420,1421,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "choice",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [1408,1423],
+  "errors": [["E0382","use of moved value: `*b`",[[false,1382,1384,"value moved here"],[true,1420,1422,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "sometimes",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [1560,1574],
+  "errors": [["E0382","use of moved value: `b`",[[false,1534,1536,"this reinitialization might get skipped"],[false,1518,1520,"value moved here"],[true,1572,1573,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "reset.rs",
+  "marker": "sometimes",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [1560,1575],
+  "errors": [["E0382","use of moved value: `*b`",[[false,1534,1536,"this reinitialization might get skipped"],[false,1518,1520,"value moved here"],[true,1572,1574,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "survives",
+  "probe": "b.bag",
+  "expected": "accepted",
+  "span": [133,151],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "survives",
+  "probe": "b.number",
+  "expected": "accepted",
+  "span": [133,154],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "survives",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [133,147],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,122,127,"value partially moved here"],[true,145,146,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "survives",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [133,148],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,122,127,"value partially moved here"],[true,145,147,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "survives",
+  "probe": "b.tea",
+  "expected": "E0382",
+  "span": [133,151],
+  "errors": [["E0382","use of moved value: `b.tea`",[[false,122,127,"value moved here"],[true,145,150,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "all_gone",
+  "probe": "b.number",
+  "expected": "accepted",
+  "span": [257,278],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "all_gone",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [257,271],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,246,251,"value partially moved here"],[true,269,270,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "all_gone",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [257,272],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,246,251,"value partially moved here"],[true,269,271,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "all_gone",
+  "probe": "b.tea",
+  "expected": "E0382",
+  "span": [257,275],
+  "errors": [["E0382","use of moved value: `b.tea`",[[false,227,232,"value moved here"],[true,269,274,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "all_gone",
+  "probe": "b.bag",
+  "expected": "E0382",
+  "span": [257,275],
+  "errors": [["E0382","use of moved value: `b.bag`",[[false,246,251,"value moved here"],[true,269,274,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "both",
+  "probe": "b.0",
+  "expected": "accepted",
+  "span": [392,408],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "both",
+  "probe": "b.2",
+  "expected": "accepted",
+  "span": [392,408],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "both",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [392,406],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,383,386,"value partially moved here"],[true,404,405,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "both",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [392,407],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,383,386,"value partially moved here"],[true,404,406,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "both",
+  "probe": "b.1",
+  "expected": "E0382",
+  "span": [392,408],
+  "errors": [["E0382","use of moved value: `b.1`",[[false,383,386,"value moved here"],[true,404,407,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "some",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [549,563],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,537,540,"value partially moved here"],[true,561,562,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "some",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [549,564],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,537,540,"value partially moved here"],[true,561,563,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "some",
+  "probe": "b.0",
+  "expected": "E0382",
+  "span": [549,565],
+  "errors": [["E0382","use of moved value: `b.0`",[[false,517,520,"value moved here"],[true,561,564,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "some",
+  "probe": "b.1",
+  "expected": "E0382",
+  "span": [549,565],
+  "errors": [["E0382","use of moved value: `b.1`",[[false,537,540,"value moved here"],[true,561,564,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "half",
+  "probe": "b.1",
+  "expected": "accepted",
+  "span": [686,702],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "half",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [686,700],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,674,677,"value partially moved here"],[true,698,699,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "half",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [686,701],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,674,677,"value partially moved here"],[true,698,700,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "remnants.rs",
+  "marker": "half",
+  "probe": "b.0",
+  "expected": "E0382",
+  "span": [686,702],
+  "errors": [["E0382","use of moved value: `b.0`",[[false,674,677,"value moved here"],[true,698,701,"value used here after move"]]]],
+  "agreed": true
+ }
+]

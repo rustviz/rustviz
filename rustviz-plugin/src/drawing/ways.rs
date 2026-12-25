@@ -411,12 +411,12 @@ impl Occurrences {
                     Meaning::Receipt(Receipt::Into{..}|Receipt::Moved{..})|Meaning::Other(Event::Change{..})=>{
                         writes.insert((step.point,step.jump),id);
                     }
-                    Meaning::Other(Event::Destruction(Destruction::Old{..}))=>{
+                    Meaning::Other(Event::Destruction(Destruction::Old{frequency,..}))=>{
                         let Key::Cleanup(i)=r.fact else {unreachable!()};
                         let c=&t.cleanup[i];
                         if let [e]=t.graph.nodes[c.at].after[..] {
                             let write=(t.graph.edges[e].to,step.jump);
-                            if c.subject().1==Frequency::Always {
+                            if matches!(frequency,rustviz_words::Frequency::Always) {
                                 replaced.insert((write,c.place));
                             }
                             prior.push((r.fact,step.jump,write,c.place));

@@ -1,0 +1,63 @@
+{
+ "counts": {
+  "updated drop claim": 31,
+  "column or cleanup index only": 80,
+  "removed Header": 1,
+  "removed Line": 2,
+  "removed Dot": 1,
+  "always": 1
+ },
+ "errors": [],
+ "records": {
+  "known_bugs__1711_struct_inner_moves": [
+   [
+    "p@b10_p2.z@L22:dot:drop",
+    "p@b10_p2@L22:dot:acquire+drop",
+    {
+     "claim": {
+      "OldDropped": {
+       "conditional": false,
+       "noun": "String",
+       "of": {
+        "place": {
+         "local": 1,
+         "projection": [
+          {
+           "field": 2
+          }
+         ]
+        },
+        "text": "p.z",
+        "var": "p"
+       }
+      }
+     }
+    },
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     0
+    ],
+    [
+     {
+      "local": 1,
+      "projection": []
+     },
+     [
+      [
+       "full",
+       null,
+       [
+        0,
+        1
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ }
+}

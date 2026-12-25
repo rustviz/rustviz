@@ -1,0 +1,134 @@
+{
+ "all Drop": [
+  1159,
+  112
+ ],
+ "unwind Drop": [
+  590,
+  103
+ ],
+ "said": [
+  588,
+  102
+ ],
+ "rejected empty claim": [
+  588,
+  102
+ ],
+ "rejected empty hover": [
+  588,
+  102
+ ],
+ "rejected other place": [
+  588,
+  102
+ ],
+ "normal Drop": [
+  569,
+  106
+ ],
+ "all Box": [
+  513,
+  120
+ ],
+ "place local": [
+  407,
+  102
+ ],
+ "said / local": [
+  299,
+  82
+ ],
+ "unwind Box": [
+  277,
+  117
+ ],
+ "normal Box": [
+  236,
+  120
+ ],
+ "place projection": [
+  232,
+  79
+ ],
+ "mark without explanation": [
+  185,
+  82
+ ],
+ "said / projection": [
+  145,
+  58
+ ],
+ "place argument": [
+  120,
+  49
+ ],
+ "mark without explanation / local": [
+  102,
+  66
+ ],
+ "said / argument": [
+  98,
+  40
+ ],
+ "inside dropped owner": [
+  64,
+  38
+ ],
+ "mark without explanation / projection": [
+  61,
+  27
+ ],
+ "inside dropped owner / Drop": [
+  55,
+  37
+ ],
+ "place temporary": [
+  46,
+  15
+ ],
+ "said / temporary": [
+  46,
+  15
+ ],
+ "some entrances only": [
+  24,
+  18
+ ],
+ "mark without explanation / argument": [
+  22,
+  14
+ ],
+ "some entrances only / projection": [
+  22,
+  18
+ ],
+ "inside dropped owner / Box": [
+  9,
+  8
+ ],
+ "conditional part without column": [
+  4,
+  3
+ ],
+ "hidden conditional part": [
+  4,
+  3
+ ],
+ "hidden conditional part / projection": [
+  4,
+  3
+ ],
+ "hidden Desugaring(ForLoop)": [
+  4,
+  4
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  4,
+  4
+ ],
+ "some entrances only / local": [
+  2,
+  2
+ ]
+}

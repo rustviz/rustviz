@@ -1,0 +1,37 @@
+{
+ "counts": {
+  "avoiding path": [7,2],
+  "certain sign on companion": [16,2],
+  "change of join True to False": [88,2],
+  "evaluation bindings checked before projection": [58,2],
+  "evaluation lane When ? returns early": [4,1],
+  "evaluation lane When ? succeeds": [2,1],
+  "evaluation no avoiding path": [193,2],
+  "evaluation several instructions False": [48,2],
+  "evaluation visits checked against the compiler": [199,2],
+  "from row True to operation False": [8,2],
+  "lane When ? returns early": [4,1],
+  "lane When ? succeeds": [2,1],
+  "lane limits domain": [6,1],
+  "no avoiding path": [186,2],
+  "rejected added may": [338,2],
+  "several instructions False": [48,2],
+  "unprojected scope": [106,2]
+ },
+ "examples": {
+  "avoiding path": [["remnants",[12,19,[["give","{\"place\":{\"local\":1,\"projection\":[\"deref\",{\"field\":0}]},\"text\":\"b.0\",\"var\":\"b\"}","{\"Into\":\"drop\"}","Move"],null]]],["reset",[1,33,[["give","{\"place\":{\"local\":1,\"projection\":[\"deref\",\"deref\"]},\"text\":\"the value inside the value inside b\",\"var\":\"b\"}","{\"Into\":\"drop\"}","Move"],null]]]],
+  "change of join True to False": [["remnants",[["{\"Cleanup\":0}",null],5,5]],["reset",[["{\"Access\":{\"at\":1,\"index\":1}}",null],5,2]]],
+  "evaluation lane When ? returns early": [["reset",[1,30,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],2]]]],
+  "evaluation lane When ? succeeds": [["reset",[1,22,[["own","{\"Destruction\":{\"Old\":{\"frequency\":\"Always\",\"noun\":\"Box\",\"of\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}"],3]]]],
+  "evaluation no avoiding path": [["remnants",[1,0,[["own","{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"],null]]],["reset",[1,0,[["own","{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"mutable reference\",\"passing\":\"MutableReference\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"self\",\"var\":\"self\"}}}}}"],null]]]],
+  "evaluation several instructions False": [["remnants",[1,9,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],null]]],["reset",[1,9,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],null]]]],
+  "from row True to operation False": [["remnants",[["{\"Access\":{\"at\":6,\"index\":1}}",null],19,11]],["reset",[["{\"Access\":{\"at\":6,\"index\":1}}",null],33,6]]],
+  "lane When ? returns early": [["reset",[1,46,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],"When ? returns early"]]]],
+  "lane When ? succeeds": [["reset",[1,46,[["own","{\"Destruction\":{\"Old\":{\"frequency\":\"Always\",\"noun\":\"Box\",\"of\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}"],"When ? succeeds"]]]],
+  "lane limits domain": [["reset",[1,46,[["own","{\"Destruction\":{\"Old\":{\"frequency\":\"Always\",\"noun\":\"Box\",\"of\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}"],"When ? succeeds"]]]],
+  "no avoiding path": [["remnants",[1,2,[["own","{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Box\",\"passing\":\"Move\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}}}}}"],null]]],["reset",[1,3,[["own","{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"mutable reference\",\"passing\":\"MutableReference\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"self\",\"var\":\"self\"}}}}}"],null]]]],
+  "several instructions False": [["remnants",[1,6,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],null]]],["reset",[1,9,[["scope","{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"],null]]]],
+  "unprojected scope": [["remnants",["new@b7_p0@L6:dot:no_drop+owner_go_out_of_scope",["{\"Scope\":[14,2]}",null],"new goes out of scope. Its Box moved on L5, so it owns nothing to drop.",6]],["reset",["b@b10_p0@L9:dot:owner_go_out_of_scope",["{\"Scope\":[14,1]}",null],"b goes out of scope. The Box it owns is dropped here.",9]]]
+ },
+ "files": 2
+}

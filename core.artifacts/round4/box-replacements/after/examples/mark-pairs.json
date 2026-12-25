@@ -1,0 +1,102 @@
+{
+ "after": [
+  714,
+  2
+ ],
+ "before": [
+  717,
+  2
+ ],
+ "changed code_panel": [
+  1,
+  1
+ ],
+ "changed timeline_panel": [
+  2,
+  2
+ ],
+ "identical": [
+  598,
+  2
+ ],
+ "pages": [
+  2,
+  2
+ ],
+ "paired": [
+  116,
+  2
+ ],
+ "paired Arrow": [
+  14,
+  1
+ ],
+ "paired CodeWord": [
+  19,
+  1
+ ],
+ "paired Dot": [
+  52,
+  2
+ ],
+ "paired Function": [
+  3,
+  1
+ ],
+ "paired Header": [
+  8,
+  1
+ ],
+ "paired Line": [
+  20,
+  1
+ ],
+ "paired claims": [
+  17,
+  2
+ ],
+ "paired events": [
+  9,
+  2
+ ],
+ "paired falls": [
+  14,
+  2
+ ],
+ "paired labels": [
+  17,
+  2
+ ],
+ "paired on": [
+  81,
+  1
+ ],
+ "paired reason": [
+  27,
+  2
+ ],
+ "paired to": [
+  12,
+  1
+ ],
+ "removed": [
+  3,
+  1
+ ],
+ "removed Dot": [
+  1,
+  1
+ ],
+ "removed Header": [
+  1,
+  1
+ ],
+ "removed Line": [
+  1,
+  1
+ ],
+ "renamed": [
+  9,
+  2
+ ]
+}
