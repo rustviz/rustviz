@@ -64,6 +64,7 @@ impl Figure {
                 "rows":ctx.rows.as_ref().map(|r|r.printed()),
                 "picture":single::inventory(&ctx.bodies),
                 "strands":single::strands(&ctx.bodies),
+                "steps":texts.steps(&ctx.marks),
                 "marks":ctx.marks,
             })
         });

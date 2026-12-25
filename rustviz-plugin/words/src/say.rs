@@ -151,6 +151,12 @@ pub struct Bullet {
     pub inputs:Vec<usize>,
 }
 impl Caption {
+    /// Which supplied facts each sentence used, including facts merged
+    /// into the same sentence. Positions are in the original input.
+    pub fn inputs(&self) -> impl Iterator<Item=&[usize]> {
+        self.0.iter().map(|e|e.inputs.as_slice())
+    }
+
     pub fn bullets(&self)->Vec<Bullet> {
         let mut result=Vec::<Bullet>::new();
         for e in &self.0 {

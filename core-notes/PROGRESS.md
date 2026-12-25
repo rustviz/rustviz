@@ -8371,3 +8371,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:39:25Z e1556675d743b3017f046baeca9f41cdf85483a6 Require a path through the actual call argument before naming lenders of a result
 2026-12-25T23:42:51Z 96a 360 tests passed. Removed exactly 10/2/3 bad scope exits on controls/focus/extra, 30 compiler trials. Main SIGTERM after 737 files, restarted in resume96a.
 2026-12-25T23:47:26Z Only end bindings and temporaries on the exits that entered them
+2026-12-25T23:47:26Z 47af122f098a17433556c725d6bee50b4a600407 Only end bindings and temporaries on the exits that entered them
+2026-12-25T23:53:35Z Record the exact reasons behind each dot sentence and measure order against both rustc graphs

@@ -1,0 +1,8 @@
+[M2] examples: 2 pages in 0.2s -> 14 findings in 2 progs (checked 52 marks, 42 pairs)
+   OldDropped_before_BorrowMade                 3 findings /    2 progs
+   Moves_before_BorrowMade                      3 findings /    2 progs
+   BorrowMade_before_Moves                      2 findings /    2 progs
+   GetsNew_before_Moves                         2 findings /    2 progs
+   Moves_before_Reads                           2 findings /    1 progs
+   OldDropped_before_Moves                      1 findings /    1 progs
+   ItsDropped_before_GetsNew                    1 findings /    1 progs

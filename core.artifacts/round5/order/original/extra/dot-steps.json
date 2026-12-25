@@ -1,0 +1,53 @@
+{
+ "counts": {
+  "backward": 132,
+  "causes": 2766,
+  "different graphs": 9,
+  "dots": 1840,
+  "forward": 677,
+  "merged": 422,
+  "multiple causes": 625,
+  "multiple sentences": 574,
+  "pairs": 1659,
+  "represented": 2766,
+  "same": 139,
+  "sentences": 2603,
+  "separate": 289
+ },
+ "inputs": 73,
+ "pages": {
+  "backward": 20,
+  "causes": 73,
+  "different graphs": 1,
+  "dots": 73,
+  "forward": 61,
+  "merged": 63,
+  "multiple causes": 69,
+  "multiple sentences": 69,
+  "pairs": 69,
+  "represented": 73,
+  "same": 38,
+  "sentences": 73,
+  "separate": 16
+ },
+ "patterns": {
+  "backward Back Lend": 1,
+  "backward Give Give": 4,
+  "backward Give Store": 2,
+  "backward Inspect Give": 40,
+  "backward Inspect Lend": 1,
+  "backward Inspect State": 4,
+  "backward Leaves Leaves": 11,
+  "backward Lend Old": 2,
+  "backward Lend Store": 55,
+  "backward Part Leaves": 4,
+  "backward Result Give": 4,
+  "backward Result Leaves": 2,
+  "backward Result Lend": 1,
+  "backward Result State": 1,
+  "merged Inspect Inspect": 2,
+  "merged Leaves Leaves": 391,
+  "merged Lend Lend": 29
+ },
+ "review": 63
+}

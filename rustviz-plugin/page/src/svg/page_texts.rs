@@ -1,6 +1,5 @@
 //! Resolve the drawing's element ids against their typed captions.
 use super::rv_attrs::Marks;
-#[cfg(test)]
 use super::rv_attrs::MarkKind;
 use rustviz_words::Caption;
 use std::collections::{BTreeMap, HashMap};
@@ -9,6 +8,26 @@ pub(crate) struct Texts { of:Vec<Caption> }
 impl Texts {
     pub fn from_marks(marks:&Marks)->Self {
         Self { of:marks.list.iter().map(|m| m.reason.text()).collect() }
+    }
+
+    /// For independent checks only. Link each sentence of a dot back
+    /// to its contributing (body part, cause) indices. Use the caption
+    /// sent to the browser, including omissions and coalesced sentences.
+    pub fn steps(&self,marks:&Marks)->BTreeMap<usize,Vec<Vec<(usize,usize)>>> {
+        let mut steps=BTreeMap::new();
+        for (i,mark) in marks.list.iter().enumerate() {
+            if mark.kind!=MarkKind::Dot {continue}
+            let mut causes=Vec::new();
+            for (p,(_,part)) in mark.reason.parts.iter().enumerate() {
+                for reason in part.explained() {
+                    let r=part.causes.iter().position(|c|std::ptr::eq(c,reason)).unwrap();
+                    causes.push((p,r));
+                }
+            }
+            let index=self.of[i].inputs().map(|s|s.iter().map(|&j|causes[j]).collect()).collect();
+            steps.insert(i,index);
+        }
+        steps
     }
 
     pub fn claims(&self,marks:&Marks) -> serde_json::Value {

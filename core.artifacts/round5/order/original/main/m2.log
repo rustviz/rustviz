@@ -1,0 +1,13 @@
+[M2] main: 4706 pages in 7.2s -> 1315 findings in 862 progs (checked 29888 marks, 19286 pairs)
+   Moves_before_Reads                         483 findings /  382 progs
+   CopiedTo_before_Reads                      236 findings /  156 progs
+   OldDropped_before_Moves                    114 findings /   78 progs
+   GetsNew_before_BorrowMade                   62 findings /   46 progs
+   Moves_before_BorrowMade                     61 findings /   51 progs
+   BorrowMade_before_Reads                     53 findings /   37 progs
+   GetsNew_before_Reads                        51 findings /   46 progs
+   OldDropped_before_BorrowMade                40 findings /   26 progs
+   BorrowMade_before_BorrowEnds                32 findings /   23 progs
+   Moves_before_GetsNew                        31 findings /   18 progs
+   BorrowMade_before_BorrowMade                22 findings /   20 progs
+   BorrowMade_before_Moves                     20 findings /   14 progs
