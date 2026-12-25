@@ -761,7 +761,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     let span = tcx.hir_span_with_body(tcx.local_def_id_to_hir_id(d)).source_callsite();
     let first = syntax.start(tcx.def_span(d));
     let last = first.max(syntax.end(span)).max(syntax.end(body.value.span));
-    let frame=(closure && !coroutine && !tcx.def_span(d).from_expansion()).then(||{
+    let frame=(closure && !coroutine).then(||{
         let at=match body.value.kind {
             hir::ExprKind::Block(block,_)=>block.stmts.first().map(|s|s.span).or(block.expr.map(|e|e.span)),
             _=>Some(body.value.span),

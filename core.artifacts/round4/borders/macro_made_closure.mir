@@ -1,0 +1,198 @@
+// WARNING: This output format is intended for human consumers only
+// and is subject to change without notice. Knock yourself out.
+// HINT: See also -Z dump-mir for MIR at specific points during compilation.
+fn main() -> () {
+    let mut _0: ();
+    let _1: std::string::String;
+    let mut _5: &{closure@rustviz-plugin/tests/no_crash/macro_made_closure.rs:5:9: 5:16};
+    let _6: ();
+    let mut _7: {async block@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24};
+    let _8: ();
+    let mut _9: std::fmt::Arguments<'_>;
+    let mut _11: &usize;
+    let mut _13: core::fmt::rt::Argument<'_>;
+    let mut _14: &[u8; 4];
+    let _15: &[core::fmt::rt::Argument<'_>; 1];
+    let mut _16: &usize;
+    let mut _17: bool;
+    let mut _18: bool;
+    scope 1 {
+        debug s => _1;
+        let _2: std::string::String;
+        scope 2 {
+            debug t => _2;
+            let _3: {closure@rustviz-plugin/tests/no_crash/macro_made_closure.rs:5:9: 5:16};
+            scope 3 {
+                debug f => _3;
+                let _4: usize;
+                scope 4 {
+                    debug n => _4;
+                    let _10: (&usize,);
+                    scope 5 {
+                        debug args => _10;
+                        let _12: [core::fmt::rt::Argument<'_>; 1];
+                        scope 6 {
+                            debug args => _12;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bb0: {
+        _18 = const false;
+        _17 = const false;
+        _18 = const true;
+        _1 = <String as From<&str>>::from(const "a") -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        _2 = <String as From<&str>>::from(const "b") -> [return: bb2, unwind: bb14];
+    }
+
+    bb2: {
+        _17 = const true;
+        _18 = const false;
+        _3 = {closure@rustviz-plugin/tests/no_crash/macro_made_closure.rs:5:9: 5:16} { s: move _1 };
+        _5 = &_3;
+        _4 = <{closure@rustviz-plugin/tests/no_crash/macro_made_closure.rs:5:9: 5:16} as Fn<()>>::call(move _5, const ()) -> [return: bb3, unwind: bb9];
+    }
+
+    bb3: {
+        _17 = const false;
+        _7 = {coroutine@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24 (#5)} { t: move _2 };
+        _6 = std::mem::drop::<{async block@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24}>(move _7) -> [return: bb4, unwind: bb9];
+    }
+
+    bb4: {
+        _11 = &_4;
+        _10 = (move _11,);
+        _16 = copy (_10.0: &usize);
+        _13 = core::fmt::rt::Argument::<'_>::new_display::<usize>(copy _16) -> [return: bb5, unwind: bb9];
+    }
+
+    bb5: {
+        _12 = [move _13];
+        _14 = const b"\xc0\x01\n\x00";
+        _15 = &_12;
+        _9 = Arguments::<'_>::new::<4, 1>(move _14, copy _15) -> [return: bb6, unwind: bb9];
+    }
+
+    bb6: {
+        _8 = std::io::_print(move _9) -> [return: bb7, unwind: bb9];
+    }
+
+    bb7: {
+        drop(_3) -> [return: bb8, unwind: bb12];
+    }
+
+    bb8: {
+        _17 = const false;
+        _18 = const false;
+        return;
+    }
+
+    bb9 (cleanup): {
+        drop(_3) -> [return: bb12, unwind terminate(cleanup)];
+    }
+
+    bb10 (cleanup): {
+        resume;
+    }
+
+    bb11 (cleanup): {
+        drop(_2) -> [return: bb14, unwind terminate(cleanup)];
+    }
+
+    bb12 (cleanup): {
+        switchInt(copy _17) -> [0: bb14, otherwise: bb11];
+    }
+
+    bb13 (cleanup): {
+        drop(_1) -> [return: bb10, unwind terminate(cleanup)];
+    }
+
+    bb14 (cleanup): {
+        switchInt(copy _18) -> [0: bb10, otherwise: bb13];
+    }
+}
+
+alloc3 (size: 4, align: 1) {
+    c0 01 0a 00                                     │ ....
+}
+
+alloc2 (size: 1, align: 1) {
+    62                                              │ b
+}
+
+alloc1 (size: 1, align: 1) {
+    61                                              │ a
+}
+
+fn main::{closure#0}(_1: &{closure@rustviz-plugin/tests/no_crash/macro_made_closure.rs:5:9: 5:16}) -> usize {
+    debug s => ((*_1).0: std::string::String);
+    let mut _0: usize;
+    let mut _2: &std::string::String;
+
+    bb0: {
+        _2 = &((*_1).0: std::string::String);
+        _0 = String::len(move _2) -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        return;
+    }
+}
+
+fn main::{closure#1}(_1: Pin<&mut {async block@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24}>, _2: &mut Context<'_>) -> Poll<usize> {
+    debug _task_context => _2;
+    debug t => ((*_6).0: std::string::String);
+    let mut _0: std::task::Poll<usize>;
+    let mut _3: &std::string::String;
+    let mut _4: usize;
+    let mut _5: u32;
+    let mut _6: &mut {async block@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24};
+
+    bb0: {
+        _6 = copy (_1.0: &mut {async block@rustviz-plugin/tests/no_crash/macro_made_closure.rs:11:14: 11:24});
+        _5 = discriminant((*_6));
+        switchInt(move _5) -> [0: bb1, 1: bb7, 2: bb6, otherwise: bb8];
+    }
+
+    bb1: {
+        _3 = &((*_6).0: std::string::String);
+        _4 = String::len(move _3) -> [return: bb2, unwind: bb3];
+    }
+
+    bb2: {
+        drop(((*_6).0: std::string::String)) -> [return: bb5, unwind: bb4];
+    }
+
+    bb3 (cleanup): {
+        drop(((*_6).0: std::string::String)) -> [return: bb4, unwind terminate(cleanup)];
+    }
+
+    bb4 (cleanup): {
+        discriminant((*_6)) = 2;
+        resume;
+    }
+
+    bb5: {
+        _0 = Poll::<usize>::Ready(move _4);
+        discriminant((*_6)) = 1;
+        return;
+    }
+
+    bb6: {
+        assert(const false, "`async fn` resumed after panicking") -> [success: bb6, unwind continue];
+    }
+
+    bb7: {
+        assert(const false, "`async fn` resumed after completion") -> [success: bb7, unwind continue];
+    }
+
+    bb8: {
+        unreachable;
+    }
+}

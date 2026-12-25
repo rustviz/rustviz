@@ -1,0 +1,21 @@
+# One border for each closure
+
+On line 9 of the example about prices the learner can now point at [the closure passed to spawn](focused/nested68b-1.png) or [the one passed to map](focused/nested68b-5.png). The first copies `part` and `discount`. The second borrows `discount`. The [surrounding scope](focused/nested68b-0.png) has its own list. For [the counter](focused/nested68b-3.png), the border describes a mutable borrow.
+
+Previously a single border could say “The body of the closure” several times and mix the capture lists. The layout now allocates the outer border first, then gives each overlapping body its own inset. Bodies that do not share a row reuse the available width. Only the stroke of the transparent rectangle is a target. The [adjacent closures](focused/expanded68p-1.png) are a useful limit case. They have nine borders on two lines. Narrow spacing makes them harder to select. The regression test requires distinct rectangles and compares the text of the two closures on line 9 above.
+
+## What changed on all pages
+
+[The first comparison](../../tools/closure_frames.py) requires the complete multiset of prior compiler reasons, including the body, to survive the separation. It reads the claim, its bullet, the numbered pieces and both rectangles on the page. For [4,706 main programs](before/frames.json) there were 31 combined borders on 29 pages. The first revision took 805 borders to 843 with all 1,484 prior inputs. On [69 extra programs](before/rare-frames.json) the corresponding counts were two combined, 17 to 24 borders, 53 inputs. The two new fixtures had been drawn on the previous build too.
+
+There was a further omission. The [first compiler check](before/poll.json) left two bodies without a match. Rustc calls a method by its implementation span in the heading of [the MIR dump](async-method.txt). The comparison now requires the method's identity on the receiver of the generated function as well. The other case was a genuine missing border. `later!(s.len())` makes the closure `f`. Rustc [moves the String into it](macro_made_closure.mir) and calls `len` on the captured field. The drawing showed these operations while excluding the closure from the border list on account of its expansion. It now shows [the body and its capture](focused/expanded68p-0.png) on the call.
+
+[The second comparison](../../tools/border_delta.py) checked the complete set of IDs and the reasons, words and source panels before and after removing this exclusion. It found one [new border](additions.jsonl.gz), with the body and the capture. All [444,986 main marks](additions.json) and [5,837 extra marks](rare/additions.json) survived unchanged. The [main](frames.json) and [extra](rare/frames.json) counts are now 844 and 24 borders, with 642 and 28 compiler captures respectively. One compiler capture in the extra set supplies two written referents. The only compiler bodies classified as closures without a frame are [17 main](poll.json) and [three extra](rare/poll.json) generated poll functions. The separate compiler run requires the receiver to be a pinned mutable reference to the async body and the return type to be Poll.
+
+## Function signs and the browser
+
+The parenthesized dereference in `&(*temp().0)[..]` now gives `*` as its sign. Rustc keeps parentheses in the span of a unary expression. Reading the first byte lost the operator. The checker now lexes the prefix before the operand. [The new control](../../../rustviz-plugin/tests/rare/grouped_operators.rs) includes operators inside comments and a second operator inside the operand.
+
+All [326,749 main hovers](hover-language.json) and [4,215 extra hovers](rare/hover-language.json) parsed, including 40,503 and 446 sign names. [The source comparison](pieces.json) matched 344,079 main pieces. It found 253 disjoint pieces out of order on the main set and [two](rare/pieces.json) on the extra set. These are still open on this revision. [The unit tests](tests.txt) passed. Of the plugin tests 221 were active and three ignored.
+
+On [1,559 focused programs](focused/browser.json) Chromium read 135,134 hovers. The previously observed covered arrow and thin header remain. The [additional six programs](focused/macro-wrapper.json) including the restored macro border passed all 530 pointer checks.

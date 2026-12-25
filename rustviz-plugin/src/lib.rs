@@ -667,6 +667,55 @@ mod render_ctx_tests {
   const CRATE_A: &str = "n2_note_lanes";
   const CRATE_B: &str = "shadow_matrix_scopes";
 
+  #[test]
+  fn closure_frames_name_only_the_body_inside_each_border() {
+    for (fixture, expected) in [
+      ("learner/threads_scope_sum_chunks", 4),
+      ("rare/adjacent_captures", 9),
+    ] {
+      let page: serde_json::Value =
+        serde_json::from_slice(&render_in_process(fixture)).unwrap();
+      let doc = roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+      let mut borders = std::collections::BTreeSet::new();
+      let mut bodies = std::collections::BTreeSet::new();
+      for frame in doc.descendants().filter(|e| e.attribute("data-rv-kind") == Some("closure_frame")) {
+        let body = frame.attribute("data-rv-body").unwrap();
+        assert!(body.parse::<u32>().is_ok() && bodies.insert(body));
+        let mut boxes = frame.children().filter(|c| c.has_tag_name("rect"));
+        let shape = |n: roxmltree::Node<'_, '_>| {
+          ["x","y","width","height"].map(|key| n.attribute(key).unwrap().parse::<i32>().unwrap())
+        };
+        let border = shape(boxes.next().unwrap());
+        assert!(borders.insert(border), "shared closure border at {border:?}");
+        let hit = boxes.next().unwrap();
+        assert_eq!(hit.attribute("pointer-events"), Some("stroke"));
+        assert_eq!(border, shape(hit));
+        let d: serde_json::Value =
+          serde_json::from_str(frame.attribute("data-rv-details").unwrap()).unwrap();
+        let facts = d["items"].as_array().unwrap();
+        let title = facts[0]["text"].as_str().unwrap();
+        assert!(title.starts_with("The body of the closure"));
+        for capture in &facts[1..] {
+          assert!(capture["text"].as_str().unwrap().contains(" captures "));
+        }
+        match title {
+          "The body of the closure passed to spawn." => {
+            assert_eq!(facts.len(), 3);
+            assert_eq!(facts[1]["text"], "The closure captures part by value, so part is copied into the closure.");
+            assert_eq!(facts[2]["text"], "The closure captures discount by value, so discount is copied into the closure.");
+          }
+          "The body of the closure passed to map." if facts.len() > 1 => {
+            assert_eq!(facts.len(), 2);
+            assert_eq!(facts[1]["text"], "The closure captures discount by immutable reference.");
+          }
+          _ => {}
+        }
+      }
+      assert_eq!(bodies.len(), expected);
+      assert_eq!(borders.len(), expected);
+    }
+  }
+
   /// Render `tests/<fixture>.rs` in-process through `plugin::render_crate`
   /// and return the serialized JSON bytes (identical to stdout output).
   fn render_in_process(fixture: &str) -> Vec<u8> {

@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap,BTreeSet};
 
 /// Like a header, a closure's border explains a declaration. It
-/// belongs to the inline body even when two frames share one border.
+/// belongs to this inline body even when source rows overlap.
 pub(crate) fn closure_frame(t:&Table)->Result<Option<rustviz_page::plan::Frame>,Incomplete> {
     use rustviz_words::{Rule,ClosureBody,Name};
     let Some(frame)=&t.source.frame else {return Ok(None)};

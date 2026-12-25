@@ -70,6 +70,32 @@ fn operator(tcx: TyCtxt<'_>, token: Span) -> Option<(Callee, Span)> {
     Some((Callee::operator(&s, 0..s.len())?, token))
 }
 
+/// HIR keeps parentheses in the span of a unary expression. The
+/// operator is the first non-trivia token after those parentheses.
+/// Restrict the lexer to the prefix before the operand, even when the
+/// operand is another call to the same operator.
+fn unary(tcx: TyCtxt<'_>, expr: Span, operand: Span) -> Option<(Callee, Span)> {
+    use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
+
+    let prefix = text(tcx, expr.until(operand.source_callsite()))?;
+    let mut end = 0;
+    for token in tokenize(&prefix, FrontmatterAllowed::No) {
+        let start = end;
+        end += token.len as usize;
+        match token.kind {
+            TokenKind::OpenParen | TokenKind::Whitespace
+            | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } => continue,
+            TokenKind::Star | TokenKind::Minus | TokenKind::Bang => {
+                let at = expr.lo() + BytePos(start as u32);
+                let sign = expr.with_lo(at).with_hi(at + BytePos(token.len));
+                return Some((Callee::operator(&prefix, start..end)?, sign));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<WrittenCall> {
     if e.span.from_expansion() {
         if matches!(e.kind, E::Call(..))
@@ -114,10 +140,7 @@ fn syntax(tcx: TyCtxt<'_>, tc: &ty::TypeckResults<'_>, e: &Expr<'_>) -> Option<W
         E::Index(_, _, span) => (span, operator(tcx, span)),
         E::Binary(op, ..) => (e.span, operator(tcx, op.span)),
         E::AssignOp(op, ..) => (e.span, operator(tcx, op.span)),
-        E::Unary(..) => (
-            e.span,
-            operator(tcx, e.span.with_hi(e.span.lo() + BytePos(1))),
-        ),
+        E::Unary(_, arg) => (e.span, unary(tcx, e.span, arg.span)),
         _ => return None,
     };
     let (name, token) = match token {

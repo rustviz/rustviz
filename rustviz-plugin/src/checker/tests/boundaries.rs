@@ -3415,6 +3415,8 @@ fn closure_border_uses_the_declared_body_and_the_captured_places() {
         ("book/c13_06_iter_map_collect","The body of the closure passed to map."),
         ("rare/captured_referent",
             "The body of the closure edit. edit captures what r points to by mutable reference."),
+        ("no_crash/macro_made_closure",
+            "The body of the closure f. f captures s by value, so s moves into f."),
         ("closure_move_multi",
             "The body of the closure f. f captures s by value, so s moves into f. f captures t by value, so t moves into f."),
     ] {
@@ -3500,5 +3502,44 @@ fn separate_breaks_have_separate_scope_outcomes_on_the_same_dot() {
             jumps.sort();
             assert_eq!(jumps,["break j","break j","break k","break k"]);
         }
+    });
+}
+
+#[test]
+fn a_parenthesized_deref_names_the_operator_on_its_sign() {
+    in_body("no_crash/arrows_many_on_a_line", "main", |t| {
+        let source = include_str!("../../../tests/no_crash/arrows_many_on_a_line.rs");
+        let calls: Vec<_> = t.steps.iter().filter_map(|s| s.invocation()).filter(|c| {
+            let Some(e) = t.source.piece(c.expression, false) else { return false };
+            &source[e.0..e.1] == "(*temp().0)"
+        }).collect();
+        assert_eq!(calls.len(), 1);
+        let (name, token) = calls[0].spelling();
+        let p = t.source.piece(token, false).unwrap();
+        assert_eq!(name, "*");
+        assert_eq!(&source[p.0..p.1], "*");
+    });
+}
+
+#[test]
+fn the_sign_of_a_nested_operator_skips_comments_and_parens() {
+    with("rare/grouped_operators", |t| {
+        let code = include_str!("../../../tests/rare/grouped_operators.rs");
+        let mut signs = Vec::new();
+        for op in t.steps.iter().filter_map(|s| s.invocation()) {
+            let (name, token) = op.spelling();
+            if !matches!(name, "*" | "-" | "!") {continue}
+            let p = t.source.piece(token, false).unwrap();
+            assert_eq!(&code[p.0..p.1], name);
+            signs.push((p.0,name));
+        }
+        signs.sort();
+        let at = |s:&str| code.find(s).unwrap();
+        assert_eq!(signs, [
+            (at("* /* * */ s"),"*"),
+            (at("- /* - */ n"),"-"),
+            (at("!(-m)"),"!"),
+            (at("-m)"),"-"),
+        ]);
     });
 }

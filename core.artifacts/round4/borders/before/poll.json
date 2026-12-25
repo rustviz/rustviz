@@ -1,0 +1,395 @@
+{
+  "checked": [
+    [
+      "approx_async_135",
+      5,
+      "get::{closure#0}",
+      {
+        "callsite": [
+          276,
+          291
+        ],
+        "line": 5,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          276,
+          291
+        ]
+      },
+      [
+        "fn get::{closure#0}(_1: Pin<&mut {async fn body of get()}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "approx_async_135",
+      8,
+      "main::{closure#0}",
+      {
+        "callsite": [
+          420,
+          425
+        ],
+        "line": 16,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          420,
+          425
+        ]
+      },
+      [
+        "fn main::{closure#0}(_1: Pin<&mut {async block@approx_async_135.rs:16:17: 16:22}>, _2: &mut Context<'_>) -> Poll<i32> {"
+      ]
+    ],
+    [
+      "inline__temporary_intervals_calls_in_an_async_block_have_no_receipts",
+      5,
+      "f::{closure#0}",
+      {
+        "callsite": [
+          84,
+          89
+        ],
+        "line": 4,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          84,
+          89
+        ]
+      },
+      [
+        "fn f::{closure#0}(_1: Pin<&mut {async block@temporary_intervals_calls_in_an_async_block_have_no_receipts.rs:4:16: 4:21}>, _2: &mut Context<'_>) -> Poll<()> {"
+      ]
+    ],
+    [
+      "inline__temporary_intervals_calls_in_an_async_fn_have_no_receipts",
+      7,
+      "delayed::{closure#0}",
+      {
+        "callsite": [
+          101,
+          183
+        ],
+        "line": 5,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          101,
+          183
+        ]
+      },
+      [
+        "fn delayed::{closure#0}(_1: Pin<&mut {async fn body of delayed()}>, _2: &mut Context<'_>) -> Poll<()> {"
+      ]
+    ],
+    [
+      "learner__async_borrow_across_await",
+      5,
+      "greet::{closure#0}",
+      {
+        "callsite": [
+          37,
+          117
+        ],
+        "line": 1,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          37,
+          117
+        ]
+      },
+      [
+        "fn greet::{closure#0}(_1: Pin<&mut {async fn body of greet()}>, _2: &mut Context<'_>) -> Poll<String> {"
+      ]
+    ],
+    [
+      "learner__async_borrow_across_await",
+      8,
+      "greet_all::{closure#0}",
+      {
+        "callsite": [
+          167,
+          329
+        ],
+        "line": 7,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          167,
+          329
+        ]
+      },
+      [
+        "fn greet_all::{closure#0}(_1: Pin<&mut {async fn body of greet_all()}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "learner__async_move_block_and_borrow",
+      6,
+      "save::{closure#0}",
+      {
+        "callsite": [
+          85,
+          95
+        ],
+        "line": 4,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          85,
+          95
+        ]
+      },
+      [
+        "fn save::{closure#0}(_1: Pin<&mut {async block@async_move_block_and_borrow.rs:4:5: 4:15}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "learner__async_move_block_and_borrow",
+      8,
+      "main::{closure#0}",
+      {
+        "callsite": [
+          288,
+          293
+        ],
+        "line": 14,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          288,
+          293
+        ]
+      },
+      [
+        "fn main::{closure#0}(_1: Pin<&mut {async block@async_move_block_and_borrow.rs:14:17: 14:22}>, _2: &mut Context<'_>) -> Poll<()> {"
+      ]
+    ],
+    [
+      "learner__async_question_never_run",
+      5,
+      "read_number::{closure#0}",
+      {
+        "callsite": [
+          73,
+          164
+        ],
+        "line": 1,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          73,
+          164
+        ]
+      },
+      [
+        "fn read_number::{closure#0}(_1: Pin<&mut {async fn body of read_number()}>, _2: &mut Context<'_>) -> Poll<Result<i32, ParseIntError>> {"
+      ]
+    ],
+    [
+      "learner__async_question_never_run",
+      8,
+      "add::{closure#0}",
+      {
+        "callsite": [
+          248,
+          360
+        ],
+        "line": 7,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          248,
+          360
+        ]
+      },
+      [
+        "fn add::{closure#0}(_1: Pin<&mut {async fn body of add()}>, _2: &mut Context<'_>) -> Poll<Result<i32, ParseIntError>> {"
+      ]
+    ],
+    [
+      "no_crash__macro_made_closure",
+      7,
+      "main::{closure#1}",
+      {
+        "callsite": [
+          445,
+          458
+        ],
+        "line": 20,
+        "lowering": [],
+        "macros": [
+          [
+            "crate0::{{expn3}}",
+            "hand_over"
+          ]
+        ],
+        "span": [
+          286,
+          296
+        ]
+      },
+      [
+        "fn main::{closure#1}(_1: Pin<&mut {async block@macro_made_closure.rs:11:14: 11:24}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "p4_note_review",
+      30,
+      "generated::{closure#0}",
+      {
+        "callsite": [
+          1131,
+          1145
+        ],
+        "line": 66,
+        "lowering": [],
+        "macros": [
+          [
+            "crate0::{{expn2}}",
+            "make_future"
+          ]
+        ],
+        "span": [
+          1080,
+          1085
+        ]
+      },
+      [
+        "fn generated::{closure#0}(_1: Pin<&mut {async block@p4_note_review.rs:62:13: 62:18}>, _2: &mut Context<'_>) -> Poll<i32> {"
+      ]
+    ],
+    [
+      "shapes__cr_n08_omitted",
+      12,
+      "af::{closure#0}",
+      {
+        "callsite": [
+          385,
+          444
+        ],
+        "line": 7,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          385,
+          444
+        ]
+      },
+      [
+        "fn af::{closure#0}(_1: Pin<&mut {async fn body of af()}>, _2: &mut Context<'_>) -> Poll<()> {"
+      ]
+    ],
+    [
+      "shapes__cr_p06_async",
+      5,
+      "take::{closure#0}",
+      {
+        "callsite": [
+          151,
+          162
+        ],
+        "line": 3,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          151,
+          162
+        ]
+      },
+      [
+        "fn take::{closure#0}(_1: Pin<&mut {async fn body of take()}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "shapes__cr_p06_async",
+      8,
+      "run::{closure#0}",
+      {
+        "callsite": [
+          187,
+          254
+        ],
+        "line": 4,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          187,
+          254
+        ]
+      },
+      [
+        "fn run::{closure#0}(_1: Pin<&mut {async fn body of run()}>, _2: &mut Context<'_>) -> Poll<usize> {"
+      ]
+    ],
+    [
+      "vec_closure_cleanup_1779",
+      17,
+      "async_element::{closure#0}",
+      {
+        "callsite": [
+          957,
+          962
+        ],
+        "line": 40,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          957,
+          962
+        ]
+      },
+      [
+        "fn async_element::{closure#0}(_1: Pin<&mut {async block@vec_closure_cleanup_1779.rs:40:19: 40:24}>, _2: &mut Context<'_>) -> Poll<()> {"
+      ]
+    ]
+  ],
+  "failures": [
+    [
+      "no_crash__macro_made_closure",
+      6,
+      "main::{closure#0}",
+      {
+        "callsite": [
+          407,
+          422
+        ],
+        "line": 18,
+        "lowering": [],
+        "macros": [
+          [
+            "crate0::{{expn2}}",
+            "later"
+          ]
+        ],
+        "span": [
+          208,
+          215
+        ]
+      },
+      []
+    ],
+    [
+      "p4_note_review",
+      18,
+      "Job::run::{closure#0}",
+      {
+        "callsite": [
+          968,
+          970
+        ],
+        "line": 53,
+        "lowering": [],
+        "macros": [],
+        "span": [
+          968,
+          970
+        ]
+      },
+      []
+    ]
+  ]
+}

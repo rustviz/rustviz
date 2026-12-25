@@ -22,6 +22,8 @@ The [new hovers](core.artifacts/round4/pieces/README.md) put a number under the 
 
 The [compiler copies](core.artifacts/round4/pieces/README.md#which-uses-keep-the-loan) agreed on all 248 attempted moves around eight disputed reference targets. The ninth review still disputes 5,896 questions on 1,643 programs. The 37-rule and 49-rule readers rose to 7,297 and 7,590 findings. Many compare a sign showing just the name with the full event. The [check of paired marks](core.artifacts/round4/pieces/event-coverage.json) found all 40,628 signed events on their arrows or dots. One operator sign still read “the call” on this build.
 
+[Separate closure borders](core.artifacts/round4/borders/README.md) now distinguish closures even when their bodies share a row. The closure made by `later!` has a border, too. The spelling check parsed all 326,749 hovers on 4,706 main pages and 4,215 on 69 extra pages. Parenthesized dereferences show `*`. The source comparison still found 255 reports of pieces out of order across both sets.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -1,0 +1,24 @@
+{
+  "mode": "wrapper",
+  "counts": {
+    "pages": 6,
+    "triggers": 530,
+    "closure_frame": 12,
+    "pieces": 578,
+    "items": 674,
+    "bullets": 121,
+    "numbered": 38,
+    "header": 77,
+    "line": 100,
+    "arrow": 90,
+    "dot": 184,
+    "call": 23,
+    "fn": 31,
+    "bracket": 13,
+    "headings": 4,
+    "sample covered": 1,
+    "grid witnesses": 1
+  },
+  "issues": {},
+  "failures": []
+}

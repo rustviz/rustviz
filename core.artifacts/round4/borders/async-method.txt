@@ -1,0 +1,2 @@
+fn <impl at rustviz-plugin/tests/p4_note_review.rs:52:1: 52:9>::run(_1: &Job) -> {async fn body of Job::run()} {
+fn <impl at rustviz-plugin/tests/p4_note_review.rs:52:1: 52:9>::run::{closure#0}(_1: Pin<&mut {async fn body of Job::run()}>, _2: &mut Context<'_>) -> Poll<()> {

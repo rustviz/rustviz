@@ -1,0 +1,55 @@
+{
+  "mode": "wrapper",
+  "counts": {
+    "pages": 1559,
+    "triggers": 135134,
+    "closure_frame": 873,
+    "pieces": 143080,
+    "items": 159007,
+    "bullets": 18847,
+    "numbered": 6163,
+    "header": 14580,
+    "line": 28719,
+    "bracket": 4180,
+    "arrow": 20276,
+    "dot": 45588,
+    "call": 8074,
+    "fn": 7754,
+    "branch_line": 5090,
+    "headings": 2474,
+    "sample thin": 7,
+    "grid witnesses": 8,
+    "sample covered": 3
+  },
+  "issues": {
+    "covered": 1,
+    "thin": 1
+  },
+  "failures": [
+    [
+      "combo_05_drawing_lines_on_one_another_nested_fn",
+      "thin",
+      "hdr:x",
+      [
+        "flag@L1-6:line:partial_privilege"
+      ]
+    ],
+    [
+      "nested_guard_bindings",
+      "covered",
+      "a>x@L8:arrow:move",
+      [
+        "a>x@L8:arrow:move#3",
+        "a@L8-10:branch_line:full_privilege_gray",
+        "a>x@L8:arrow:move#4",
+        "a>y@L8:arrow:move#4",
+        "a>x@L8:arrow:move#2",
+        "x@L8:call:pass_by_static_reference",
+        "a@L8:dot:move",
+        "x@L8:dot:acquire+borrow+move+no_drop+owner_go_out_of_scope",
+        "a>y@L8:arrow:move#3",
+        "a>y@L8:arrow:move"
+      ]
+    ]
+  ]
+}
