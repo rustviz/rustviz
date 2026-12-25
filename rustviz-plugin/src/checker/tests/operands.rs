@@ -85,3 +85,35 @@ fn assignment_after_several_questions_is_certain_given_success() {
         assert_eq!(assigned, 1);
     });
 }
+
+#[test]
+fn repeat_array_routes_to_destination() {
+    use crate::drawing::{End, What};
+    with("crfix2_repeat_array_slot", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let s = pic.columns.iter().position(|c| c.slot == var(t, "s")).unwrap();
+        let arr = pic.columns.iter().position(|c| c.slot == var(t, "arr")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == s)
+            && matches!(a.to, End::Dot(c, _) if c == arr)
+            && matches!(a.what, What::Lend { mutable: false })));
+        // Overwriting arr[0] = &t must not end s's borrow held by arr[1] and arr[2].
+        let s_loans: Vec<_> = t.borrows.iter().filter(|b| b.place == var(t, "s")).map(|b| b.id).collect();
+        assert_eq!(s_loans.len(), 1);
+        assert!(t.relations.ends.iter().filter(|e| e.loan == s_loans[0])
+            .all(|e| t.graph.nodes[e.at].row == 8));
+    });
+    in_body("staged_residual_drop_1911", "repeat_array", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let rep = pic.columns.iter().position(|c| c.slot == var(t, "repeated")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == rep)
+            && matches!(a.what, What::Move)));
+    });
+    with("learner/lets_else_mut_row", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let dead = pic.columns.iter().position(|c| c.slot == var(t, "dead")).unwrap();
+        let board = pic.columns.iter().position(|c| c.slot == var(t, "board")).unwrap();
+        assert!(pic.arrows.iter().any(|a| matches!(a.from, End::Dot(c, _) if c == dead)
+            && matches!(a.to, End::Dot(c, _) if c == board)
+            && matches!(a.what, What::Copy)));
+    });
+}

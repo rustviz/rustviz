@@ -143,6 +143,64 @@ fn readers(g:&Graph,ops:&Operations,flow:&Flow,vars:&[Variable],steps:&[Step],te
     (readers,pending)
 }
 
+/// Where a tracked operand currently sits inside a scratch value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Track {
+    /// The whole value itself.
+    Whole,
+    /// A specific non-empty component projection.
+    At(Vec<Part>),
+    /// An unspecified element inside `prefix` (e.g. from `Rvalue::Repeat`).
+    Inside(Vec<Part>),
+}
+
+impl Track {
+    fn parts(&self) -> &[Part] {
+        match self {
+            Self::Whole => &[],
+            Self::At(p) | Self::Inside(p) => p,
+        }
+    }
+    fn exact(&self) -> Option<&[Part]> {
+        match self {
+            Self::At(p) => Some(p),
+            Self::Whole | Self::Inside(_) => None,
+        }
+    }
+    fn inside(&self) -> bool {
+        match self {
+            Self::Whole => false,
+            Self::Inside(_) => true,
+            Self::At(p) => p.iter().any(|q| !matches!(q, Part::Deref)),
+        }
+    }
+    fn prepend(&mut self, prefix: &[Part]) {
+        if prefix.is_empty() { return; }
+        match self {
+            Self::Whole => *self = Self::At(prefix.to_vec()),
+            Self::At(p) | Self::Inside(p) => { p.splice(0..0, prefix.iter().cloned()); }
+        }
+    }
+    fn mark_inside(&mut self) { *self = Self::Inside(vec![]); }
+    fn advance(&mut self, consumed: usize, wrapped: bool) {
+        match self {
+            Self::Whole => {
+                debug_assert_eq!(consumed, 0);
+                if wrapped { *self = Self::At(vec![Part::Deref]); }
+            }
+            Self::At(p) => {
+                p.drain(..consumed);
+                if wrapped { p.insert(0, Part::Deref); }
+                if p.is_empty() { *self = Self::Whole; }
+            }
+            Self::Inside(p) => {
+                p.drain(..consumed);
+                if wrapped { p.insert(0, Part::Deref); }
+            }
+        }
+    }
+}
+
 impl Index<'_> {
     /// A value routed into a struct can still have a terminal
     /// place of its own. The MIR component indexes survive nested
@@ -158,7 +216,7 @@ impl Index<'_> {
         let mut input=start;
         // The part of the current value that holds the original
         // operand. A whole-value copy carries the same component on.
-        let mut path=vec![];
+        let mut track=Track::Whole;
         loop {
             let n=input.at;
             let step=&self.steps[n];
@@ -170,20 +228,23 @@ impl Index<'_> {
                 let ordinal=step.uses[..input.index].iter()
                     .filter(|u|matches!(u.op,Operation::Move|Operation::Copy)).count();
                 if let Some(part)=step.components.get(ordinal) {
-                    path.splice(0..0,part.iter().cloned());
-                    if let Some(next)=self.channel(n,dst,&mut path) {
-                        if !via.contains(&next) {input=next;continue;}
-                    }
+                    track.prepend(part);
+                } else {
+                    track.mark_inside();
                 }
-                return self.component(dst,&path).unwrap_or(Sink::Component {at:n,of:dst});
+                if let Some(next)=self.channel(n,dst,&mut track) {
+                    if !via.contains(&next) {input=next;continue;}
+                }
+                return track.exact().and_then(|p| self.component(dst,p))
+                    .unwrap_or(Sink::Component {at:n,of:dst});
             }
             if !step.adjustment() && !matches!(step.form,Form::Assign|Form::Raw) {return Sink::Read;}
-            let inside=path.iter().any(|p|!matches!(p,Part::Deref));
+            let inside=track.inside();
             if dst==0 {
                 return if inside { Sink::Component {at:n,of:0} } else { Sink::Caller };
             }
-            let Some(next)=self.channel(n,dst,&mut path) else {
-                if let Some(field)=self.component(dst,&path) {return field;}
+            let Some(next)=self.channel(n,dst,&mut track) else {
+                if let Some(field)=track.exact().and_then(|p| self.component(dst,p)) {return field;}
                 // An input still inside a component of a forwarded
                 // aggregate did not itself supply the entire destination.
                 if inside {
@@ -248,21 +309,22 @@ impl Index<'_> {
             Sink::Value(slot)
         } else { Sink::Place(slot) }
     }
-    fn through(&self,n:Point,slot:Slot) -> Option<Input> {self.channel(n,slot,&mut vec![])}
+    fn through(&self,n:Point,slot:Slot) -> Option<Input> {self.channel(n,slot,&mut Track::Whole)}
 
-    fn channel(&self,store:Point,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
+    fn channel(&self,store:Point,slot:Slot,track:&mut Track) -> Option<Input> {
         let v=&self.vars[slot];
         if !self.temporaries.hidden(v) || v.parent.is_some() || v.guard_of.is_some() {return None;}
         // Looking at a discriminant or a length does not consume a
         // component. Follow its unique transfer, including a reborrow
         // of a projection through an intermediate reference.
+        let path=track.parts();
         let mut take=None;
         for &input in &self.readers[store] {
             let op=self.steps[input.at].uses[input.index];
             let read=&self.vars[op.slot].key.projection;
             let (consumed,wrapped)=match op.op {
                 Operation::Copy|Operation::Move if path.starts_with(read)=>(read.len(),false),
-                Operation::Borrow if read.strip_prefix(&path[..]).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
+                Operation::Borrow if read.strip_prefix(path).is_some_and(|p|p.first()==Some(&Part::Deref))=>(path.len(),false),
                 // &r keeps a reference to the whole scratch value.
                 // Carry its component one dereference deeper. This is
                 // different from reborrowing the referent with &*r.
@@ -272,8 +334,7 @@ impl Index<'_> {
             if take.replace((input,consumed,wrapped)).is_some() {return None}
         }
         let (input,consumed,wrapped)=take?;
-        path.drain(..consumed);
-        if wrapped {path.insert(0,Part::Deref);}
+        track.advance(consumed,wrapped);
         Some(input)
     }
 }
