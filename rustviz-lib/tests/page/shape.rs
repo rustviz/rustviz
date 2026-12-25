@@ -132,8 +132,21 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
 }
 
 fn pointer_misses(p: &Program) -> Vec<Found> {
-    p.page.strokes.iter().filter(|s| s.touch.len() < 2 || s.touch.iter().any(|q| off_line(*q, &s.points) > 1.5) || s.points.iter().any(|q| off_line(*q, &s.touch) > 1.5))
-        .map(|s| found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points))).collect()
+    let mut out = Vec::new();
+    let mut missing: std::collections::BTreeSet<_> = p.list.of.iter()
+        .filter(|(_, &i)| p.list.marks[i].kind == super::list::Kind::Line)
+        .map(|(id, _)| id).collect();
+    for s in &p.page.strokes {
+        missing.remove(&s.said.id);
+        if s.touch.len() < 2 || s.touch.iter().any(|q| off_line(*q, &s.points) > 1.5)
+            || s.points.iter().any(|q| off_line(*q, &s.touch) > 1.5) {
+            out.push(found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points)));
+        }
+    }
+    // Losing the only polyline leaves a group with the right ID but
+    // neither a stroke nor a target. The reader cannot make a Stroke.
+    out.extend(missing.into_iter().map(|id| found(id, "no drawn line for this target")));
+    out
 }
 
 fn off_the_page(p: &Program) -> Vec<Found> {

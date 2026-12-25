@@ -30,7 +30,7 @@ pub fn only_an_end(p: &Program, s: &Said) -> bool {
 fn mark_without_text(p: &Program) -> Vec<Found> {
     // (That ways part or meet is no text of its own. What the page counts as a
     // gap besides is `texts-withheld`.)
-    let only_ways = |s: &super::read::Said| p.mark(&s.id).is_some_and(|m| m.kind == super::list::Kind::Dot && m.events.is_empty());
+    let only_ways = |s: &super::read::Said| p.mark(&s.id).is_some_and(|m| m.kind == super::list::Kind::Dot && !m.has_events);
     speaks(p).filter(|(s, _)| s.text.trim().is_empty() && !only_ways(s) && !only_an_end(p, s)).map(|(s, kind)| {
         let what = if s.events.is_empty() { kind.to_owned() } else { format!("{} of {}", kind.split(' ').next().unwrap(), s.events.join("+")) };
         found(what, s.id.clone())

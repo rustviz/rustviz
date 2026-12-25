@@ -26,11 +26,17 @@ pub fn saved() {
             src.lines().map(str::to_owned).collect(),
             render,
             Rc::new(bodies),
+            Rc::new(list::Positions::read(&j["witnesses"])),
             Rc::default(),
         )
         .unwrap();
         let present = form::RULES.iter().filter(|r| r.name == "mark-omitted");
-        let selected: Vec<_> = arrows::RULES.iter().chain(present).collect();
+        let selected: Vec<_> = match std::env::args().nth(2).as_deref() {
+            None => arrows::RULES.iter().chain(present).collect(),
+            Some("drawing") => [form::RULES, shape::RULES, arrows::RULES, texts::RULES].into_iter().flatten().collect(),
+            Some("routes") => [values::RULES, events::RULES, ways::RULES].into_iter().flatten().collect(),
+            Some(s) => panic!("unknown suite {s}"),
+        };
         let findings: Vec<_> = selected.iter().copied()
             .flat_map(|r| check(&p, std::slice::from_ref(r)))
             .collect();

@@ -35,6 +35,7 @@ pub const PROGRAMS: &[&str] = &[
     "let_else_nested_exit_1500", "let_else_nested_part_899", "literal_elem_binding_1281", "one_line_diverging_arm_1295", "or_pattern_different_places",
     "or_pattern_let_reassign_holds", "rtfix1_rt33_early_return_inside_loop_partial_move", "rv3_1935_return_before_join", "rv3_segment_qualifiers",
     "self_field_reassign_1411", "struct_update_ref_field_1126", "try_partial_move_1184", "tuple_scrutinee_nested", "txfix4_unwind_drops",
+    "arrow_tracks_1300", "break_join_boundaries_1966", "iflet_tuple_pattern", "fnonce_call_value_tail_1526",
 ];
 
 /// (More places than this on one page tell nothing new.)
@@ -138,6 +139,22 @@ fn mark<'a>(r: &'a mut Render, id: &str) -> &'a mut Value {
     &mut marks["list"][i]
 }
 
+/// Claim a drop at the same instruction, leaving the MIR alone.
+fn invent_drop(m: &mut Value) {
+    if m.get("reason").is_none() {
+        m["events"][0]["role"] = json!("Drop");
+        return;
+    }
+    let column = &m["on"]["Column"];
+    let of = json!({"text": column["label"], "place": column["places"][0]});
+    let first = m["reason"]["parts"].as_array_mut().unwrap().iter_mut()
+        .flat_map(|part| part[1]["causes"].as_array_mut().unwrap())
+        .find_map(|c| c["data"].get_mut("Event")).expect("the dot's event");
+    first["what"] = json!({"Destruction": {"Old": {
+        "frequency": "Always", "noun": "String", "of": of
+    }}});
+}
+
 /// The line looks otherwise, on the page and in the list.
 fn drawn_as(r: &mut Render, s: &Stroke, shows: &str) {
     mark(r, &s.said.id)["state"]["shows"] = json!(shows);
@@ -205,8 +222,16 @@ fn unsay<'a>(p: &'a Program, events: &[&str]) -> Vec<Hurt<'a>> {
     })
 }
 
-/// The last element of a line's drawing is where the pointer finds it.
-fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String { let at = e.rfind("<polyline").expect("a line"); format!("{}{}", &e[..at], how(&e[at..])) }
+/// Interactive lines have the hit target last. An expression interior
+/// can have only an ink polyline. Exercise both, and the targets alone.
+fn last_polyline(e: &str, how: impl Fn(&str) -> String) -> String { let at = e.rfind("<polyline").expect("a line"); format!("{}{}", &e[..at], how(&e[at..])) }
+
+fn edit_touch(e: &str, how: impl Fn(&str) -> String) -> String {
+    last_polyline(e, |last| {
+        assert!(last.contains("stroke: transparent"));
+        how(last)
+    })
+}
 
 fn blank(e: &str) -> String { attribute(e, "data-tooltip-text", |_| String::new()) }
 
@@ -270,8 +295,10 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "dots-on-one-spot", what: "a dot is drawn twice", hurt: |p| dots(p, |_| true, |r, d| copy(&mut r.timeline, &d.said.id, (0.0, 0.0))) },
     Damage { rule: "tick-loose", what: "a tick is half a row too low", hurt: |p| (0..p.page.ticks.len()).map(|i| hurt(move |r| edit_tick(&mut r.timeline, i, false, |e| moved(e, (0.0, 15.0))))).collect() },
     Damage { rule: "bracket-loose", what: "a bracket ends between two rows", hurt: |p| p.page.brackets.iter().map(|b| hurt(move |r| shift_bracket(&mut r.timeline, &b.said.id, (0.0, 15.0)))).collect() },
-    Damage { rule: "pointer-misses", what: "the pointer finds a line beside where it is", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| moved(t, (6.0, 0.0))))) },
-    Damage { rule: "pointer-misses", what: "the pointer finds nothing", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |_| "</g>".into()))) },
+    Damage { rule: "pointer-misses", what: "the last polyline is displaced", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |t| moved(t, (6.0, 0.0))))) },
+    Damage { rule: "pointer-misses", what: "the last polyline is lost", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |_| "</g>".into()))) },
+    Damage { rule: "pointer-misses", what: "the pointer finds a line beside where it is", hurt: |p| lines(p, |s| !s.touch.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| moved(t, (6.0, 0.0))))) },
+    Damage { rule: "pointer-misses", what: "the pointer finds nothing", hurt: |p| lines(p, |s| !s.touch.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |_| "</g>".into()))) },
     Damage { rule: "off-the-page", what: "the figure is too narrow", hurt: |p| p.page.dots.iter().map(|d| d.at.0).max_by(f64::total_cmp).into_iter()
         .map(|x| hurt(move |r| r.timeline = r.timeline.replacen(&format!("width=\"{}px\"", p.page.width), &format!("width=\"{x}px\""), 1))).collect() },
     // Arrows, call signs, names, ticks.
@@ -444,7 +471,7 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "gone-looks-alive", what: "a line goes on as if a value weren't moved or dropped", hurt: |p| states(p, &[Shows::Nothing], |w| !w.is_empty() && w.iter().all(|h| *h <= Has::Emptied), "All") },
     Damage { rule: "value-looks-gone", what: "a line looks as if the value were gone", hurt: |p| states(p, &[Shows::Held], |w| w.iter().eq([&Has::All]), "NoValue") },
     Damage { rule: "partly-wrong", what: "a line looks as if a part were gone", hurt: |p| states(p, &[Shows::Held], |w| w.iter().eq([&Has::All]), "Partly") },
-    Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
+    Damage { rule: "partly-wrong", what: "a line doesn't show that a part is gone", hurt: |p| states(p, &[Shows::Partly, Shows::Nothing], |w| w.contains(&Has::Part) && !w.contains(&Has::All), "All") },
     Damage { rule: "value-not-drawn", what: "a column is empty", hurt: |p| p.columns().filter(|(h, c, b)| owns(c, b) && c.places.iter().any(|x| b.is_named(x.local)) && p.lines(*h).iter().any(|(_, m)| m.shows == Some(Shows::Held) && m.rows.is_some_and(|r| r.1 > r.0 + 1)))
         .map(|(h, ..)| hurt(move |r| for s in p.page.dots.iter().map(|d| &d.said).chain(p.page.strokes.iter().map(|s| &s.said)).filter(|s| s.hash == h) { cut(&mut r.timeline, &s.id) })).collect() },
     Damage { rule: "goes-unsaid", what: "the tick is missing where a way ends that had the value", hurt: |p| p.page.ticks.iter().enumerate().filter(|(_, t)| t.triangle != Triangle::None && super::events::finds(p, t))
@@ -463,7 +490,7 @@ pub const DAMAGES: &[Damage] = &[
     } },
     Damage { rule: "dot-without-event", what: "a dot says that something is dropped, and nothing is", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.events.first().is_some_and(|e| {
         ["Move", "Borrow", "Init"].contains(&e.role.as_str()) && m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.does(e.at).any(|x| matches!(x.act, Act::Drop | Act::Dead))) })),
-        |r, d| mark(r, &d.said.id)["events"][0]["role"] = json!("Drop")) },
+        |r, d| invent_drop(mark(r, &d.said.id))) },
     Damage { rule: "dot-on-another-row", what: "a dot is three rows too low", hurt: |p| dots(p, |d| p.mark(&d.said.id).is_some_and(|m| m.events.iter().any(|e| ["Move", "Borrow"].contains(&e.role.as_str()))
         && m.events.iter().all(|e| m.body.and_then(|b| p.body(b)).is_some_and(|b| !b.may_stand_on(e.at).contains(&(d.said.line + 3))))), |r, d| mark(r, &d.said.id)["rows"] = json!([d.said.line + 3, d.said.line + 3])) },
     Damage { rule: "triangle-false", what: "a triangle where a value is only lent or made", hurt: |p| dots(p, |d| d.triangle == Triangle::None && !["}", "panic", "exit", "return", "?"].iter().any(|w| p.text(d.said.line).contains(w))

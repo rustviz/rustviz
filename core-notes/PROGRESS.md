@@ -8342,3 +8342,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T07:49:09Z Follow a single ownership claim through dots and changing branch strokes
 2026-12-25T07:49:09Z 03d08abc88aae2b414650e4c2c68f5c97c1bad9a Follow a single ownership claim through dots and changing branch strokes
 2026-12-25T07:53:35Z Leave room to point at the last row of a long reference
+2026-12-25T07:53:35Z 473144eb4205a12a43b2aa06611485faac5d4b0d Leave room to point at the last row of a long reference
+2026-12-25T08:04:15Z 81e on 473144eb4 cargo damage passed both suites 5847+940 damages all caught. Same 4706 pages drawing flags 51578→51983, routes 5543→23899. Additional 72 pages 1081→1089 and 64→540. All saved in round4/page-checks. Next mixed and joined paths.
+2026-12-25T08:04:15Z Read compiler locations and typed events in the drawing damage tests

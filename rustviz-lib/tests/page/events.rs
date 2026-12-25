@@ -167,7 +167,11 @@ fn triangle_false(p: &Program) -> Vec<Found> {
 }
 
 fn triangle_missing(p: &Program) -> Vec<Found> {
-    let mut out = Vec::new();
+    // First compare each planned fill with the physical dot itself.
+    // A nearby triangle on a different exit cannot cover this one.
+    let mut out: Vec<_> = p.page.dots.iter().filter(|d| d.triangle != Triangle::Filled
+        && p.mark(&d.said.id).is_some_and(|m| m.filled))
+        .map(|d| found(&d.said.id, "listed drop has no filled triangle")).collect();
     for (hash, c, body) in p.columns() {
         let dots = drop_dots(p, hash);
         let drops = drops(p, hash);

@@ -51,6 +51,7 @@ pub struct Program {
     pub page: read::Page,
     pub list: list::List,
     pub bodies: Rc<Vec<rustc::Body>>,
+    positions: Rc<list::Positions>,
     followed: Rc<RefCell<BTreeMap<(u64, rustc::Place), Rc<rustc::Followed>>>>,
 }
 
@@ -76,20 +77,24 @@ impl Program {
         }
         let bodies = checks["rustc"].as_array().into_iter().flatten().map(|b| rustc::Body::read(b, &source)).collect();
         let render = Render { code: rv.code_panel_string(), timeline: rv.timeline_panel_string(), marks: checks["marks"].take(), warnings: rv.notes().to_vec() };
-        Self::read(name, source.lines().map(str::to_owned).collect(), render, Rc::new(bodies), Rc::default())
+        let positions = list::Positions::read(&checks["witnesses"]);
+        Self::read(name, source.lines().map(str::to_owned).collect(), render, Rc::new(bodies), Rc::new(positions), Rc::default())
     }
     /// The same program with another page.
-    pub fn with(&self, render: Render) -> Result<Self, String> { Self::read(&self.name, self.source.clone(), render, self.bodies.clone(), self.followed.clone()) }
+    pub fn with(&self, render: Render) -> Result<Self, String> {
+        Self::read(&self.name, self.source.clone(), render, self.bodies.clone(), self.positions.clone(), self.followed.clone())
+    }
 
-    fn read(name: &str, source: Vec<String>, render: Render, bodies: Rc<Vec<rustc::Body>>, followed: Rc<RefCell<BTreeMap<(u64, rustc::Place), Rc<rustc::Followed>>>>) -> Result<Self, String> {
+    fn read(name: &str, source: Vec<String>, render: Render, bodies: Rc<Vec<rustc::Body>>, positions: Rc<list::Positions>,
+            followed: Rc<RefCell<BTreeMap<(u64, rustc::Place), Rc<rustc::Followed>>>>) -> Result<Self, String> {
         let mut page = read::Page::read(&render.timeline, &render.code).map_err(|e| format!("{name}: {e}"))?;
-        let mut list = list::List::read(&render.marks);
+        let mut list = list::List::read(&render.marks, &positions).map_err(|e| format!("{name}: {e}"))?;
         for h in &page.headers { if let Some(c) = list.columns.get_mut(&h.said.hash) { c.is_reference = h.name.contains("|*"); } }
         // (The page numbers the rows it shows; the program can have hidden ones.)
         let row = |said: &mut read::Said| if let Some(r) = list.of.get(&said.id).and_then(|m| list.marks[*m].rows) { said.line = r.0 };
         page.dots.iter_mut().for_each(|d| row(&mut d.said));
         page.signs.iter_mut().for_each(|s| row(&mut s.said));
-        Ok(Program { name: name.to_owned(), source, page, list, bodies, followed, render })
+        Ok(Program { name: name.to_owned(), source, page, list, bodies, positions, followed, render })
     }
     pub fn body(&self, id: u64) -> Option<&rustc::Body> { self.bodies.iter().find(|b| b.id == id) }
     /// The columns that rustc's record says something of.

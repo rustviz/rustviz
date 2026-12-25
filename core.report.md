@@ -44,6 +44,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [The shorter ends of long reference brackets](core.artifacts/round4/slants/README.md) cleared the remaining thin target in Chromium. All 331,503 hovers on 4,778 pages were reachable. One return arrow switched sides. The route reader still reports the same 306 main and 28 additional findings.
 
+[Both drawing damage tests](core.artifacts/round4/page-checks/README.md) now read the typed events and line positions. They caught all 5,847 drawing changes and all 940 route changes. On the unchanged main pages drawing findings rose from 51,578 to 51,983 and route findings from 5,543 to 23,899. These are open findings. The comparison includes every added and removed report.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

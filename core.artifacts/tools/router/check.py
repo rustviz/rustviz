@@ -5,13 +5,16 @@ Run each applicable deliberate damage for the standard damage programs.
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from functools import partial
 import gzip, json, os, re, subprocess, sys
 
 
-def inspect(job):
+def inspect(job, suite=None):
     binary, root, group, damage = job
     results = []
-    inputs = [str(binary)] + (["damage"] if damage else [])
+    inputs = [str(binary), "damage" if damage else "read"]
+    if suite:
+        inputs.append(suite)
     with subprocess.Popen(
         inputs, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as runner:
@@ -25,6 +28,10 @@ def inspect(job):
                 timeline=data["timeline_panel"],
                 marks=data["checks"]["marks"],
                 rustc=data["checks"]["rustc"],
+                witnesses=[
+                    {k: w[k] for k in ("body", "locations", "edges", "cuts")}
+                    for w in data["checks"]["witnesses"]
+                ],
             )
             runner.stdin.write(json.dumps(page, ensure_ascii=False).encode() + b"\n")
             runner.stdin.flush()
@@ -39,7 +46,7 @@ def inspect(job):
     return results
 
 
-def run(binary, root, dest):
+def run(binary, root, dest, suite=None):
     sources = json.loads((root / "sources.json").read_text())
     damage = (
         Path("rustviz-lib/tests/page/damage.rs")
@@ -60,7 +67,7 @@ def run(binary, root, dest):
     ]
     rows = []
     with ProcessPoolExecutor(threads) as pool:
-        for part in pool.map(inspect, jobs):
+        for part in pool.map(partial(inspect, suite=suite), jobs):
             rows.extend(part)
     totals = Counter({k: 0 for k in rows[0]["rules"]})
     pages = Counter()
@@ -114,4 +121,4 @@ def run(binary, root, dest):
 
 
 if __name__ == "__main__":
-    run(*map(Path, sys.argv[1:]))
+    run(*map(Path, sys.argv[1:4]), *sys.argv[4:])
