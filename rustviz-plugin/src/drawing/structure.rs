@@ -129,7 +129,11 @@ impl Audit {
                     let insertion=(a+1..=b).any(|r|t.source.gaps.contains(&r));
                     let length=m.mark().text().len();
                     if let Stretch::Here(ref state)=m.stretch {
-                        let raw=t.state(s,m.point());
+                        let interval=t.interval(s,m.point(),&p.intervals[c]);
+                        let raw=&interval.state;
+                        if v.ty.reference.is_some() && interval.tenure!=Tenure::Within {
+                            self.flag(t,"4.after-last-use",(&v.label,a,b,m.point()));
+                        }
                         let missing=matches!(state,State::Moved{..}|State::Empty{..});
                         if !raw.blocked.is_empty() && (raw.value.whole() || !missing) {
                             self.flag(t,"4.spent-gap",(&v.label,a,b,m.point()));

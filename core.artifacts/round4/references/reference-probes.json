@@ -1,0 +1,686 @@
+[
+  {
+    "case": "advanced_deref2",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": null,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": null,
+    "inserted": "x += 10;",
+    "observed": [],
+    "ok": true,
+    "point": 3,
+    "source": "fn main () {\n  let mut x = 7;\n    x += 10;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": null,
+    "inserted": "x += 10;",
+    "observed": [],
+    "ok": true,
+    "point": 4,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n    x += 10;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": null,
+    "inserted": "c += 10;",
+    "observed": [],
+    "ok": true,
+    "point": 5,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n    c += 10;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": "E0503",
+    "inserted": "c += 10;",
+    "observed": [
+      [
+        "E0503",
+        "cannot use `c` because it was mutably borrowed",
+        88,
+        95,
+        "c += 10"
+      ]
+    ],
+    "ok": true,
+    "point": 6,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n    c += 10;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": "E0503",
+    "inserted": "c += 10;",
+    "observed": [
+      [
+        "E0503",
+        "cannot use `c` because it was mutably borrowed",
+        98,
+        105,
+        "c += 10"
+      ]
+    ],
+    "ok": true,
+    "point": 7,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n    c += 10;\n  *y += 5;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": "E0503",
+    "inserted": "c += 10;",
+    "observed": [
+      [
+        "E0503",
+        "cannot use `c` because it was mutably borrowed",
+        109,
+        116,
+        "c += 10"
+      ]
+    ],
+    "ok": true,
+    "point": 8,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n    c += 10;\n  println!(\"x value {}\", *y);\n}",
+    "tall": true
+  },
+  {
+    "case": "advanced_deref2",
+    "expected": null,
+    "inserted": "c += 10;",
+    "observed": [],
+    "ok": true,
+    "point": 9,
+    "source": "fn main () {\n  let mut x = 7;\n  let mut y = & mut x;\n  let mut c = 8;\n  y = &mut c;\n  x += 5;\n  *y += 5;\n  println!(\"x value {}\", *y);\n    c += 10;\n}",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": null,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        61,
+        79,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 3,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    a.push_str(\"more\");\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 4,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    a.push_str(\"more\");\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 5,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    a.push_str(\"more\");\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0499",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0499",
+        "cannot borrow `a` as mutable more than once at a time",
+        212,
+        213,
+        "a"
+      ]
+    ],
+    "ok": true,
+    "point": 10,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    a.push_str(\"more\");\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 11,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    a.push_str(\"more\");\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 12,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    a.push_str(\"more\");\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0499",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0499",
+        "cannot borrow `a` as mutable more than once at a time",
+        352,
+        353,
+        "a"
+      ]
+    ],
+    "ok": true,
+    "point": 17,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    a.push_str(\"more\");\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0499",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0499",
+        "cannot borrow `a` as mutable more than once at a time",
+        373,
+        374,
+        "a"
+      ]
+    ],
+    "ok": true,
+    "point": 18,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    a.push_str(\"more\");\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 19,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    a.push_str(\"more\");\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        518,
+        536,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 25,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    a.push_str(\"more\");\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 26,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n    a.push_str(\"more\");\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 27,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n    a.push_str(\"more\");\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        578,
+        596,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 29,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    a.push_str(\"more\");\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 30,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n    a.push_str(\"more\");\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        663,
+        681,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 33,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    a.push_str(\"more\");\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 34,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n    a.push_str(\"more\");\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        694,
+        712,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 36,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    a.push_str(\"more\");\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 37,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n    a.push_str(\"more\");\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        826,
+        844,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 41,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    a.push_str(\"more\");\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        849,
+        867,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 42,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    a.push_str(\"more\");\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        863,
+        881,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 43,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    a.push_str(\"more\");\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 48,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    a.push_str(\"more\");\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 49,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    a.push_str(\"more\");\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1153,
+        1171,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 57,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    a.push_str(\"more\");\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 58,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    a.push_str(\"more\");\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 59,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n    a.push_str(\"more\");\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1419,
+        1437,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 66,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    a.push_str(\"more\");\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1459,
+        1477,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 67,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    a.push_str(\"more\");\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1480,
+        1498,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 68,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n    a.push_str(\"more\");\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1560,
+        1578,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 71,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    a.push_str(\"more\");\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": "E0502",
+    "inserted": "a.push_str(\"more\");",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `a` as mutable because it is also borrowed as immutable",
+        1577,
+        1595,
+        "a.push_str(\"more\")"
+      ]
+    ],
+    "ok": true,
+    "point": 72,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    a.push_str(\"more\");\n    let _ = x.len();\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 73,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    a.push_str(\"more\");\n    let _ = a.len();\n}\n",
+    "tall": true
+  },
+  {
+    "case": "rare/reference_rebindings",
+    "expected": null,
+    "inserted": "a.push_str(\"more\");",
+    "observed": [],
+    "ok": true,
+    "point": 74,
+    "source": "fn reused(mut a: String,b: String) {\n    let mut r = &a;\n    let _ = r.len();\n    let _still_here = a.len();\n    r = &b;\n    let _ = r.len();\n}\nfn fresh(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    r.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn live(mut a: String,mut b: String) {\n    let mut r = &mut a;\n    let v = &mut *r;\n    v.push('a');\n    let _free = a.len();\n    r = &mut b;\n    r.push('b');\n}\nfn alternatives(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        let _free = a.len();\n        r=&b;\n    }\n    let _ = r.len();\n}\nfn within(mut a:String,b:String,p:bool) {\n    let mut r = &a;\n    if p {\n        r=&b;\n    }\n    let _ = r.len();\n}\nstruct Hold<'a> { r:&'a String, n:usize }\nfn member(mut a:String,b:String) {\n    let mut h = Hold{r:&a,n:0};\n    let _ = h.r.len();\n    h.n += 1;\n    h.r = &b;\n    let _ = h.r.len();\n}\nfn never_read(mut a: String,b: String) {\n    let mut r=&a;\n    let _free = a.len();\n    r=&b;\n    let _=r.len();\n}\nfn main() {}\n\nstruct Pair<'a> { r:&'a String, other:String }\nfn sibling(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nstruct Kept<'a> { r:&'a String, other:String }\nimpl Drop for Kept<'_> {\n    fn drop(&mut self) { let _ = self.r.len(); }\n}\nfn used_in_drop(mut a:String) {\n    let h = Kept { r:&a, other:String::new() };\n    let _ = (h.r.len(), h.other.len());\n    let _ = a.len();\n}\nfn after_copy(mut a:String) {\n    let h = Pair { r:&a, other:String::new() };\n    let x = h.r;\n    let _ = x.len();\n    let _ = a.len();\n    a.push_str(\"more\");\n}\n",
+    "tall": true
+  },
+  {
+    "case": "else_if_condition_row_1380",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": null,
+    "source": "// #1380: `if a {}`'s borrow end and `look(r)`'s arrows share the\n// `} else if look(r) {` row, so the `else if` arm's events go on a row\n// of their own below it. The arm still starts on its condition's row:\n// the leg beside it is that arm's, not dashed as \"not part of that\n// branch\".\nfn look(x: &i32) -> bool { *x > 0 }\nfn repro(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn else_if_let(a: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if let Some(v) = Some(look(r)) {\n        println!(\"{}\", v);\n    }\n    println!(\"{}\", e);\n}\nfn three_level(a: bool, b: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if b {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn in_arm(a: bool, c: bool) {\n    let e = 0;\n    let r = &e;\n    if c {\n        if a {\n        } else if look(r) {\n        } else {\n        }\n    }\n    println!(\"{}\", e);\n}\nfn main() {}\n",
+    "tall": true
+  },
+  {
+    "case": "else_if_condition_row_1380",
+    "expected": "E0506",
+    "inserted": "e += 1;",
+    "observed": [
+      [
+        "E0506",
+        "cannot assign to `e` because it is borrowed",
+        384,
+        390,
+        "e += 1"
+      ]
+    ],
+    "ok": true,
+    "point": 10,
+    "source": "// #1380: `if a {}`'s borrow end and `look(r)`'s arrows share the\n// `} else if look(r) {` row, so the `else if` arm's events go on a row\n// of their own below it. The arm still starts on its condition's row:\n// the leg beside it is that arm's, not dashed as \"not part of that\n// branch\".\nfn look(x: &i32) -> bool { *x > 0 }\nfn repro(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    e += 1;\n    if a {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn else_if_let(a: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if let Some(v) = Some(look(r)) {\n        println!(\"{}\", v);\n    }\n    println!(\"{}\", e);\n}\nfn three_level(a: bool, b: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if b {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn in_arm(a: bool, c: bool) {\n    let e = 0;\n    let r = &e;\n    if c {\n        if a {\n        } else if look(r) {\n        } else {\n        }\n    }\n    println!(\"{}\", e);\n}\nfn main() {}\n",
+    "tall": true
+  },
+  {
+    "case": "else_if_condition_row_1380",
+    "expected": null,
+    "inserted": "e += 1;",
+    "observed": [],
+    "ok": true,
+    "point": 11,
+    "source": "// #1380: `if a {}`'s borrow end and `look(r)`'s arrows share the\n// `} else if look(r) {` row, so the `else if` arm's events go on a row\n// of their own below it. The arm still starts on its condition's row:\n// the leg beside it is that arm's, not dashed as \"not part of that\n// branch\".\nfn look(x: &i32) -> bool { *x > 0 }\nfn repro(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    e += 1;\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn else_if_let(a: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if let Some(v) = Some(look(r)) {\n        println!(\"{}\", v);\n    }\n    println!(\"{}\", e);\n}\nfn three_level(a: bool, b: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if b {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn in_arm(a: bool, c: bool) {\n    let e = 0;\n    let r = &e;\n    if c {\n        if a {\n        } else if look(r) {\n        } else {\n        }\n    }\n    println!(\"{}\", e);\n}\nfn main() {}\n",
+    "tall": true
+  },
+  {
+    "case": "else_if_condition_row_1380",
+    "expected": null,
+    "inserted": "e += 1;",
+    "observed": [],
+    "ok": true,
+    "point": 14,
+    "source": "// #1380: `if a {}`'s borrow end and `look(r)`'s arrows share the\n// `} else if look(r) {` row, so the `else if` arm's events go on a row\n// of their own below it. The arm still starts on its condition's row:\n// the leg beside it is that arm's, not dashed as \"not part of that\n// branch\".\nfn look(x: &i32) -> bool { *x > 0 }\nfn repro(a: bool) {\n    let mut e = 0;\n    let r = &e;\n    if a {\n    } else if look(r) {\n    } else {\n    }\n    e += 1;\n    println!(\"{}\", e);\n}\nfn else_if_let(a: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if let Some(v) = Some(look(r)) {\n        println!(\"{}\", v);\n    }\n    println!(\"{}\", e);\n}\nfn three_level(a: bool, b: bool) {\n    let e = 0;\n    let r = &e;\n    if a {\n    } else if b {\n    } else if look(r) {\n    } else {\n    }\n    println!(\"{}\", e);\n}\nfn in_arm(a: bool, c: bool) {\n    let e = 0;\n    let r = &e;\n    if c {\n        if a {\n        } else if look(r) {\n        } else {\n        }\n    }\n    println!(\"{}\", e);\n}\nfn main() {}\n",
+    "tall": true
+  },
+  {
+    "case": "field_until_new_target",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": null,
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "tall": true
+  },
+  {
+    "case": "field_until_new_target",
+    "expected": "E0502",
+    "inserted": "let _ = &mut tracks[0];",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `tracks` as mutable because it is also borrowed as immutable",
+        512,
+        518,
+        "tracks"
+      ]
+    ],
+    "ok": true,
+    "point": 23,
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    let _ = &mut tracks[0];\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "tall": true
+  },
+  {
+    "case": "field_until_new_target",
+    "expected": null,
+    "inserted": "let _ = &mut tracks[0];",
+    "observed": [],
+    "ok": true,
+    "point": 24,
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n    let _ = &mut tracks[0];\n        best = &tracks[1];\n    }\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "tall": true
+  },
+  {
+    "case": "field_until_new_target",
+    "expected": "E0502",
+    "inserted": "let _ = &mut tracks[0];",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `tracks` as mutable because it is also borrowed as immutable",
+        587,
+        593,
+        "tracks"
+      ]
+    ],
+    "ok": true,
+    "point": 26,
+    "source": "struct Track {\n    title: String,\n    seconds: u32,\n}\n\nfn longest(tracks: &[Track]) -> &str {\n    let mut longest = &tracks[0];\n    for track in tracks {\n        if track.seconds > longest.seconds {\n            longest = track;\n        }\n    }\n    &longest.title\n}\n\nfn main() {\n    let mut tracks = vec![\n        Track { title: String::from(\"one\"), seconds: 200 },\n        Track { title: String::from(\"two\"), seconds: 300 },\n    ];\n    let mut best = &tracks[0];\n    println!(\"{}\", best.title);\n    if tracks[1].seconds > best.seconds {\n        best = &tracks[1];\n    }\n    let _ = &mut tracks[0];\n    println!(\"{} {}\", best.title, longest(&tracks));\n}\n",
+    "tall": true
+  }
+]

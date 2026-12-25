@@ -209,10 +209,10 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             let carriers=t.relations.reasons(r.at).filter(|k|k.loan==r.loan)
                 .map(|k|(k.by,t.vars[k.by].label.as_str(),k.for_drop)).collect::<Vec<_>>();
             for &s in &t.limits.ends[i].last {
-                let present=t.flow.live(s,r.at);
+                let present=t.flow.local_live(s,r.at);
                 let adjacent=t.graph.nodes[r.at].before.iter().map(|&e| {
                     let n=t.graph.edges[e].from;
-                    (n,t.flow.live(s,n),t.steps[n].uses.iter().any(|u|u.slot==s))
+                    (n,t.flow.local_live(s,n),t.steps[n].uses.iter().any(|u|u.slot==s))
                 }).collect::<Vec<_>>();
                 arriving.push(json!([i,s,present,adjacent,carriers]));
             }
@@ -267,7 +267,7 @@ pub(crate) fn witnesses(t:&Table) -> Json {
     let pending=t.routes.pending.iter().flat_map(|(&n,es)|es.iter().map(move |&e| {
         let slot=t.steps[n].dest().unwrap();
         let value=t.flow.certainty(&t.graph,slot,At::Along(e));
-        json!([n,e,slot,value,t.flow.live(slot,t.graph.edges[e].to)])
+        json!([n,e,slot,value,t.flow.local_live(slot,t.graph.edges[e].to)])
     })).collect::<Vec<_>>();
     let expression_ends=t.source.ops.written.iter().map(|s|s.end).collect::<Vec<_>>();
     let offsets=|s:Span|[s.lo().0,s.hi().0];

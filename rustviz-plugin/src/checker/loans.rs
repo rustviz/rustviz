@@ -40,6 +40,10 @@ pub(crate) struct Chain {
 
 #[derive(Default)]
 pub(crate) struct Relations {
+    /// MaybeLiveLocals still includes the owner for cleanup. At
+    /// this point there is no read of the owner and its destructor
+    /// does not require the lifetime of this reference field.
+    pub cleanup_only:BTreeSet<(Point,Slot)>,
     /// A live, possibly temporary local whose type contains the origin.
     pub kept: Vec<Vec<Kept>>,
     /// A variable whose lifetime keeps a restriction in force even
@@ -180,10 +184,27 @@ pub(super) fn analyze(raw: &BodyWithBorrowckFacts<'_>, g: &Graph, places: &Place
     // hand, are required to have the same lifetime.
     let sccs=raw.region_inference_context.constraint_sccs();
     let class=|r|sccs.scc(Origin::from_usize(r).into());
+    // Rustc's local liveness includes Drop of a struct with a String
+    // field. Polonius distinguishes a later read of that struct from
+    // the specific lifetimes needed to destroy it.
+    let fields=places.vars.iter().enumerate().filter_map(|(slot,v)| {
+        (v.field && v.ty.reference.is_some() && places.vars[v.root()].ty.needs_drop)
+            .then_some((slot,v.key.local))
+    }).collect::<Vec<_>>();
     let mut ids = BTreeMap::new();
     for (n, step) in steps.iter().enumerate() {
         let point = table.start_index(g.at(n));
         let live=full.live(point,&uses).collect::<Vec<_>>();
+        for &(s,local) in &fields {
+            if !flow.local_live(s,n) || full.var_live_on_entry.get(&point)
+                .is_some_and(|ls|ls.binary_search(&local).is_ok()) {continue;}
+            // Substituting a field type can introduce a different
+            // region variable. Require the absence of any live drop
+            // origin of this owner, independent of its numbering.
+            if !live.iter().any(|u|u.slot==local.index() && u.for_drop) {
+                rel.cleanup_only.insert((n,s));
+            }
+        }
         let mut kept=BTreeMap::new();
         let mut carriers=BTreeMap::<usize,BTreeSet<_>>::new();
         for use_of in &live {

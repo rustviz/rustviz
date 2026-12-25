@@ -69,6 +69,7 @@ replay.stages = {
     "statement": ["previous", "events in one statement"],
     "evaluated": ["previous", "visits in the selected operation"],
     "boundaries": ["previous", "one outcome per written scope"],
+    "references": ["previous", "nested cleanup, written ends and the last use of each reference"],
     "word": ["previous", "written operation"],
 }[step]
 

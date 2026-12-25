@@ -8,6 +8,8 @@ The old `facts` and `account` trees are gone. The new checker and drawing cover 
 
 [Scope ends](core.artifacts/round4/boundaries/README.md) now combine distinct drop outcomes at a shared dot, while separate branches keep their individual outcomes. The [nested enum check](core.artifacts/round4/nested/README.md) drew all 4,510 valid generated inputs. The 14 remaining inputs produced the same errors in a separate compiler invocation. [The guarded jump check](core.artifacts/round4/guard/README.md) separates the move and the drop on the two ways out of a guard. All 206 active plugin unit tests passed and three helper tests were ignored.
 
+[Changing a reference](core.artifacts/round4/references/README.md) now leaves a gap after the old value's last use, including when a sibling still needs cleanup. All 50 compiler checks agreed. On the original 400 pages flagged by the comparison across columns, the number of findings fell from 924 to 628. The subgroup of arrow and dot differences without “on this branch” rose from 46 to 99. All 210 active plugin tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -239,7 +239,12 @@ impl Plan {
         // set of lines that the drawing elected to put there.
         let idle=self.slots.iter().enumerate().flat_map(|(c,&s)| {
             self.graph.columns[c].idle.iter().copied().filter(|&e|t.source.ops.separates(e))
-                .map(move|e|(s,e,t.flow.live(s,t.graph.edges[e].to)))
+                .map(move|e|(s,e,t.live(s,t.graph.edges[e].to)))
+        }).collect::<Vec<_>>();
+        let cleanup_only=idle.iter().filter_map(|&(s,e,_)| {
+            let n=t.graph.edges[e].to;
+            let v=&t.vars[s];
+            t.relations.cleanup_only.contains(&(n,s)).then_some((s,e,t.flow.local_live(s,n),&v.key))
         }).collect::<Vec<_>>();
         let mut unstored=Vec::new();
         for (i,at) in t.source.ops.positions(&t.graph) {
@@ -251,6 +256,6 @@ impl Plan {
                 }
             }
         }
-        json!({"slots":slots,"states":table,"omitted":omitted,"stops":stops,"unstored":unstored,"idle":idle})
+        json!({"slots":slots,"states":table,"omitted":omitted,"stops":stops,"unstored":unstored,"idle":idle,"cleanup_only":cleanup_only})
     }
 }

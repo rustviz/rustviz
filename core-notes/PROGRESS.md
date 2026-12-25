@@ -7537,3 +7537,7 @@ planted and caught 27396 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T00:28:55Z Carry a drop's choice from rustc through nested variant tests
 2026-12-25T00:28:55Z 2fcd978ca9f1d223b0282c9947860a29ffc9ee90 Carry a drop's choice from rustc through nested variant tests
 2026-12-25T00:36:47Z Require the successful guard path before attributing cleanup to a jump
+2026-12-25T00:36:47Z 05569e4dddae745ee0c2526e488ceffab714a51b Require the successful guard path before attributing cleanup to a jump
+2026-12-25T00:52:25Z written64h Use the last reading of each reference and the first statement of an arm
+written64h boundary files 87 compiler tokens 130 strings 213
+2026-12-25T00:53:31Z End a reference at its last use, including on the way into a reassignment

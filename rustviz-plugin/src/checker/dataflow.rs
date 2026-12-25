@@ -221,7 +221,9 @@ impl Flow {
             (taken.moved.contains(i) && (key.contains(other) || other.contains(key))).then_some(m)
         })
     }
-    pub fn live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
+    /// MaybeLiveLocals describes a local including its cleanup.
+    /// Table::live also accounts for which lifetimes that needs.
+    pub fn local_live(&self, slot: Slot, n: Point) -> bool { self.live[n].contains(self.roots[slot]) }
     pub fn loans(&self, at: At) -> &[InForce] {
         match at { At::Before(n) => &self.borrows[n], At::Along(e) => &self.along[e], At::Entering(id,_)=>&self.joined[&id].1 }
     }

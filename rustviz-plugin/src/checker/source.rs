@@ -679,6 +679,14 @@ pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
     let mut syntax=Surface {choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],lets:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
+    // A gap reaching from the opening brace to a statement has
+    // that statement at its right edge. A selection may lead first
+    // to compiler cleanup whose span is still in the condition.
+    let starts=syntax.ops.cuts.iter().filter(|c|c.left.is_none() && c.right.is_some())
+        .map(|c|((c.block.lo(),c.block.hi()),c.last)).collect::<BTreeMap<_,_>>();
+    for arm in &mut syntax.arms {
+        if let Some(&row)=starts.get(&(arm.span.lo(),arm.span.hi())) {arm.first=row;}
+    }
     syntax
 }
 
@@ -1107,7 +1115,15 @@ impl Operations {
         let on_way=|n:Point|g.nodes[n].before.iter().any(|e|gap.ways.contains(e) &&
             on[*e].tenure==Tenure::Within &&
             edges.iter().any(|&k|self.segment.get(k)==Some(&self.segment[*e])));
-        let here=|n,how|Opening::Here(self.at(*id,g,n),how);
+        // Even a unique insertion point can belong to another
+        // arm. A stroke on its sibling must not show a reference
+        // that already ended on every way into this gap.
+        let here=|n:Point,how| {
+            let mut inputs=g.nodes[n].before.iter().filter(|e|gap.ways.contains(e));
+            if inputs.clone().next().is_some() && !inputs.any(|&e|on[e].tenure==Tenure::Within) {
+                Opening::Away
+            } else {Opening::Here(self.at(*id,g,n),how)}
+        };
         if let Some(&n)=gap.points.iter().find(|&&n|through(n)) {return here(n,Crossing::Direct);}
         if let Some(&n)=gap.points.iter().find(|&&n|on_way(n)) {return here(n,Crossing::Linear);}
         if gap.points.len()==1 {return here(*gap.points.first().unwrap(),Crossing::Sole);}

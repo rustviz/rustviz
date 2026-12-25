@@ -60,8 +60,8 @@ pub struct Column {
     pub visible_from: usize,
     /// Per edge of the graph.
     pub states: Vec<State>,
-    /// The edges without a state on which its value is still there, only not
-    /// needed any more.
+    /// The last use of this reference has passed. Replacing the
+    /// binding later does not extend this value's line.
     pub idle: BTreeSet<usize>,
     /// A holder cannot be read again until it gets another value.
     /// No lane bridges this cut, even when its binding continues.
@@ -733,7 +733,7 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     for (i,(&(a, b, e), &state)) in u.edges.iter().zip(&states).enumerate() {
         let (from, to) = (group[a], group[b]);
         // (Nothing leads to a beginning.)
-        if from == to || begins.contains_key(&to) || c.stopped.contains(&e) { continue; }
+        if from == to || begins.contains_key(&to) || c.stopped.contains(&e) || c.idle.contains(&e) { continue; }
         let state = if g.dead.get(e) == Some(&true) { state.unrun() } else { state };
         match known.get(&(from, to, state)) {
             Some(&q) => {
@@ -831,31 +831,6 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
     let over: BTreeSet<usize> = c.marks.iter().filter(|m| m.what == "scope").flat_map(|m| &common.copies_of[m.node]).map(|&n| group[n]).filter(|&n| !given(n)).collect();
     let show = shown(&pieces, &|n| marks.get(&n).is_some_and(|m| m.contains("drop-if")), &|n| over.contains(&n));
     let mut kept: Vec<Piece> = pieces.into_iter().zip(show).filter(|(_, s)| *s).map(|(p, _)| p).collect();
-    // (A reference that gets a new value on this way still has the old one.)
-    // Until something it isn't used after any more makes it unusable: a write
-    // to what it borrows.
-    let mut more = Vec::new();
-    for p in kept.iter_mut().filter(|p| p.state == State::NOTHING) {
-        let barred = u.edges.iter().filter(|x| p.edges.contains(&x.2) && !c.idle.contains(&x.2) && group[x.0] != group[x.1]).map(|x| group[x.0]).min_by_key(|&n| at(n));
-        let Some(n) = barred else { p.state = State::of("own"); continue };
-        if at(n) <= at(p.from) || at(n) >= at(p.to) || !p.edges.iter().any(|e| c.idle.contains(e)) { continue; }
-        let above: BTreeSet<usize> = u.edges.iter().filter(|x| p.edges.contains(&x.2) && at(x.1) <= at(n)).map(|x| x.2).collect();
-        if !above.iter().all(|e| c.idle.contains(e)) { continue; }
-        let mut low = p.clone();
-        low.from = n;
-        low.edges.retain(|e| !above.contains(e));
-        low.rows.retain(|&r| r >= at(n));
-        low.passes.retain(|&m| m != n && at(m) >= at(n));
-        p.to = n;
-        p.state = State::of("own");
-        p.edges = above;
-        p.rows.retain(|&r| r <= at(n));
-        p.rows.insert(at(n));
-        p.passes.retain(|&m| m != n && at(m) <= at(n));
-        low.rows.insert(at(n));
-        more.push(low);
-    }
-    kept.extend(more);
     // (A fork of which only one way shows is none.)
     share(&mut kept, usize::MAX, &at, &events);
     let lane = place(&mut kept, start, &at, &events, &|n| of.contains_key(&n) || leaves_by.contains(&n));

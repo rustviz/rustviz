@@ -687,7 +687,17 @@ fn a_strand_changes_at_the_reassignment_and_ends_at_the_last_use() {
             let Stretch::Here(State::Reference{to,..})=&p.line.stretch else {panic!("{p:?}")};
             (p.above,p.below,to.text.as_str())
         }).collect::<Vec<_>>();
-        assert_eq!(targets,[(3,5,"x"),(5,8,"c")]);
+        // The first value of y has no read. A write to x just
+        // after the declaration is accepted by rustc. The second
+        // value must keep c borrowed right through the print.
+        assert_eq!(targets,[(5,8,"c")]);
+        for (row,live) in [(4,false),(6,true),(7,true),(8,true)] {
+            let gap=t.source.insertions[&row];
+            assert_eq!(t.flow.local_live(y,gap),live,"line {row}");
+        }
+        for line in [3,5] {
+            assert!(c.drawn.dots.iter().any(|dot|dot.row==line));
+        }
         assert!(c.strand.iter().all(|p|p.points.len()>1));
     });
 }
@@ -846,7 +856,7 @@ fn an_argument_waits_for_a_nested_block_only_while_live() {
             for &e in edges {
                 assert!(t.source.ops.separates(e));
                 assert!(t.flow.certainty(&t.graph,slot,At::Along(e)).whole());
-                assert!(t.flow.live(slot,t.graph.edges[e].to));
+                assert!(t.flow.local_live(slot,t.graph.edges[e].to));
             }
         }
     });
@@ -2448,7 +2458,7 @@ fn two_paths_returning_a_loan_have_two_reachable_dots() {
             let endpoint=&c.drawn.dots[j];
             ends.push((point.row,endpoint.row));
             if let Some(edge)=arrow.mark.causes[0].way {
-                assert!(!t.flow.live(r,t.graph.edges[edge].to));
+                assert!(!t.flow.local_live(r,t.graph.edges[edge].to));
                 assert_eq!(t.intervals(r)[edge].tenure,Tenure::AfterUse);
                 let start=holder.dots[d].text().words();
                 assert!(start.contains("may end here") && !start.contains("on this branch"),"{start}");
@@ -3130,4 +3140,125 @@ fn every_guarded_transfer_has_just_one_selected_entrance() {
             crate::drawing::project(t).draw(t).unwrap();
         });
     }
+}
+
+#[test]
+fn replacing_a_reference_starts_a_new_stretch_after_the_last_use() {
+    for (name,ranges) in [
+        ("reused",vec![(2,3),(5,6)]),
+        ("fresh",vec![(9,10),(12,13)]),
+        ("live",vec![(16,18),(20,21)]),
+        ("never_read",vec![(49,50)]),
+    ] {
+        in_body("rare/reference_rebindings",name,move|t|{
+            let r=var(t,"r");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let column=pic.columns.iter().find(|c|c.slot==r).unwrap();
+            let mut seen=BTreeSet::new();
+            for p in &column.strand {
+                for y in p.above..p.below {
+                    assert!(seen.insert(y),"{name} duplicate at {y}");
+                }
+            }
+            assert_eq!(seen,ranges.into_iter().flat_map(|(x,y)|x..y).collect(),"{name}");
+            for i in column.drawn.pieces.iter().filter(|p|p.state!=crate::drawing::graph_lines::lines::State::NOTHING).flat_map(|p|&p.edges) {
+                if *i<t.graph.edges.len() {
+                    let at=t.graph.edges[*i].to;
+                    let a=t.state(r,At::Along(*i));
+                    assert!(t.flow.local_live(r,at) || !a.limits.is_empty(),"{name} at {at}");
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
+    use crate::drawing::{End,Key};
+    use rustviz_words::{Fact,Event,Passage,Certainty,ForkKind};
+    in_body("field_until_new_target","main",|t|{
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let tracks=var(t,"tracks");
+        let best=var(t,"best");
+        let owner=pic.columns.iter().find(|c|c.slot==tracks).unwrap();
+        let mut direct=vec![];
+        let mut branch=vec![];
+        for dot in &owner.dots {
+            for r in &dot.causes {
+                let Key::End(i)=r.fact else {continue};
+                let end=&t.relations.ends[i];
+                if t.source.row(end.at)!=23 {continue}
+                let active=t.graph.nodes[end.at].after.iter().filter(|&&e|
+                    t.flow.loans(At::Along(e)).iter().any(|x|x.id==end.loan)).count();
+                let Fact::Event{what,may:Certainty::Certain,..}=&r.data else {panic!("{r:?}")};
+                if active==0 {
+                    assert!(matches!(what,Event::End{..}));
+                    assert_eq!(r.row,23);
+                    direct.push(end.loan);
+                } else {
+                    assert!(matches!(what,Event::Transfer(Passage::Back{..})));
+                    assert_eq!(active,1);
+                    assert_eq!(r.row,24);
+                    branch.push(end.loan);
+                    let [arrow]=pic.arrows.iter().filter(|a|a.mark.causes.contains(r))
+                        .collect::<Vec<_>>()[..] else {panic!("{r:?}")};
+                    let (End::Dot(x,u),End::Dot(y,v))=(arrow.from,arrow.to) else {panic!()};
+                    let holder=&pic.columns[x];
+                    assert_eq!(holder.slot,best);
+                    assert_eq!(pic.columns[y].slot,tracks);
+                    assert_eq!(pic.columns[y].drawn.dots[v].row,24);
+                    assert_eq!(holder.drawn.dots[u].row,23);
+                    let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
+                    let Fact::Event{may:Certainty::Possible(fork),..}=other.data else {panic!("{other:?}")};
+                    assert_eq!(fork.kind,ForkKind::If);
+                    assert_eq!(fork.at,t.graph.at(end.at).block.as_u32() as usize);
+                    assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&r.way.unwrap())));
+                }
+            }
+        }
+        assert_eq!(direct.len(),1);
+        assert_eq!(branch.len(),1);
+        assert_ne!(direct,branch);
+    });
+}
+
+#[test]
+fn the_last_read_of_a_field_and_the_drop_of_its_owner_are_distinct() {
+    for (name,row,first,needed,borrowed) in [
+        ("sibling",58,57,false,false),
+        ("used_in_drop",67,66,true,true),
+        ("after_copy",72,71,false,true),
+        ("after_copy",73,71,false,false),
+    ] {
+        in_body("rare/reference_rebindings",name,move|t| {
+            let s=var(t,"h.r");
+            let a=var(t,"a");
+            let at=t.source.insertions[&row];
+            assert!(t.flow.local_live(s,at),"owner {name}");
+            assert_eq!(t.live(s,at),needed,"field {name}");
+            assert_eq!(!t.state(a,At::Before(at)).limits.is_empty(),borrowed,"lender {name}");
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+            assert!(col.strand.iter().any(|p|p.above<first && p.below>=first),"{name}");
+            assert_eq!(col.strand.iter().any(|p|p.above<row && p.below>=row),needed,
+                "{name} {row}: {:?}",col.strand);
+        });
+    }
+}
+
+#[test]
+fn a_branch_cannot_supply_a_reference_retired_on_its_sibling() {
+    use rustviz_words::Stretch;
+    in_body("else_if_condition_row_1380","repro",|t| {
+        let s=var(t,"r");
+        let here=t.source.insertions[&11];
+        assert!(!t.flow.local_live(s,here));
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==s).unwrap();
+        assert!(col.strand.iter().any(|p|p.above==9 && p.below==10 && matches!(p.line.stretch,Stretch::Here(_))));
+        assert!(col.lines.iter().flatten().any(|m|matches!(m.stretch,Stretch::Elsewhere)));
+        assert!(!col.strand.iter().any(|p|p.points.iter().any(|&x|t.graph.point(x)==here) &&
+            matches!(p.line.stretch,Stretch::Here(_))));
+        assert!(col.drawn.dots.iter().any(|d|d.row==11));
+    });
 }
