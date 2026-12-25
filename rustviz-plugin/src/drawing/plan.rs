@@ -539,12 +539,28 @@ impl Plan {
         self.observed(t,|_|{})
     }
 
+    /// If either result keeps the same owner borrowed, the choice
+    /// determines which loan ends, but not the restriction afterwards.
+    /// Keep both endings with the choice and its common continuation.
+    fn shared_releases(&self,t:&Table)->BTreeSet<Way> {
+        t.relations.ends.iter().enumerate().filter_map(|(i,r)| {
+            let e=r.edge?;
+            let at=t.source.ops.result_gap(t.graph.edges[e].from)?;
+            let s=t.borrows[r.loan].place;
+            let c=self.column[s]?;
+            let joined=t.interval(s,at,&self.intervals[c]);
+            let others=&t.limits.ends[i].continuing;
+            (!joined.may && joined.group(t).any(|l|l.loan==r.loan)
+                && joined.group(t).any(|l|others.contains(&l.loan))).then_some(e)
+        }).collect()
+    }
+
     pub fn observed(&self,t:&Table,mut record:impl FnMut(&BTreeMap<usize,Vec<l::Visit>>))
         -> Result<Picture,Incomplete> {
         let results=self.returns();
         let mut ways=Occurrences::evaluated(t,&results);
         let pass=super::graph_lines::rows::pass(&self.graph);
-        let work=super::visits::Work::new(t,&self.graph,&pass);
+        let work=super::visits::Work::new(t,&self.graph,&pass,&self.shared_releases(t));
         for arrow in &self.ledger.arrows {
             if let Key::End(i)=arrow.site.fact {
                 if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}

@@ -327,10 +327,9 @@ impl BodySource {
     /// holder at the fork does not cross this boundary.
     pub fn selected(&self,g:&Graph,e:Way)->Option<Region> {
         let from=g.edges[e].from;
-        // A release on a choice of values, with no intervening
-        // statement, belongs to the test. The actual reads of the
-        // values still belong to their respective operands.
-        if self.ops.values.contains_key(&from) {return None}
+        // The gap where two alternatives will meet says nothing
+        // about which one was selected. A release with its own
+        // written arm belongs to that arm, even for a single value.
         let before=&self.sites[from].arms;
         self.edges[e].iter().rev().find_map(|&id| {
             let a=&self.arms[id];
@@ -1206,6 +1205,10 @@ impl Operations {
         let Some(&e)=entries.next() else {return At::Before(n)};
         if gap.analysis.is_empty() && entries.next().is_none() {return At::Along(e);}
         At::Entering(id,n)
+    }
+
+    pub fn result_gap(&self,at:Point)->Option<At> {
+        self.values.get(&at).map(|&(_,gap)|gap)
     }
 
     pub fn rejoin(&self,op:StatementId,at:Point)->Option<At> {

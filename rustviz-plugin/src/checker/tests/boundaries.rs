@@ -1127,6 +1127,21 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
 }
 
 #[test]
+fn an_explicit_empty_arm_has_its_own_borrow_end() {
+    with("arm_one_line_borrow_return_710",|t| {
+        let v=var(t,"v");
+        let p=crate::drawing::project(t).draw(t).unwrap();
+        let col=p.columns.iter().find(|c|c.slot==v).unwrap();
+        let (dot,mark)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==5).unwrap();
+        assert_eq!(mark.text().words(),"The immutable borrow of v ends here.");
+        assert!(mark.following.is_empty());
+        let read=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==4).unwrap();
+        assert_ne!(read.0.node,dot.node);
+        assert_eq!(read.1.text().words(),"x isn’t used after this, so the immutable borrow of v ends here.");
+    });
+}
+
+#[test]
 fn a_shared_end_dot_uses_the_common_gap_after_both_alternatives() {
     in_body("arm_binding_value_1327","if_let_ref_default",|t| {
         let s=var(t,"s2");

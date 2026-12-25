@@ -8325,3 +8325,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T06:56:12Z 76 drawing damage now catches 5847 of 5847 planted changes. Investigating 367 extra reports on the same 4706 main drawings. Route test editing an obsolete role field now plants a typed drop instead.
 2026-12-25T06:58:38Z Saved 74b patch as asked in #123. It fixes 28 of 29 but fails the common gap test. 74c separate certainty repair supported by 448 rustc controls.
 2026-12-25T07:00:08Z Keep the surviving loan when either arm borrows the same owner
+2026-12-25T07:00:08Z 60ccc4f10823b897156e8028c57c5fc9fcedf251 Keep the surviving loan when either arm borrows the same owner
+2026-12-25T07:02:17Z 74g on 60ccc4f10 fixed 28 of the 29 and kept both alternatives on their shared dot. 232 tests pass including stronger certainty. Full 2399 controls running.
+2026-12-25T07:05:30Z Separate the entrance of an arm from the choice of its result

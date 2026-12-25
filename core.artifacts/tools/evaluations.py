@@ -98,6 +98,40 @@ class Audit:
             ways = self.common(w, p, op, close)
             if ways:
                 self.whole[p] = (op, ways)
+        # Find the surviving alternative by walking back from the
+        # common exit. Reaching a different incoming way is insufficient.
+        from next_limits import Gaps, key
+        gaps = Gaps(w, raw)
+        shared = set()
+        for i, release in enumerate(w["releases"]):
+            e = release["edge"]
+            if e is None or w["edges"][e][0] not in self.whole:
+                continue
+            op, exits = self.whole[w["edges"][e][0]]
+            column = gaps.slots[i][0]
+            if column is None:
+                continue
+            point = w["edges"][next(iter(exits))][1]
+            close = w["operations"][op][1]
+            first = gaps.pred[point]
+            ways = first.intersection(w["cuts"][close][3])
+            if first == ways:
+                at = key({"Before": point})
+            elif len(ways) == 1 and not w["cuts"][close][4]:
+                at = key({"Along": next(iter(ways))})
+            else:
+                at = key({"Entering": [close, point]})
+            loans = set(gaps.loans.get((column, at), ()))
+            if release["loan"] not in loans:
+                continue
+            labels = [label for (slot, pos, _), label in gaps.states.items()
+                      if slot == column and pos == at]
+            if not labels or not all(label and not label[1][0].get("may") for label in labels):
+                continue
+            stops = gaps.first(e)
+            if stops and any(all(gaps.continues(e, stop, loan) for stop in stops)
+                             for loan in loans - {release["loan"]}):
+                shared.add(e)
         self.note = note
         self.w = w
         self.ins = defaultdict(list)
@@ -161,7 +195,7 @@ class Audit:
                         ]
                         groups[mid] = (
                             {"Enter": selected[-1]}
-                            if selected and a not in self.whole
+                            if selected and e not in shared
                             else groups[k]
                         )
                         add(mid, end, e)

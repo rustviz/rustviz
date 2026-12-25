@@ -32,6 +32,8 @@ The [intact field check](core.artifacts/round4/intact/README.md) restored a page
 
 The shared end of two alternative loans now keeps the restriction that survives either choice. Two of 2,399 pages changed. All 460 compiler checks agreed, including separate writes in each arm. The [comparison and controls](core.artifacts/round4/alternatives/README.md) explain the change to the shared dot test.
 
+A release on entry to a written arm now keeps its own certainty. Of 29 known pairs, 28 no longer change certainty when respaced or reordered. One `while let` drop still does. The [check of both versions](core.artifacts/round4/entrances/README.md) also records ten existing flags on nested members.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
