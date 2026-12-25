@@ -1,0 +1,198 @@
+{
+ "focus drawing": {
+  "before": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "state-misdrawn": 523,
+    "line-loose": 146,
+    "fork-without-dot": 169,
+    "pointer-misses": 641,
+    "mark-without-text": 690,
+    "same-head": 7,
+    "bracket-loose": 17,
+    "borrow-unsaid": 2,
+    "arrow-backtracks": 2,
+    "move-unsaid": 1
+   },
+   "mutations": 519,
+   "misses": []
+  },
+  "after": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "state-misdrawn": 523,
+    "line-loose": 145,
+    "fork-without-dot": 169,
+    "pointer-misses": 641,
+    "mark-without-text": 690,
+    "same-head": 7,
+    "bracket-loose": 17,
+    "borrow-unsaid": 2,
+    "arrow-backtracks": 2,
+    "move-unsaid": 1
+   },
+   "mutations": 519,
+   "misses": []
+  },
+  "removed": [
+   [
+    "known_bugs__1711_struct_inner_moves",
+    "line-loose",
+    "p@b10_p2.z@L19-23:line:full_privilege",
+    "starts at (280.0, 605.0)"
+   ]
+  ],
+  "added": []
+ },
+ "focus drawing_routes": {
+  "before": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "partly-wrong": 39,
+    "way-broken": 58,
+    "way-impossible": 97,
+    "event-without-dot": 185,
+    "dot-on-another-row": 390,
+    "dot-without-event": 53,
+    "gone-looks-alive": 45,
+    "triangle-missing": 17,
+    "goes-unsaid": 3,
+    "triangle-false": 4,
+    "value-not-drawn": 38
+   },
+   "mutations": 80,
+   "misses": []
+  },
+  "after": {
+   "pages": 122,
+   "arrows": 1622,
+   "hops": 26,
+   "issues": {
+    "partly-wrong": 39,
+    "way-broken": 58,
+    "way-impossible": 97,
+    "event-without-dot": 184,
+    "dot-on-another-row": 390,
+    "dot-without-event": 53,
+    "gone-looks-alive": 45,
+    "triangle-missing": 16,
+    "goes-unsaid": 3,
+    "triangle-false": 4,
+    "value-not-drawn": 38
+   },
+   "mutations": 80,
+   "misses": []
+  },
+  "removed": [
+   [
+    "box_rebox_contents_1423",
+    "way-broken",
+    "b@L6:dot:acquire+drop+move",
+    "runs on to b@L8-9:line:full_privilege"
+   ],
+   [
+    "known_bugs__1711_struct_inner_moves",
+    "event-without-dot",
+    "p@b10_p2.z@L23",
+    "Move at bb4[3]: drop(p);"
+   ],
+   [
+    "known_bugs__1711_struct_inner_moves",
+    "triangle-missing",
+    "p@b10_p2@L22",
+    "p@b10_p2@L22, dropped at bb1[4]: p = next;"
+   ]
+  ],
+  "added": [
+   [
+    "box_rebox_contents_1423",
+    "way-broken",
+    "b@L6:dot:acquire+move",
+    "runs on to b@L8-9:line:full_privilege"
+   ]
+  ]
+ },
+ "examples drawing": {
+  "before": {
+   "pages": 2,
+   "arrows": 77,
+   "hops": 5,
+   "issues": {
+    "state-misdrawn": 23,
+    "line-loose": 4,
+    "fork-without-dot": 3,
+    "pointer-misses": 3,
+    "mark-without-text": 3
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 2,
+   "arrows": 77,
+   "hops": 6,
+   "issues": {
+    "state-misdrawn": 23,
+    "line-loose": 3,
+    "fork-without-dot": 3,
+    "pointer-misses": 3,
+    "mark-without-text": 3
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [
+   [
+    "reset",
+    "line-loose",
+    "v@b18_p1.note@L55-59:line:full_privilege",
+    "starts at (218.0, 1955.0)"
+   ]
+  ],
+  "added": []
+ },
+ "examples drawing_routes": {
+  "before": {
+   "pages": 2,
+   "arrows": 77,
+   "hops": 5,
+   "issues": {
+    "event-without-dot": 7,
+    "dot-on-another-row": 48,
+    "partly-wrong": 1,
+    "triangle-missing": 1,
+    "way-broken": 2
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "after": {
+   "pages": 2,
+   "arrows": 77,
+   "hops": 6,
+   "issues": {
+    "event-without-dot": 7,
+    "dot-on-another-row": 48,
+    "partly-wrong": 1,
+    "way-broken": 2
+   },
+   "mutations": 0,
+   "misses": []
+  },
+  "removed": [
+   [
+    "reset",
+    "triangle-missing",
+    "v@b18_p1@L58",
+    "v@b18_p1@L58, dropped at bb1[4]: v = new;"
+   ]
+  ],
+  "added": []
+ }
+}
