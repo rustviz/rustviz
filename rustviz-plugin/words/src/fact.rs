@@ -1,0 +1,246 @@
+//! Public input of the words layer. An anchor A is opaque to this crate.
+//! For the drawing it is the exact place and instruction, call or caller
+//! that the arrow touches. Words and arrow thus use the same two ends.
+use super::{TypeName,Row,Deadline,By,Case,Declaration,How,Keeper,Loan,Name,Then,To};
+use serde::Serialize;
+
+/// What the reader can point to. A choice of paths has no page row.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize)]
+pub enum ForkKind { OrPattern, Guard, LetElse, And, Or, Question, For, While, Match, If, Loop, Macro }
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub struct Fork {
+    pub kind:ForkKind,
+    pub source:[u32;2],
+    pub at:usize,
+    pub along:[usize;2],
+    /// At a loop header, the ways are entry and back edge. At a
+    /// conditional they are the two arms of the same terminator.
+    pub entering:bool,
+    /// The operand occurs only on a path that cannot return to
+    /// the ordinary continuation, such as a panic's arguments.
+    pub failure_only:bool,
+}
+
+
+/// A possible event or state carries the two distinct checker
+/// paths that justify qualifying it. The wire claim stays boolean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Certainty {
+    #[default]
+    Certain,
+    Possible(Fork),
+}
+impl Certainty {
+    pub fn possible(self)->bool {matches!(self, Self::Possible(_))}
+    pub fn witness(self)->Option<Fork> {
+        match self { Self::Certain=>None, Self::Possible(f)=>Some(f) }
+    }
+}
+impl Serialize for Certainty {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_bool(self.possible())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct NonEmpty<T>(Vec<T>);
+impl<T> NonEmpty<T> {
+    pub fn one(item:T) -> Self { Self(vec![item]) }
+    pub fn collect(values: impl IntoIterator<Item=T>) -> Option<Self> {
+        let mut items=values.into_iter();
+        let mut result=Self::one(items.next()?);
+        result.0.extend(items);
+        Some(result)
+    }
+    pub fn as_slice(&self) -> &[T] { &self.0 }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Stretch {
+    Here(State),
+    Elsewhere,
+    /// Geometry within an expression. There is no position here for
+    /// the reader to insert a statement and test a restriction.
+    Inside { above:usize,below:usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum State {
+    Held { what:Name, owns:bool, noun:TypeName },
+    Reference { what:Name, how:How, to:Name },
+    Carrier { what:Keeper, noun:TypeName, borrows:NonEmpty<Loan> },
+    Empty { what:Name, may:Certainty },
+    Moved { what:NonEmpty<Name>, lines:NonEmpty<Row>, may:Certainty, whole:Option<Name>, until_new:bool },
+    Lent(Lending),
+    Reserved { by:By, loan:Loan },
+    Guard { what:Name },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Lending {
+    pub loan:Loan,
+    pub by:NonEmpty<Keeper>,
+    pub may:Certainty,
+    pub line:Option<Deadline>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Located<A,T> { pub at:A, pub value:T }
+impl<A,T> Located<A,T> {
+    pub fn new(at:A,value:T) -> Self {Self {at,value}}
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Method { Move, Copy }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Receipt {
+    Into { what:Name, noun:TypeName },
+    Caller { noun:TypeName },
+    Temporary { of:super::Callee, noun:TypeName },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Duration {
+    Borrow { then:Then, reborrow:bool },
+    Reserved,
+}
+
+/// A motion has a place at each end even if the hide list removes
+/// an intermediate column. One variant for each kind of transfer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Passage<A> {
+    Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
+    Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
+    Back { from:Located<A,Option<Keeper>>, to:Located<A,Loan>, branch:bool },
+    Parameter { from:A, to:Located<A,Name>, noun:TypeName },
+    Result { from:A, to:Located<A,Receipt>, method:Method },
+}
+impl<A> Passage<A> {
+    pub fn ends(&self) -> (&A,&A) {
+        match self {
+            Self::Give { from,to,.. } => (&from.at,&to.at),
+            Self::Lend { from,to,.. } => (&from.at,&to.at),
+            Self::Back { from,to,.. } => (&from.at,&to.at),
+            Self::Parameter { from,to,.. } => (from,&to.at),
+            Self::Result { from,to,.. } => (from,&to.at),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency { Always, Conditional(Fork) }
+
+impl Serialize for Frequency {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        s.serialize_str(match self { Self::Always=>"Always",Self::Conditional(_)=>"Conditional" })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Destruction {
+    Old { of:Name, frequency:Frequency },
+    /// A member with its own timeline is destroyed at its owner's
+    /// scope boundary. It has no scope of its own.
+    Part { of:Name, noun:TypeName, frequency:Frequency },
+}
+
+/// The subject of a scope is always a whole binding or temporary.
+/// The original local is mandatory even if it has no written name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ScopedName(Name);
+
+impl ScopedName {
+    pub fn local(name:Name)->Option<Self> {
+        name.place.as_ref()?.projection.is_empty().then_some(Self(name))
+    }
+    pub fn name(&self)->&Name {&self.0}
+
+    #[cfg(test)]
+    pub(crate) fn sample(name:Name)->Self {
+        Self::local(Name {place:Some(super::Place {local:1,projection:vec![]}),..name}).unwrap()
+    }
+}
+
+/// A consequence belongs to the scope end that justifies it. Its
+/// condition and certainty can only come from that same event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScopeDrop {
+    None,
+    Dropped { noun:TypeName },
+    IfPresent(Fork),
+    Moved { lines:NonEmpty<Row> },
+}
+impl Serialize for ScopeDrop {
+    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {
+        #[derive(Serialize)]
+        enum Effect<'a> {None,Dropped{noun:&'a TypeName},IfPresent,Moved{lines:&'a NonEmpty<Row>}}
+        match self {
+            Self::None=>Effect::None,
+            Self::IfPresent(_)=>Effect::IfPresent,
+            Self::Dropped{noun}=>Effect::Dropped{noun},
+            Self::Moved{lines}=>Effect::Moved{lines},
+        }.serialize(s)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Event<A> {
+    Transfer(Passage<A>),
+    Store(Receipt),
+    Inspect { what:Name, discriminant:bool },
+    Change { what:Name, through:Option<Name> },
+    /// No named holder to give this loan back.
+    End { last:Option<Keeper>, loan:Loan, branch:bool },
+    Leaves { what:ScopedName, then:ScopeDrop },
+    Destruction(Destruction),
+    Address { pointer:Name, target:Name },
+    UntilDrop { loan:Loan, holder:Keeper, line:Row },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Binding {
+    Fixed,
+    Mutable { used: Option<bool> },
+}
+
+/// The declaration behind a name belongs to its type explanation.
+/// Fields have a type, but no declaration of their own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Rule {
+    PassingMutable {what:Name,binding:Option<Binding>},
+    Assigning { what:Name, noun:TypeName, copies:bool, binding:Option<Binding> },
+    Immutable { what:Name },
+    Declaration { what:Name, rule:Declaration },
+    Signature { of:String, result:Name, inputs:[Name;2] },
+    Lifetime { what:Name, lifetime:String },
+}
+
+/// An event may be absent on some ways through its row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Fact<A> {
+    Event { what:Event<A>, when:Option<Case>, may:Certainty },
+    State(Stretch),
+    Rule(Rule),
+}
+
+/// Event occurrence and disposition of the value are independent.
+/// The same dot can have one witness for each.
+impl<A> Fact<A> {
+    pub fn forks(&self)->impl Iterator<Item=Fork> {
+        let timing=match self {
+            Self::Event{may,..}=>may.witness(),
+            Self::State(Stretch::Here(
+                State::Empty{may,..}|State::Moved{may,..}|State::Lent(Lending{may,..})
+            ))=>may.witness(),
+            _=>None,
+        };
+        let effect=match self {
+            Self::Event{what:Event::Leaves{then:ScopeDrop::IfPresent(f),..}|
+                Event::Destruction(Destruction::Old{frequency:Frequency::Conditional(f),..}|
+                                   Destruction::Part{frequency:Frequency::Conditional(f),..}),..}=>Some(*f),
+            _=>None,
+        };
+        timing.into_iter().chain(effect)
+    }
+}

@@ -1,0 +1,637 @@
+//! Structured `data-rv-*` attributes on every hoverable element of a
+//! figure, so a client (telemetry, a replay viewer) can say which
+//! element a learner hovered without parsing the tooltip's English,
+//! which changes between versions. They change no pixels and no
+//! tooltip. The vocabulary is documented in
+//! `rustviz-plugin/docs/element-ids.md`; keep the two in sync.
+//!
+//! The timeline panel's renderers describe each element by an `Rv`: its
+//! kind, events or state, ends, the *visual rows* it sits on, and what it
+//! stands for (`Identity`), all typed. `Drawing::slot` keeps the `Rv` and
+//! puts a slot into the element's text. `finalize` then runs once over the
+//! finished timeline SVG: it prints each slot's attributes (rows as the
+//! line numbers the code panel shows, a `data-rv-id`, unique) and hands
+//! over the page's marks as a typed list (`facts::marks`). No attribute is
+//! ever read back from the SVG here. The code panel writes its attributes
+//! directly (`code_line_attrs`).
+
+use crate::code::display_text;
+use crate::{plan as drawing,graph_lines::lines::Falls};
+use crate::data::BodyId;
+use rustviz_words::Place as PlaceId;
+use serde::Serialize;
+use crate::data::{LineState, ResourceAccessPoint, ResourceTy, State};
+use crate::rows::{ModelRow, SvgRow, SvgRows};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+
+/// Element kinds (`data-rv-kind`).
+pub const HEADER: &str = "header";
+pub const DOT: &str = "dot";
+pub const CALL: &str = "call";
+pub const FN: &str = "fn";
+pub const ARROW: &str = "arrow";
+pub const LINE: &str = "line";
+pub const BRANCH_LINE: &str = "branch_line";
+pub const STOP_BAR: &str = "stop_bar";
+pub const BRACKET: &str = "bracket";
+pub const CODE_LINE: &str = "code_line";
+pub const FRAME: &str = "closure_frame";
+
+/// One end of an element's mark: what stands there, the name the figure
+/// shows for it, and where another column has that name too, one that is
+/// this column's alone (`RenderCtx::column_ids`).
+#[derive(Clone, Debug)]
+struct Party {
+    what: Stands,
+    name: String,
+    unique: Option<String>,
+}
+
+impl Party {
+    /// The name in the element's id.
+    fn key(&self) -> &str { self.unique.as_deref().unwrap_or(&self.name) }
+
+    /// The name shown, where the id has another.
+    fn label(&self) -> Option<&str> { self.unique.is_some().then_some(&*self.name) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Column(u64),
+    Function,
+    Caller,
+    /// A returned value without a column.
+    Returned,
+    /// A value without a column.
+    Unnamed,
+    Frame,
+}
+
+/// The structured description of one hoverable SVG node.
+#[derive(Clone, Debug, Default)]
+pub struct Rv {
+    kind: &'static str,
+    events: Vec<&'static str>,
+    state: Option<State>,
+    on: Option<Party>,
+    to: Option<Party>,
+    rows: Option<(usize, usize)>,
+    /// A dot drawn with the drop mark (the column's value is dropped
+    /// here).
+    drop: Falls,
+    /// Task A (single renderer only): what the element stands for.
+    identity: Identity,
+    /// Its mark, where whoever draws it has it already.
+    given: Option<drawing::Mark>,
+}
+
+/// Bodies own the identity of their facts. Two equal operand numbers
+/// in different functions remain distinct on a shared icon.
+#[derive(Clone,Debug,Default,Serialize)]
+pub(crate) struct Identity {
+    pub parts:Vec<(u32,drawing::Mark)>,
+}
+impl Identity {
+    pub fn of(body:u32,reason:&drawing::Mark) -> Self {
+        Self { parts:vec![(body,reason.clone())] }
+    }
+    pub fn merge(parts:impl IntoIterator<Item=Self>)->Self {
+        let mut out=Self::default();
+        for id in parts {
+            for (body,reason) in id.parts {
+                if let Some((_,m))=out.parts.iter_mut().find(|p|p.0==body) {
+                    m.following.extend(reason.following);
+                    for r in reason.causes { if !m.causes.contains(&r) { m.causes.push(r); } }
+                } else { out.parts.push((body,reason)); }
+            }
+        }
+        out
+    }
+    pub fn body(&self)->Option<u32> { self.parts.first().map(|p|p.0) }
+    pub fn text(&self)->rustviz_words::Caption {
+        drawing::Mark::together(self.parts.iter().map(|(_,m)|m))
+    }
+    fn attrs(&self) -> String {
+        let Some(body)=self.body() else { return String::new() };
+        let sites=self.parts.iter().flat_map(|(b,m)|m.causes.iter().map(move |r|
+            format!("b{b}p{}",r.at))).collect::<Vec<_>>().join(" ");
+        format!(" data-rv-body=\"{body}\" data-rv-site=\"{sites}\"")
+    }
+}
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum MarkKind {
+    Header, Arrow, Line { beside:bool }, Bracket, StopBar, Call, Function, Dot, Frame,
+    CodeLine, CodeWord { from:usize,to:usize },
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub(crate) struct Column {
+    pub hash:u64, pub body:Option<u32>, pub places:Vec<PlaceId>, pub label:String,
+}
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum End { Column(Column), Function(String), Frame(String), Caller, Returned, Unnamed }
+impl End {
+    pub fn column(&self)->Option<&Column> { if let Self::Column(c)=self { Some(c) } else { None } }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) enum Shows { All, ReadOnly, NoValue, Lent }
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize)]
+pub(crate) struct Shown { pub shows:Shows,pub waits:bool,pub runs:bool }
+
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct Mark {
+    pub kind:MarkKind, pub body:Option<u32>, pub on:Option<End>, pub to:Option<End>,
+    pub rows:Option<(ModelRow,ModelRow)>, pub events:Vec<&'static str>,
+    pub state:Option<Shown>, pub falls:Option<Falls>, pub reason:Identity,
+}
+impl Mark {
+    #[cfg(test)]
+    pub fn column(&self)->Option<&Column> { self.on.as_ref()?.column() }
+    pub fn bare(kind:MarkKind)->Self {
+        Self { kind,body:None,on:None,to:None,rows:None,events:vec![],state:None,falls:None,reason:Identity::default() }
+    }
+}
+#[derive(Default,Debug,Serialize)]
+pub(crate) struct Marks {
+    pub list:Vec<Mark>,
+    pub elements:Vec<(String,usize)>,
+}
+
+impl Rv {
+    pub fn new(kind: &'static str) -> Self {
+        Rv { kind, ..Default::default() }
+    }
+
+    pub fn event(mut self, e: &'static str) -> Self {
+        self.events.push(e);
+        self
+    }
+
+    pub fn events(mut self, es: &[&'static str]) -> Self {
+        for e in es {
+            if !self.events.contains(e) {
+                self.events.push(e);
+            }
+        }
+        self
+    }
+
+    pub fn state(mut self, s: &State) -> Self {
+        self.state = Some(s.clone());
+        self
+    }
+
+    /// What it stands on, by the name the figure shows.
+    pub fn on(mut self, what: Stands, name: &str) -> Self {
+        self.on = Some(Party { what, name: display_text(name), unique: None });
+        self
+    }
+
+    /// A column, by the name its header shows.
+    pub fn var_for(mut self, hash: u64, name: &str, column_ids: &BTreeMap<u64, String>) -> Self {
+        self.on = Some(Party { what: Stands::Column(hash), name: display_text(name), unique: column_ids.get(&hash).cloned() });
+        self
+    }
+
+    pub fn var_party(mut self, party: &ResourceTy, column_ids: &BTreeMap<u64, String>) -> Self {
+        self.on = Some(Party::of(party, column_ids));
+        self
+    }
+
+    /// Where an arrow points (it is `on` where it starts).
+    pub fn to(mut self, what: Stands, name: &str) -> Self {
+        self.to = Some(Party { what, name: display_text(name), unique: None });
+        self
+    }
+
+    pub fn to_for(mut self, hash: u64, name: &str, column_ids: &BTreeMap<u64, String>) -> Self {
+        self.to = Some(Party { what: Stands::Column(hash), name: display_text(name), unique: column_ids.get(&hash).cloned() });
+        self
+    }
+
+    pub fn to_party(mut self, party: &ResourceTy, column_ids: &BTreeMap<u64, String>) -> Self {
+        self.to = Some(Party::of(party, column_ids));
+        self
+    }
+
+    /// The mark it draws, said by whoever planned it.
+    pub(crate) fn standing_for(mut self, mark: Option<drawing::Mark>) -> Self {
+        self.given = mark;
+        self
+    }
+
+    pub fn row(self, r: usize) -> Self {
+        self.rows(r, r)
+    }
+
+    pub fn rows(mut self, a: usize, b: usize) -> Self {
+        self.rows = Some((a.min(b), a.max(b)));
+        self
+    }
+
+    pub(crate) fn drop(mut self, d: Falls) -> Self {
+        self.drop = d;
+        self
+    }
+
+    /// What it stands for.
+    pub(crate) fn identity(mut self, identity: &Identity) -> Self {
+        self.identity = identity.clone();
+        self
+    }
+
+    fn mark(&self, rows: Option<&SvgRows>, page: &Page<'_>) -> Mark {
+        let on=self.on.as_ref().map(|p|p.end(page));
+        let to=self.to.as_ref().map(|p|p.end(page));
+        let column=on.as_ref().and_then(End::column);
+        let body=self.identity.body().or_else(||column.and_then(|c|c.body));
+        let reason=match (self.kind,&self.given,body) {
+            (_,Some(m),Some(b))=>Identity::of(b,m),
+            (HEADER,_,Some(b))=>column.and_then(|c|(page.header)(c.hash)).map_or_else(Identity::default,|m|Identity::of(b,m)),
+            _=>self.identity.clone(),
+        };
+        Mark {
+            kind: match self.kind {
+                DOT => MarkKind::Dot,
+                CALL => MarkKind::Call,
+                FN => MarkKind::Function,
+                ARROW => MarkKind::Arrow,
+                LINE => MarkKind::Line { beside: false },
+                BRANCH_LINE => MarkKind::Line { beside: true },
+                STOP_BAR => MarkKind::StopBar,
+                BRACKET => MarkKind::Bracket,
+                HEADER => MarkKind::Header,
+                FRAME => MarkKind::Frame,
+                other => unreachable!("no kind of mark: {other}"),
+            },
+            body,on,to,reason,events:self.events.clone(),
+            rows:self.rows.zip(rows).map(|((a,b),rows)| (rows.model_row(SvgRow(a)),rows.model_row(SvgRow(b)))),
+            state:self.state.as_ref().map(shown),falls:(self.kind==DOT).then_some(self.drop),
+        }
+    }
+}
+
+impl Party {
+    fn of(party: &ResourceTy, column_ids: &BTreeMap<u64, String>) -> Self {
+        let rap = party.extract_rap();
+        Party {
+            what: match (rap, party) {
+                (Some(rap), _) if rap.is_fn() => Stands::Function,
+                (Some(rap), _) => Stands::Column(*rap.hash()),
+                (None, ResourceTy::Caller) => Stands::Caller,
+                (None, _) => Stands::Unnamed,
+            },
+            name: display_text(&party_name(party)),
+            unique: rap.and_then(|r| column_ids.get(r.hash()).cloned()),
+        }
+    }
+
+    fn end(&self, page: &Page<'_>) -> End {
+        match self.what {
+            Stands::Column(hash) => {
+                let known = page.columns.get(&hash);
+                End::Column(Column { hash, body: known.map(|c| c.0.0), places: known.map(|c| c.1.clone()).unwrap_or_default(),
+                    label: self.name.clone() })
+            }
+            Stands::Function => End::Function(self.name.clone()),
+            Stands::Caller => End::Caller,
+            Stands::Returned => End::Returned,
+            Stands::Unnamed => End::Unnamed,
+            Stands::Frame => End::Frame(self.name.clone()),
+        }
+    }
+}
+
+/// What a line in this state shows.
+fn shown(s: &State) -> Shown {
+    let waits = |s: &LineState| matches!(s, LineState::Gray);
+    let (shows, waits) = match s {
+        State::FullPrivilege { s: LineState::Uninit } => (Shows::NoValue, false),
+        State::FullPrivilege { s } => (Shows::All, waits(s)),
+        State::PartialPrivilege { s } => (Shows::ReadOnly, waits(s)),
+        State::RevokedPrivilege => (Shows::Lent, false),
+    };
+    Shown { shows, waits, runs: true }
+}
+
+/// The page's columns (each one's body and places) and its bodies' models,
+/// to say in the compiler's terms what a mark stands for.
+pub(crate) struct Page<'a> {
+    pub columns: &'a BTreeMap<u64, (BodyId, Vec<PlaceId>)>,
+    pub header: &'a dyn Fn(u64) -> Option<&'a drawing::Mark>,
+}
+
+/// The elements described so far. (A pass that only measures describes
+/// elements too; `finalize` lists those that are on the page.)
+#[derive(Debug, Default)]
+pub(crate) struct Drawing(RefCell<Vec<Rv>>);
+
+/// A slot: these two around the index into `Drawing`. Neither can be in an
+/// XML text.
+const OPEN: char = '\u{1}';
+const CLOSE: char = '\u{2}';
+/// The longest base of an id; the suffixes keep it within 128.
+const BASE_MAX: usize = 112;
+
+impl Drawing {
+    /// Keeps the description; the slot goes where the element's attributes
+    /// belong.
+    pub(crate) fn slot(&self, rv: Rv) -> String {
+        let mut all = self.0.borrow_mut();
+        all.push(rv);
+        format!("{OPEN}{}{CLOSE}", all.len() - 1)
+    }
+}
+
+/// XML-escapes an attribute value.
+pub(super) fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+pub const MOVE: &str = "move";
+
+/// `data-rv-event` of an arrow, call icon or function logo: the
+/// `ExternalEvent` variant, in snake_case.
+pub fn given_arrow_event_name(e: &crate::data::GivenArrow) -> &'static str {
+    use crate::data::GivenArrow;
+    match e {
+        GivenArrow::InitParam { .. } => "init_ref_param",
+        GivenArrow::Copy { .. } => "copy",
+        GivenArrow::Move { .. } => MOVE,
+        GivenArrow::StaticBorrow { .. } => "static_borrow",
+        GivenArrow::MutableBorrow { .. } => "mutable_borrow",
+        GivenArrow::StaticDie { .. } => "static_die",
+        GivenArrow::MutableDie { .. } => "mutable_die",
+        GivenArrow::PassByStaticReference { .. } => "pass_by_static_reference",
+        GivenArrow::PassByMutableReference { .. } => "pass_by_mutable_reference",
+    }
+}
+
+/// `data-rv-state` of a column segment: the `State` variant in
+/// snake_case, then `_gray` (a conditional's arm that isn't the one
+/// running on these rows, drawn dashed) or `_uninit` (no value yet).
+pub fn state_name(s: &State) -> String {
+    let (name, ls) = match s {
+        State::FullPrivilege { s } => ("full_privilege", Some(s)),
+        State::PartialPrivilege { s } => ("partial_privilege", Some(s)),
+        State::RevokedPrivilege => ("revoked_privilege", None),
+    };
+    match ls {
+        Some(LineState::Gray) => format!("{}_gray", name),
+        Some(LineState::Uninit) => format!("{}_uninit", name),
+        Some(LineState::Full) | None => name.to_owned(),
+    }
+}
+
+/// The column an arrow end is drawn on: the variable's name, `caller`
+/// for the function's caller, `temp` for a value with no column.
+pub fn party_name(r: &ResourceTy) -> String {
+    match r {
+        ResourceTy::Value(rap) => rap_name(rap),
+        ResourceTy::Caller => "caller".to_owned(),
+        ResourceTy::Anonymous => "temp".to_owned(),
+    }
+}
+
+pub fn rap_name(rap: &ResourceAccessPoint) -> String {
+    display_text(rap.name())
+}
+
+/// The attributes of the code panel's line `line` (as its gutter
+/// numbers it).
+pub fn code_line_attrs(line: usize) -> String {
+    format!(" data-rv-id=\"{}\" data-rv-kind=\"{CODE_LINE}\" data-rv-line=\"{line}\"", code_line_id(line))
+}
+
+fn code_line_id(line: usize) -> String { format!("code:L{line}") }
+
+/// The code panel's marks: its lines, and the words in them.
+pub(crate) fn code_marks(code: &crate::code::CodeLines, rows: &SvgRows, page: &Page<'_>, marks: &mut Marks) {
+    let printed = rows.printed();
+    for (&row, line) in &code.0 {
+        let Some(number) = printed.get(&row) else { continue };
+        let mark = |kind, on: Option<End>| Mark { kind, body: on.as_ref().and_then(End::column).and_then(|c| c.body), on, to: None,
+            rows: Some((ModelRow(row), ModelRow(row))), ..Mark::bare(kind) };
+        marks.elements.push((code_line_id(*number), marks.list.len()));
+        marks.list.push(mark(MarkKind::CodeLine, None));
+        for w in &line.words {
+            let text = line.text[w.from..w.to].to_owned();
+            let on = if w.function { Some(End::Function(text)) } else {
+                page.columns.get(&w.hash).map(|(body, places)| End::Column(Column { hash: w.hash, body: Some(body.0), places: places.clone(), label: text }))
+            };
+            marks.list.push(mark(MarkKind::CodeWord { from: w.from, to: w.to }, on));
+        }
+    }
+}
+
+/// Prints each slot's attributes (`Drawing::slot`), and lists the marks.
+/// `rows` gives the line the code panel numbers each SVG
+/// row with (for a row it adds, the nearest numbered row's: blank rows
+/// around a conditional or before a function, rows arrows are stacked
+/// on); a figure with no numbered row gets no line numbers.
+///
+/// Each element gets `data-rv-id`:
+///
+///   * `hdr:<var>` for a column header;
+///   * else `<var>[><to>]@L<line>[-<end>]:<kind>[:<detail>]`, the detail
+///     being the events joined by `+`, or the state.
+///
+/// When several elements would get the same id, the second gets `#2`
+/// appended, the third `#3`, in document order (so the same program
+/// gives the same ids every time).
+pub(crate) fn finalize(svg: &str, drawing: &Drawing, rows: Option<&SvgRows>, page: &Page<'_>) -> (String, Marks) {
+    let drawing = drawing.0.borrow();
+    let mut out = String::with_capacity(svg.len() + svg.len() / 2);
+    let mut marks = Marks::default();
+    let mut rest = svg;
+    // base id -> how many elements have it so far.
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    while let Some(i) = rest.find(OPEN) {
+        out.push_str(&rest[..i]);
+        let slot = rest[i + 1..].split_once(CLOSE).and_then(|(n, after)| Some((drawing.get(n.parse::<usize>().ok()?)?, after)));
+        let Some((rv, after)) = slot else { rest = &rest[i + 1..]; continue };
+        rest = after;
+        let kind = rv.kind;
+        let var = rv.on.as_ref().map(|p| escape(p.key()));
+        let to = rv.to.as_ref().map(|p| escape(p.key()));
+        let events = rv.events.join(" ");
+        let state = rv.state.as_ref().map(state_name);
+        let lines = rv.rows.zip(rows).map(|((a, b), rows)| (rows.panel_line(SvgRow(a)).0, rows.panel_line(SvgRow(b)).0));
+        let detail = if events.is_empty() { state.clone() } else { Some(rv.events.join("+")) };
+        let base = if kind == HEADER {
+            format!("hdr:{}", var.as_deref().unwrap_or(""))
+        } else {
+            let mut b = var.clone().unwrap_or_default();
+            if let Some(to) = &to {
+                b.push('>');
+                b.push_str(to);
+            }
+            if let Some((a, e)) = lines {
+                b.push_str(&format!("@L{}", a));
+                if e != a {
+                    b.push_str(&format!("-{}", e));
+                }
+            }
+            b.push(':');
+            b.push_str(kind);
+            if let Some(d) = &detail {
+                b.push(':');
+                b.push_str(d);
+            }
+            b
+        };
+        // Ids are tokens: no whitespace, and at most 128 characters with
+        // the suffixes below (a dot with many events, a long name).
+        let mut base = id_token(&base);
+        if base.chars().count() > BASE_MAX {
+            base = base.chars().take(BASE_MAX).collect();
+            // Not in the middle of an entity (`&lt;`).
+            if let Some(amp) = base.rfind('&').filter(|&i| !base[i..].contains(';')) {
+                base.truncate(amp);
+            }
+        }
+        let n = seen.entry(base.clone()).or_default();
+        *n += 1;
+        let mut id = base;
+        if *n > 1 {
+            id.push_str(&format!("#{n}"));
+        }
+        out.push_str(&format!(" data-rv-id=\"{}\" data-rv-kind=\"{}\"", id, kind));
+        let label = |p: &Option<Party>| p.as_ref().and_then(Party::label).map(escape);
+        for (name, value) in [("event", (!events.is_empty()).then_some(events)), ("state", state), ("var", var), ("to", to),
+            ("label", label(&rv.on)), ("to-label", label(&rv.to))] {
+            if let Some(v) = value {
+                out.push_str(&format!(" data-rv-{}=\"{}\"", name, v));
+            }
+        }
+        if let Some((a, e)) = lines {
+            out.push_str(&format!(" data-rv-line=\"{}\"", a));
+            if e != a {
+                out.push_str(&format!(" data-rv-line-end=\"{}\"", e));
+            }
+        }
+        if let Some(said) = drop_word(rv.drop) { out.push_str(&format!(" data-rv-drop=\"{said}\"")); }
+        let mark=rv.mark(rows,page);
+        out.push_str(&mark.reason.attrs());
+        marks.elements.push((unescape(&id), marks.list.len()));
+        marks.list.push(mark);
+    }
+    out.push_str(rest);
+    (out, marks)
+}
+
+/// `data-rv-drop`: whether a value is dropped there, on every way or on some.
+pub(crate) fn drop_word(drops: Falls) -> Option<&'static str> {
+    match drops { Falls::Never => None, Falls::Always => Some("true"), Falls::Sometimes => Some("maybe") }
+}
+
+/// An id as a reader of the page has it (`escape` undone).
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// Occurrences added after `finalize` use the same token spelling as
+/// the original drawing. Display names keep their spaces.
+pub(crate) fn id_token(name: &str) -> String {
+    name.replace(char::is_whitespace, "_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rows::{ModelRow, PanelLine};
+
+    fn test_rows(lines: &[Option<usize>]) -> Option<SvgRows> {
+        SvgRows::new(lines.iter().map(|l| l.map(|l| (ModelRow(l), PanelLine(l)))).collect())
+    }
+
+    fn page() -> Page<'static> {
+        static NONE: BTreeMap<u64, (BodyId, Vec<PlaceId>)> = BTreeMap::new();
+        Page { columns: &NONE, header: &|_| None }
+    }
+
+    #[test]
+    fn ids_are_built_and_made_unique() {
+        let rows = test_rows(&[None, Some(1), Some(2), None, Some(3)]);
+        let d = Drawing::default();
+        let svg = format!(
+            "<circle{}/><circle{}/><g{}/><line{}/><polygon{}/><polygon{}/><text{}/>",
+            d.slot(Rv::new(DOT).event("move").on(Stands::Column(1), "s").row(2)),
+            d.slot(Rv::new(DOT).event("move").on(Stands::Column(1), "s").row(2)),
+            d.slot(Rv::new(ARROW).event("move").on(Stands::Column(1), "s").to(Stands::Column(2), "t<u>").row(3)),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
+            d.slot(Rv::new(BRANCH_LINE).state(&State::FullPrivilege { s: LineState::Gray }).on(Stands::Column(1), "s").rows(1, 4)),
+            d.slot(Rv::new(HEADER).on(Stands::Column(1), "s")),
+        );
+        let out = finalize(&svg, &d, rows.as_ref(), &page()).0;
+        let ids: Vec<&str> = out.split("data-rv-id=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert_eq!(ids, [
+            "s@L2:dot:move",
+            "s@L2:dot:move#2",
+            "s>t&lt;u&gt;@L2:arrow:move",
+            "s@L1-3:branch_line:full_privilege_gray",
+            "s@L1-3:branch_line:full_privilege_gray#2",
+            "s@L1-3:branch_line:full_privilege_gray#3",
+            "hdr:s",
+        ]);
+        assert!(out.contains(" data-rv-line=\"1\" data-rv-line-end=\"3\""));
+        assert!(!out.contains("data-rv-row") && !out.contains("data-rv-at"));
+    }
+
+    /// The list has only what is on the page.
+    #[test]
+    fn the_list_is_what_the_page_shows() {
+        let rows = test_rows(&[None, Some(1), Some(2)]);
+        let d = Drawing::default();
+        let columns = BTreeMap::from([(7, (BodyId(3), vec![PlaceId { local: 2, projection: Vec::new() }]))]);
+        let page = Page { columns: &columns, header: &|_| None };
+        let names = BTreeMap::from([(7, "s@b3_p0".to_owned())]);
+        let line = Rv::new(BRANCH_LINE).state(&State::PartialPrivilege { s: LineState::Gray }).var_for(7, "s", &names).rows(1, 2);
+        let _measured = d.slot(Rv::new(DOT).var_for(7, "s", &names).row(1));
+        let svg = format!("<line{}/><g{}/>", d.slot(line),
+            d.slot(Rv::new(ARROW).event("move").var_for(7, "s", &names).to(Stands::Caller, "caller").row(2)));
+        let (out, marks) = finalize(&svg, &d, rows.as_ref(), &page);
+        assert!(!out.contains(OPEN) && !out.contains(CLOSE));
+        assert_eq!(marks.elements.iter().map(|(id, m)| (id.as_str(), *m)).collect::<Vec<_>>(), [
+            ("s@b3_p0@L1-2:branch_line:partial_privilege_gray", 0),
+            ("s@b3_p0>caller@L2:arrow:move", 1),
+        ]);
+        let [l, a] = &marks.list[..] else { panic!("{:?}", marks.list) };
+        assert_eq!((l.kind, l.state), (MarkKind::Line { beside: true }, Some(Shown { shows: Shows::ReadOnly, waits: true, runs: true })));
+        let column = l.column().unwrap();
+        assert_eq!((column.label.as_str(), &column.places, l.body), ("s", &columns[&7].1, Some(3)));
+        assert_eq!((a.column().map(|c| c.hash), &a.to), (Some(7), &Some(End::Caller)));
+    }
+
+    #[test]
+    fn long_ids_are_cut_and_stay_unique() {
+        let rows = test_rows(&[None, Some(1)]);
+        let many = ["static_lend", "static_reacquire", "mutable_lend", "mutable_reacquire",
+                    "owner_drop_at_reassign", "acquire", "pass_by_mutable_reference"];
+        let d = Drawing::default();
+        let dot = || d.slot(Rv::new(DOT).events(&many).on(Stands::Column(1), "a very_long_name<T>").row(1));
+        let out = finalize(&format!("<circle{}/><circle{}/>", dot(), dot()), &d, rows.as_ref(), &page()).0;
+        let ids: Vec<&str> = out.split("data-rv-id=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        for id in &ids {
+            assert!(id.chars().count() <= 128 && !id.contains(' '), "{:?}", id);
+        }
+        assert!(ids[0].starts_with("a_very_long_name&lt;T&gt;@L1:dot:static_lend+"));
+        // The full list is still in data-rv-event.
+        assert!(out.contains(&format!("data-rv-event=\"{}\"", many.join(" "))));
+    }
+}

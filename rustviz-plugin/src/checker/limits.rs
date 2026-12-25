@@ -1,0 +1,420 @@
+//! An ending is a change of state **on an edge**. Index the endings
+//! reachable while a loan remains in force. A joined line can name a
+//! last point only when all its ways have that same ending.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum Mode { Shared, Exclusive, Reserved, Fixed }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Limit {
+    pub loan: usize,
+    pub mode: Mode,
+    pub by: Vec<Slot>,
+    /// Index into Relations.ends, unique even when two arms end on one row.
+    pub end: Option<usize>,
+}
+
+/// The borrow of a capture is made in a different body. Shared
+/// reborrows through a shared receiver have no local BorrowIndex.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum SharedAccess {
+    Environment,
+    LentTo(rustviz_words::NonEmpty<Slot>),
+}
+
+/// A unique address is a claim about this use of the reference.
+/// A stored address alone cannot exclude a second lender kept in
+/// force through the same outer lifetime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Referent {
+    Known(Slot),
+    Several,
+    Unknown,
+}
+impl Referent {
+    pub fn one(self) -> Option<Slot> {
+        if let Self::Known(s)=self {Some(s)} else {None}
+    }
+}
+
+/// The state *and* the evidence needed to say why. No changes to an
+/// expression, its type, or the captures in the surrounding function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct State {
+    pub value: Value,
+    pub lost: Vec<Taken>,
+    pub possible_move: bool,
+    pub limits: Vec<Limit>,
+    pub carries: Vec<usize>,
+    pub shared: Option<SharedAccess>,
+    /// Stored references whose original path has since been rebound.
+    former: BTreeSet<usize>,
+    pub blocked: Vec<(usize, Point)>,
+    pub target: Referent,
+    pub writable: bool,
+    pub readable: bool,
+    pub movable: bool,
+    pub assignable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct EndReason {
+    /// The last bindings on the live-origin chain before the end. The
+    /// terminal carrier itself may be an operand temporary.
+    pub last: Vec<Slot>,
+    pub unused_after: bool,
+    /// The place whose destructor requires the origin. A reference
+    /// obtained by looking inside this value need not outlive it.
+    pub drop: Option<Slot>,
+    pub visible: bool,
+    pub branch: bool,
+    /// Other loans of this place that reach the next gap on this exit.
+    pub continuing: BTreeSet<usize>,
+}
+
+/// A notice about reads during a reservation does not explain
+/// when the active loan ends. Only a loan already described as
+/// lasting until a particular call returns can omit its end.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(crate) enum CallLimit {
+    Reservation,
+    UntilReturn(Point),
+}
+
+pub(crate) struct Limits {
+    pub(super) certain: Vec<Rc<intervals::Must>>,
+    pub ends: Vec<EndReason>,
+    pub calls:BTreeMap<usize,CallLimit>,
+    pub future: Vec<BTreeMap<usize, BTreeSet<usize>>>,
+    pub by: Vec<Rc<BTreeMap<usize,BTreeSet<Slot>>>>,
+}
+
+fn binder(v: &Variable) -> bool {
+    matches!(v.storage, Storage::Argument | Storage::Binding | Storage::Static)
+}
+
+/// A joined gap can receive a loan solely from a different arm. It
+/// cannot explain a continuing restriction on this exit. Follow each
+/// other loan while rustc keeps it in force, up to the first written
+/// gaps. A later issue on a new iteration starts a different interval.
+fn continuing(g:&Graph,source:&BodySource,steps:&[Step],flow:&Flow,loans:&[Borrow],r:&Release)
+    ->BTreeSet<usize>
+{
+    let mut here=BTreeSet::new();
+    let Some(edge)=r.edge.filter(|&e|source.visible(e)) else {return here};
+    for other in &flow.along[edge] {
+        let id=other.id;
+        if loans[id].place!=loans[r.loan].place {continue;}
+        if source.ops.separates(edge) {here.insert(id);continue;}
+        let mut reached=BTreeSet::new();
+        g.through([g.edges[edge].to],Direction::Forward,|e| {
+            if steps[g.edges[e].from].loan==Some(id) || !flow.along[e].iter().any(|l|l.id==id) {return false}
+            if source.ops.separates(e) {
+                reached.extend(source.following(e));
+                return false
+            }
+            true
+        }, |_|true);
+        if reached==*source.following(edge) {here.insert(id);}
+    }
+    here
+}
+
+pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], borrows: &[Borrow],
+                      flow: &Flow, rel: &Relations, drops: &BTreeMap<Point,Destruction>, routes:&Routes,
+                      temporaries:&Temporaries,source:&BodySource) -> Limits {
+    // Follow each origin along the MIR. Keep the binding at a handoff
+    // through unnamed values, e.g. a formatting argument's reference.
+    type Carriers = BTreeMap<usize,BTreeSet<Slot>>;
+    let by = g.solve(Direction::Forward, Carriers::new(),
+        |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
+        |n, last| {
+            let mut names = Carriers::new();
+            for k in rel.reasons(n) {
+                if binder(&vars[k.by]) { names.entry(k.loan).or_default().insert(k.by); }
+            }
+            let live = |id| flow.borrows[n].iter().any(|b| b.id == id) ||
+                rel.kept[n].iter().any(|k| k.loan == id);
+            if !names.is_empty() || last.keys().any(|&l| !live(l)) {
+                let last = Rc::make_mut(last);
+                last.retain(|&l,_| live(l));
+                last.extend(names);
+            }
+        });
+    // A fresh value in r can make r live later even though its current
+    // value isn't live. For "r isn't used after this" ask about the name,
+    // including later assignments. Keep the answer on each successor.
+    let candidate: BTreeSet<_> = by.iter().flat_map(|m| m.values().flatten().copied()).collect();
+    let later = g.solve(Direction::Backward, BTreeSet::<Slot>::new(), |a,b| a.extend(b),
+        |n, seen| {
+            if steps[n].form == Form::Check { return; }
+            for u in &steps[n].uses {
+                if matches!(u.op, Operation::Begin | Operation::Close | Operation::Mention | Operation::Check | Operation::Drop) { continue; }
+                let root = vars[u.slot].root();
+                if candidate.contains(&root) && !seen.contains(&root) { Rc::make_mut(seen).insert(root); }
+            }
+        });
+    let mut future = vec![BTreeMap::<usize, BTreeSet<usize>>::new();g.nodes.len()];
+    let mut ends = Vec::new();
+    for (i,r) in rel.ends.iter().enumerate() {
+        let id = r.loan;
+        // The checker can keep an opaque value live for a drop that
+        // vanishes after its type is revealed. That value is still
+        // the final carrier. Only a surviving drop can be promised.
+        let checked = drops.get(&r.at).filter(|d|
+            rel.reasons(r.at).any(|k| k.loan == id && k.for_drop && k.by == vars[d.place].root()));
+        let drop=checked.filter(|d|d.frequency!=Frequency::Never).map(|d|d.place);
+        let last = match checked {
+            Some(d) => vec![d.place],
+            None => by[r.at].get(&id).into_iter().flatten().copied().collect(),
+        };
+        let unused_after = r.edge.is_none_or(|e| last.iter().all(|s| !later[g.edges[e].to].contains(s)));
+        let visible=source.release(r);
+        let branch=!r.certain && source.divides(g,r.at);
+        let continuing=continuing(g,source,steps,flow,borrows,r);
+        ends.push(EndReason {last,unused_after,drop,visible,branch,continuing});
+        if !borrows[id].tracked { continue; }
+        g.through([r.at],Direction::Backward, |e| flow.along[e].iter().any(|l| l.id==id), |n| {
+            future[n].entry(id).or_default().insert(i);
+            steps[n].loan != Some(id)
+        });
+    }
+    // A two-phase reservation is worth distinguishing only if the
+    // interval before activation actually includes a read of the place.
+    let mut read_during=BTreeSet::new();
+    for (n,step) in steps.iter().enumerate().filter(|(_,s)| !s.check()) {
+        for l in flow.borrows[n].iter().filter(|l| !l.active) {
+            if step.uses.iter().any(|u| matches!(u.op,Operation::Copy|Operation::Read|Operation::Borrow|Operation::Inspect)
+                && flow.conflicts(u.slot,l.id)) { read_during.insert(l.id); }
+        }
+    }
+    let mut calls=BTreeMap::new();
+    let mut endpoints=vec![Vec::new();borrows.len()];
+    for e in &rel.ends { endpoints[e.loan].push(e); }
+    for loan in borrows {
+        let v=&vars[loan.place];
+        if read_during.contains(&loan.id) && loan.two_phase && loan.activation.is_some() &&
+            v.behind_ref.is_none() && v.ty.regions.is_empty() {
+            calls.insert(loan.id,CallLimit::Reservation);
+            continue;
+        }
+        let Some(at)=g.id(loan.made) else { continue };
+        let Some(Sink::Call(n))=routes.result[at] else { continue };
+        let same=|to:Point| n==to || source.together(n,to) && steps[to].call.is_some();
+        let ends=&endpoints[loan.id];
+        if !ends.is_empty() && ends.iter().all(|r|r.certain && same(r.at) && !rel.assigned[r.at].contains(&loan.id)) {
+            calls.insert(loan.id,CallLimit::UntilReturn(n));
+        }
+    }
+    // A back arrow needs the last binding on the way *in*. A live
+    // restriction needs the actual carriers at the point. Through a
+    // scratch value, take the first identifiable holder at the other
+    // end of that same live-origin chain. Do not cross a kill or the
+    // next issue of this loan on another iteration.
+    let by = g.solve(Direction::Backward, Carriers::new(),
+        |a,b| { for (l,set) in b { a.entry(*l).or_default().extend(set); } },
+        |n, outward| {
+            let mut here=Carriers::new();
+            for k in rel.reasons(n) {
+                let v=&vars[k.by];
+                if binder(v) || v.storage==Storage::Return || v.temporary() &&
+                    (!temporaries.hidden(v) || v.generated==Written::For) {
+                    here.entry(k.loan).or_default().insert(k.by);
+                }
+            }
+            for (&id,holders) in outward.iter() {
+                if !here.contains_key(&id) && steps[n].loan!=Some(id) &&
+                    flow.borrows[n].iter().any(|x|x.id==id) {
+                    here.insert(id,holders.clone());
+                }
+            }
+            if here!=**outward { *outward=Rc::new(here); }
+        });
+    Limits { certain:intervals::certain(g,flow,steps,borrows), ends, future, by,calls }
+}
+
+impl Table {
+    /// The last holder stops at the choice if the loan is lost on
+    /// this edge and survives a sibling. Its value must have reached
+    /// the choice. A subsequent conflicting write on the unused way
+    /// ends the stroke just as a last use on the other way would.
+    pub fn release_fork(&self,i:usize,after:&Interval)->Option<rustviz_words::Fork> {
+        let r=&self.relations.ends[i];
+        let why=&self.limits.ends[i];
+        // Tenure is about this value. A later declaration or write
+        // to the same name can prevent "isn't used after this" but
+        // cannot keep the present value on this outgoing edge.
+        if r.certain || why.drop.is_some() ||
+            after.tenure==Tenure::Within || !after.state.blocked.is_empty() {return None;}
+        let edge=r.edge?;
+        let other=self.graph.nodes[r.at].after.iter().copied().find(|&e|
+            self.flow.loans(At::Along(e)).iter().any(|l|l.id==r.loan))?;
+        let block=|n|self.graph.at(n).block.as_u32() as usize;
+        let path=|e:Way|[block(r.at),block(self.graph.edges[e].to)];
+        self.source.forks.between(&path(edge),&path(other))
+    }
+
+    /// StorageLive precedes evaluation of an initializer. An early
+    /// exit may free that storage without ever entering the binding.
+    /// A declaration without an initializer creates its name at once.
+    pub fn in_scope(&self,s:Slot,at:At)->bool {
+        if self.vars[s].static_def.is_some() {return !self.vars[s].static_address()}
+        let root=self.vars[s].root();
+        let v=self.flow.certainty(&self.graph,root,at);
+        v.stored && (v.ever || self.source.bindings.get(&root).is_none_or(|b|b.uninitialized))
+    }
+
+    pub fn scope_name(&self,s:Slot)->Option<rustviz_words::ScopedName> {
+        let v=&self.vars[s];
+        if v.static_def.is_some() || v.parent.is_some() {return None;}
+        rustviz_words::ScopedName::local(v.name.clone())
+    }
+
+    /// A reference line ends at its last use. The binding of a
+    /// container has its own scope even after an invalidation makes
+    /// a reference inside it unusable.
+    pub fn scope_end(&self,s:Slot,at:At)->Option<rustviz_words::ScopedName> {
+        if self.vars[s].ty.reference.is_some() || !self.in_scope(s,at) {return None;}
+        self.scope_name(s)
+    }
+
+    fn common_end(&self,n:Point,loan:usize)->Option<usize> {
+        let exits=self.limits.future[n].get(&loan)?;
+        let i=*exits.first()?;
+        let r=&self.relations.ends[i];
+        (r.certain && exits.iter().all(|&j|self.relations.ends[j].at==r.at)).then_some(i)
+    }
+
+    /// Every continuation must end this restriction at the same
+    /// destructor. Placement can still give it several printed rows.
+    pub fn carrier_drop(&self,n:Point,loan:usize)->Option<(Slot,usize)> {
+        let i=self.common_end(n,loan)?;
+        Some((self.limits.ends[i].drop?,i))
+    }
+
+    pub fn limits(&self, place: Slot, at: At) -> impl Iterator<Item=Limit> + '_ {
+        let n=self.graph.point(at);
+        self.flow.loans(at).iter().filter_map(move |force| {
+            let loan = force.id;
+            if !self.flow.conflicts(place, loan) { return None; }
+            let b = &self.borrows[loan];
+            let mode = match b.how {
+                None if b.guard == Some(Guard::Shallow) &&
+                    self.vars[place].key.projection.len() > self.vars[b.place].key.projection.len() => return None,
+                None => Mode::Fixed,
+                Some(How::Shared) => Mode::Shared,
+                Some(How::Mutable) if !force.active => Mode::Reserved,
+                Some(How::Mutable) => Mode::Exclusive,
+            };
+            let end = self.common_end(n,loan);
+            let by = self.limits.by[n].get(&loan).into_iter().flatten().copied().collect();
+            Some(Limit { loan, mode, end, by })
+        })
+    }
+
+    pub fn referent(&self, s:Slot, at:At) -> Referent {
+        let v=&self.vars[s];
+        let history=self.reaching.get(&self.graph,at);
+        let stored=history.target(&v.key);
+        if let Some(outer)=v.ty.outer {
+            let n=self.graph.point(at);
+            let mut lender=stored;
+            for k in self.relations.reasons(n) {
+                if !k.possible_target || k.by!=v.root() || self.relations.chains[k.chain].region!=outer {continue;}
+                let issued=&self.borrows[k.loan];
+                if issued.source!=Source::Reference || !issued.tracked {continue;}
+                if lender.is_some_and(|p|p!=issued.place) {return Referent::Several;}
+                lender=Some(issued.place);
+            }
+        }
+        stored.map_or(Referent::Unknown,Referent::Known)
+    }
+
+    /// Live origins of the stored value that can still be named.
+    /// A reference needs one source. Losing the name of an alternative
+    /// never makes the remaining one the unique source. An aggregate
+    /// can keep several loans alive independently.
+    pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
+        let v=&self.vars[s];
+        if state.target==Referent::Several {return vec![]}
+        let mut names=Vec::<rustviz_words::Loan>::new();
+        for &id in &state.carries {
+            let b=&self.borrows[id];
+            if b.source!=Source::Reference || b.place==s || self.vars[b.place].temporary() ||
+                !self.relations.holders(n,id).any(|h|h==v.root()) {continue;}
+            if state.former.contains(&id) {
+                if v.ty.reference.is_some() {return vec![]}
+                continue;
+            }
+            if let Some(loan)=self.loan(id) {
+                if !names.iter().any(|l|l.what()==loan.what()) {names.push(loan);}
+            }
+        }
+        if v.ty.reference.is_some() && names.len()>1 {names.clear();}
+        names
+    }
+
+    fn shared_access(&self, place:Slot, at:At) -> Option<SharedAccess> {
+        let v=&self.vars[place];
+        if v.captured!=Some(place) {return None}
+        if v.capture==Some(How::Shared) {return Some(SharedAccess::Environment)}
+        // With an owned capture behind &self, name only a real loan
+        // still reaching a live binding on this way into the gap.
+        if v.capture.is_some() || v.behind_ref!=Some(How::Shared) {return None}
+        let history=self.reaching.get(&self.graph,at);
+        let mut names=BTreeSet::new();
+        for k in &self.relations.kept[self.graph.point(at)] {
+            let b=&self.borrows[k.loan];
+            let holder=&self.vars[k.by];
+            if b.place==place && b.source==Source::Reference && b.how==Some(How::Shared)
+                && !b.tracked && binder(holder) && history.contents(&holder.key)
+                    .any(|r|r.loan==b.id && r.current && r.invalidated.is_none()) {
+                names.insert(k.by);
+            }
+        }
+        rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo)
+    }
+
+    pub fn state(&self, place: Slot, at: At) -> State {
+        crate::checker::budget::Work::State.charge(1);
+        let v = &self.vars[place];
+        let value = self.flow.certainty(&self.graph, place, at);
+        let history = self.reaching.get(&self.graph,at);
+        let lost = if value.absent || value.partial {
+            self.flow.moves(&self.graph,&self.vars,place,at).collect()
+        } else { vec![] };
+        let limits = self.limits(place, at).collect::<Vec<_>>();
+        let mut carries = BTreeSet::new();
+        let mut former = BTreeSet::new();
+        let mut blocked = BTreeSet::new();
+        for r in history.contents(&v.key) {
+            carries.insert(r.loan);
+            if !r.current {former.insert(r.loan);}
+            if let Some(point) = r.invalidated { blocked.insert((r.loan,point)); }
+        }
+        // A reference stored inside a collection can come from outside
+        // the local BorrowSet. Only a conflict or an invalidation of that
+        // origin can prevent a read, not the absence of a local loan ID.
+        let readable = value.whole() && blocked.is_empty() && limits.iter().all(|r| r.mode != Mode::Exclusive);
+        let shared=self.shared_access(place,at);
+        let unrestricted=limits.is_empty() && shared.is_none();
+        let writable = readable && v.writable && unrestricted;
+        let movable = readable && (v.ty.copy || v.can_move_out && unrestricted);
+        let previous = v.parent.is_none_or(|s| {
+            let base = self.flow.certainty(&self.graph,s,at);
+            base.present && !base.absent
+        });
+        let assignable = value.stored && previous && shared.is_none() && (v.writable || !value.ever && v.parent.is_none()) &&
+            limits.iter().all(|l| self.vars[self.borrows[l.loan].place].key.projection.iter().skip(v.key.projection.len())
+                .any(|p| *p == Part::Deref));
+        let possible_move=lost.iter().any(|m| {
+            // A field can be moved directly on one way and as part of
+            // its owner on the other. In both cases test the field.
+            let part=if v.key.contains(&self.vars[m.place].key) {m.place} else {place};
+            self.flow.can_skip_move(&self.graph,part,at)
+        });
+        State { value, lost, possible_move, limits, shared, former, carries: carries.into_iter().collect(), blocked: blocked.into_iter().collect(),
+            target: self.referent(place,at), writable, readable, movable, assignable }
+    }
+}

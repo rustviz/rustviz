@@ -1,0 +1,277 @@
+//! A choice a reader can find in the program. The checked predecessors
+//! include imaginary pattern failures. The two successors of a choice
+//! can never name a cleanup or cancellation edge.
+use super::*;
+use rustviz_words::{Fork,ForkKind};
+
+#[derive(Default)]
+pub(super) struct Choices(Vec<(Span,Span,ForkKind)>);
+
+// For a user macro the definition contains the actual tokens of
+// each condition. Several different splits share the invocation span.
+fn original(span:Span)->Span {
+    if expansion(span).and_then(|x|x.1).is_some_and(|d|d.is_local()) {
+        span
+    } else {span.source_callsite()}
+}
+
+impl Choices {
+    pub(super) fn insert(&mut self,scope:Span,test:Span,kind:ForkKind) {
+        // A library expansion has no visible internal if or match.
+        // Use its invocation when a written argument is conditional.
+        let kind=match expansion(scope) {
+            Some((_,def)) if kind!=ForkKind::Guard && def.is_none_or(|d|!d.is_local())=>ForkKind::Macro,
+            _=>kind,
+        };
+        let scope=original(scope);
+        let test=original(test);
+        // A while is lowered to a loop around an if with the same
+        // source. Only the loop is a written choice.
+        if kind==ForkKind::If && self.0.iter().any(|&(s,_,k)|k==ForkKind::While && s==scope) {return;}
+        if !scope.is_dummy() && !scope.is_empty() {self.0.push((scope,test,kind));}
+    }
+
+    pub(super) fn expression(&mut self,e:&hir::Expr<'_>) {
+        use ForkKind as F;
+        match e.kind {
+            E::Match(x,arms,origin) => {
+                let kind=match origin {
+                    MatchSource::Normal|MatchSource::Postfix=>F::Match,
+                    MatchSource::TryDesugar(_)=>F::Question,
+                    MatchSource::ForLoopDesugar=>F::For,
+                    _=>return,
+                };
+                self.insert(e.span,x.span,kind);
+                for arm in arms {
+                    if !contains(e.span,arm.pat.span) {self.insert(e.span,arm.pat.span,kind);}
+                    if let Some(g)=arm.guard {
+                        self.insert(g.span,g.span,F::Guard);
+                        // A pattern match built around the caller's
+                        // guard can bypass that entire argument.
+                        if e.span.from_expansion() && !g.span.from_expansion() {
+                            self.insert(g.span,e.span,F::Guard);
+                        }
+                    }
+                }
+            }
+            E::If(x,..)=>{
+                self.insert(e.span,x.span,F::If);
+                // A pattern supplied as a macro argument keeps the
+                // caller's span through expansion. Its test points
+                // back to the if let in the macro definition.
+                if let E::Let(l)=x.kind {self.insert(e.span,l.pat.span,F::If);}
+            }
+            E::Binary(op,x,_)=>{
+                let kind=match op.node {
+                    hir::BinOpKind::And=>F::And,
+                    hir::BinOpKind::Or=>F::Or,
+                    _=>return,
+                };
+                self.insert(e.span,x.span,kind);
+            }
+            E::Loop(_,_,source,head)=>{
+                let kind=match source {
+                    hir::LoopSource::Loop=>F::Loop,
+                    hir::LoopSource::While=>F::While,
+                    hir::LoopSource::ForLoop=>F::For,
+                };
+                self.insert(e.span,head,kind);
+            }
+            _=>{}
+        }
+    }
+
+    fn loop_at(&self,span:Span)->Option<WrittenFork> {
+        let at=original(span);
+        let &(scope,_,kind)=self.0.iter().filter(|(scope,_,kind)|
+            matches!(kind,ForkKind::For|ForkKind::While|ForkKind::Loop) && contains(*scope,at))
+            .min_by_key(|(scope,_,_)|size(*scope))?;
+        Some(WrittenFork{kind,source:[scope.lo().0,scope.hi().0]})
+    }
+
+    fn at(&self,span:Span)->Option<WrittenFork> {
+        let at=original(span);
+        let &(scope,_,kind)=self.0.iter()
+            .filter(|(scope,test,_)|contains(*scope,at) || contains(*test,at) ||
+                !at.is_empty() && contains(at,*test))
+            .min_by_key(|(scope,test,kind)| {
+                let direct=contains(*test,at) || contains(at,*test);
+                (!direct, *kind==ForkKind::Macro, size(*test).abs_diff(size(at)),size(*scope),*kind)
+            })?;
+        Some(WrittenFork {kind,source:[scope.lo().0,scope.hi().0]})
+    }
+}
+
+#[derive(Clone,Copy,Debug,Serialize)]
+struct WrittenFork {kind:ForkKind,source:[u32;2]}
+
+/// One way of reaching each block, shared by all queries. When
+/// comparing two paths ending at a join, extend each of their
+/// distinct suffixes from a common entry. The first difference
+/// identifies the exact terminator and its two distinct targets.
+#[derive(Debug,Serialize)]
+pub(crate) struct Forks {
+    pub(crate) incoming:Vec<Vec<usize>>,
+    choices:BTreeMap<usize,WrittenFork>,
+    loops:BTreeMap<usize,WrittenFork>,
+    #[serde(skip)]
+    from:Vec<Option<usize>>,
+    #[serde(skip)]
+    invocations:BTreeMap<u32,u32>,
+}
+
+impl Forks {
+    pub(super) fn new(body:&Body<'_>,written:&Choices)->Self {
+        let size=body.basic_blocks.len();
+        let mut incoming=vec![vec![];size];
+        let mut from=vec![None;size];
+        let mut choices=BTreeMap::new();
+        let mut loops=BTreeMap::new();
+        let mut queue=std::collections::VecDeque::from([mir::START_BLOCK]);
+        from[0]=Some(0);
+        while let Some(bb)=queue.pop_front() {
+            let next=super::super::graph::checked(body,bb);
+            if next.len()>1 {
+                if let Some(test)=written.at(body[bb].terminator().source_info.span) {
+                    choices.insert(bb.index(),test);
+                }
+            }
+            if let Some(scope)=written.loop_at(body[bb].terminator().source_info.span) {
+                loops.insert(bb.index(),scope);
+            }
+            for succ in next {
+                incoming[succ.index()].push(bb.index());
+                if from[succ.index()].is_none() {
+                    from[succ.index()]=Some(bb.index());
+                    queue.push_back(succ);
+                }
+            }
+        }
+        let mut invocations=BTreeMap::<u32,u32>::new();
+        for test in choices.values().filter(|t|t.kind==ForkKind::Macro) {
+            let [lo,hi]=test.source;
+            let end=invocations.entry(lo).or_default();
+            *end=hi.max(*end);
+        }
+        // Nested expansions lie inside the outermost conditional
+        // invocation. Keep the disjoint outer ranges.
+        let mut high=0;
+        invocations.retain(|_,end| {
+            if *end<=high {return false}
+            high=*end;
+            true
+        });
+        Self {incoming,from,choices,loops,invocations}
+    }
+
+    pub(super) fn expansion(&self,at:Span)->Option<[u32;2]> {
+        let (&lo,&hi)=self.invocations.range(..=at.lo().0).next_back()?;
+        (!at.is_empty() && at.hi().0<=hi).then_some([lo,hi])
+    }
+
+    /// A definite input may itself be a join. Choose the nearest
+    /// common predecessor of the two opposite inputs. For example
+    /// an untouched payload can arrive after a rejected guard or
+    /// after matching a different variant. The guard alone suffices.
+    fn nearest(&self,left:usize,right:usize)->Option<Fork> {
+        if left==right {return None;}
+        let mut next=[BTreeMap::new(),BTreeMap::new()];
+        let mut queue=std::collections::VecDeque::from([(left,0usize),(right,1)]);
+        while let Some((bb,i))=queue.pop_front() {
+            budget::Work::Graph.charge(1);
+            for &prev in &self.incoming[bb] {
+                if prev==left || prev==right || next[i].contains_key(&prev) {continue;}
+                next[i].insert(prev,bb);
+                if let (Some(other),Some(site))=(next[1-i].get(&prev),self.choices.get(&prev)) {
+                    if bb!=*other {
+                        return Some(Fork {kind:site.kind,source:site.source,at:prev,
+                            along:[next[0][&prev],next[1][&prev]],entering:false,failure_only:false});
+                    }
+                }
+                queue.push_back((prev,i));
+            }
+        }
+        None
+    }
+
+    /// Both suffixes must be contiguous paths. They are allowed to
+    /// make different numbers of passes around the same loop.
+    pub fn between(&self,left:&[usize],right:&[usize])->Option<Fork> {
+        let extend=|suffix:&[usize]| {
+            let mut at=*suffix.first()?;
+            let mut path=vec![at];
+            while at!=0 {
+                budget::Work::Graph.charge(1);
+                at=self.from[at]?;
+                path.push(at);
+            }
+            path.reverse();
+            for &bb in &suffix[1..] {
+                let last=*path.last()?;
+                if last==bb {continue;}
+                if !self.incoming[bb].contains(&last) {return None;}
+                path.push(bb);
+            }
+            Some(path)
+        };
+        let a=extend(left)?;
+        let b=extend(right)?;
+        if let Some(proof)=self.nearest(*left.first()?,*right.first()?) {return Some(proof);}
+        if let Some(k)=a.iter().zip(&b).position(|(u,v)|u!=v) {
+            let at=a[k-1];
+            let site=self.choices.get(&at)?;
+            return Some(Fork {kind:site.kind,source:site.source,at,along:[a[k],b[k]],entering:false,failure_only:false});
+        }
+        // A first visit and a later visit can have the identical
+        // prefix. They differ at the loop header, with one arriving
+        // from outside and the other along a complete back edge.
+        if a.len()==b.len() || a.last()!=b.last() {return None;}
+        let tail=a.iter().rev().zip(b.iter().rev()).take_while(|(x,y)|x==y).count();
+        let (i,j)=(a.len().checked_sub(tail)?,b.len().checked_sub(tail)?);
+        if i==0 || j==0 {return None;}
+        let at=a[i];
+        let (start,end,cycle)=if i<j {(i,j,&b)} else {(j,i,&a)};
+        if cycle[start]!=cycle[end] {return None;}
+        let site=cycle[start..end].iter().find_map(|bb|self.loops.get(bb))?;
+        Some(Fork {kind:site.kind,source:site.source,at,along:[a[i-1],b[j-1]],entering:true,failure_only:false})
+    }
+}
+
+/// A path in a shared prefix tree. Extending every path at a
+/// successive branch takes one link per visit, even with loops.
+#[derive(Clone,Copy,Default)]
+pub(crate) struct Trail(Option<usize>);
+
+pub(crate) struct Trails<'a> {
+    table:&'a Table,
+    links:Vec<(Trail,usize,usize)>,
+}
+
+impl<'a> Trails<'a> {
+    pub fn new(table:&'a Table)->Self {Self {table,links:vec![]}}
+
+    pub fn cross(&mut self,prev:Trail,e:Way)->Trail {
+        let g=&self.table.graph;
+        let Some(w)=g.edges.get(e) else {return prev;};
+        let (u,v)=(g.at(w.from).block.index(),g.at(w.to).block.index());
+        if u==v && prev.0.is_some() {return prev;}
+        self.links.push((prev,u,v));
+        Trail(Some(self.links.len()-1))
+    }
+
+    fn blocks(&self,mut tip:Trail)->Vec<usize> {
+        let mut nodes=vec![];
+        while let Some(k)=tip.0 {
+            let (prev,u,v)=self.links[k];
+            nodes.push(v);
+            if prev.0.is_none() {nodes.push(u);}
+            tip=prev;
+        }
+        nodes.reverse();
+        nodes
+    }
+
+    pub fn split(&self,a:Trail,b:Trail)->Option<Fork> {
+        self.table.source.forks.between(&self.blocks(a),&self.blocks(b))
+    }
+}

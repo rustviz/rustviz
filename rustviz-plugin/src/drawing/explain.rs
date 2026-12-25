@@ -1,0 +1,197 @@
+//! Select typed reasons for a particular edge of a column. No access to
+//! the page, to other marks, or to the text made from these reasons.
+use crate::checker::*;
+use rustviz_words::{TypeName,TypeForm,Rule,State as Status,NonEmpty,Declaration,How,Keeper,Name};
+use std::collections::BTreeSet;
+
+pub(super) fn noun(v: &Variable) -> TypeName {
+    if v.temporary() {return v.ty.spelling.clone()}
+    v.ty.noun.clone().unwrap_or_else(||TypeName::of(TypeForm::Value))
+}
+
+pub(super) fn name(t:&Table,s:Slot) -> Name { t.vars[s].name.clone() }
+pub(super) fn point_to(v:&Variable) -> Name {
+    v.name.pointed_to()
+}
+
+pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
+    let v = &t.vars[s];
+    let what = &v.name;
+    let mut rules = Vec::new();
+    if !v.temporary() && v.storage!=Storage::Static {
+        let binding = v.binding;
+        if v.ty.reference==Some(How::Mutable) {
+            rules.push(Rule::PassingMutable {what:what.clone(),binding});
+        } else if let Some(ty)=&v.ty.assignment_type {
+            rules.push(Rule::Assigning {what:what.clone(),noun:ty.clone(),copies:v.ty.copy,binding});
+        }
+    }
+    if v.binding == Some(rustviz_words::Binding::Fixed) {
+        rules.push(Rule::Immutable { what:what.clone() });
+    }
+    if v.borrowed_capture(s) {
+        rules.push(Rule::Declaration {
+            what: t.environment.name(),
+            rule: Declaration::BehindReference { target: what.clone() },
+        });
+    }
+    let mut add = |rule| rules.push(Rule::Declaration { what:what.clone(),rule });
+    if v.ty.reference==Some(How::Shared) && v.ty.pointee_freeze {
+        add(Declaration::ImmutableReference { target:point_to(v) });
+    }
+    else if v.ty.reference.is_some() && !v.ty.pointee_copy {
+        add(Declaration::BehindReference { target:point_to(v) });
+    }
+    if v.ty.indexed_noncopy { add(Declaration::ThroughIndex { index:"i".into() }); }
+    if v.ty.nameable_parts && v.ty.has_destructor && !v.ty.is_box { add(Declaration::HasDrop { noun:noun(v) }); }
+    rules
+}
+
+pub(crate) fn call_name(t:&Table,n:Point) -> rustviz_words::Callee {
+    t.steps[n].invocation().expect("call endpoint").name.clone()
+}
+
+/// What a loan is held by when all the live local names belong to
+/// intermediary storage. These are the destinations of the same loan.
+fn carried(t:&Table,l:&Borrow) -> Name {
+    if !t.vars[l.into].temporary() && l.into!=0 { return name(t,l.into); }
+    let Some(at) = t.graph.id(l.made) else { return name(t,l.into) };
+    match t.routes.result[at] {
+        Some(Sink::Call(n)) => call_name(t,n).into(),
+        Some(Sink::Caller) => "the caller".into(),
+        Some(Sink::Place(s)) | Some(Sink::Component { of:s,.. }) => name(t,s),
+        _ => name(t,l.into),
+    }
+}
+
+/// Use the same name for a keeper in a live restriction and in
+/// its ending. Even an implicit iterator keeps its MIR identity.
+pub(super) fn keeper(t:&Table,s:Slot) -> Keeper {
+    let v=&t.vars[s];
+    let mut what=name(t,s);
+    if v.storage==Storage::Return {what.text="the caller".into();}
+    else if v.temporary() && v.generated==Written::For {what.text="the loop".into();}
+    Keeper(what)
+}
+
+fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
+    let mut names = Vec::new();
+    let mut keys = BTreeSet::new();
+    for &s in limits.iter().flat_map(|l| &l.by) {
+        let v=&t.vars[s];
+        keys.insert((v.storage==Storage::Return, v.temporary() && v.generated==Written::For, s));
+    }
+    for (_,_,s) in keys {
+        let x=keeper(t,s);
+        if !names.iter().any(|k:&Keeper|k.0.text==x.0.text) {names.push(x);}
+    }
+    if names.is_empty() {
+        for l in limits {
+            let x = carried(t,&t.borrows[l.loan]);
+            if !names.iter().any(|k| k.0.text==x.text) { names.push(Keeper(x)); }
+        }
+    }
+    names
+}
+
+fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
+    let by=match access {
+        SharedAccess::Environment=>NonEmpty::one(Keeper(t.environment.name())),
+        SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
+    };
+    let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
+    Status::Lent(rustviz_words::Lending {loan,by,may:rustviz_words::Certainty::Certain,line:None})
+}
+
+pub(super) fn captured(t:&Table,s:Slot) -> Status {
+    match t.state(s,At::Before(0)).shared {
+        Some(a)=>shared(t,s,&a),
+        None=>held(t,s),
+    }
+}
+
+pub(super) fn held(t:&Table,s:Slot) -> Status {
+    let v=&t.vars[s];
+    Status::Held { what:name(t,s),owns:v.ty.needs_drop,noun:noun(v) }
+}
+
+fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
+    let how=t.vars[s].ty.reference?;
+    let dst=st.target.one().filter(|&p|!t.vars[p].temporary())?;
+    Some(Status::Reference {what:name(t,s),how,to:name(t,dst)})
+}
+
+pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
+    let st=t.state(s,at);
+    if !st.value.whole() {return unavailable(t,s,&st,false,at);}
+    target(t,s,&st).unwrap_or_else(||held(t,s))
+}
+
+fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
+    let v = &t.vars[s];
+    if let Some(status)=target(t,s,state) {return status;}
+    if let Some(borrows)=NonEmpty::collect(t.lenders(s,n,state)) {
+        return Status::Carrier {what:Keeper(name(t,s)),noun:noun(v),borrows};
+    }
+    held(t,s)
+}
+
+pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<rustviz_words::Row> {
+    lost.iter().map(|m|t.printed(m.row).unwrap()).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At) -> Status {
+    let value=state.value;
+    if state.lost.is_empty() {
+        let may=if value.present {
+            rustviz_words::Certainty::Possible(t.value_choice(s,&[position]).unwrap())
+        } else {rustviz_words::Certainty::Certain};
+        return Status::Empty {what:name(t,s),may};
+    }
+    let v=&t.vars[s];
+    let parts:BTreeSet<_>=state.lost.iter().map(|m|m.place).collect();
+    let partial=parts.iter().all(|&p| p!=s && v.key.contains(&t.vars[p].key));
+    let may=if state.possible_move {
+        rustviz_words::Certainty::Possible(t.move_choice(s,&[position],&state.lost).unwrap())
+    } else {rustviz_words::Certainty::Certain};
+    let what=if partial {
+        let operands=state.lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
+        NonEmpty::collect(operands.into_iter().map(|p|name(t,p))).unwrap()
+    } else { NonEmpty::one(name(t,s)) };
+    return Status::Moved { what,lines:NonEmpty::collect(rows(t,&state.lost)).unwrap(),may,whole:partial.then(||name(t,s)),
+        until_new:until_new && !partial };
+}
+
+pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {
+    let at=t.graph.point(place);
+    let state=&interval.state;
+    if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place);}
+    let group:Vec<_>=interval.group(t).collect();
+    if let Some(first)=group.first() {
+        let borrow=&t.borrows[first.loan];
+        let lo=|| t.restriction_on(first.loan,s).unwrap();
+        match first.mode {
+            Mode::Fixed => return Status::Guard { what:name(t,s) },
+            Mode::Reserved => {
+                if let Some(n)=borrow.activation.and_then(|l|t.graph.id(l)) {
+                    if t.steps[n].invocation().is_some() {
+                        return Status::Reserved { by:rustviz_words::By::Call(call_name(t,n)),loan:lo() };
+                    }
+                }
+            }
+            Mode::Shared | Mode::Exclusive if first.mode==Mode::Exclusive || state.readable => {
+                let by=NonEmpty::collect(keepers(t,&group)).expect("a loan has an origin");
+                let may=if interval.may {
+                    let f=group.iter().find_map(|l|t.loan_choice(place,l.loan)).unwrap();
+                    rustviz_words::Certainty::Possible(f)
+                } else {rustviz_words::Certainty::Certain};
+                return Status::Lent(rustviz_words::Lending { loan:lo(), by, may, line });
+            }
+            _=>{}
+        }
+    }
+    if state.readable {
+        if let Some(access)=&state.shared {return shared(t,s,access)}
+    }
+    resource(t,s,state,at)
+}

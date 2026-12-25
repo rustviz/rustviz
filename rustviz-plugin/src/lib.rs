@@ -36,20 +36,11 @@ use std::{borrow::Cow, env};
 use clap::Parser;
 use rustc_plugin::{CrateFilter, RustcPlugin, RustcPluginArgs, Utf8Path};
 use serde::{Deserialize, Serialize};
-pub(crate) mod body_columns;
 pub(crate) mod plugin;
-pub(crate) mod facts;
-mod rustc_events;
-pub(crate) mod utils;
-pub(crate) mod expr_visitor_utils;
-pub(crate) mod annotated_source_gen;
+pub(crate) mod checker;
+pub(crate) mod drawing;
 pub(crate) mod rustviz_library;
-pub(crate) mod svg_generator;
-pub(crate) mod portable;
-mod used_mut;
-mod account;
-mod loan_flow;
-pub(crate) mod row_space;
+use checker::{budget::{self,TooLarge,WhyLeftOut},session};
 
 
 pub struct RVPlugin;
@@ -141,7 +132,7 @@ impl RustcPlugin for RVPlugin {
     );
     // Said twice on purpose. A project's incremental cache can be from an
     // earlier plugin, for which `shallow_lint_levels_on` had another result
-    // (`used_mut::levels`): rustc takes that for a bug of its own and stops.
+    // (`checker::mutability::levels`): rustc takes that for a bug of its own and stops.
     // It leaves a cache alone that was made with other lint flags.
     compiler_args.extend(["--allow", "warnings"].map(str::to_owned));
     // rustc exposes region membership only in the NLL dump: all of its MIR
@@ -153,7 +144,7 @@ impl RustcPlugin for RVPlugin {
       compiler_args.extend(["-Zdump-mir=nll".into(), "-Zdump-mir-graphviz=no".into(),
                             format!("-Zdump-mir-dir={path}")]);
     }
-    let mut callbacks = RVCallbacks { args: plugin_args };
+    let mut callbacks = RVCallbacks { args: plugin_args, blocks:vec![] };
     rustc_driver::run_compiler(&compiler_args, &mut callbacks);
     Ok(())
   }
@@ -161,14 +152,17 @@ impl RustcPlugin for RVPlugin {
 
 struct RVCallbacks {
   args: RVPluginArgs,
+  blocks: Vec<serde_json::Value>,
 }
 
 impl rustc_driver::Callbacks for RVCallbacks {
 
     fn config(&mut self, config: &mut rustc_interface::Config) {
-      // You MUST configure rustc to ensure `get_body_with_borrowck_facts` will work.
-      config.override_queries = Some(portable::override_queries);
-      portable::ANY_FILE.store(self.args.file.is_some(), std::sync::atomic::Ordering::Relaxed);
+      config.override_queries = Some(if self.args.file.is_some() {
+          session::install::<true>
+      } else {
+          session::install::<false>
+      });
       // The plugin runs with `--allow warnings`, so a warning that an
       // `#[expect(..)]` waits for may never come. That mustn't fail a crate
       // that denies unfulfilled expectations and that plain rustc accepts.
@@ -177,12 +171,51 @@ impl rustc_driver::Callbacks for RVCallbacks {
         rustc_session::lint::Level::Allow);
     }
 
+    fn after_crate_root_parsing(
+        &mut self, _: &rustc_interface::interface::Compiler, krate: &mut rustc_ast::Crate
+    ) -> rustc_driver::Compilation {
+        if std::env::var("RV3_BORDERS").as_deref()==Ok("syntax") {
+            self.blocks=checker::inventory::borders::syntax(krate);
+        }
+        rustc_driver::Compilation::Continue
+    }
+
+    // A separate resolver-only pass for the insertion tests. Even
+    // `let _ = x` can extend a lifetime. Never ask for its borrowck MIR.
+    fn after_expansion<'tcx>(
+      &mut self,
+      _compiler: &rustc_interface::interface::Compiler,
+      tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    ) -> rustc_driver::Compilation {
+      if std::env::var("RV3_BORDERS").as_deref()==Ok("expanded") {
+        let (_,krate)=&*tcx.resolver_for_lowering().borrow();
+        println!("{}",serde_json::to_string(&checker::inventory::borders::syntax(krate)).unwrap());
+        return rustc_driver::Compilation::Stop;
+      }
+      if std::env::var("RV3_BORDERS").as_deref()==Ok("syntax") {
+        // The initial parse has the unexpanded statements. Expansion
+        // also parses the blocks passed as arguments to a macro.
+        let (_,krate)=&*tcx.resolver_for_lowering().borrow();
+        let seen=self.blocks.iter().filter_map(|b|b[0][0].as_u64()).collect::<std::collections::BTreeSet<_>>();
+        self.blocks.extend(checker::inventory::borders::syntax(krate).into_iter()
+            .filter(|b|!seen.contains(&b[0][0].as_u64().unwrap())));
+        println!("{}",serde_json::to_string(&self.blocks).unwrap());
+        return rustc_driver::Compilation::Stop;
+      }
+      if std::env::var("RV3_SURVEY").as_deref() != Ok("resolve") {
+        return rustc_driver::Compilation::Continue;
+      }
+      let names = checker::inventory::anchors::Names::scan(tcx);
+      println!("{}", serde_json::to_string(&names.resolved()).unwrap());
+      rustc_driver::Compilation::Stop
+    }
+
     fn after_analysis<'tcx>(
       &mut self,
       _compiler: &rustc_interface::interface::Compiler,
       tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
-      let _session = portable::SessionGuard;
+      let _session = session::SessionGuard;
       match catch_plugin_panic(|| plugin::rv_visitor(tcx, &self.args)) {
         // allow compilation to continue.
         Ok(()) => rustc_driver::Compilation::Continue,
@@ -210,7 +243,7 @@ pub const UNSUPPORTED_PREFIX: &str = "rustviz: unsupported: ";
 const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 
 /// A construct RustViz declines to draw on purpose
-/// (`body_columns::check_unsupported`, an `async` body nothing explains):
+/// (an `async` body nothing explains):
 /// `reason` says which ("or-patterns that … aren't supported yet"). The
 /// function it is in is left out and the page gives the reason; with
 /// `RV3_STRICT`, or where it is in none, the render fails with
@@ -219,26 +252,6 @@ const ISSUES_URL: &str = "https://github.com/rustviz/rustviz/issues";
 /// (walkthrough item 7): the limitation is known and has its issue.
 #[derive(Debug)]
 pub struct Refusal(pub String);
-
-/// Leave out the function being worked on: it turned out too large
-/// (`portable::too_large` is the bound known beforehand).
-pub(crate) struct TooLarge;
-
-pub(crate) mod work;
-
-/// How many cells a function may have, one for each column at each
-/// instruction that runs. The states and the model take 0.4 to 0.9 KB for
-/// each: 1 GB at this size. (The time is `work`'s.) RustViz's own largest
-/// program has 347,000.
-const MAX_CELLS: usize = 1_200_000;
-
-/// Leave the function out if it would have more than `MAX_CELLS`. Asked as
-/// soon as its columns are known. (`RV3_MAX_CELLS`: a smaller bound, for
-/// tests.)
-pub(crate) fn bound_cells(columns: usize, instructions: usize) {
-  let bound = env::var("RV3_MAX_CELLS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_CELLS);
-  if columns * instructions > bound { std::panic::panic_any(TooLarge) }
-}
 
 /// Refuse the program (see `Refusal`).
 pub fn refuse(reason: String) -> ! {
@@ -269,20 +282,24 @@ impl From<BodyFailure> for String {
 }
 
 impl BodyFailure {
+  pub(crate) fn incomplete(func:&str,reason:&drawing::Incomplete)->Self {
+    Self {func:func.to_owned(),detail:format!("{reason:?}"),def:budget::current(),compile_error:false}
+  }
+
   /// After a caught panic in `func`'s body: the panic the hook recorded.
   pub fn caught(func: &str, payload: &(dyn std::any::Any + Send)) -> Self {
     let recorded = LAST_PANIC.take();
     let detail = recorded.unwrap_or_else(|| payload.downcast_ref::<String>().cloned()
       .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
       .unwrap_or_else(|| "panic".into()));
-    BodyFailure { func: func.to_owned(), detail, def: WORKING_ON.get(), compile_error: payload.is::<rustc_data_structures::FatalErrorMarker>() }
+    BodyFailure { func: func.to_owned(), detail, def: budget::current(), compile_error: payload.is::<rustc_data_structures::FatalErrorMarker>() }
   }
 
   /// The failure behind the panic that ended a render, if it can be told
   /// which body it was in.
   fn of_render(tcx: rustc_middle::ty::TyCtxt<'_>, payload: &(dyn std::any::Any + Send)) -> Option<Self> {
     if let Some(failure) = payload.downcast_ref::<BodyFailure>() { return Some(failure.clone()); }
-    let def = WORKING_ON.get()?;
+    let def = budget::current()?;
     Some(Self::caught(&tcx.def_path_str(def.to_def_id()), payload))
   }
 
@@ -322,14 +339,6 @@ pub(crate) fn maybe_fail(phase: &'static str, func: &str) {
   }
 }
 
-thread_local! {
-  /// The body the plugin works on now, for `BodyFailure::of_render`.
-  static WORKING_ON: std::cell::Cell<Option<rustc_hir::def_id::LocalDefId>> = const { std::cell::Cell::new(None) };
-}
-
-/// A panic from here on is in `body` (`None`: in none in particular).
-pub(crate) fn working_on(body: Option<rustc_hir::def_id::LocalDefId>) { WORKING_ON.set(body); work::on(body); }
-
 /// Run `render` until it comes through, each time without the function the
 /// last run panicked in; the names of the functions left out.
 pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render: impl FnMut() -> T) -> T {
@@ -339,8 +348,7 @@ pub(crate) fn leaving_out_failures<T>(tcx: rustc_middle::ty::TyCtxt<'_>, render:
 
 fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: bool, mut render: impl FnMut() -> T) -> T {
   loop {
-    work::restart();
-    working_on(None);
+    budget::restart();
     let payload = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut render)) {
       Ok(done) => return done,
       Err(payload) => payload,
@@ -348,14 +356,14 @@ fn leaving_out_failures_unless<T>(tcx: rustc_middle::ty::TyCtxt<'_>, strict: boo
     let failure = BodyFailure::of_render(tcx, &*payload).filter(|f| payload.is::<TooLarge>() || !strict && !f.is_the_programs(tcx));
     let Some((failure, def)) = failure.and_then(|f| f.def.map(|d| (f, d))) else { std::panic::resume_unwind(payload) };
     let why = if let Some(Refusal(reason)) = payload.downcast_ref() {
-      portable::WhyLeftOut::Refused(crate::expr_visitor_utils::display_text(reason))
+      WhyLeftOut::Refused(rustviz_page::code::display_text(reason))
     } else if payload.is::<TooLarge>() {
-      portable::WhyLeftOut::TooLarge
+      WhyLeftOut::TooLarge
     } else {
       eprintln!("rustviz: left out `{}`: internal error at {}", failure.func, failure.detail);
-      portable::WhyLeftOut::Failed
+      WhyLeftOut::Failed
     };
-    if !portable::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
+    if !session::leave_out(tcx, def, why) { std::panic::resume_unwind(payload) }
     forget_last_panic();
     // (rustc's `bug!` counts as an error of the program, which has none: the
     // render starts after the analysis went through.)
@@ -434,7 +442,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
       format!("{}:{}", file, l.line())
     });
     // (Without the marks of a same-named variable's column, #598.)
-    let msg = crate::expr_visitor_utils::display_text(&friendly_reason(&msg));
+    let msg = rustviz_page::code::display_text(&friendly_reason(&msg));
     let detail = LAST_PANIC.take().unwrap_or_else(|| match loc {
       Some(loc) => format!("{}: {}", loc, msg),
       None => msg,
@@ -459,7 +467,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     };
     if let Some(Refusal(reason)) = payload.downcast_ref::<Refusal>() {
       forget_last_panic();
-      let reason = one_line(&crate::expr_visitor_utils::display_text(reason));
+      let reason = one_line(&rustviz_page::code::display_text(reason));
       return format!("{}RustViz can't visualize this program yet: {}.", UNSUPPORTED_PREFIX, reason.trim_end_matches('.'));
     }
     let failure = payload.downcast_ref::<BodyFailure>();
@@ -502,24 +510,28 @@ mod body_failure_tests {
   }
 
   /// Run `f` on `tests/<fixture>.rs` where the driver renders.
-  fn with_tcx<T: Send>(fixture: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+  pub(crate) fn with_tcx<T: Send>(fixture: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
     with_tcx_at(&format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR")), f)
   }
 
-  fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+  pub(crate) fn with_tcx_at<T: Send>(path: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
+    with_tcx_as(path, "bin", f)
+  }
+
+  pub(crate) fn with_tcx_as<T: Send>(path: &str, kind: &str, f: impl FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send) -> T {
     struct Run<F, T>(Option<F>, Option<T>);
     impl<T: Send, F: FnOnce(rustc_middle::ty::TyCtxt<'_>) -> T + Send> rustc_driver::Callbacks for Run<F, T> {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>) -> rustc_driver::Compilation {
-        let _session = portable::SessionGuard;
+        let _session = session::SessionGuard;
         self.1 = self.0.take().map(|f| f(tcx));
         rustc_driver::Compilation::Stop
       }
     }
     let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
-    let args = ["rustc", path, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2024",
+    let args = ["rustc", path, "--crate-type", kind, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(), "--edition=2024",
       "-Awarnings", "-Zidentify-regions", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
     // (The checked texts read rustc's region dump, as the driver asks for it.)
     let dump = tempfile::tempdir().unwrap();
@@ -569,7 +581,7 @@ mod body_failure_tests {
     for phase in ["facts", "model"] {
       let page = run(phase);
       assert_eq!(page.notes, ["RustViz couldn't draw this function: `Greet::greet`. Please report it at https://github.com/rustviz/rustviz/issues."]);
-      assert!(page.timeline_panel.contains("tooltip-trigger"), "{phase}: the other functions are drawn");
+      assert!(page.panels.timeline_panel.contains("tooltip-trigger"), "{phase}: the other functions are drawn");
     }
     assert_eq!(*tries.lock().unwrap(), ["facts", "facts", "model", "model"]);
   }
@@ -590,14 +602,14 @@ mod body_failure_tests {
     for path in list.lines() {
       let render = |name: Option<&str>| with_tcx_at(path, |tcx| {
         let args = RVPluginArgs::parse_from(["rv-plugin"]);
-        let names: Vec<_> = facts::body_owners(tcx, &|_| true).into_iter().filter(|d| !tcx.is_closure_like(d.to_def_id()))
+        let names: Vec<_> = checker::inventory::owners(tcx).into_iter().filter(|d| !tcx.is_closure_like(d.to_def_id()))
           .map(|d| (tcx.def_path_str(d.to_def_id()), d)).collect();
         if let Some(name) = name {
           let d = names.iter().find(|(n, _)| n == name).unwrap().1;
-          assert!(portable::leave_out(tcx, d, portable::WhyLeftOut::Failed));
+          assert!(session::leave_out(tcx, d, WhyLeftOut::Failed));
         }
         let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin::render_crate(tcx, &args)));
-        let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.timeline_panel), rv.warnings.clone()));
+        let page = page.ok().flatten().map(|(_, rv)| (captions(&rv.panels.timeline_panel), rv.warnings.clone()));
         (names.into_iter().map(|(n, _)| n).collect::<Vec<_>>(), page)
       });
       let (names, Some((full, _))) = render(None) else { writeln!(out, "{path}\t-\tNO PAGE IN FULL").unwrap(); continue };
@@ -621,7 +633,11 @@ mod body_failure_tests {
   /// request to report it.
   #[test]
   fn refusals_are_not_worded_as_crashes() {
-    let msg = render("refused/or_pattern_mut_ref").expect_err("the or-pattern is refused");
+    // The checker accepts this program. The two assignments to the
+    // pattern binding used to be outside the renderer's model. Keep the
+    // exact refusal formatting check with the former reason as input.
+    assert_eq!(render("refused/or_pattern_mut_ref"),Ok(()));
+    let msg = catch_plugin_panic(|| refuse("or-patterns that bind the mutable reference `r` from different places in the value being matched aren't supported yet".into())).expect_err("an explicit refusal fails");
     assert_eq!(msg, format!("{UNSUPPORTED_PREFIX}RustViz can't visualize this program yet: or-patterns that bind the mutable \
       reference `r` from different places in the value being matched aren't supported yet."));
     let crash = catch_plugin_panic(|| panic!("internal state: no column for x")).expect_err("a panic fails");
@@ -657,14 +673,14 @@ mod render_ctx_tests {
     struct Run(Option<Result<Vec<u8>, String>>);
     impl rustc_driver::Callbacks for Run {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(
         &mut self,
         _: &rustc_interface::interface::Compiler,
         tcx: rustc_middle::ty::TyCtxt<'tcx>,
       ) -> rustc_driver::Compilation {
-        let _session = portable::SessionGuard;
+        let _session = session::SessionGuard;
         let args = RVPluginArgs::parse_from(["rv-plugin"]);
         let mut rendered = None;
         let res = catch_plugin_panic(|| {
@@ -822,7 +838,7 @@ mod render_ctx_tests {
     assert!(status.success(), "multi-crate check failed: {status}");
   }
 
-  /// Exercises `RenderCtx` and `portable::SessionGuard` on the exact same OS
+  /// Exercises `RenderCtx` and `session::SessionGuard` on the exact same OS
   /// thread (since `rustc_driver::run_compiler` spawns a fresh worker thread
   /// per compilation): two back-to-back `render_crate` calls on the same
   /// thread produce byte-identical output, and `SessionGuard` empties the
@@ -832,7 +848,7 @@ mod render_ctx_tests {
     struct Run(Option<Result<(), String>>);
     impl rustc_driver::Callbacks for Run {
       fn config(&mut self, cfg: &mut rustc_interface::Config) {
-        cfg.override_queries = Some(portable::override_queries);
+        cfg.override_queries = Some(session::install::<false>);
       }
       fn after_analysis<'tcx>(
         &mut self,
@@ -842,26 +858,26 @@ mod render_ctx_tests {
         let tid = std::thread::current().id();
         let res = catch_plugin_panic(|| {
           let (first, second, counts_during) = {
-            let _session = portable::SessionGuard;
+            let _session = session::SessionGuard;
             let args = RVPluginArgs::parse_from(["rv-plugin"]);
             let (_, rv1) = plugin::render_crate(tcx, &args).expect("first render_crate");
-            let counts = portable::session_counts();
+            let counts = session::session_counts();
             // An issued loan in this fixture survives into its use.
             // Removing all issuances must produce different relations,
             // even under the same body id. Only V2 needs a second read.
             let mut checked = false;
-            for id in crate::facts::body_owners(tcx, &|_| true) {
-              let bwf = portable::get_body_with_borrowck_facts(tcx, id);
+            for id in crate::checker::inventory::owners(tcx) {
+              let bwf = session::facts(tcx, id);
               let Some(input) = bwf.input_facts.as_deref() else { continue };
               if input.loan_issued_at.is_empty() { continue; }
-              let full = portable::full_polonius(id.to_def_id(), input);
+              let full = session::full_polonius(id.to_def_id(), input);
               let Some(loan) = input.loan_issued_at.iter().map(|&(_, k, _)| k)
                 .find(|k| full.loan_live_at.values().any(|live| live.contains(k))) else { continue };
               let mut changed = input.clone();
               changed.loan_issued_at.clear();
-              let without = portable::full_polonius(id.to_def_id(), &changed);
+              let without = session::full_polonius(id.to_def_id(), &changed);
               assert!(!without.loan_live_at.values().any(|live| live.contains(&loan)));
-              let again = portable::full_polonius(id.to_def_id(), input);
+              let again = session::full_polonius(id.to_def_id(), input);
               assert!(std::rc::Rc::ptr_eq(&full, &again));
               checked = true;
               break;
@@ -880,23 +896,23 @@ mod render_ctx_tests {
           assert!(counts_during.0 > 0, "borrowck_facts bridge must be populated during analysis");
           assert!(counts_during.1 > 0, "unreachable_built bridge must be populated during analysis");
           assert_eq!(
-            portable::session_counts(),
+            session::session_counts(),
             (0, 0),
             "SessionGuard must clear SESSION on drop"
           );
           // Also verify cleanup on unwind on the same thread.
           let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _session = portable::SessionGuard;
-            portable::record_unreachable_built(
+            let _session = session::SessionGuard;
+            session::record_unreachable_built(
               rustc_hir::def_id::CRATE_DEF_ID,
               vec![rustc_span::DUMMY_SP],
             );
-            assert_eq!(portable::session_counts(), (0, 1));
+            assert_eq!(session::session_counts(), (0, 1));
             panic!("synthetic unwind");
           }));
           assert!(unwound.is_err());
           assert_eq!(
-            portable::session_counts(),
+            session::session_counts(),
             (0, 0),
             "SessionGuard must clear SESSION on unwind"
           );
@@ -928,3 +944,7 @@ mod render_ctx_tests {
     run.0.expect("after_analysis ran").expect("same-thread check succeeded");
   }
 }
+
+#[cfg(test)]
+#[path = "../checks/boundaries.rs"]
+mod code_boundaries;

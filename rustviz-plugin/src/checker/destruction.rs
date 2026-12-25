@@ -1,0 +1,605 @@
+//! Match destruction in post-elaboration MIR to its original point. Spans
+//! alone are not unique: several exits can use the same brace, and one
+//! destructor can become a ladder of field drops. A new child source scope
+//! travels through the lowering with the terminator it labels.
+use super::*;
+mod paths;
+use mir::{BasicBlock, TerminatorKind as Term};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum Frequency { #[default] Never, Sometimes, Always }
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Destruction {
+    pub place: Slot,
+    pub replaced: bool,
+    pub frequency: Frequency,
+    pub parts: BTreeMap<Slot,PartDrop>,
+    /// Post-elaboration blocks, for comparison with rustc's MIR.
+    pub blocks: Vec<usize>,
+    /// The explicit call on the owner, distinct from drop glue for
+    /// its contents. Each has an independent set of flags.
+    pub destructors: BTreeMap<Slot,PartDrop>,
+    pub unmapped: Vec<usize>,
+}
+
+/// A field can have a different drop flag from its siblings.
+#[derive(Default,Debug,Clone,Serialize)]
+pub(crate) struct PartDrop {
+    pub frequency: Frequency,
+    pub blocks: Vec<usize>,
+}
+
+/// Drop elaboration precedes StateTransform. Its drop flags and futures
+/// can be live across suspension even though no such local was borrowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum SavedOrigin { Local, DropFlag, DropFuture, Unknown }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Suspension { Yield, AsyncDrop, Unknown }
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Saved {
+    pub origin: SavedOrigin,
+    pub suspension: Suspension,
+    pub variant: usize,
+    pub field: usize,
+    pub at: Option<Point>,
+    pub row: usize,
+    /// A post-analysis temporary may have no pre-lowering local.
+    pub place: Option<Slot>,
+    pub name: Option<String>,
+}
+
+/// An elaborated drop can address a part of the original place through
+/// a fresh pointer. Follow only definitions of fresh locals which uniquely
+/// dominate their use. The borrow-checker's original locals end the walk.
+struct Lowering<'a,'tcx> {
+    tcx: TyCtxt<'tcx>,
+    original: &'a Body<'tcx>,
+    body: &'a Body<'tcx>,
+    defs: BTreeMap<Local,Option<Location>>,
+    sources: &'a BTreeMap<usize,usize>,
+}
+
+impl<'a,'tcx> Lowering<'a,'tcx> {
+    fn new(tcx:TyCtxt<'tcx>,original:&'a Body<'tcx>,body:&'a Body<'tcx>,sources:&'a BTreeMap<usize,usize>) -> Self {
+        let mut defs=BTreeMap::new();
+        for (block,data) in mir::traversal::preorder(body) {
+            for (statement_index,stmt) in data.statements.iter().enumerate() {
+                let mir::StatementKind::Assign(pair)=&stmt.kind else {continue};
+                let Some(l)=pair.0.as_local() else {continue};
+                if l.index()>=original.local_decls.len() {
+                    defs.entry(l).and_modify(|d|*d=None).or_insert(Some(Location{block,statement_index}));
+                }
+            }
+        }
+        Self {tcx,original,body,defs,sources}
+    }
+
+    /// StateTransform replaces saved locals with variant fields and
+    /// captured variables with fields of the environment passed by Pin.
+    fn in_frame(&self,q:Place<'tcx>) -> Option<Place<'tcx>> {
+        use mir::ProjectionElem as P;
+        let [P::Deref,tail @ ..]=&q.projection[..] else {return None};
+        let ty=self.body.local_decls[q.local].ty.builtin_deref(true)?;
+        if !matches!(*ty.kind(),ty::Coroutine(id,_) if id==self.original.source.def_id()) {return None;}
+        let (local,projection)=match tail {
+            [P::Downcast(_,v),P::Field(i,_),tail @ ..] => {
+                let layout=self.body.coroutine_layout_raw()?;
+                let field=*layout.variant_fields.get(*v)?.get(*i)?;
+                let scope=layout.field_tys[field].source_info.scope;
+                (*self.sources.get(&scope.index())?,tail)
+            }
+            [P::Field(..),..] => (1,tail),
+            _ => return None,
+        };
+        Some(Place::from(Local::from_usize(local)).project_deeper(projection,self.tcx))
+    }
+
+    // Lowering reveals opaque return types, including the future
+    // produced by an async call, and erases region variables.
+    fn same_type(&self,original:Ty<'tcx>,lowered:Ty<'tcx>) -> bool {
+        let expected=self.tcx.erase_and_anonymize_regions(lowered);
+        self.tcx.erase_and_anonymize_regions(original)==expected ||
+        self.tcx.try_normalize_erasing_regions(self.body.typing_env(self.tcx),ty::Unnormalized::new(original))
+            .is_ok_and(|normal|normal==expected)
+    }
+
+    fn original(&self,mut q:Place<'tcx>,mut at:Location) -> Option<Place<'tcx>> {
+        use mir::{Operand as O,ProjectionElem as P,Rvalue as R};
+        let tcx=self.tcx;
+        let ty=q.ty(self.body,tcx).ty;
+        loop {
+            if let Some(p)=self.in_frame(q) {q=p;break;}
+            if q.local.index()<self.original.local_decls.len() {
+                if !self.same_type(self.original.local_decls[q.local].ty,self.body.local_decls[q.local].ty) {return None;}
+                break;
+            }
+            let from=(*self.defs.get(&q.local)?)?;
+            if from.block==at.block {
+                if from.statement_index>=at.statement_index {return None;}
+            } else if !self.body.basic_blocks.dominators().dominates(from.block,at.block) {return None;}
+            let stmt=&self.body[from.block].statements[from.statement_index];
+            let mir::StatementKind::Assign(pair)=&stmt.kind else {return None};
+            let tail=&q.projection[..];
+            q=match pair.1 {
+                R::Ref(_,_,p) if matches!(tail.first(),Some(P::Deref)) => p.project_deeper(&tail[1..],tcx),
+                R::Use(O::Copy(p)|O::Move(p)) => p.project_deeper(tail,tcx),
+                // Deref of Box<T> becomes a pointer projected from
+                // the Box's representation. Keep the rest of the
+                // projection, e.g. (*p).second after (*p).first moved.
+                R::Cast(mir::CastKind::Transmute,O::Copy(p),dest) if matches!(tail.first(),Some(P::Deref)) => {
+                    let [path @ ..,P::Field(a,_),P::Field(b,_)]=&p.projection[..] else {return None};
+                    if a.index()!=0 || b.index()!=0 {return None;}
+                    let owner=Place{local:p.local,projection:tcx.mk_place_elems(path)};
+                    let inner=owner.ty(self.body,tcx).ty.boxed_ty()?;
+                    if dest!=Ty::new_imm_ptr(tcx,inner) {return None;}
+                    owner.project_deeper(tail,tcx)
+                }
+                _=>return None,
+            };
+            at=from;
+        }
+        self.same_type(q.ty(self.original,tcx).ty,ty).then_some(q)
+    }
+}
+
+pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
+                         p: &mut Places<'tcx>) -> (BTreeMap<Point, Destruction>, Vec<Saved>) {
+    let mut result = BTreeMap::new();
+    for (n, node) in g.nodes.iter().enumerate() {
+        if node.at == b.terminator_loc(node.at.block) {
+            if let Term::Drop { place, replace, .. } = b[node.at.block].terminator().kind {
+                result.insert(n, Destruction { place: p.intern(place), replaced: replace,
+                    destructors:BTreeMap::new(), unmapped:vec![], frequency: Frequency::Never, parts: BTreeMap::new(), blocks: vec![] });
+            }
+        }
+    }
+    let mut saved = Vec::new();
+    if result.is_empty() && b.coroutine.is_none() { return (result,saved); }
+    let mut lowered = b.clone();
+    let mut tag = BTreeMap::new();
+    for &n in result.keys() {
+        let bb = g.at(n).block;
+        let parent = lowered[bb].terminator().source_info.scope;
+        let mut scope = lowered.source_scopes[parent].clone();
+        scope.parent_scope = Some(parent);
+        let id = lowered.source_scopes.push(scope);
+        lowered.basic_blocks.as_mut_preserves_cfg()[bb].terminator_mut().source_info.scope = id;
+        tag.insert(id.index(), n);
+    }
+    let mut locals = BTreeMap::new();
+    let mut suspends = BTreeMap::new();
+    if lowered.coroutine.is_some() {
+        // Preserve the original local number through state transformation.
+        // A coroutine layout contains field types and source scopes, but no
+        // longer the local numbers in the borrow-checked MIR.
+        for (local, decl) in lowered.local_decls.iter_enumerated_mut() {
+            let parent = decl.source_info.scope;
+            let mut scope = lowered.source_scopes[parent].clone();
+            scope.parent_scope = Some(parent);
+            decl.source_info.scope = lowered.source_scopes.push(scope);
+            locals.insert(decl.source_info.scope.index(),local.index());
+        }
+        for (bb,block) in lowered.basic_blocks.as_mut_preserves_cfg().iter_enumerated_mut() {
+            let term = block.terminator_mut();
+            if matches!(term.kind, Term::Yield { .. }) {
+                let parent = term.source_info.scope;
+                let mut scope = lowered.source_scopes[parent].clone();
+                scope.parent_scope = Some(parent);
+                term.source_info.scope = lowered.source_scopes.push(scope);
+                suspends.insert(term.source_info.scope.index(), b.terminator_loc(bb));
+            }
+        }
+    }
+    rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut lowered);
+    if let Some(layout) = lowered.coroutine_layout_raw() {
+        for (variant,fields) in layout.variant_fields.iter_enumerated() {
+            let info = layout.variant_source_info[variant];
+            let at = suspends.get(&info.scope.index()).and_then(|&loc| g.id(loc));
+            let base = saved.len();
+            for &field in fields {
+                let decl = &layout.field_tys[field];
+                let place = locals.get(&decl.source_info.scope.index()).copied();
+                let origin = if place.is_some() { SavedOrigin::Local }
+                    else if decl.ty.is_bool() { SavedOrigin::DropFlag }
+                    else if matches!(decl.ty.kind(), ty::Alias(a)
+                        if tcx.lang_items().async_drop_in_place_fn().is_some_and(|f| Some(f) == tcx.opt_parent(a.kind.def_id()))) {
+                        SavedOrigin::DropFuture
+                    } else { SavedOrigin::Unknown };
+                let suspension = if at.is_some() { Suspension::Yield } else { Suspension::Unknown };
+                saved.push(Saved { origin, suspension, variant: variant.index(), field: field.index(), at, place,
+                    name: layout.field_names[field].map(|n| n.to_string()), row: source::row(tcx,info.span) });
+            }
+            // expand_async_drops inserts Yield points after borrow
+            // checking. They suspend with the drop future in the layout.
+            if at.is_none() && saved[base..].iter().any(|s| s.origin == SavedOrigin::DropFuture) {
+                for s in &mut saved[base..] { s.suspension = Suspension::AsyncDrop; }
+            }
+        }
+    }
+    let lowering=Lowering::new(tcx,b,&lowered,&locals);
+    let mut levels: BTreeMap<Point, Vec<BasicBlock>> = BTreeMap::new();
+    // Even unreachable landing pads may contain drops. A triangle is
+    // evidence of destruction only on a normal path.
+    for (bb, data) in mir::traversal::preorder(&lowered) {
+        if data.is_cleanup { continue; }
+        let term = data.terminator();
+        let Some(&n) = tag.get(&term.source_info.scope.index()) else { continue };
+        levels.entry(n).or_default().push(bb);
+        let record = result.get_mut(&n).unwrap();
+        // Open drops can end in a call to Drop::drop. For a Box whose
+        // contents moved, this is the only destruction still required.
+        if let Term::Call { ref func,ref args,.. } = term.kind {
+            let destructor = tcx.lang_items().drop_trait().and_then(|d|tcx.associated_item_def_ids(d).first().copied());
+            if func.const_fn_def().is_some_and(|(id,_)|Some(id)==destructor) {
+                record.blocks.push(bb.index());
+                let owner=args.first().and_then(|a|a.node.place())
+                    .map(|q|q.project_deeper(&[mir::ProjectionElem::Deref],tcx))
+                    .and_then(|q|lowering.original(q,lowered.terminator_loc(bb)));
+                let Some(q)=owner else {record.unmapped.push(bb.index());continue};
+                let slot=p.intern(q);
+                record.destructors.entry(slot).or_default().blocks.push(bb.index());
+            }
+        }
+        let Term::Drop { place, .. } = term.kind else { continue };
+        record.blocks.push(bb.index());
+        let Some(q)=lowering.original(place,lowered.terminator_loc(bb)) else {
+            record.unmapped.push(bb.index());
+            continue;
+        };
+        let part=p.intern(q);
+        record.parts.entry(part).or_default().blocks.push(bb.index());
+    }
+
+    let excluded=paths::excluded(tcx,&lowered,b.local_decls.len(),&levels);
+    let possible=|from,to| !excluded.blocks.contains(&from) && !excluded.blocks.contains(&to)
+            && !excluded.edges.contains(&(from,to));
+    for (n, record) in &mut result {
+        if record.blocks.is_empty() { continue; }
+        let region = &levels[n];
+        // Is there an entrance which can leave this ladder without
+        // encountering one of these blocks? Ask once for the whole
+        // ladder and once per actual destination of a destructor.
+        let frequency=|blocks:&[usize]| {
+            if blocks.iter().all(|&x|excluded.blocks.contains(&BasicBlock::from_usize(x))) {
+                return Frequency::Never;
+            }
+            let mut can_skip = BTreeSet::new();
+            loop {
+                let mut changed = false;
+                for &bb in region.iter().rev() {
+                    if can_skip.contains(&bb) || blocks.contains(&bb.index()) { continue; }
+                    let skip = lowered[bb].terminator().successors().any(|succ|
+                        !lowered[succ].is_cleanup && possible(bb,succ) && (!region.contains(&succ) || can_skip.contains(&succ)));
+                    if skip { changed |= can_skip.insert(bb); }
+                }
+                if !changed { break; }
+            }
+            let incoming = lowered.basic_blocks.predecessors();
+            if can_skip.iter().any(|&bb| bb == mir::START_BLOCK ||
+                incoming[bb].iter().any(|pred| !region.contains(pred) && !lowered[*pred].is_cleanup && possible(*pred,bb))) {
+                Frequency::Sometimes
+            } else { Frequency::Always }
+        };
+        record.frequency=frequency(&record.blocks);
+        for part in record.parts.values_mut().chain(record.destructors.values_mut()) {
+            part.frequency=if part.blocks==record.blocks {record.frequency} else {frequency(&part.blocks)};
+        }
+    }
+    (result,saved)
+}
+
+/// One occurrence per place and entrance to shared cleanup. The
+/// elaborated instruction names what is dropped. The incoming values
+/// tell which of its flags can still be set on this way out.
+#[derive(Debug,Clone,Serialize)]
+pub(crate) struct DropSite {
+    pub at: Point,
+    pub place: Slot,
+    pub jump: Option<Point>,
+    pub inputs: Vec<At>,
+    pub frequency: Frequency,
+    pub lost: Vec<Taken>,
+    /// A field may also have its own dot. Every member still supplies
+    /// evidence for the single outcome of its owner's scope.
+    pub member: bool,
+    /// The owner leaves, but the remaining values have their own
+    /// destruction. They do not constitute a drop of the whole owner.
+    pub in_parts: bool,
+    pub owner: Option<(Slot,Frequency)>,
+    pub variants: Option<BTreeSet<usize>>,
+    /// The drop is certain if this payload exists. It is the existence
+    /// of the payload that is still conditional on a discriminant test.
+    pub guarded: bool,
+    discriminant: Option<rustviz_words::Fork>,
+    /// Each tested prefix of this place, its required variant and
+    /// every tag arriving on the way into this cleanup.
+    pub tested:Vec<(Slot,usize,BTreeSet<usize>)>,
+}
+
+/// The raw ladder can contain more than one variant and an entire
+/// family of fields. The public result always carries the decision
+/// behind a conditional destruction of the owner or a surviving part.
+#[derive(Clone,Copy,Debug,Serialize)]
+pub(crate) enum Outcome {
+    Whole(Option<rustviz_words::Frequency>),
+    InParts(Option<rustviz_words::Frequency>),
+}
+
+#[derive(Clone,Copy,Debug,Serialize)]
+pub(crate) struct UnprovedDrop {
+    point:Point,
+    jump:Option<Point>,
+    place:Slot,
+}
+
+#[derive(Clone,Debug,Serialize)]
+pub(crate) struct Cleanup {
+    #[serde(flatten)]
+    raw:DropSite,
+    pub outcome:Result<Outcome,UnprovedDrop>,
+}
+
+impl std::ops::Deref for Cleanup {
+    type Target=DropSite;
+    fn deref(&self)->&DropSite {&self.raw}
+}
+
+impl DropSite {
+    fn outcome(&self,t:&Table)->Result<Outcome,UnprovedDrop> {
+        use rustviz_words::Frequency as F;
+        let (place,frequency)=if self.in_parts {
+            if !self.member {return Ok(Outcome::InParts(None));}
+            (self.place,self.frequency)
+        } else {self.subject()};
+        let rate=match frequency {
+            Frequency::Never=>None,
+            Frequency::Always=>Some(F::Always),
+            Frequency::Sometimes=>{
+                let fork=if self.guarded && place==self.place {self.discriminant}
+                    else {t.value_choice(place,&self.inputs)};
+                let proof=fork.ok_or(UnprovedDrop {point:self.at,jump:self.jump,place})?;
+                Some(F::Conditional(proof))
+            }
+        };
+        Ok(if self.in_parts {Outcome::InParts(rate)} else {Outcome::Whole(rate)})
+    }
+
+    pub fn subject(&self)->(Slot,Frequency) {
+        self.owner.unwrap_or((self.place,self.frequency))
+    }
+}
+
+/// Rustc sometimes uses whole-value drop glue for the other variants
+/// and open drop glue for a variant that lost its payload. If each such
+/// variant has just one droppable part, those instructions are alternatives,
+/// not siblings. A ladder dropping several surviving fields keeps each one.
+fn alternatives(d:&Destruction,vars:&[Variable])->bool {
+    if !d.parts.contains_key(&d.place) || d.parts.len()<2 || !d.destructors.is_empty() {return false;}
+    let mut seen=BTreeSet::new();
+    d.parts.keys().filter(|&&s|s!=d.place).all(|&s| {
+        let key=&vars[d.place].key;
+        key.contains(&vars[s].key) && matches!(&vars[s].key.projection[key.projection.len()..],
+            [Part::Downcast(i),Part::Field(_)] if seen.insert(*i))
+    })
+}
+
+pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>],t:&Table) -> Vec<Cleanup> {
+    let (g,source,vars,flow,drops)=(&t.graph,&t.source,&t.vars,&t.flow,&t.destruction);
+    let tags=paths::incoming(tcx,b,g,source,vars,raw,drops);
+    let origins=&source.cleanup;
+    let mut effects=vec![];
+    for (&n,drop) in drops {
+        let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
+        let ways=origins.get(&n).unwrap_or(&single);
+        let alternatives=alternatives(drop,vars);
+        for (&jump,entries) in ways {
+            let selection=tags.get(&(n,jump,vars[drop.place].root()));
+            let variants=selection.map(|x|&x.possible);
+            let incoming=|s|entries.iter().map(move |&at|flow.certainty(g,s,at));
+            let start=effects.len();
+            let mut record=|s:Slot,lowered:Frequency| {
+                let present=incoming(s).any(|v|v.present);
+                let destructor=drop.destructors.contains_key(&s);
+                let missing=incoming(s).any(|v|v.absent || v.partial && !destructor);
+                let incomplete=!destructor && entries.iter().all(|&at|flow.incomplete(g,s,at));
+                let mut selected=Frequency::Always;
+                let mut tested=vec![];
+                let mut discriminant=None;
+                let mut q=s;
+                while let Some(parent)=vars[q].parent {
+                    if let Some(Part::Downcast(i))=vars[q].key.projection.last() {
+                        if let Some(test)=tags.get(&(n,jump,parent)) {
+                            tested.push((parent,*i,test.possible.clone()));
+                            if !test.possible.contains(i) {
+                                selected=Frequency::Never;
+                            } else if test.possible.len()>1 && selected!=Frequency::Never {
+                                selected=Frequency::Sometimes;
+                                discriminant=test.split(b,source,*i).or(discriminant);
+                            }
+                        }
+                    }
+                    q=parent;
+                }
+                if alternatives && tested.is_empty() {selected=Frequency::Sometimes;}
+                // Lowering answers whether this destructor exists.
+                // Only the checked inputs at this exit can establish
+                // that it always has a value to act on.
+                let frequency=if lowered==Frequency::Never || !present || incomplete || selected==Frequency::Never {
+                    Frequency::Never
+                } else if missing || selected==Frequency::Sometimes {Frequency::Sometimes}
+                else {Frequency::Always};
+                let guarded=!drop.replaced && !alternatives && frequency==Frequency::Sometimes &&
+                    present && !missing && discriminant.is_some();
+                let mut lost=Vec::new();
+                if frequency==Frequency::Never && !drop.replaced && selected!=Frequency::Never &&
+                    (incomplete || !present && entries.iter().all(|&at| !flow.can_skip_move(g,s,at))) {
+                    for &at in entries {
+                        for m in flow.moves(g,vars,s,at) {
+                            if !lost.contains(&m) {lost.push(m);}
+                        }
+                    }
+                }
+                effects.push(DropSite {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
+                    variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,in_parts:false});
+            };
+            if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
+            // A surviving owner has a drop of its own even when its
+            // contents are gone. It covers its contents, never siblings.
+            for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
+                if drop.destructors.keys().any(|&p| p!=s && vars[p].key.contains(&vars[s].key)) {continue;}
+                record(s,part.frequency);
+            }
+            // An open ladder can contain several fields, an element
+            // and a subslice, or a choice of payloads. Attribute all of
+            // them to the one local whose storage ends. A replacing
+            // drop has no such effect on the local's scope.
+            if drop.replaced {
+                // If the entire old value is intact, internal choices
+                // in its drop glue cannot make replacement optional.
+                if incoming(drop.place).all(Value::whole) {
+                    for c in &mut effects[start..] {
+                        if c.frequency!=Frequency::Never && c.place!=drop.place {
+                            c.owner=Some((drop.place,Frequency::Always));
+                        }
+                    }
+                }
+                continue;
+            }
+            let parts=&mut effects[start..];
+            let root=vars[drop.place].root();
+            let split=parts.iter().any(|c|c.place!=root);
+            if !split {continue;}
+            let remaining=parts.iter().any(|c|c.frequency!=Frequency::Never);
+            // When the whole is unconditionally there, a discriminant
+            // can choose its drop glue without any choice of whether to
+            // drop the variable. If only particular fields survive, each
+            // surviving field has its own outcome instead.
+            let whole=incoming(root).all(Value::whole);
+            let whole_missing=incoming(root).any(|v|v.absent);
+            let environment=vars[root].storage==Storage::Capture;
+            let in_parts=environment || remaining && !whole && !whole_missing && !alternatives;
+            let total=if !remaining {Frequency::Never}
+                else if whole {Frequency::Always}
+                else {Frequency::Sometimes};
+            for part in parts {
+                part.in_parts=in_parts;
+                part.member=in_parts && part.place!=root && part.frequency!=Frequency::Never;
+                part.owner=Some((root,total));
+            }
+        }
+    }
+    effects.into_iter().map(|raw|Cleanup {outcome:raw.outcome(t),raw}).collect()
+}
+
+/// Distinct compiler outcomes of a single written scope boundary.
+/// A bare StorageDead after a Drop supplies no second outcome.
+#[derive(Default)]
+pub(crate) struct ExitEffect {
+    explicit:BTreeMap<Point,(rustviz_words::ScopeDrop,Trail)>,
+    bare:Vec<(Point,Trail)>,
+}
+
+#[derive(Clone,Default)]
+pub(crate) struct ExitProof {
+    cases:BTreeMap<Point,rustviz_words::ScopeDrop>,
+    choices:BTreeMap<(Point,Point),rustviz_words::Fork>,
+}
+
+impl ExitEffect {
+    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail) {
+        if !matches!(effect,rustviz_words::ScopeDrop::None) {
+            self.explicit.insert(point,(effect.clone(),way));
+        } else if !already_ended {self.bare.push((point,way));}
+    }
+
+    pub fn prove(mut self,t:&Table,routes:&Trails<'_>)->Result<ExitProof,[Point;2]> {
+        use rustviz_words::ScopeDrop as E;
+        // A drop and the end of storage can be in different operations.
+        // An unqualified StorageDead represents a way of skipping the
+        // drop only if it can be reached without an explicit outcome.
+        if self.explicit.is_empty() {return Ok(ExitProof::default())}
+        for (point,way) in self.bare {
+            let mut bypass=false;
+            t.graph.visit([point],Direction::Backward,false,|n| {
+                if bypass || self.explicit.contains_key(&n) {return false;}
+                let before=&t.graph.nodes[n].before;
+                bypass=before.is_empty() || before.iter().any(|&e|t.graph.edges[e].again);
+                !bypass
+            });
+            if bypass {self.explicit.insert(point,(E::None,way));}
+        }
+        let mut proof=ExitProof::default();
+        let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::None))
+            .map(|(&p,(_,way))|(p,*way)).collect::<Vec<_>>();
+        for (n,(outcome,way)) in self.explicit {
+            if matches!(outcome,E::Dropped{..}) {
+                for &(m,other) in &skipped {
+                    let choice=routes.split(way,other).ok_or([n,m])?;
+                    proof.choices.insert((n,m),choice);
+                }
+            }
+            proof.cases.insert(n,outcome);
+        }
+        Ok(proof)
+    }
+}
+
+impl ExitProof {
+    /// As with a stretch between a split and a join, only the visits
+    /// passing through this graph node contribute. Separate branches
+    /// can end at separate nodes even at the very same closing brace.
+    pub fn on(&self,nodes:&BTreeSet<Point>)->rustviz_words::ScopeDrop {
+        use rustviz_words::{NonEmpty,ScopeDrop as E};
+        let mut dropped=None;
+        let mut skipped=None;
+        let mut moved=BTreeSet::new();
+        for (&n,effect) in &self.cases {
+            if !nodes.contains(&n) {continue;}
+            match effect {
+                E::IfPresent(_)=>return effect.clone(),
+                E::Dropped{..}=>dropped=Some((n,effect)),
+                E::None=>skipped=Some(n),
+                E::Moved{lines}=>{skipped.get_or_insert(n);moved.extend(lines.as_slice());}
+            }
+        }
+        if let Some((a,effect))=dropped {
+            return match skipped {
+                Some(b)=>E::IfPresent(self.choices[&(a,b)]),
+                None=>effect.clone(),
+            };
+        }
+        if skipped.is_some_and(|n|matches!(self.cases[&n],E::None)) {return E::None;}
+        NonEmpty::collect(moved).map_or(E::None,|lines|E::Moved{lines})
+    }
+}
+
+impl Table {
+    /// A conditional payload need not be mentioned twice. Where
+    /// several unnamed parts remain they must agree on each checked
+    /// path, not merely both be classified as "sometimes".
+    pub fn common_fate(&self,columns:&BTreeSet<Slot>)->BTreeSet<usize> {
+        let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
+        for (id,c) in self.cleanup.iter().enumerate() {
+            if c.member && !columns.contains(&c.place) && self.vars[c.place].captured.is_none() &&
+                self.vars[c.subject().0].storage!=Storage::Capture {
+                groups.entry((c.at,c.jump)).or_default().push(id);
+            }
+        }
+        let mut joint=BTreeSet::new();
+        for ids in groups.into_values() {
+            let first=&self.cleanup[ids[0]];
+            if ids.len()==1 {
+                joint.insert(ids[0]);
+                continue;
+            }
+            if ids.iter().any(|&id|self.cleanup[id].frequency!=Frequency::Sometimes) {continue;}
+            let slots=ids.iter().map(|&id|self.cleanup[id].place).collect::<Vec<_>>();
+            if self.flow.together(&self.graph,&self.source,&slots,&first.inputs) {
+                joint.extend(ids);
+            }
+        }
+        joint
+    }
+}

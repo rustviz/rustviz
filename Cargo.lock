@@ -1926,6 +1926,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustviz-page"
+version = "0.1.0"
+dependencies = [
+ "handlebars",
+ "rustviz-words",
+ "serde",
+ "serde_json",
+ "unicode-width",
+]
+
+[[package]]
 name = "rustviz-playground"
 version = "0.1.0"
 dependencies = [
@@ -1946,15 +1957,28 @@ version = "2.1.1"
 dependencies = [
  "anyhow",
  "clap",
- "handlebars",
  "log",
  "roxmltree",
  "rustc_plugin",
  "rustc_utils",
+ "rustviz-page",
+ "rustviz-words",
  "serde",
  "serde_json",
  "simplelog",
+ "syn",
  "tempfile",
+]
+
+[[package]]
+name = "rustviz-words"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn",
+ "unicode-ident",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@ resolver = "2"
 
 members = [
   "rustviz-plugin",
+  "rustviz-plugin/words",
+  "rustviz-plugin/page",
   "rustviz-lib",
   "rustviz-cli",
   "rustviz",
