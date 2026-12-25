@@ -203,6 +203,10 @@ pub(super) struct Occurrences {
     /// The arm containing that binding determines the domain of
     /// the release on both dots and their arrow.
     pub at_drop:BTreeSet<Key>,
+    /// Settled row of each graph node from `graph_lines::rows`, and
+    /// drawn dot row per `(operand column, point)` (including column beginnings).
+    pub settled:Vec<usize>,
+    pub moved:BTreeMap<(Slot,Point),usize>,
     /// Rows of actual dots by compiler release, after contraction.
     ends:BTreeMap<usize,BTreeSet<ModelRow>>,
     drops:BTreeMap<Point,BTreeSet<ModelRow>>,
@@ -289,11 +293,21 @@ impl Occurrences {
         }
     }
 
+    pub fn row(&self,t:&Table,m:&Taken)->usize {
+        t.graph.id(m.at)
+            .and_then(|n|self.moved.get(&(super::plan::owner(t,m.operand),n)).copied()
+                .or_else(||self.settled.get(n).copied()))
+            .unwrap_or(m.row)
+    }
+
     pub fn placed(&mut self,t:&Table,reason:&Reason,row:ModelRow) {
         match reason.fact {
             Key::End(i)=>{ self.ends.entry(i).or_default().insert(row); }
             Key::Cleanup(i) if t.cleanup[i].frequency!=Frequency::Never=>{
                 self.drops.entry(t.cleanup[i].at).or_default().insert(row);
+            }
+            Key::Access(i) if t.operand(i).op==Operation::Move=>{
+                self.moved.insert((super::plan::owner(t,t.operand(i).slot),reason.at),row.0);
             }
             _=>{}
         }
@@ -439,16 +453,28 @@ impl Occurrences {
                         Key::FieldEnd(i)=>t.cleanup[t.field_ends[i].cleanup].contents_of(end.owner),
                         _=>None,
                     }.map(|v|v.slot);
-                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path,value));
-                    if !matches!(then,ScopeDrop::None) {effect.0=then;effect.3=value;}
+                    let moved=match r.fact {
+                        Key::Cleanup(i)=>{
+                            let c=&t.cleanup[i];
+                            let lost=c.contents_of(end.owner).map_or(&c.lost,|v|&v.moved);
+                            (!lost.is_empty()).then_some(lost.as_slice())
+                        }
+                        Key::FieldEnd(i)=>match &t.field_ends[i].fate {
+                            FieldFate::Moved(m)=>Some(m.as_slice()),
+                            _=>None,
+                        },
+                        _=>None,
+                    };
+                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path,value,moved));
+                    if !matches!(then,ScopeDrop::None) {effect.0=then;effect.3=value;effect.4=moved;}
                 }
                 // Testing a payload can bypass destruction of that
                 // payload. The variable still leaves on this path.
                 here.record(id);
                 occurrences.push((r,step.jump,id));
             }
-            for (key,(then,ended,path,value)) in leaving {
-                exits.get_mut(&key).unwrap().effect.include(step.point,then,ended,path,value);
+            for (key,(then,ended,path,value,moved)) in leaving {
+                exits.get_mut(&key).unwrap().effect.include(step.point,then,ended,path,value,moved);
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
@@ -508,7 +534,7 @@ impl Occurrences {
         if let Fact::Event {may,what,..}=&mut r.data {
             if let Event::Leaves {then,part,noun,..}=what {
                 let exit=&self.exits[&(r.site.fact,jump)];
-                *then=exit.on(nodes);
+                *then=exit.on(t,nodes,|m|self.row(t,m));
                 if let Some(s)=exit.value(nodes) {
                     *part=Some(t.vars[s].name.clone());
                     *noun=super::explain::noun(&t.vars[s]);

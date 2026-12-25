@@ -351,6 +351,10 @@ pub struct Picture {
     pub arrows: Vec<Arrow>,
     pub hidden: Counts,
     pub caller: BTreeMap<usize, Vec<l::Visit>>,
+    #[serde(skip)]
+    pub settled: Vec<usize>,
+    #[serde(skip)]
+    pub moved: BTreeMap<(Slot, Point), usize>,
 }
 
 /// A complete body. Its points are keys into its own calls and source rows.

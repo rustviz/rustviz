@@ -451,7 +451,7 @@ impl Table {
         rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo).or(possible)
     }
 
-    pub fn movement(&self, place:Slot, at:At, lost:&[Taken]) -> Option<Movement> {
+    pub fn movement(&self, place:Slot, at:At, lost:&[Taken], row:impl Fn(&Taken)->usize) -> Option<Movement> {
         if lost.is_empty() {return None}
         let contains=|a:Slot,b:Slot|self.vars[a].key.contains(&self.vars[b].key);
         let partial=lost.iter().all(|m|!contains(m.place,place));
@@ -459,7 +459,7 @@ impl Table {
         if !partial {
             // A move of an owner also takes this place. Test the flag
             // for this place even if one way takes it directly.
-            by_lines.insert(lost.iter().map(|m|m.row).collect(),vec![place]);
+            by_lines.insert(lost.iter().map(&row).collect(),vec![place]);
             let possible=self.flow.can_skip_move(&self.graph,place,at);
             return Some(Movement {possible,partial,by_lines})
         }
@@ -479,17 +479,17 @@ impl Table {
         let possible=certain.is_empty();
         if possible {
             let operands=lost.iter().map(|m|m.operand).collect::<BTreeSet<_>>();
-            by_lines.insert(lost.iter().map(|m|m.row).collect(),operands.into_iter().collect());
+            by_lines.insert(lost.iter().map(&row).collect(),operands.into_iter().collect());
         } else if certain.len()==parts.len() {
             // Rustc may split one written operand into several paths.
             let mut rows=BTreeMap::<_,BTreeSet<_>>::new();
-            for m in lost {rows.entry(m.operand).or_default().insert(m.row);}
+            for m in lost {rows.entry(m.operand).or_default().insert(row(m));}
             for (s,lines) in rows {by_lines.entry(lines).or_default().push(s);}
         } else {
             // A certain loss explains the restriction on every way.
             // Include a move of its parent, but no moves of siblings.
             for s in certain {
-                let rows=lost.iter().filter(|m|contains(m.place,s)).map(|m|m.row).collect();
+                let rows=lost.iter().filter(|m|contains(m.place,s)).map(&row).collect();
                 by_lines.entry(rows).or_default().push(s);
             }
         }

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap,BTreeSet};
 
 /// Sweep the pieces of the *same column*. Split the outside strand
 /// where the common answer changes, keeping all its supporting points.
-pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Section> {
+pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>],row:&impl Fn(&crate::checker::Taken)->usize) -> Vec<Section> {
     if t.vars[s].ty.reference.is_none() {return vec![];}
     let mut edges=BTreeMap::<usize,Vec<(bool,usize,usize)>>::new();
     for (i,p) in d.pieces.iter().enumerate().filter(|(_,p)|strokes::bracketed(p)) {
@@ -36,7 +36,7 @@ pub(super) fn sections(t:&Table,s:Slot,d:&Drawn,lines:&[Vec<Line>]) -> Vec<Secti
                 Stretch::Inside {above,below}
             } else {Stretch::Elsewhere}
         } else {
-            let mut states=points.iter().map(|&at|explain::reference(t,s,at));
+            let mut states=points.iter().map(|&at|explain::reference(t,s,at,row));
             let first=states.next().unwrap();
             let same=states.all(|x|x==first);
             let common=if same {first}

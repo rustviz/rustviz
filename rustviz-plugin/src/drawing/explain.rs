@@ -198,9 +198,9 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
     Some(Status::Reference {what:name(t,s),how,to:name(t,dst)})
 }
 
-pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
+pub(super) fn reference(t:&Table,s:Slot,at:At,row:&impl Fn(&Taken)->usize) -> Status {
     let st=t.state(s,at);
-    if !st.value.whole() {return unavailable(t,s,&st,false,at);}
+    if !st.value.whole() {return unavailable(t,s,&st,false,at,row);}
     resource(t,s,&st,t.graph.point(at))
 }
 
@@ -217,9 +217,9 @@ pub(super) fn rows(t:&Table,lost:&[Taken]) -> Vec<rustviz_words::Row> {
     lost.iter().map(|m|t.printed(m.row).unwrap()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At) -> Status {
+fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At,row:&impl Fn(&Taken)->usize) -> Status {
     let value=state.value;
-    let Some(moved)=t.movement(s,position,&state.lost) else {
+    let Some(moved)=t.movement(s,position,&state.lost,row) else {
         let may=if value.present {
             rustviz_words::Certainty::Possible(t.value_choice(s,&[position]).unwrap())
         } else {rustviz_words::Certainty::Certain};
@@ -236,10 +236,10 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At) -> Statu
         whole:moved.partial.then(||name(t,s)),until_new:until_new && !moved.partial}
 }
 
-pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval) -> Status {
+pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval,row:&impl Fn(&Taken)->usize) -> Status {
     let at=t.graph.point(place);
     let state=&interval.state;
-    if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place);}
+    if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place,row);}
     let group:Vec<_>=interval.group(t).collect();
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];

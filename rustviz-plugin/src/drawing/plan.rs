@@ -394,7 +394,7 @@ impl Plan {
         self.gaps.borrow_mut().entry((c,at,ModelRow(row))).or_insert_with(|| {
             let s=self.slots[c];
             let interval=t.interval(s,at,&self.intervals[c]);
-            GapAnswer {status:explain::edge(t,s,at,ways.deadline(t,ModelRow(row),&interval),&interval),
+            GapAnswer {status:explain::edge(t,s,at,ways.deadline(t,ModelRow(row),&interval),&interval,&|m|ways.row(t,m)),
                 loans:interval.group(t).map(|l|l.loan).collect()}
         }).clone()
     }
@@ -573,7 +573,7 @@ impl Plan {
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);
         }
-        let strand=super::strands::sections(t,s,&d,&lines);
+        let strand=super::strands::sections(t,s,&d,&lines,&|m|ways.row(t,m));
         Shown {slot:s,header,drawn:d,dots,lines,strand}
     }
 
@@ -636,7 +636,8 @@ impl Plan {
         ways.column(t,&groups,&results,None)?;
         record(&groups);
 
-        let (drawn,caller)=l::project(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>(),pass);
+        let (drawn,caller,settled)=l::project(&self.graph,&results.iter().map(|r|r.at).collect::<Vec<_>>(),pass);
+        ways.settled=settled;
         ways.locate_receipts(t);
         for (c,d) in drawn.iter().enumerate() {
             for dot in &d.dots {
@@ -726,6 +727,6 @@ impl Plan {
                 arrows.push(Arrow {from,to,what,at,via:vec![via],mark});
             }
         }
-        Ok(Picture {columns,arrows,caller,hidden:self.hidden.counts.clone()})
+        Ok(Picture {columns,arrows,caller,hidden:self.hidden.counts.clone(),settled:ways.settled,moved:ways.moved})
     }
 }

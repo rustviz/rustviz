@@ -1734,7 +1734,7 @@ fn a_variant_without_the_payload_can_skip_each_of_two_moves() {
                 if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[3]);
                     let state=t.state(col.slot,line.point());
-                    assert!(t.movement(col.slot,line.point(),&state.lost).unwrap().possible && may.possible());
+                    assert!(t.movement(col.slot,line.point(),&state.lost,|m|m.row).unwrap().possible && may.possible());
                     fields.insert(col.slot);
                 }
             }
@@ -1755,7 +1755,7 @@ fn moving_a_parent_on_one_way_and_the_field_on_the_other_always_moves_the_field(
             for line in col.lines.iter().flatten() {
                 if let Stretch::Here(State::Moved{may,first:rustviz_words::MovedParts{lines,..},..})=&line.stretch {
                     if lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>()!=[12,13] {continue}
-                    assert!(!t.movement(col.slot,line.point(),&t.state(col.slot,line.point()).lost).unwrap().possible && !may.possible());
+                    assert!(!t.movement(col.slot,line.point(),&t.state(col.slot,line.point()).lost,|m|m.row).unwrap().possible && !may.possible());
                     count+=1;
                 }
             }
@@ -4544,4 +4544,76 @@ fn struct_update_moves_use_the_base_row_and_piece() {
                 "{fixture} missing {needle:?} on uninit line");
         });
     }
+}
+
+#[test]
+fn settled_rows_keep_move_text_dots_and_step_order_in_sync() {
+    use rustviz_words::{Event, Fact, ScopeDrop, State as WordState, Stretch};
+    // Every multi-line move settles no higher than its operands, and any
+    // "moved on L.." text reads that exact settled row.
+    for (fixture, body, expected_row) in [
+        ("aggregate_reborrow_1657", "multiline", 61),
+        ("staged_residual_drop_1911", "replaced", 48),
+        ("staged_residual_drop_1911", "maybe_replaced", 57),
+        ("staged_residual_drop_1911", "residual_operand", 66),
+        ("inline/temporary_receipts_staging_preserves_each_row_of_a_multiline_tuple", "run", 5),
+        ("destructure_assign_literal_temp_1387", "d5", 47),
+        ("let_tuple_wild_branch_1011", "wild_match", 15),
+        ("loop_break_destructure_init_1396", "f5", 59),
+    ] {
+        in_body(fixture, body, move |t| {
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let move_rows: Vec<_> = pic.columns.iter()
+                .filter(|c| t.vars[c.slot].temporary())
+                .flat_map(|c| c.dots.iter().zip(&c.drawn.dots))
+                .filter(|(m, _)| m.text().words().contains("moves into"))
+                .map(|(_, d)| d.row)
+                .collect();
+            assert!(move_rows.contains(&expected_row),
+                "{fixture}::{body} temp move rows {move_rows:?}, expected L{expected_row}");
+            // Every "moved on L.." on a temporary column agrees with its move dot row.
+            for col in pic.columns.iter().filter(|c| t.vars[c.slot].temporary()) {
+                for mark in &col.dots {
+                    for cause in &mark.causes {
+                        if let Fact::Event { what: Event::Leaves { then: ScopeDrop::Moved { lines }, .. }, .. } = &cause.data {
+                            for line in lines.as_slice() {
+                                assert!(move_rows.contains(&line.number().get()),
+                                    "{fixture}::{body} ScopeDrop::Moved cites L{}, move dots at {move_rows:?}", line.number());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+    // Guarded arm moves settle on the guard row (L5), and "moved on L.." text
+    // on both lines and scope-end dots agrees with that drawn move dot row.
+    in_body("inline/review_guards_a_renamed_binding_keeps_the_stored_value", "f", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let a = var(t, "a");
+        let col = pic.columns.iter().find(|c| c.slot == a).unwrap();
+        let move_rows: Vec<_> = col.dots.iter().zip(&col.drawn.dots)
+            .filter(|(m, _)| m.text().words().contains("moves into"))
+            .map(|(_, d)| d.row)
+            .collect();
+        assert_eq!(move_rows, vec![5, 9]);
+        for line in col.lines.iter().flatten() {
+            if let Stretch::Here(WordState::Moved { first, .. }) = &line.stretch {
+                assert!(first.lines.as_slice().iter().all(|r| r.number().get() == 5 || r.number().get() == 9),
+                    "expected moved lines in {{5, 9}}, got {:?}", first.lines);
+            }
+        }
+    });
+    // Pre-RHS evaluation of `val` in `val += match item { ... }` stays on L4,
+    // not pushed down to the closing `};` on L7.
+    in_body("inline/slot_loans_a_comparison_call_in_a_loop_guard_keeps_both_exits", "run", |t| {
+        let pic = crate::drawing::project(t).draw(t).unwrap();
+        let val = var(t, "val");
+        let col = pic.columns.iter().find(|c| c.slot == val).unwrap();
+        let borrow_rows: Vec<_> = col.dots.iter().zip(&col.drawn.dots)
+            .filter(|(m, _)| m.text().words().contains("borrows val mutably"))
+            .map(|(_, d)| d.row)
+            .collect();
+        assert_eq!(borrow_rows, vec![4]);
+    });
 }

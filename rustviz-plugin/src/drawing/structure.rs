@@ -133,7 +133,11 @@ impl Audit {
                         let interval=t.interval(s,m.point(),&p.intervals[c]);
                         let raw=&interval.state;
                         if let State::Moved{first,also,whole,may,..}=state {
-                            let agrees=t.movement(s,m.point(),&raw.lost).is_some_and(|loss| {
+                            let settled=|m:&Taken|t.graph.id(m.at)
+                                .and_then(|n|picture.moved.get(&(super::plan::owner(t,m.operand),n)).copied()
+                                    .or_else(||picture.settled.get(n).copied()))
+                                .unwrap_or(m.row);
+                            let agrees=t.movement(s,m.point(),&raw.lost,settled).is_some_and(|loss| {
                                 expected=loss.by_lines.len();
                                 loss.partial==whole.is_some() && loss.possible==may.possible() &&
                                     expected==1+also.len() && std::iter::once(first).chain(also)

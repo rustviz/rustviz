@@ -580,19 +580,22 @@ pub(crate) struct ExitEffect {
     explicit:BTreeMap<Point,(rustviz_words::ScopeDrop,Trail)>,
     bare:Vec<(Point,Trail)>,
     values:BTreeMap<Point,Slot>,
+    moved:BTreeMap<Point,Vec<Taken>>,
 }
 
 #[derive(Clone,Default)]
 pub(crate) struct ExitProof {
     cases:BTreeMap<Point,rustviz_words::ScopeDrop>,
     values:BTreeMap<Point,Slot>,
+    moved:BTreeMap<Point,Vec<Taken>>,
     choices:BTreeMap<(Point,Point),rustviz_words::Fork>,
 }
 
 impl ExitEffect {
-    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail,value:Option<Slot>) {
+    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail,value:Option<Slot>,moved:Option<&[Taken]>) {
         if !matches!(effect,rustviz_words::ScopeDrop::None) {
             if let Some(s)=value {self.values.insert(point,s);}
+            if let Some(lost)=moved {self.moved.insert(point,lost.to_vec());}
             self.explicit.insert(point,(effect.clone(),way));
         } else if !already_ended {self.bare.push((point,way));}
     }
@@ -613,7 +616,7 @@ impl ExitEffect {
             });
             if bypass {self.explicit.insert(point,(E::None,way));}
         }
-        let mut proof=ExitProof {values:self.values,..Default::default()};
+        let mut proof=ExitProof {values:self.values,moved:self.moved,..Default::default()};
         let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::Partial{..}|E::None))
             .map(|(&p,(_,way))|(p,*way)).collect::<Vec<_>>();
         for (n,(outcome,way)) in self.explicit {
@@ -642,7 +645,7 @@ impl ExitProof {
     /// As with a stretch between a split and a join, only the visits
     /// passing through this graph node contribute. Separate branches
     /// can end at separate nodes even at the very same closing brace.
-    pub fn on(&self,nodes:&BTreeSet<Point>)->rustviz_words::ScopeDrop {
+    pub fn on(&self,t:&Table,nodes:&BTreeSet<Point>,row:impl Fn(&Taken)->usize)->rustviz_words::ScopeDrop {
         use rustviz_words::{NonEmpty,ScopeDrop as E};
         let mut dropped=None;
         let mut skipped=None;
@@ -657,7 +660,11 @@ impl ExitProof {
                 E::Moved{lines}|E::Partial{lines}=>{
                     skipped.get_or_insert(n);
                     partial |= matches!(effect,E::Partial{..});
-                    moved.extend(lines.as_slice());
+                    if let Some(lost)=self.moved.get(&n) {
+                        moved.extend(lost.iter().map(|m|t.printed(row(m)).unwrap()));
+                    } else {
+                        moved.extend(lines.as_slice());
+                    }
                 }
             }
         }

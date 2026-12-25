@@ -894,10 +894,11 @@ fn column(g: &Graph, u: &Unrolled, common: &Common, group: &[usize], row: &[usiz
 }
 
 pub fn draw(g: &Graph, results:&[usize]) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
-    project(g,results,super::rows::pass(g))
+    let (columns, caller, _) = project(g,results,super::rows::pass(g));
+    (columns, caller)
 }
 
-pub fn project(g:&Graph,results:&[usize],pass:super::rows::Pass) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>) {
+pub fn project(g:&Graph,results:&[usize],pass:super::rows::Pass) -> (Vec<Drawn>,BTreeMap<usize,Vec<Visit>>,Vec<usize>) {
     let mut u = super::rows::from_pass(g,pass);
     // The state a function starts with comes in from above its first row.
     let first = g.source.first().map_or(1, |s| s.0);
@@ -944,7 +945,13 @@ pub fn project(g:&Graph,results:&[usize],pass:super::rows::Pass) -> (Vec<Drawn>,
             column(g, &u, &common, &group, &row, &c)
         }
     }).collect();
-    (columns,caller)
+    let mut settled: Vec<usize> = g.nodes.iter().map(|n| n.row).collect();
+    for (i, &(node, jump)) in u.nodes.iter().enumerate() {
+        if !u.copies.contains(&i) && jump.is_none() {
+            settled[node] = row[i];
+        }
+    }
+    (columns,caller,settled)
 }
 
 /// Whether a path only waits between two rows it runs code on, one after the
