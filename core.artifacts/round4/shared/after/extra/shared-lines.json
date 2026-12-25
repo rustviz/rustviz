@@ -1,0 +1,12 @@
+{
+ "counts": {
+  "same interval": 3,
+  "certain": 1,
+  "programs": 1
+ },
+ "damage": {
+  "no shared origin": 1
+ },
+ "errors": [],
+ "routes": {}
+}

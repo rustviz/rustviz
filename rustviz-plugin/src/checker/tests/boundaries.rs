@@ -3845,3 +3845,139 @@ fn a_fresh_address_of_one_static_keeps_the_name_of_the_item() {
         assert_eq!(items.iter().map(|v|v.name.text.as_str()).collect::<BTreeSet<_>>(),BTreeSet::from(["VALUE","VALUE₂"]));
     });
 }
+
+fn lending_at(t:&Table,label:&str,row:usize)->Option<rustviz_words::Lending> {
+    use rustviz_words::{State,Stretch};
+    let pic=crate::drawing::project(t).draw(t).unwrap();
+    let col=pic.columns.iter().find(|c|t.vars[c.slot].name.text==label).expect(label);
+    let gap=col.lines.iter().flatten().find(|l|l.site.row==row && matches!(l.stretch,Stretch::Here(_)))
+        .unwrap_or_else(||panic!("{label} before L{row}"));
+    match &gap.stretch {
+        Stretch::Here(State::Lent(detail))=>{
+            let st=t.state(col.slot,gap.point());
+            assert!(st.shared.is_some() && st.limits.is_empty());
+            assert!(st.readable && !st.writable && !st.assignable);
+            assert_eq!(detail.loan,rustviz_words::Loan::record(t.vars[col.slot].name.clone(),How::Shared,None));
+            assert!(detail.line.is_none());
+            Some(detail.clone())
+        }
+        Stretch::Here(State::Held{..})=>None,
+        _=>panic!("{gap:?}"),
+    }
+}
+
+#[test]
+fn the_live_holder_of_a_static_named_on_both_columns() {
+    with("identity_static_columns",|t| {
+        for (s,h,row) in [("VALUE","reference",5),("VALUE₂","reference₂",10)] {
+            let loan=lending_at(t,s,row).unwrap();
+            assert!(!loan.may.possible());
+            assert_eq!(loan.by.as_slice()[0].0.text,h);
+            assert!(lending_at(t,s,row+1).is_none());
+        }
+    });
+    with("rare/static_addresses",|t| {
+        let loan=lending_at(t,"COUNT",8).unwrap();
+        assert_eq!(loan.by.as_slice()[0].0.text,"b");
+        assert!(lending_at(t,"COUNT",7).is_none());
+    });
+    with("ref_static_lender_mut",|t| {
+        assert!(lending_at(t,"COUNTER",9).is_none());
+    });
+}
+
+#[test]
+fn a_call_carries_the_static_only_on_ways_that_reached_the_borrow() {
+    let base="inline/geometry_routes_invalidated_conditional_or_independent_holder";
+    for (suffix,possible) in [("",false),("_2",true),("_3",false)] {
+        in_body(&format!("{base}{suffix}"),"run",move |t| {
+            let loan=lending_at(t,"DATA",4).unwrap();
+            assert_eq!(loan.by.as_slice()[0].0.text,"choice");
+            assert_eq!(loan.may.possible(),possible);
+            if let Some(choice)=loan.may.witness() {
+                assert_eq!(choice.kind,rustviz_words::ForkKind::If);
+                assert_ne!(choice.along[0],choice.along[1]);
+            }
+            assert!(lending_at(t,"DATA",7).is_none());
+        });
+    }
+}
+
+#[test]
+fn reborrowing_a_shared_field_follows_the_current_holder_across_a_join() {
+    in_body("p4_direct_holders","caller_reaches_join",|t| {
+        for (row,possible) in [(122,true),(124,false)] {
+            let loan=lending_at(t,"pair.0",row).unwrap();
+            assert_eq!(loan.by.as_slice()[0].0.text,"r");
+            assert_eq!(loan.may.possible(),possible);
+            assert!(lending_at(t,"pair.0",row+1).is_none());
+        }
+    });
+}
+
+#[test]
+fn a_mention_can_keep_the_reference_live_without_a_read() {
+    in_body("inline/tooltip_static_pointer_and_reborrow_identify_the_static","f",|t| {
+        let holder=var(t,"r");
+        let at=t.steps.iter().position(|a|a.uses.iter().any(|u|
+            u.op==Operation::Mention && t.vars[u.slot].root()==holder)).unwrap();
+        assert!(t.live(holder,at));
+        let loan=lending_at(t,"GLOBAL",5).unwrap();
+        assert!(!loan.may.possible());
+        assert_eq!(loan.by.as_slice()[0].0.text,"r");
+    });
+}
+
+#[test]
+fn the_closures_shared_capture_and_its_inner_reborrow_coexist() {
+    for (name,outer,inner,row) in [
+        ("learner/closures_make_closures","currency","currency₂",5),
+        ("learner/threads_scope_move_in_loop","greeting","greeting₂",9),
+    ] {
+        in_body(name,"main::{closure#0}",move |t| {
+            let before=lending_at(t,outer,row-1).unwrap();
+            assert_eq!(before.by.as_slice().len(),1);
+            let both=lending_at(t,outer,row).unwrap();
+            assert!(!both.may.possible());
+            assert_eq!(both.by.as_slice().len(),2);
+            assert_eq!(both.by.as_slice()[0],before.by.as_slice()[0]);
+            assert_eq!(both.by.as_slice()[1].0.text,inner);
+        });
+    }
+}
+
+#[test]
+fn projected_iterator_item_and_optional_holder_have_different_certainty() {
+    in_body("shapes/v13_s39_big150","Store::cheapest",|t| {
+        let current=lending_at(t,"self.items",44).unwrap();
+        assert_eq!(current.by.as_slice()[0].0.text,"item");
+        assert!(!current.may.possible());
+        let last=lending_at(t,"self.items",49).unwrap();
+        assert_eq!(last.by.as_slice()[0].0.text,"best");
+        let choice=last.may.witness().unwrap();
+        assert_eq!(choice.kind,rustviz_words::ForkKind::For);
+        assert_ne!(choice.along[0],choice.along[1]);
+    });
+}
+
+#[test]
+fn only_the_projected_field_contributes_its_lenders() {
+    for (body,row,by,places,possible) in [
+        ("optional_first",10,"choice",&["DATA"][..],true),
+        ("different_siblings",18,"choice",&["DATA","OTHER"][..],true),
+        ("nested",25,"r",&["DATA"][..],true),
+        ("always_second",32,"r",&["DATA"][..],false),
+    ] {
+        in_body("../../core.artifacts/round4/shared/projections/products",body,move |t| {
+            for &place in places {
+                let loan=lending_at(t,place,row).unwrap();
+                assert_eq!(loan.by.as_slice()[0].0.text,by);
+                assert_eq!(loan.may.possible(),possible);
+                if let Some(f)=loan.may.witness() {
+                    assert_eq!(f.kind,rustviz_words::ForkKind::If);
+                    assert_ne!(f.along[0],f.along[1]);
+                }
+            }
+        });
+    }
+}

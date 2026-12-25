@@ -509,6 +509,24 @@ impl Table {
         })
     }
 
+    /// Show uncertainty only with two actual paths to the same holder.
+    /// BorrowSet bits cannot distinguish an untracked shared origin.
+    pub(super) fn shared_choice(&self,at:At,by:Slot,lender:Slot)->Option<rustviz_words::Fork> {
+        let key=&self.vars[by].key;
+        let choose=|at,key:&PlaceId|self.witness(&[at],|_,out| {
+            let Some(out)=out else {return (true,true)};
+            let Some(n)=out.point else {return (false,false)};
+            let history=self.reaching.after(n);
+            let present=history.contents(key).any(|r|r.current && r.invalidated.is_none() &&
+                self.borrows[r.loan].shared_lender(&self.vars)==Some(lender));
+            (present,!history.required(key,lender))
+        });
+        choose(at,key).or_else(|| {
+            let (n,src)=self.reaching.get(&self.graph,at).prior(key,lender)?;
+            choose(At::Before(n),src)
+        })
+    }
+
     pub fn loan_choice(&self,at:At,id:usize)->Option<rustviz_words::Fork> {
         self.witness(&[at],|_,out| {
             let Some(out)=out else {return (true,true);};

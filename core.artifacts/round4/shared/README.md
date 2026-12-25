@@ -58,3 +58,41 @@ Rustc puts the local for `r` at `Mid(bb0[9])` in [its use facts](before/var_used
 In the [four product controls](projections/products.rs), a tuple contains an optional and an unconditional copy of the same reference. The [independent replay](../../tools/shared_products.py) follows the operands and tuple indices separately on every path. It reconstructs the projected value of each holder. An [intermediate build](projections/earlier.json) called four borrows certain, using the other field's input. The [revised build](projections/after.json) agrees with all 21 observations, including all four conditional ones. Projecting the definite field still gives a definite result. These two builds are recorded separately from the comparison against the last committed page.
 
 [The interval check](../../tools/shared_lines.py) pairs the before and after states at the same body, place, gap, source span, point and entrance. It checks the reason, claim and visible words. It starts from the raw shared reference operand and propagates dependence through assignments and calls, including two-phase receivers. A call's result can depend on its inputs without identifying the address it returns. The check finds a later use before replacement, asking rustc for its liveness facts if there is no read event. For each conditional restriction it also follows unmerged paths through opposite sides of the cited fork. Changing a definite holder to an optional one changes the answer even if both paths reach the same bit in the region solution.
+
+## Showing the live holder
+
+The checker already labels origins for shared references that have no local entry in rustc's conflict set. The new question is which of those origins reaches a live binding and still refers to the place named on this column. The reference history now records which lender reaches each precise storage path on every input. A copy carries the evidence for its own component. At a join the common evidence is the intersection. A conditional claim needs a real pair of paths with opposite answers. This works even when a copied field reaches its new holder after the join.
+
+For a [direct call](after/pic-1.png), the result depends on `DATA` on every path. For a [conditional call](after/pic-2.png), only one arm uses `DATA`. [Two borrows of one static](after/control-1.png) still give a definite answer. The [closure](after/wide-0.png) keeps its earlier shared capture and now also names the local that reborrows it. In the [iterator](after/pic-6.png) the current item depends on the borrowed field. The [eventual best item](after/wide-2.png) is optional. In the [mutable static control](after/capture-3.png) the borrow mark is present but the line still describes only the value.
+
+The restriction is already true of these read-only places. The change supplies a borrower without creating a new local conflict or inferring the address returned by a function. In particular, a compile-time dependence of `Option<&T>` on an input says nothing about whether the function returns `Some` at run time.
+
+### What changed
+
+| Set | Earlier marks | Identical | Removed | Added | Changed pair | Now | Pages changed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [4,706 main](after/mark-pairs.json) | 582,842 | 582,759 | 78 | 204 | 5 | 582,968 | 50 |
+| [73 additional](after/extra/mark-pairs.json) | 9,053 | 9,052 | 1 | 3 | 0 | 9,055 | 1 |
+| [14 reported](after/focus/mark-pairs.json) | 3,789 | 3,765 | 23 | 64 | 1 | 3,830 | 13 |
+| [Four controls](after/examples/mark-pairs.json) | 928 | 903 | 25 | 86 | 0 | 989 | 3 |
+
+All four sets drew without an error. The only mark changes were strokes. Splitting a stroke can add several shorter marks. [The comparison by interval](after/shared-lines.json) finds 86 definite and eight conditional changes on the main pages, one definite change on the additional pages and 28 definite and 13 conditional changes on the controls. The 14 reported pages are a subset of the main set. They have 25 definite and six conditional changes. Eight unchanged main states switched lanes. The comparison also accounts for 16 old and 43 new route segments inside expressions and on the other branch. It rejected all 110 changes to the main evidence, one additional change and 67 changes in the controls. [The records](after/shared-records.json.gz) give the site, borrower, later use and two paths for each “may”.
+
+The [cross-column reader](after/neighbours.json) dropped from 599 findings on 300 main pages to 583 on 286. **One silent lender remains**, the mutable static. It previously found 17 on 15 pages. It found no silent lender on the additional set, down one, and the two mutable statics on the controls, down 25. The other rules have the same findings.
+
+### Strict results
+
+[The raw judge](after/truth-all.json) now has 312,400 confirmations on 4,705 pages, 12,655 contradictions on 2,789 and 2,392 undecided questions on 975. Those are increases of 83, 52 and 41. It still has 842 unread fragments and one unchecked input, `no_crash/type_names_itself`. All 12,655 contradictions [replayed](after/trace-replay.json). The matched count is 10,866 on 2,363 pages. The frozen count is 10,266 on 2,214. The [six-rule review](after/review6.json) gives 8,731 on 2,006, and the [ninth review](after/review9.json) gives 5,870 on 1,626. The 52 extra objections survive both reviews. All 27,719 planted errors were detected.
+
+Of the [52 new objections](after/strict-changes.json), 50 concern the read-only restriction and two concern other possible holders. The judge distinguishes refusal due to a local conflict from refusal due to immutability. It reports that a field can be changed even as it records rustc's refusal of the inserted mutable borrow. The sentence says which operations are allowed. It makes no claim that there is a local conflict.
+
+The [insertion check](../../tools/shared_review.py) tied all 94 main intervals to exact compiler points. Shadowing at two captures (`currency` and `greeting`) left 92 places where the visible name suffices for a source probe. [Rustc accepted all 92 shared borrows and refused all 92 mutable borrows](after/shared-review.json). The latter gave E0596 alone in 81 cases, E0596 and E0502 in six and E0502 alone in five. Nine closure cases gave multiple diagnostics and failed the initial single-diagnostic check. The check retains every diagnostic and locates the inserted operation by its span. All 50 disputed intervals, including the two with extra holders, gave a single E0596.
+
+The browser reached [2,188 groups](after/focus.browser.json) and [579 on controls](after/examples.browser.json) without a failure. All 253 active plugin, 55 page and 19 words tests passed, with three ignored. The occurrence check found no error in 903 main and 36 additional replacements. The reverse drop comparison still accounts for 13,231 of 14,001 main and 236 of 272 additional records.
+
+### Limits
+
+A certain borrower takes precedence over a merely possible extra borrower. The agreed form has one certainty for the whole list. In `Store::cheapest` before line 44, `item` is certain and `best` may still be empty. In `inline/map_group_by_city`, the reference held by `names` comes from the call to `or_default`. A key may also be kept in `by_city`. The latter would require proving which references a call stores through its mutable receiver. These two omissions remain recorded. Separately, a holder of a value containing references can still list both possible lenders on a single line when the two lender columns correctly say “may”. I have asked about that wording.
+
+
+In [the wildcard case](after/wild-0.png), rustc records a place mention at `let _ = r.0`. Changing the lender before that mention gives E0506. The line on the lender is justified, but the holder has no visible stroke at the mention. This remains a drawing discrepancy.

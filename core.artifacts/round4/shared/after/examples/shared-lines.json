@@ -1,0 +1,15 @@
+{
+ "counts": {
+  "same interval": 61,
+  "certain": 28,
+  "possible": 13,
+  "programs": 3
+ },
+ "damage": {
+  "no shared origin": 41,
+  "same way twice": 13,
+  "unconditional on opposite ways": 13
+ },
+ "errors": [],
+ "routes": {}
+}

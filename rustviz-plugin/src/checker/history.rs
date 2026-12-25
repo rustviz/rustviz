@@ -68,6 +68,16 @@ impl<T: Ord + Clone> ByLocal<T> {
     }
 }
 
+/// Evidence common to every incoming way for a stored reference.
+/// A copy can cross a join long after the choice of lender. Preserve
+/// the precise input to that copy for the two-way proof in dataflow.
+#[derive(Clone, PartialEq, Eq)]
+enum Presence {
+    Certain,
+    Input(Point,PlaceId),
+}
+type Origins=BTreeMap<(PlaceId,Slot),Presence>;
+
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(crate) struct History {
     references: ByLocal<Stored>,
@@ -75,12 +85,49 @@ pub(crate) struct History {
     /// This also covers loans that rustc tracks only in the type of
     /// an opaque collection or a call result.
     through: ByLocal<usize>,
+    /// Which shared origins reach the same storage on *every* incoming
+    /// way. A union of reaching stores cannot distinguish Some(&x) from
+    /// a choice between Some(&x) and None. None here is unvisited top.
+    shared: Option<Rc<Origins>>,
 }
 
 impl History {
     fn join(&mut self, other: &Self) {
         self.references.join(&other.references);
         self.through.join(&other.through);
+        if let Some(incoming)=&other.shared {
+            if let Some(ours)=&mut self.shared {
+                if !Rc::ptr_eq(ours,incoming) && !ours.is_empty() {
+                    Rc::make_mut(ours).retain(|pair,proof|incoming.get(pair)==Some(proof));
+                }
+            } else {self.shared=other.shared.clone();}
+        }
+    }
+
+    pub(super) fn required(&self, holder:&PlaceId, lender:Slot)->bool {
+        self.shared.as_ref().is_some_and(|set|
+            set.iter().any(|((key,s),v)|*s==lender && holder.contains(key) && *v==Presence::Certain))
+    }
+
+    pub(super) fn prior(&self,holder:&PlaceId,lender:Slot)->Option<(Point,&PlaceId)> {
+        self.shared.as_ref()?.iter().find_map(|((key,s),v)| match v {
+            Presence::Input(n,src) if *s==lender && holder.contains(key)=>Some((*n,src)),
+            _=>None,
+        })
+    }
+
+    fn carries(&self, src:&PlaceId, lender:Slot, loan:usize)->bool {
+        let Some(shared)=&self.shared else {return false};
+        if shared.is_empty() {return false}
+        self.references.get(src.local).into_iter().flatten().any(|old| {
+            if old.loan!=loan || !old.current || old.invalidated.is_some() {return false}
+            // An opaque call has a region on the result as a whole.
+            // Project it only if rustc ties this particular store to
+            // the same incoming loan. Never infer a pointee from it.
+            (src.contains(&old.in_place) ||
+                old.call.is_some() && old.in_place.contains(src)) &&
+                shared.get(&(old.in_place.clone(),lender))==Some(&Presence::Certain)
+        })
     }
 
     pub fn contents<'a>(&'a self, key: &'a PlaceId) -> impl Iterator<Item=&'a Stored> {
@@ -99,6 +146,11 @@ impl History {
 
     fn clear(&mut self, key: &PlaceId) {
         self.references.remove(key.local, |r| key.contains(&r.in_place));
+        if let Some(set)=&mut self.shared {
+            if set.keys().any(|(k,_)|key.contains(k)) {
+                Rc::make_mut(set).retain(|(k,_),_|!key.contains(k));
+            }
+        }
     }
 
     fn change(h: &mut Rc<Self>, test: impl Fn(&Stored)->bool, change: impl Fn(&mut Stored)) {
@@ -118,6 +170,8 @@ pub(crate) struct Reaching {
     joined:BTreeMap<GapId,History>,
 }
 impl Reaching {
+    pub(super) fn after(&self,n:Point)->&History {&self.left[n]}
+
     pub fn get(&self, graph: &Graph, at: At) -> &History {
         match at {
             At::Before(n) => &self.entered[n],
@@ -175,6 +229,9 @@ impl Transfers<'_> {
         let retired=|id:&usize|through(self.lender(*id));
         if h.through.get(base.local).is_some_and(|ids|ids.iter().any(retired)) {
             Rc::make_mut(h).through.remove(base.local,retired);
+            if let Some(set)=&mut Rc::make_mut(h).shared {
+                Rc::make_mut(set).retain(|(_,s),_|!through(&self.vars[*s].key));
+            }
             History::change(h,|r|r.current && retired(&r.loan),|r| {
                 r.current=false;
                 if r.points_to.is_some_and(|p|through(&self.vars[p].key)) {r.points_to=None;}
@@ -183,12 +240,16 @@ impl Transfers<'_> {
     }
 
     /// The inputs are read before any of them is moved or overwritten.
-    fn received(&self, h: &History, n: Point, dst: &PlaceId) -> Vec<Stored> {
+    fn received(&self, h: &History, n: Point, dst: &PlaceId) -> (Vec<Stored>,Origins) {
+        let mut origins=Origins::new();
         let step = &self.steps[n];
         let mut result = Vec::new();
         if let Some(id) = step.loan.or(step.constant) {
             let l = &self.loans[id];
             if l.how.is_some() {
+                if let Some(s)=l.shared_lender(self.vars) {
+                    origins.insert((dst.clone(),s),Presence::Certain);
+                }
                 let points_to = (l.source == Source::Reference)
                     .then(|| self.slots.get(&self.address(h, l.place)).copied()).flatten();
                 result.push(Stored { in_place: dst.clone(), loan: id, call:None, definition:true, points_to, invalidated: None, detached: false, current:true });
@@ -200,6 +261,16 @@ impl Transfers<'_> {
                     let mut path = dst.clone();
                     if let Some(parts) = step.components.get(i) { path.projection.extend_from_slice(parts); }
                     path.projection.extend_from_slice(&held.in_place.projection[src.projection.len()..]);
+                    // Only this input initializes this field. A sibling
+                    // holding the same loan can have different certainty.
+                    if let Some(s)=self.loans[held.loan].shared_lender(self.vars) {
+                        if held.current && held.invalidated.is_none() {
+                            let old=&held.in_place;
+                            let proof=h.shared.as_ref().and_then(|m|m.get(&(old.clone(),s)))
+                                .cloned().unwrap_or_else(||Presence::Input(n,old.clone()));
+                            origins.insert((path.clone(),s),proof);
+                        }
+                    }
                     result.push(Stored { in_place: path, ..held.clone() });
                 }
             }
@@ -207,12 +278,26 @@ impl Transfers<'_> {
         if step.call.is_some() || step.loan.is_some() || result.is_empty() {
             for &id in &self.rel.assigned[n] {
                 if !result.iter().any(|s| s.loan == id) {
+                    let current=self.named(h,id);
+                    if let Some(s)=self.loans[id].shared_lender(self.vars) {
+                        // A reborrow reads the reference, even when its
+                        // address can be resolved to the original lender.
+                        if current && step.inputs().any(|u| {
+                            let v=&self.vars[u.slot];
+                            let slot=if u.op==Operation::Borrow && v.key.projection.first()==Some(&Part::Deref) {
+                                v.root()
+                            } else {u.slot};
+                            h.carries(&self.address(h,slot),s,id)
+                        }) {
+                            origins.insert((dst.clone(),s),Presence::Certain);
+                        }
+                    }
                     result.push(Stored { in_place: dst.clone(), loan: id, call:step.call.as_ref().map(|_|n), definition:step.loan.is_none(), points_to: None,
-                        invalidated: None, detached: false, current:self.named(h,id) });
+                        invalidated: None, detached: false, current });
                 }
             }
         }
-        result
+        (result,origins)
     }
 
     fn apply(&self, n: Point, h: &mut Rc<History>) {
@@ -240,9 +325,12 @@ impl Transfers<'_> {
                 h.clear(&self.vars[u.slot].key);
             }
         }
-        if let (Some(dst), Some(writes)) = (dst, writes) {
+        if let (Some(dst), Some((writes,shared))) = (dst, writes) {
             let h = Rc::make_mut(h);
             h.clear(&dst);
+            if !shared.is_empty() {
+                if let Some(set)=&mut h.shared {Rc::make_mut(set).extend(shared);}
+            }
             if !writes.is_empty() { h.references.write(dst.local).extend(writes); }
         }
         if let Some(id)=a.loan {
@@ -271,7 +359,7 @@ impl Transfers<'_> {
 pub(super) fn analyze(g: &Graph, vars: &[Variable], steps: &[Step], loans: &[Borrow], rel: &Relations, ops:&Operations) -> Reaching {
     let tr = Transfers { vars, steps, loans, rel, slots: vars.iter().enumerate().map(|(s, v)| (&v.key,s)).collect() };
     let mut entered = vec![Rc::new(History::default()); g.nodes.len()];
-    let mut start = History::default();
+    let mut start = History { shared:Some(Rc::default()), ..Default::default() };
     for l in loans.iter().filter(|l| l.source == Source::Parameter) {
         start.references.write(vars[l.into].key.local).insert(Stored {
             in_place: vars[l.into].key.clone(), loan: l.id, call:None, definition:true, points_to: None, invalidated: None, detached: false, current:true,

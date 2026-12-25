@@ -1,0 +1,346 @@
+[
+ {
+  "setup": "let r = &mut n;",
+  "insert": "let _copy = n;",
+  "use": "use_mut(r);",
+  "expected": "E0503",
+  "agreed": true,
+  "errors": [
+   [
+    "E0503",
+    "cannot use `n` because it was mutably borrowed",
+    [
+     [
+      284,
+      285,
+      "use of borrowed `n`"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &n;",
+  "insert": "n = 1;",
+  "use": "use_ref(r);",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `n` because it is borrowed",
+    [
+     [
+      268,
+      273,
+      "`n` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &mut q.left;",
+  "insert": "let _copy = q.left;",
+  "use": "use_mut(r);",
+  "expected": "E0503",
+  "agreed": true,
+  "errors": [
+   [
+    "E0503",
+    "cannot use `q.left` because it was mutably borrowed",
+    [
+     [
+      289,
+      295,
+      "use of borrowed `q.left`"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &q.left;",
+  "insert": "q.left = 1;",
+  "use": "use_ref(r);",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      273,
+      283,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &p.left;",
+  "insert": "p.left = 1;",
+  "use": "use_ref(r);",
+  "expected": "E0594",
+  "agreed": true,
+  "errors": [
+   [
+    "E0594",
+    "cannot assign to `p.left`, which is behind a `&` reference",
+    [
+     [
+      273,
+      283,
+      "`p` is a `&` reference, so it cannot be written to"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &p.left;",
+  "insert": "let _copy = p.left;",
+  "use": "use_ref(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = &p.left;",
+  "insert": "use_ref(&p.left);",
+  "use": "use_ref(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = &FIXED;",
+  "insert": "let _copy = FIXED;",
+  "use": "use_ref(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = &FIXED;",
+  "insert": "FIXED = 1;",
+  "use": "use_ref(r);",
+  "expected": "E0594",
+  "agreed": true,
+  "errors": [
+   [
+    "E0594",
+    "cannot assign to immutable static item `FIXED`",
+    [
+     [
+      272,
+      281,
+      "cannot assign"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &FIXED;",
+  "insert": "use_ref(&FIXED);",
+  "use": "use_ref(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = unsafe { &mut ITEM };",
+  "insert": "let _copy = unsafe { ITEM };",
+  "use": "use_mut(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = unsafe { &ITEM };",
+  "insert": "unsafe { ITEM = 1; }",
+  "use": "use_ref(r);",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = unsafe { &mut ITEM };",
+  "insert": "let _copy = ITEM;",
+  "use": "use_mut(r);",
+  "expected": "E0133",
+  "agreed": true,
+  "errors": [
+   [
+    "E0133",
+    "use of mutable static is unsafe and requires unsafe block",
+    [
+     [
+      298,
+      302,
+      "use of mutable static"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = unsafe { &ITEM };",
+  "insert": "ITEM = 1;",
+  "use": "use_ref(r);",
+  "expected": "E0133",
+  "agreed": true,
+  "errors": [
+   [
+    "E0133",
+    "use of mutable static is unsafe and requires unsafe block",
+    [
+     [
+      282,
+      286,
+      "use of mutable static"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _ = r.left;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let n = r.left;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _n = r.left;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _ = r;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _ = &r.left;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _ = r.left + 1;",
+  "expected": "E0506",
+  "agreed": true,
+  "errors": [
+   [
+    "E0506",
+    "cannot assign to `q.left` because it is borrowed",
+    [
+     [
+      269,
+      279,
+      "`q.left` is assigned to here but it was already borrowed"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "setup": "let r = &*q;",
+  "insert": "q.left = 1;",
+  "use": "let _ = q.right;",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ },
+ {
+  "setup": "let r = &q.left;",
+  "insert": "q.right = 1;",
+  "use": "let _ = r;",
+  "expected": null,
+  "agreed": true,
+  "errors": []
+ }
+]

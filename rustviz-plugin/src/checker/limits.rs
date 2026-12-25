@@ -19,8 +19,28 @@ pub(crate) struct Limit {
 /// reborrows through a shared receiver have no local BorrowIndex.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum SharedAccess {
-    Environment,
+    Environment(Vec<Slot>),
     LentTo(rustviz_words::NonEmpty<Slot>),
+    Possible { by:Slot, choice:rustviz_words::Fork },
+}
+
+impl Variable {
+    /// The shared origin describes an already read-only place. A
+    /// mutable static permits unsafe access without a local conflict.
+    fn shared_place(&self, slot:Slot)->Option<Slot> {
+        if self.writable {return None}
+        if self.static_def.is_some() && (self.static_item() || self.field) {
+            return Some(self.written.unwrap_or(slot));
+        }
+        (self.behind_ref==Some(How::Shared) && (self.field || self.captured==Some(slot))).then_some(slot)
+    }
+}
+
+impl Borrow {
+    pub(super) fn shared_lender(&self, vars:&[Variable])->Option<Slot> {
+        if self.tracked || self.source!=Source::Reference || self.how!=Some(How::Shared) {return None}
+        vars[self.place].shared_place(self.place)
+    }
 }
 
 /// A unique address is a claim about this use of the reference.
@@ -410,23 +430,25 @@ impl Table {
 
     fn shared_access(&self, place:Slot, at:At) -> Option<SharedAccess> {
         let v=&self.vars[place];
-        if v.captured!=Some(place) {return None}
-        if v.capture==Some(How::Shared) {return Some(SharedAccess::Environment)}
-        // With an owned capture behind &self, name only a real loan
-        // still reaching a live binding on this way into the gap.
-        if v.capture.is_some() || v.behind_ref!=Some(How::Shared) {return None}
+        let environment=v.captured==Some(place) && v.capture==Some(How::Shared);
+        if !environment && v.shared_place(place)!=Some(place) {return None}
+        let n=self.graph.point(at);
         let history=self.reaching.get(&self.graph,at);
         let mut names=BTreeSet::new();
-        for k in &self.relations.kept[self.graph.point(at)] {
+        let mut possible=None;
+        for k in &self.relations.kept[n] {
             let b=&self.borrows[k.loan];
             let holder=&self.vars[k.by];
-            if b.place==place && b.source==Source::Reference && b.how==Some(How::Shared)
-                && !b.tracked && binder(holder) && history.contents(&holder.key)
-                    .any(|r|r.loan==b.id && r.current && r.invalidated.is_none()) {
+            if b.shared_lender(&self.vars)!=Some(place) || !binder(holder) || k.by==place || !self.live(k.by,n) {continue}
+            if !history.contents(&holder.key).any(|r|r.loan==b.id && r.current && r.invalidated.is_none()) {continue}
+            if history.required(&holder.key,place) {
                 names.insert(k.by);
+            } else if !environment && names.is_empty() && possible.is_none() {
+                possible=self.shared_choice(at,k.by,place).map(|choice|SharedAccess::Possible{by:k.by,choice});
             }
         }
-        rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo)
+        if environment {return Some(SharedAccess::Environment(names.into_iter().collect()))}
+        rustviz_words::NonEmpty::collect(names).map(SharedAccess::LentTo).or(possible)
     }
 
     pub fn movement(&self, place:Slot, at:At, lost:&[Taken]) -> Option<Movement> {

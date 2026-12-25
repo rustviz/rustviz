@@ -95,12 +95,17 @@ fn keepers(t:&Table,limits:&[&Limit]) -> Vec<Keeper> {
 }
 
 fn shared(t:&Table,s:Slot,access:&SharedAccess) -> Status {
-    let by=match access {
-        SharedAccess::Environment=>NonEmpty::one(Keeper(t.environment.name())),
-        SharedAccess::LentTo(slots)=>NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),
+    use rustviz_words::Certainty;
+    let (by,may)=match access {
+        SharedAccess::Environment(also)=>{
+            let closure=std::iter::once(Keeper(t.environment.name()));
+            (NonEmpty::collect(closure.chain(also.iter().map(|&h|keeper(t,h)))).unwrap(),Certainty::Certain)
+        }
+        SharedAccess::LentTo(slots)=>(NonEmpty::collect(slots.as_slice().iter().map(|&h|keeper(t,h))).unwrap(),Certainty::Certain),
+        SharedAccess::Possible{by,choice}=>(NonEmpty::one(keeper(t,*by)),Certainty::Possible(*choice)),
     };
     let loan=rustviz_words::Loan::record(name(t,s),How::Shared,None);
-    Status::Lent(rustviz_words::Lending {loan,by,may:rustviz_words::Certainty::Certain,line:None})
+    Status::Lent(rustviz_words::Lending {loan,by,may,line:None})
 }
 
 pub(super) fn captured(t:&Table,s:Slot) -> Status {

@@ -1,0 +1,282 @@
+{
+ "counts": {
+  "same interval": 68,
+  "certain": 25,
+  "same state, different lane": 1,
+  "possible": 6,
+  "programs": 13
+ },
+ "damage": {
+  "no shared origin": 31,
+  "same way twice": 6,
+  "unconditional on opposite ways": 6
+ },
+ "errors": [],
+ "routes": {
+  "d__option_08_as_ref_as_mut": {
+   "before": [
+    [
+     "account@b5_p0.nickname@L8-9:line:partial_privilege",
+     5,
+     [
+      8,
+      9
+     ],
+     {
+      "Inside": {
+       "above": 8,
+       "below": 9
+      }
+     },
+     [
+      1
+     ],
+     {
+      "Along": 12
+     }
+    ],
+    [
+     "account@b5_p0.nickname@L9-10:line:partial_privilege",
+     5,
+     [
+      9,
+      10
+     ],
+     {
+      "Inside": {
+       "above": 9,
+       "below": 10
+      }
+     },
+     [],
+     {
+      "Before": 51
+     }
+    ]
+   ],
+   "after": [
+    [
+     "account@b5_p0.nickname@L8-10:line:full_privilege_gray",
+     5,
+     [
+      8,
+      10
+     ],
+     "Elsewhere",
+     [
+      0
+     ],
+     {
+      "Along": 59
+     }
+    ],
+    [
+     "account@b5_p0.nickname@L7-9:branch_line:full_privilege_gray",
+     5,
+     [
+      7,
+      9
+     ],
+     "Elsewhere",
+     [
+      1
+     ],
+     {
+      "Along": 12
+     }
+    ],
+    [
+     "account@b5_p0.nickname@L9-10:branch_line:partial_privilege",
+     5,
+     [
+      9,
+      10
+     ],
+     {
+      "Inside": {
+       "above": 9,
+       "below": 10
+      }
+     },
+     [
+      1
+     ],
+     {
+      "Along": 46
+     }
+    ]
+   ]
+  },
+  "field_read_through_ref": {
+   "before": [
+    [
+     "self@b19_p2.label@L44-46:line:partial_privilege",
+     19,
+     [
+      44,
+      46
+     ],
+     {
+      "Inside": {
+       "above": 44,
+       "below": 46
+      }
+     },
+     [],
+     {
+      "Before": 14
+     }
+    ]
+   ],
+   "after": [
+    [
+     "self@b19_p2.label@L43-46:line:full_privilege_gray",
+     19,
+     [
+      43,
+      46
+     ],
+     "Elsewhere",
+     [
+      0
+     ],
+     {
+      "Along": 18
+     }
+    ],
+    [
+     "self@b19_p2.label@L44-46:branch_line:partial_privilege",
+     19,
+     [
+      44,
+      46
+     ],
+     {
+      "Inside": {
+       "above": 44,
+       "below": 46
+      }
+     },
+     [
+      1
+     ],
+     {
+      "Along": 9
+     }
+    ],
+    [
+     "self@b19_p2.label@L41-43:branch_line:full_privilege_gray",
+     19,
+     [
+      41,
+      43
+     ],
+     "Elsewhere",
+     [
+      1
+     ],
+     {
+      "Along": 5
+     }
+    ]
+   ]
+  },
+  "inline__geometry_routes_invalidated_conditional_or_independent_holder": {
+   "before": [],
+   "after": [
+    [
+     "DATA@L4-6:branch_line:full_privilege_gray",
+     4,
+     [
+      4,
+      6
+     ],
+     "Elsewhere",
+     [
+      1
+     ],
+     {
+      "Along": 22
+     }
+    ]
+   ]
+  },
+  "inline__geometry_routes_invalidated_conditional_or_independent_holder_2": {
+   "before": [],
+   "after": [
+    [
+     "DATA@L4-6:branch_line:full_privilege_gray",
+     4,
+     [
+      4,
+      6
+     ],
+     "Elsewhere",
+     [
+      3
+     ],
+     {
+      "Along": 38
+     }
+    ]
+   ]
+  },
+  "inline__geometry_routes_invalidated_conditional_or_independent_holder_3": {
+   "before": [],
+   "after": [
+    [
+     "DATA@L4-6:branch_line:full_privilege_gray",
+     4,
+     [
+      4,
+      6
+     ],
+     "Elsewhere",
+     [
+      1
+     ],
+     {
+      "Along": 13
+     }
+    ]
+   ]
+  },
+  "shapes__v13_s39_big150": {
+   "before": [],
+   "after": [
+    [
+     "item@b16_p4.tags@L92-95:branch_line:full_privilege_gray",
+     16,
+     [
+      92,
+      95
+     ],
+     "Elsewhere",
+     [
+      1,
+      2
+     ],
+     {
+      "Along": 59
+     }
+    ],
+    [
+     "item@b17_p5.name@L103-105:branch_line:full_privilege_gray",
+     17,
+     [
+      103,
+      105
+     ],
+     "Elsewhere",
+     [
+      1,
+      3
+     ],
+     {
+      "Along": 62
+     }
+    ]
+   ]
+  }
+ }
+}

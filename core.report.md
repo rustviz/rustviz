@@ -60,6 +60,10 @@ The [replacement census](core.artifacts/round4/replacements/README.md) matched a
 
 [Repeated static addresses](core.artifacts/round4/shared/README.md#one-spelling-per-item) now keep the same name. All 18 changed main marks and five additional marks matched the original facts after this spelling correction. One fewer contradiction leaves 5,818 disputes in the ninth review. The cross-column reader now sees another silent lender in both sets.
 
+[Live shared borrows](core.artifacts/round4/shared/README.md#showing-the-live-holder) now name the holder on 94 main intervals. Rustc accepted 92 shared probes and refused all 92 mutable probes. Two shadowed captures were checked with the compiler records. The reader finds one silent lender left, a mutable static. The ninth review rose by 52 to 5,870 disputes on 1,626 pages. Two of the new disputes concern possible extra holders. The other 50 concern read-only access, with E0596 in each case.
+
+The coordinator’s full round on `8f55f5301` passed shapes, rv3_issues, units and clippy. Several suites still expect old words or rejected programs and are being reviewed separately. The round also exposed an emptied Box with a filled drop triangle. The compiler still frees its allocation after the value has moved.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
