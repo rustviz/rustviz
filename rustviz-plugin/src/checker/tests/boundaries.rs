@@ -885,17 +885,26 @@ fn an_argument_waits_for_a_nested_block_only_while_live() {
 }
 
 #[test]
-fn a_guard_reference_kept_across_a_statement_is_named_as_itself() {
-    use rustviz_words::{Rule,Declaration,Fact};
-    with("edition2024/box_write_in_condition_1391",|t|{
+fn a_guard_reference_kept_across_a_statement_has_no_column_of_its_own() {
+    for fixture in [
+        "edition2024/box_write_in_condition_1391",
+        "inline/guard_rest_guard_rest_borrow_that_ends_on_a_row_of_its_own",
+    ] {
+        with(fixture,|t|{
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            assert!(p.columns.iter().all(|c|t.vars[c.slot].guard_of.is_none()),"{fixture}");
+            for l in p.columns.iter().flat_map(|c| c.lines.iter().flatten()) {
+                let text=l.mark().text().words();
+                assert!(!text.contains("the temporary &") && !text.contains("by drop"),"{fixture}: {text}");
+            }
+        });
+    }
+    in_body("inline/drop_glyphs_matching_a_variant_does_not_prove_its_payload_is_left","f",|t| {
         let p=crate::drawing::project(t).draw(t).unwrap();
-        let c=p.columns.iter().find(|c|t.vars[c.slot].temporary() && t.vars[c.slot].label=="n").unwrap();
-        assert_eq!(c.header.causes.len(),1);
-        let Fact::Rule(Rule::Declaration {what,rule:Declaration::ImmutableReference {target}})=
-            &c.header.causes[0].data else {panic!()};
-        assert_eq!(what.text,"the temporary &i32");
-        assert_eq!(target.text,"what the temporary &i32 points to");
-        assert_eq!(what.place,Some(t.vars[c.slot].key.source()));
+        assert!(p.columns.iter().all(|c|t.vars[c.slot].guard_of.is_none()));
+        let col=p.columns.into_iter().find(|c|c.slot==var(t,"t")).unwrap();
+        assert!(col.lines.iter().flatten().any(|l| l.mark().text().words()=="Until the guard is done, t can’t be reassigned or borrowed mutably."));
+        assert!(col.lines.iter().flatten().all(|l| !l.mark().text().words().contains("by drop")));
     });
 }
 
@@ -1485,8 +1494,8 @@ fn a_guard_passes_the_user_operand_to_len_once() {
     with("edition2024/box_write_in_condition_1391",|t| {
         let kept=t.borrows.iter().find(|b|t.vars[b.into].guard_of.is_some() &&
             t.source.ops.entrances(&t.graph).any(|at|t.flow.loans(at).iter().any(|f|f.id==b.id))).unwrap();
-        assert!(!t.internal_guard(kept.id));
-        assert!(crate::drawing::project(t).slots.contains(&kept.into));
+        assert!(t.internal_guard(kept.id));
+        assert!(!crate::drawing::project(t).slots.contains(&kept.into));
     });
 }
 

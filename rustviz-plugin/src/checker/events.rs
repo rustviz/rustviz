@@ -140,7 +140,8 @@ impl Table {
     /// has its own operand and remains on the binding's column.
     pub fn internal_guard(&self,loan:usize)->bool {
         let receiver=&self.vars[self.borrows[loan].into];
-        receiver.guard_of.is_some() && self.temporaries.hidden(receiver)
+        debug_assert!(receiver.guard_of.is_none() || self.temporaries.hidden(receiver));
+        receiver.guard_of.is_some()
     }
 
     /// The evidence retains the full borrowed MIR place. For an

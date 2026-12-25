@@ -60,6 +60,7 @@ pub(crate) fn call_name(t:&Table,n:Point) -> rustviz_words::Callee {
 /// What a loan is held by when all the live local names belong to
 /// intermediary storage. These are the destinations of the same loan.
 fn carried(t:&Table,l:&Borrow) -> Name {
+    if let Some(bound)=t.vars[l.into].guard_of { return name(t,bound.index()); }
     if !t.vars[l.into].temporary() && l.into!=0 { return name(t,l.into); }
     let Some(at) = t.graph.id(l.made) else { return name(t,l.into) };
     match t.routes.result[at] {
@@ -178,6 +179,14 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
     if let Some(first)=group.first() {
         let borrow=&t.borrows[first.loan];
         let lo=|| t.restriction_on(first.loan,s).unwrap();
+        if group.iter().all(|l| t.internal_guard(l.loan)) {
+            if state.limits.iter().any(|l| l.mode==Mode::Fixed) {
+                return Status::Guard { what:name(t,s) };
+            }
+            if t.vars[borrow.into].guard_of.is_some_and(|b| b.index()==t.vars[s].root()) {
+                return resource(t,s,state,at);
+            }
+        }
         match first.mode {
             Mode::Fixed => return Status::Guard { what:name(t,s) },
             Mode::Reserved => {

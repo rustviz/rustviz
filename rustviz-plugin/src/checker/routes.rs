@@ -226,7 +226,7 @@ impl Index<'_> {
 
     fn channel(&self,store:Point,slot:Slot,path:&mut Vec<Part>) -> Option<Input> {
         let v=&self.vars[slot];
-        if !self.temporaries.hidden(v) || v.parent.is_some() {return None;}
+        if !self.temporaries.hidden(v) || v.parent.is_some() || v.guard_of.is_some() {return None;}
         // Looking at a discriminant or a length does not consume a
         // component. Follow its unique transfer, including a reborrow
         // of a projection through an intermediate reference.
