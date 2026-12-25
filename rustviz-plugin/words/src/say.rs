@@ -76,7 +76,7 @@ fn event<A>(e:Event<A>) -> Claim {
                 Duration::Borrow {then,reborrow} => Claim::BorrowMade {by:to.value,loan:from.value,then,reborrow},
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
-            Passage::Back {from,to,branch} => Claim::BorrowEnds {last:from.value,loans:to.value.into(),branch},
+            Passage::Back {from,to} => Claim::BorrowEnds {cause:from.value,loans:to.value.into()},
             Passage::Parameter {to,noun,passing,..} => Claim::Passed {to:to.value,noun,passing},
             Passage::Result {to,..} => receipt(to.value),
         },
@@ -84,7 +84,7 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Inspect {what,discriminant} => Claim::Reads {what,discriminant},
         Event::Change {what,noun,through:None} => Claim::Changes {what,noun},
         Event::Change {what,noun,through:Some(through)} => Claim::ChangesThrough {what,noun,through},
-        Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
+        Event::End {cause,loan} => Claim::BorrowEnds {cause,loans:loan.into()},
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Old {of,noun,frequency} | Destruction::Part {of,noun,frequency,named:true} =>
@@ -101,8 +101,8 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
     let claim=match fact {
         Fact::Event {what,when,may} => {
             let mut claim=event(what.clone());
-            if let Claim::BorrowEnds {last,branch,..}=&mut claim {
-                if may.possible() { *last=None; *branch=false; }
+            if let Claim::BorrowEnds {cause,..}=&mut claim {
+                if may.possible() { *cause=EndCause::Bare; }
             }
             return Some(Sentence {when:*when,may:may.possible(),claim});
         }
@@ -263,11 +263,11 @@ impl Explanation {
 }
 impl Group {
     fn record(&mut self,sentence:Sentence,index:usize) -> usize {
-        if let Claim::BorrowEnds {last,loans,branch}=&sentence.claim {
+        if let Claim::BorrowEnds {cause,loans}=&sentence.claim {
             for (i,item) in self.facts.iter_mut().enumerate() {
                 let s=&mut item.first.sentence;
-                let Claim::BorrowEnds {last:k,loans:to,branch:b}=&mut s.claim else {continue};
-                if s.may!=sentence.may || k!=last || b!=branch || to.how()!=loans.how() {continue;}
+                let Claim::BorrowEnds {cause:k,loans:to}=&mut s.claim else {continue};
+                if s.may!=sentence.may || k!=cause || to.how()!=loans.how() {continue;}
                 if s.may && to.names()!=loans.names() {continue;}
                 for loan in loans.iter() { to.push(loan.clone()); }
                 item.first.include(index);
@@ -422,9 +422,8 @@ mod tests {
         for may in [false,true] {
             let end = |id| Fact::<()>::Event {
                 what: Event::End {
-                    last: None,
+                    cause: EndCause::Bare,
                     loan: Loan::record("q".into(),How::Shared,Some(id)),
-                    branch: false,
                 },
                 when:None, may:if may { Certainty::Possible(Fork {
                     kind:ForkKind::If,source:[1,7],at:0,along:[1,2],entering:false,failure_only:false
@@ -443,7 +442,7 @@ mod tests {
     fn endings_with_distinct_subjects_share_a_list_only_on_their_own_piece() {
         let end = |name: &str| Fact::<()>::Event {
             what: Event::End {
-                last: None, loan: Loan::of_a_test(name, How::Shared), branch: false,
+                cause: EndCause::Bare, loan: Loan::of_a_test(name, How::Shared),
             },
             when: None,
             may: Certainty::Certain,
@@ -461,7 +460,7 @@ mod tests {
     fn two_separate_issues_of_a_loan_name_their_own_ends() {
         let lend = |n| Loan::record("s".into(), How::Shared, Some(n));
         let end = |n| Fact::<()>::Event {
-            what: Event::End { last: None, loan: lend(n), branch: false },
+            what: Event::End { cause: EndCause::Bare, loan: lend(n) },
             when: None, may: Certainty::Certain,
         };
         let (x, y) = (end(3), end(7));

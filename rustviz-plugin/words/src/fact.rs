@@ -139,13 +139,32 @@ pub enum Duration {
     Reserved,
 }
 
+/// Why a borrow ends: either a named last holder isn't used after this
+/// (globally or on this branch), or the end is bare (no holder named).
+/// A bare end cannot carry a branch flag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EndCause {
+    Bare,
+    Last { holder: Keeper, branch: bool },
+}
+impl Serialize for EndCause {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Wire<'a> { last: Option<&'a Keeper>, branch: bool }
+        match self {
+            Self::Bare => Wire { last: None, branch: false },
+            Self::Last { holder, branch } => Wire { last: Some(holder), branch: *branch },
+        }.serialize(s)
+    }
+}
+
 /// A motion has a place at each end even if the hide list removes
 /// an intermediate column. One variant for each kind of transfer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Passage<A> {
     Give { from:Located<A,Name>, to:Located<A,To>, method:Method },
     Lend { from:Located<A,Loan>, to:Located<A,By>, duration:Duration },
-    Back { from:Located<A,Option<Keeper>>, to:Located<A,Loan>, branch:bool },
+    Back { from:Located<A,EndCause>, to:Located<A,Loan> },
     Parameter { from:A, to:Located<A,Name>, noun:TypeName, passing:Passing },
     Result { from:A, to:Located<A,Receipt>, method:Method },
 }
@@ -234,7 +253,7 @@ pub enum Event<A> {
     Inspect { what:Name, discriminant:bool },
     Change { what:Name, noun:TypeName, through:Option<Name> },
     /// No named holder to give this loan back.
-    End { last:Option<Keeper>, loan:Loan, branch:bool },
+    End { #[serde(flatten)] cause:EndCause, loan:Loan },
     Leaves { what:ScopedName, part:Option<Name>, noun:TypeName, then:ScopeDrop },
     Destruction(Destruction),
     Address { pointer:Name, target:Name },

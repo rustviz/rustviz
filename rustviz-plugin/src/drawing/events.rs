@@ -3,7 +3,7 @@
 //! appearance table and the words layer.
 use super::{explain::*, ledger::*};
 use crate::checker::*;
-use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
+use rustviz_words::{Assignment,Passing,How,By,Duration,EndCause,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
 use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
@@ -308,20 +308,20 @@ fn end(t:&Table,i:usize,r:&Release) -> Entry {
     if b.source!=Source::Reference || b.guard.is_some() || b.made==t.graph.at(n) {return e;}
     if !b.tracked || matches!(t.limits.calls.get(&b.id),Some(CallLimit::UntilReturn(_))) {return e;}
     let reason=&t.limits.ends[i];
-    let last=match reason.last.as_slice() {
-        [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() => Some(Keeper(name(t,*l))),
-        _ => None,
+    let cause=match reason.last.as_slice() {
+        [l] if reason.unused_after && reason.drop.is_none() && !t.vars[*l].temporary() =>
+            EndCause::Last { holder:Keeper(name(t,*l)), branch:reason.branch },
+        _ => EndCause::Bare,
     };
-    let branch=reason.branch;
     let edge=r.edge.filter(|_|!r.certain);
     let site=edge.map_or_else(||e.site(t),|w|crossing(t,e.fact,w));
     let at=site.at;
     let loan=t.loan(b.id).unwrap();
     let ending=match reason.last.as_slice() {
         [from] if *from!=s => Event::Transfer(Passage::Back {
-            from:Located::new(Tip::Column(*from,at),last),to:Located::new(Tip::Column(s,at),loan),branch,
+            from:Located::new(Tip::Column(*from,at),cause),to:Located::new(Tip::Column(s,at),loan),
         }),
-        _=>Event::End {last,loan,branch},
+        _=>Event::End {cause,loan},
     };
     e.facts.push(event(t,site,ending));
     e
