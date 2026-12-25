@@ -144,7 +144,7 @@ pub enum Claim {
     ChangesThrough { what: Name, noun:TypeName, through: Name },
     BorrowMade { by: By, #[serde(flatten)] loan: Loan, then: Then,
                  #[serde(skip_serializing_if="no")] reborrow: bool },
-    BorrowEnds { #[serde(flatten)] cause: crate::EndCause, #[serde(flatten)] loans: Loans },
+    BorrowEnds { #[serde(flatten)] cause: Ending, #[serde(flatten)] loans: Loans },
     OutOfScope { what: crate::ScopedName },
     ItsDropped { noun: TypeName },
     DroppedIfThere { noun:TypeName },
@@ -163,6 +163,30 @@ pub enum Claim {
     Signature { of: String, result: Name, inputs: [Name; 2] },
     UntilDrop { #[serde(flatten)] loan: Loan, holder: Keeper, line: Row },
     Lifetime { what: Name, lifetime: String },
+}
+
+/// The cause without its proof. Two choices give the same sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ending { Every, Last { holder: Keeper, branch: bool }, Sometimes }
+impl From<crate::EndCause> for Ending {
+    fn from(cause: crate::EndCause) -> Self {
+        match cause {
+            crate::EndCause::Every => Self::Every,
+            crate::EndCause::Last { holder, branch } => Self::Last { holder, branch },
+            crate::EndCause::Sometimes(_) => Self::Sometimes,
+        }
+    }
+}
+impl Serialize for Ending {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let (last, branch) = match self {
+            Self::Every | Self::Sometimes => (None, false),
+            Self::Last { holder, branch } => (Some(holder), *branch),
+        };
+        #[derive(Serialize)]
+        struct Wire<'a> { last: Option<&'a Keeper>, branch: bool }
+        Wire { last, branch }.serialize(s)
+    }
 }
 
 fn list<T: std::fmt::Display>(items: &[T], word: &str) -> String {
@@ -314,9 +338,10 @@ impl Claim {
             BorrowEnds { cause, loans } => {
                 let s = list(&loans.names(),"and");
                 match cause {
-                    crate::EndCause::Last { holder, branch } =>
+                    Ending::Last { holder, branch } =>
                         fill!(if *branch { W::Unused } else { W::Last },"r"=holder,"s"=s),
-                    crate::EndCause::Bare => fill!(if may { W::MayEnd } else { W::End },"s"=s),
+                    Ending::Every => fill!(W::End,"s"=s),
+                    Ending::Sometimes => fill!(W::MayEnd,"s"=s),
                 }.with(loans.how())
             }
             OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what.name()),
@@ -435,7 +460,7 @@ mod tests {
     fn possible_scope_and_end() {
         let maybe = |claim| Sentence { when:None, may:true, claim };
         let text = vec![
-            maybe(Claim::BorrowEnds {cause:crate::EndCause::Bare,loans:Loan::of_a_test("form.name", How::Shared).into()}),
+            maybe(Claim::BorrowEnds {cause:Ending::Sometimes,loans:Loan::of_a_test("form.name", How::Shared).into()}),
             maybe(Claim::OutOfScope { what:crate::ScopedName::sample(n("x")) }),
             maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }),
         ];
@@ -506,7 +531,8 @@ mod coverage {
             CopiedTo { what:"i".into(), to:"f".into(), into:true, caller:false },
             Reads { what:name(), discriminant:true },
             ChangesThrough { what:name(), noun:noun(), through:"r".into() },
-            BorrowEnds { cause:crate::EndCause::Bare, loans:loan().into() },
+            BorrowEnds { cause:Ending::Every, loans:loan().into() },
+            BorrowEnds { cause:Ending::Sometimes, loans:loan().into() },
             OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun() }, DroppedIfThere {noun:noun()},
             ItMovedOut { noun:noun(),lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
             Reserved { by:By::Call(Callee::written("push",0..4).unwrap()), loan:Loan::of_a_test("v",How::Mutable) },
@@ -524,7 +550,7 @@ mod coverage {
             data.push(Assigning {what:name(),noun:noun(),copies:b,binding:None});
             data.push(NoValue { what:name(), may:b });
             data.push(OldDropped { of:name(), noun:noun(), conditional:b });
-            data.push(BorrowEnds { cause:crate::EndCause::Last { holder:who(), branch:b }, loans:loan().into() });
+            data.push(BorrowEnds { cause:Ending::Last { holder:who(), branch:b }, loans:loan().into() });
             data.push(MovedOut { what:vec!["s.a".into()], lines:vec![crate::printed(5)], may:b, whole:Some(name()), until_new:false });
             for c in [false,true] {
                 data.push(MovedOut { what:vec![name()], lines:vec![crate::printed(5)], may:b, whole:None, until_new:c });

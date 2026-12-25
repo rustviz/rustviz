@@ -644,7 +644,7 @@ fn a_pattern_test_can_release_a_loan_on_one_way_only() {
             let marks=p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots))
                 .filter(|(dot,_)|dot.row==row).map(|(_,m)|m).collect::<Vec<_>>();
             assert!(marks.iter().flat_map(|m|&m.causes).any(|r|
-                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {may:rustviz_words::Certainty::Possible(_),when:None,..}))),
+                matches!((r.fact,&r.data),(crate::drawing::Key::End(_),Fact::Event {when:None,..})) && r.data.possible()),
                 "{file} {marks:?}");
         });
     }

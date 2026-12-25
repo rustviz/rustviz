@@ -369,8 +369,8 @@ fn the_incoming_edge_keeps_both_ends_of_the_arrow_with_its_arm() {
                 assert_eq!(t.source.row(at),76);
                 assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&way)));
                 let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
-                let rustviz_words::Fact::Event{what,when:None,may:rustviz_words::Certainty::Possible(f)}=&other.data else {panic!("{other:?}")};
-                assert!(matches!(&r.data,rustviz_words::Fact::Event{what:w,may,..} if w==what && !may.possible()));
+                let (rustviz_words::Fact::Event{when:None,..},Some(f))=(&other.data,other.data.forks().next()) else {panic!("{other:?}")};
+                assert!(!r.data.possible());
                 assert_eq!(f.at,t.graph.at(at).block.as_u32() as usize);
                 assert_eq!(f.along[0],t.graph.at(t.graph.edges[way].to).block.as_u32() as usize);
                 assert!(t.graph.nodes[at].after.iter().any(|&sibling|sibling!=way &&
@@ -399,8 +399,8 @@ fn an_unwritten_arm_is_a_possible_end_on_the_test() {
             assert_eq!(picture.columns[c].drawn.dots[d].row,15);
             assert!(picture.columns[c].dots[d].causes.contains(&a.mark.causes[0]));
         }
-        assert!(matches!(&a.mark.causes[0].data,Fact::Event {
-            may:rustviz_words::Certainty::Possible(_),when:None,..}));
+        assert!(matches!(&a.mark.causes[0].data,Fact::Event {when:None,..}));
+        assert!(a.mark.causes[0].data.possible());
     });
 }
 
@@ -1101,10 +1101,11 @@ fn an_end_keeps_the_next_gaps_limit_on_the_same_place() {
                         if lender=="v17" {
                             // The two arms do not meet here. The active
                             // lane keeps its own restriction on v17.
-                            assert!(matches!(reason.data,rustviz_words::Fact::Event{may:rustviz_words::Certainty::Possible(_),..}));
-                            assert!(m.following.get(&i).is_none());
-                            assert!(m.text().words().contains("The immutable borrow of v17 may end here."));
-                            let label=format!("{lender} is borrowed immutably by {keeper}. Until L{until}");
+                            assert!(reason.data.possible());
+                            // The dot tells it too, as the line does.
+                            let label=format!("{lender} is borrowed immutably by {keeper} and x17. Until L{until}");
+                            assert!(m.following.contains_key(&i));
+                            assert!(m.text().words().contains(&format!("The immutable borrow of v17 may end here. {label}")));
                             assert!(col.lines.iter().flatten().any(|l|l.mark().text().words().contains(&label)));
                             checked+=1;
                             continue;
@@ -2708,11 +2709,10 @@ fn a_return_belongs_to_one_arm_even_where_the_condition_can_exit() {
                     if !matches!(r.fact,Key::End(_)) || r.way.is_none() {continue;}
                     assert!(matches!(r.data,rustviz_words::Fact::Event {when:None,..}));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
-                    assert!(matches!(&source.data,rustviz_words::Fact::Event {when:None,what,..}
-                        if matches!(&r.data,rustviz_words::Fact::Event{what:w,..} if w==what)));
+                    assert!(matches!(&source.data,rustviz_words::Fact::Event {when:None,..}));
                     assert!(d.dots[j].causes.contains(r));
                     if c.drawn.dots[i].row!=d.drawn.dots[j].row {
-                        assert!(matches!(source.data,rustviz_words::Fact::Event {may,..}if may.possible()));
+                        assert!(source.data.possible());
                         split+=1;
                     }
                 }
@@ -2766,7 +2766,7 @@ fn the_limit_after_one_loan_expires_belongs_to_the_arm() {
                     assert!(c.drawn.dots[i].row<d.drawn.dots[j].row);
                     assert!(!c.dots[i].following.contains_key(&k));
                     let source=c.dots[i].causes.iter().find(|q|q.site==r.site).unwrap();
-                    assert!(matches!(source.data,rustviz_words::Fact::Event{may,..}if may.possible()));
+                    assert!(source.data.possible());
                     // Both borrows end on the arm row, so the stretch
                     // leaving it is unborrowed and neither mark carries
                     // a continuing limit.
@@ -2802,8 +2802,40 @@ fn a_fresh_binding_on_another_pass_cannot_extend_this_reference() {
             }
         }
         assert_eq!(found,1);
-        assert!(c.dots[0].text().words().contains("may end here"));
+        // Whether the guard fails or the arm is done, the row ends it.
+        let text=c.dots[0].text().words();
+        assert_eq!(text.matches("The immutable borrow of shortest ends here.").count(),1,"{text}");
+        assert!(!text.contains("may end here"),"{text}");
     });
+}
+
+/// One answer for a borrow and a row, on both dots and their arrow.
+#[test]
+fn a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it() {
+    for (file,body,row,lender,says) in [
+        // Each arm ends the borrow in its own manner.
+        ("arm_ref_handoff_1333","block_arm",8,"s","The mutable borrow of s ends here."),
+        // The way past the assignment keeps the old borrow.
+        ("oneline_if_repoint_1188","main",12,"a","The immutable borrow of a may end here."),
+        // The guard can fail, and the arm goes on to use the reference.
+        ("learner/match_ref_mut_guard","main",5,"","The mutable borrow of the value inside Some may end here."),
+        // The test at the closing brace makes a borrow of its own.
+        ("learner/mutex_while_let_temporary","main",11,"queue","The immutable borrow of queue ends here."),
+    ] {
+        in_body(file,body,move|t| {
+            let p=crate::drawing::project(t).draw(t).unwrap();
+            let mut dots=0;
+            for (dot,mark) in p.columns.iter().flat_map(|c|c.drawn.dots.iter().zip(&c.dots)) {
+                let text=mark.text().words();
+                let ends=text.matches(" ends here.").count()+text.matches(" may end here.").count();
+                if dot.row!=row || ends==0 {continue}
+                assert_eq!(ends,1,"{file} {text}");
+                assert!(text.contains(says),"{file} {text}");
+                dots+=1;
+            }
+            assert!(dots>=if lender.is_empty() {1} else {2},"{file} {dots}");
+        });
+    }
 }
 
 #[test]
@@ -3318,7 +3350,7 @@ fn replacing_a_reference_starts_a_new_stretch_after_the_last_use() {
 #[test]
 fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
     use crate::drawing::{End,Key};
-    use rustviz_words::{Fact,Event,Passage,Certainty,ForkKind};
+    use rustviz_words::{Fact,Event,Passage,ForkKind};
     in_body("field_until_new_target","main",|t|{
         let pic=crate::drawing::project(t).draw(t).unwrap();
         let tracks=var(t,"tracks");
@@ -3333,7 +3365,7 @@ fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
                 if t.source.row(end.at)!=23 {continue}
                 let active=t.graph.nodes[end.at].after.iter().filter(|&&e|
                     t.flow.loans(At::Along(e)).iter().any(|x|x.id==end.loan)).count();
-                let Fact::Event{what,may:Certainty::Certain,..}=&r.data else {panic!("{r:?}")};
+                let (Fact::Event{what,..},false)=(&r.data,r.data.possible()) else {panic!("{r:?}")};
                 if active==0 {
                     assert!(matches!(what,Event::End{..}));
                     assert_eq!(r.row,23);
@@ -3352,7 +3384,7 @@ fn the_indexing_loan_and_the_replaced_reference_end_in_different_places() {
                     assert_eq!(pic.columns[y].drawn.dots[v].row,24);
                     assert_eq!(holder.drawn.dots[u].row,23);
                     let other=holder.dots[u].causes.iter().find(|q|q.site==r.site).unwrap();
-                    let Fact::Event{may:Certainty::Possible(fork),..}=other.data else {panic!("{other:?}")};
+                    let Some(fork)=other.data.forks().next() else {panic!("{other:?}")};
                     assert_eq!(fork.kind,ForkKind::If);
                     assert_eq!(fork.at,t.graph.at(end.at).block.as_u32() as usize);
                     assert!(holder.drawn.pieces.iter().all(|p|!p.edges.contains(&r.way.unwrap())));

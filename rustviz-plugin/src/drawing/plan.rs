@@ -51,8 +51,6 @@ pub(crate) struct Plan {
     pub ledger:Ledger<Visible>,
     pub hidden:hide::Hidden,
     pub(super) pins:Vec<Vec<Reason>>,
-    /// Release number to the choice at which its holder stops.
-    departures:BTreeMap<usize,rustviz_words::Fork>,
     pub(super) intervals:Vec<Vec<Interval>>,
     pub(super) column:Vec<Option<usize>>,
     pub(super) gaps:std::cell::RefCell<BTreeMap<(usize,At,ModelRow),GapAnswer>>,
@@ -218,14 +216,10 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
     }
     let column:Vec<_> = (0..t.vars.len()).map(|s| ids.get(&owner(t,s)).copied()).collect();
     let mut pins = vec![vec![];slots.len()];
-    let mut departures=BTreeMap::new();
     for p in ledger.pins() {
         if let Some(c) = column[p.slot] {
             let departure=match (p.tag,p.why.fact,p.why.way) {
-                ("gives",Key::End(i),Some(e))=>t.release_fork(i,&intervals[c][e]).map(|fork| {
-                    departures.insert(i,fork);
-                    t.graph.edges[e].from
-                }),
+                ("gives",Key::End(i),Some(e))=>t.stops_at_choice(i,&intervals[c][e]).then(||t.graph.edges[e].from),
                 _=>None,
             };
             let node = departure.unwrap_or_else(||match (p.why.fact,p.why.way) {
@@ -262,7 +256,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
             pins[c].push(p.why.clone());
         }
     }
-    Ok(Plan { graph:g,slots,ledger,hidden,pins,departures,intervals,column,gaps:Default::default() })
+    Ok(Plan { graph:g,slots,ledger,hidden,pins,intervals,column,gaps:Default::default() })
 }
 
 #[derive(Debug,Serialize)]
@@ -402,7 +396,8 @@ impl Plan {
     /// Take any continuing borrow restriction solely from the drawn
     /// stretches leaving `row` on `s`'s column, and only when every
     /// stretch leaving `row` agrees on the same ongoing restriction.
-    fn following(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],i:usize,row:usize)->Option<Following> {
+    /// The loan itself can go on where only some ways end it.
+    fn following(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],i:usize,row:usize,survives:bool)->Option<Following> {
         let r=&t.relations.ends[i];
         let s=t.borrows[r.loan].place;
         let c=self.column[s]?;
@@ -414,7 +409,7 @@ impl Plan {
         for &slot in stretches {
             let at=slot?;
             let answer=self.gap(t,ways,c,at,row);
-            if !answer.loans.iter().any(|id|ongoing.contains(id)) {return None;}
+            if !answer.loans.iter().any(|id|ongoing.contains(id) || survives && *id==r.loan) {return None;}
             let rustviz_words::State::Lent(limit)=answer.status else {return None};
             if limit.loan.what().place.as_ref()!=Some(here) {return None;}
             if let Some(prev)=&agreed { if prev!=&limit {return None;} }
@@ -424,27 +419,14 @@ impl Plan {
         Some(Following {slot:self.slots[c],gaps,limit:agreed?})
     }
 
-    fn after_join(&self,t:&Table,i:usize,row:usize,ways:&Occurrences)->Option<Following> {
-        let &at=ways.joined.get(&i)?;
-        let loan=t.relations.ends[i].loan;
-        let s=t.borrows[loan].place;
-        let c=self.column[s]?;
-        let gap=self.gap(t,ways,c,at,row);
-        let rustviz_words::State::Lent(limit)=gap.status else {return None};
-        if limit.loan.what().place.as_ref()!=Some(t.vars[s].name.place.as_ref()?) {return None;}
-        Some(Following {slot:self.slots[c],gaps:BTreeSet::from([at]),limit})
-    }
-
     fn add(&self,t:&Table,ways:&Occurrences,leaving:&[BTreeMap<usize,Vec<Option<At>>>],row:usize,mark:&mut Mark,reason:Reason) {
         if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),what:Event::Destruction(
             rustviz_words::Destruction::Old{..}),..}) && !ways.replacement.contains_key(&(reason.fact,reason.jump)) {
             mark.omitted.insert(reason.fact);
         }
         if let Key::End(i)=reason.fact {
-            let after=if matches!(reason.data,Fact::Event {may:rustviz_words::Certainty::Possible(_),..}) {
-                self.after_join(t,i,row,ways)
-            } else {self.following(t,ways,leaving,i,row)};
-            if let Some(after)=after {mark.following.insert(i,after);}
+            let survives=reason.data.possible();
+            if let Some(after)=self.following(t,ways,leaving,i,row,survives) {mark.following.insert(i,after);}
         }
         if !mark.causes.contains(&reason) { mark.causes.push(reason); }
     }
@@ -536,15 +518,8 @@ impl Plan {
             let mut mark=Mark::default();
             for &(m,jump) in &dot.marks {
                 let pin=&self.pins[c][m];
-                let row=ways.position(pin,dot.row,jump);
-                let reason=ways.place(t,pin.clone(),row,jump,&dot.nodes);
-                if let Key::End(i)=pin.fact {
-                    if let Some(&choice)=self.departures.get(&i).filter(|_|self.graph.columns[c].marks[m].what=="gives") {
-                        // Neither arm is the common continuation here.
-                        mark.causes.push(at_fork(reason,choice));
-                        continue;
-                    }
-                }
+                let row=dot.row;
+                let reason=ways.place(t,Some(c),pin.clone(),row,jump,&dot.nodes);
                 if hide::conditional_part(t,reason.fact,self.slots[c],ways.possible.contains_key(&(reason.fact,jump))).is_some() {
                     mark.omitted.insert(reason.fact);
                 }
@@ -599,28 +574,12 @@ impl Plan {
         self.observed(t,|_|{})
     }
 
-    /// If either result keeps the same owner borrowed, the choice
-    /// determines which loan ends, but not the restriction afterwards.
-    /// Keep both endings with the choice and its common continuation.
-    fn shared_releases(&self,t:&Table)->BTreeSet<Way> {
-        t.relations.ends.iter().enumerate().filter_map(|(i,r)| {
-            let e=r.edge?;
-            let at=t.source.ops.result_gap(t.graph.edges[e].from)?;
-            let s=t.borrows[r.loan].place;
-            let c=self.column[s]?;
-            let joined=t.interval(s,at,&self.intervals[c]);
-            let others=&t.limits.ends[i].continuing;
-            (!joined.may && joined.group(t).any(|l|l.loan==r.loan)
-                && joined.group(t).any(|l|others.contains(&l.loan))).then_some(e)
-        }).collect()
-    }
-
     pub fn observed(&self,t:&Table,mut record:impl FnMut(&BTreeMap<usize,Vec<l::Visit>>))
         -> Result<Picture,Incomplete> {
         let results=self.returns();
         let mut ways=Occurrences::evaluated(t,&results);
         let pass=super::graph_lines::rows::pass(&self.graph);
-        let work=super::visits::Work::new(t,&self.graph,&pass,&self.shared_releases(t));
+        let work=super::visits::Work::new(t,&self.graph,&pass);
         for arrow in &self.ledger.arrows {
             if let Key::End(i)=arrow.site.fact {
                 if t.limits.ends[i].drop.is_some() {ways.at_drop.insert(arrow.site.fact);}
@@ -650,6 +609,9 @@ impl Plan {
             ways.position_arrows(&d.visits,&self.pins[c],Some(&self.graph.columns[c]));
         }
         ways.position_arrows(&caller,&results,None);
+        let mut ends=super::ends::Ends::default();
+        for (c,d) in drawn.iter().enumerate() {ends.column(t,c,&d.visits,&self.pins[c]);}
+        ways.causes=ends.answer(t);
         let prepared:Vec<_>=drawn.into_iter().enumerate().map(|(c,mut d)| {
             self.meetings(t,c,&mut d);
             let (lines,out)=self.lines(t,&ways,c,&mut d);
@@ -700,8 +662,10 @@ impl Plan {
             let (&a,&b)=directed.transfer.ends();
             let visits=ways.transfers.get(&directed.site.fact)
                 .ok_or(Incomplete::Endpoint {key:directed.site.fact,tip:a})?;
+            // A borrow comes back to its lender. The row is the lender's.
+            let column=[b,a].into_iter().find_map(|tip|match tip {Tip::Column(s,_)=>self.column[s],_=>None});
             for &(row,jump) in visits {
-                let fact=ways.place(t,directed.reason(),row,jump,&BTreeSet::new());
+                let fact=ways.place(t,column,directed.reason(),row,jump,&BTreeSet::new());
                 let (from,to)=(resolve(&fact,a)?,resolve(&fact,b)?);
                 let via=match fact.fact {
                     Key::Access(i)=>t.routes.paths.get(&i).map(|r|r.via.clone()).unwrap_or_default(),

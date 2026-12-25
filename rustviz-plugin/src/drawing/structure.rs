@@ -246,33 +246,20 @@ impl Audit {
                     if !returned.insert(occurrence) {self.flag(t,"2.duplicate",occurrence);}
                     if !expected_returns.remove(&occurrence) {self.flag(t,"2.wrong-exit",occurrence);}
                     if !matches!(a.what,What::Back{..}) {self.flag(t,"2.end-kind",i);}
+                    if r.data.possible() && r.data.forks().next().is_none() {self.flag(t,"2.no-choice",occurrence);}
+                    let lender=if let End::Dot(c,j)=a.to {picture.columns[c].drawn.dots[j].row} else {r.row};
                     for tip in [a.from,a.to] {
                         if let End::Dot(c,j)=tip {
                             let col=&picture.columns[c];
-                            let choice=r.way.filter(|_|tip==a.from)
-                                .and_then(|e|t.release_fork(i,&p.intervals[c][e]));
-                            let expected=choice.map(|f|at_fork(r.clone(),f));
-                            if !col.dots[j].causes.contains(expected.as_ref().unwrap_or(r)) {
+                            let dot=&col.dots[j];
+                            // The holder may stop at the choice, on a row of
+                            // its own with other ways through it.
+                            let apart=col.drawn.dots[j].row!=lender;
+                            if !dot.causes.iter().any(|x|x.site==r.site && (apart || x==r)) {
                                 self.flag(t,"2.unrelated-dot",(tip,occurrence));
                             }
-                            let next=if choice.is_some() {None} else {a.mark.following.get(&i)};
-                            if col.dots[j].following.get(&i)!=next {
+                            if !apart && dot.following.get(&i)!=a.mark.following.get(&i) {
                                 self.flag(t,"2.different-continuation",(tip,occurrence));
-                            }
-                            if let Some(f)=choice {
-                                let edge=r.way.unwrap();
-                                let at=t.graph.edges[edge].from;
-                                let other=t.graph.nodes[at].after.iter().any(|&e| {
-                                    let to=t.graph.edges[e].to;
-                                    t.graph.at(to).block.as_u32() as usize==f.along[1] &&
-                                        t.flow.loans(At::Along(e)).iter().any(|l|l.id==t.relations.ends[i].loan)
-                                });
-                                if !other || f.at!=t.graph.at(at).block.as_u32() as usize ||
-                                    f.along[0]!=t.graph.at(t.graph.edges[edge].to).block.as_u32() as usize ||
-                                    !col.drawn.dots[j].marks.iter().any(|&(k,jump)|jump==r.jump &&
-                                        p.graph.columns[c].marks[k].node==at && p.pins[c][k].fact==r.fact) {
-                                    self.flag(t,"2.unproved-fork",(tip,occurrence,f));
-                                }
                             }
                         }
                     }

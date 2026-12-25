@@ -268,41 +268,150 @@ def joined(w,gaps,i,row,at):
             return 'after join',[at],(words,said)
     return 'no limit behind join',[at],None
 
-def departures(w,raw,arrows,note):
-    """A pin placed on the choice quantifies over *all* its exits.
-    Determine this from the physical visits, independently of the
-    caption. The arrow itself is still checked at the edge below.
+def survivors(w,raw,audit,note):
+    """Does a way leave this row with the loan still in force? Answer it
+    for each release from the visits of a row and the loans on each edge.
+    A loan made again on the row is another borrow, and one made by a
+    loop test repeated at the end belongs to the row of that loop.
     """
+    edges,active=w['edges'],w['active']
+    backs=set(w['occurrences']['backs'])
+    before,after=defaultdict(set),defaultdict(set)
+    for e,(a,b) in enumerate(edges):
+        after[a].add(e);before[b].add(e)
+    issued={l['loan']:l['at'] for l in raw['loans']}
+    escaping={loan for _,loan in raw['region_exits']}
+    halts={tuple(b['end']) for b in raw['blocks'] if b['diverges']}
+    stopped={n for n,at in enumerate(w['locations']) if tuple(at) in halts}
     found={}
-    for slot,pins,rows,roles in w['paths']:
-        if not roles or 'gives' not in roles:continue
+    for c,(slot,pins,rows,_) in enumerate(w['paths']):
+        if slot is None:continue
         for row,nodes in rows:
-            for n,jump,inputs,exits,marks in nodes:
-                for m in marks:
-                    if roles[m]!='gives' or pins[m]['way'] is None:continue
-                    i=pins[m]['fact']['End']
-                    rel=w['releases'][i]
-                    if n!=rel['from']:continue
-                    link=w['body'],i,jump
-                    e=pins[m]['way']
-                    src,to=w['edges'][e]
-                    loan=rel['loan']
-                    live=[z for k,(a,z) in enumerate(w['edges']) if a==src and loan in w['active'][k]]
-                    pos=w['locations'][src]
-                    end=w['locations'][to]
-                    here=pos[0]
-                    choices=w['forks']['choices'].get(str(here))
-                    siblings=[w['locations'][u][0]for u in live]
-                    raw_end=any(q['k']=='LoanEnd' and not q['imaginary'] and q['loan']==loan and
-                        q['at']==pos and q['successor']==end for q in raw['events'])
-                    if (e!=rel['edge'] or src!=n or not raw_end or not choices or not live
-                        or loan in w['active'][e] or link not in arrows or link in found):
-                        note('error unproved branch return',[slot,row,i,n,live])
-                        continue
-                    origin,event=arrows[link]
-                    found[i,jump]=(origin,event,row,here,end[0],siblings)
-                    note('release seen from fork')
+            ends=[(pins[m],k) for k,step in enumerate(nodes) for m in step[4]
+                  if isinstance(pins[m]['fact'],dict) and 'End' in pins[m]['fact']]
+            if not ends:continue
+            linked=list(range(len(nodes)))
+            for k,step in enumerate(nodes):
+                for prev,_,_ in step[2]:
+                    if prev is not None:
+                        x,y=linked[prev],linked[k]
+                        linked=[x if z==y else z for z in linked]
+            drawn={e for _,_,ins,es,_ in nodes for e in [*(i[1] for i in ins),*es] if e is not None}
+            def branch(r,j):
+                arms=w['decisions'][j][1] if j is not None else r['arms']
+                a=evaluations.introduced(w,r,j,audit)
+                if a is not None and w['arms'][a]['lane'] is not None:return a
+                for a in reversed(arms):
+                    q=w['arms'][a];lo,hi=w['tests'][a][1]
+                    if q['lane'] is None and lo<hi and q['end']<row and q['first']<=row<=q['last']:return a
+            groups=defaultdict(list)
+            for r,k in ends:
+                i=r['fact']['End']
+                a=branch(r,nodes[k][1])
+                # Where the arm is still being chosen, others share the row.
+                if a is not None and w['arms'][a]['lane'] is None and any(linked[x]==linked[k] and n<len(w['decisions'])
+                        and a not in w['decisions'][n][1] for x,(n,*_) in enumerate(nodes)):a=None
+                groups[w['releases'][i]['loan'],linked[k],a].append((r,i,k))
+            for (loan,part,lane),releases in groups.items():
+                alive=lambda e:e<len(edges) and loan in active[e]
+                ended={k:w['releases'][i]['edge'] for _,i,k in releases}
+                # For each visit, may the old loan or a new one be here?
+                here=[]
+                left=set()
+                for k,(n,_,ins,es,_) in enumerate(nodes):
+                    has=set()
+                    if linked[k]==part:
+                        for prev,e,_ in ins:
+                            if alive(e) or ended.get(k,-1)==e:
+                                has|=here[prev] if prev is not None else {'old'}
+                        if n<len(w['locations']):
+                            if any(e in backs and e not in drawn and alive(e) for e in before[n]):has.add('old')
+                            if w['locations'][n]==issued[loan]:has={'new'}
+                    here.append(has)
+                    if linked[k]!=part or not has:continue
+                    ways=[(e,has) for e in es]
+                    if n<len(w['locations']):ways+=[(e,has-{'new'}) for e in after[n]-drawn]
+                    for e,kinds in ways:
+                        arms=(w['decisions'][n][1] if n<len(w['decisions']) else [])+(w['edge_arms'][e] if e is not None and e<len(edges) else [])
+                        if lane is not None and lane not in arms:continue
+                        if alive(e) if e is not None else loan in escaping and n not in stopped:left|=kinds
+                possible=any(here[k]&left for _,_,k in releases)
+                note('release with a surviving way' if possible else 'release on every way',[slot,row,loan])
+                names=[w['releases'][i]['cause']['last'] for _,i,_ in releases]
+                shared=names[0] if len(names[0])==1 and all(n==names[0] for n in names) else None
+                for r,i,k in releases:
+                    found[c,i,row,nodes[k][1]]=(possible,shared)
     return found
+
+class Uses:
+    """Is this variable read, lent, moved or written through from here on?
+    Only the events of the compiler and the edges, no account of loans.
+    """
+    def __init__(self,w,raw):
+        self.w=w
+        self.after=defaultdict(list)
+        for a,b in w['edges']:self.after[a].append(b)
+        self.events=defaultdict(list)
+        at={tuple(x):n for n,x in enumerate(w['locations'])}
+        for ev in raw['events']:
+            if tuple(ev['at']) in at and ev.get('place'):self.events[at[tuple(ev['at'])]].append(ev)
+
+    def at(self,n,holder):
+        """(used, over) by the instruction itself."""
+        path=holder['projection']
+        used=over=False
+        for ev in self.events[n]:
+            q=ev['place']
+            if q['local']!=holder['local']:continue
+            size=min(len(path),len(q['projection']))
+            if q['projection'][:size]!=path[:size]:continue
+            whole=len(q['projection'])<=len(path)
+            if ev['k'] in ('Copy','Move','Borrow','Reservation') or ev['k']=='Assignment' and not whole:used=True
+            elif ev['k'] in ('Assignment','CallResult','ScopeEnd') and whole:over=True
+        return used,over
+
+    def later(self,n,holder):
+        todo=[n];seen=set()
+        while todo:
+            n=todo.pop()
+            if n in seen:continue
+            seen.add(n)
+            used,over=self.at(n,holder)
+            if used:return True
+            if not over:todo.extend(self.after[n])
+        return False
+
+def judged(w,uses,asked,release,may,cause):
+    """What is wrong with this end, as the page tells it?"""
+    faults=[]
+    if {x for x,_ in asked}!={may}:faults.append('wrong survival')
+    if cause['last']:
+        if any(x is None for _,x in asked):faults.append('holder differs between ways')
+        place=cause['last'].get('place')
+        if place and release['edge'] is not None and uses.later(w['edges'][release['edge']][1],place):
+            faults.append('named holder used later')
+    return faults
+
+def planted(w,uses,asked,release,row,may,cause,note):
+    """Every wrong story about this end has to be refused."""
+    def refuse(kind,faults):
+        note(('rejected planted ' if faults else 'error accepted planted ')+kind)
+    e=release['edge']
+    if may:
+        refuse('certain end, one way keeps the loan',judged(w,uses,asked,release,False,cause))
+        if e is not None:
+            a,_=w['edges'][e]
+            fresh=[x for x in w['edge_arms'][e] if x not in w['decisions'][a][1]]
+            other=[x for x in fresh if w['arms'][x]['lane'] is None and not w['arms'][x]['first']<=row<=w['arms'][x]['last']]
+            if other:refuse('arm of another row on the edge',judged(w,uses,asked,release,False,cause))
+    else:
+        refuse('possible end, no way keeps the loan',judged(w,uses,asked,release,True,cause))
+        place=cause['last'] and cause['last'].get('place')
+        if place:
+            # Tell the end just before each use of the named holder.
+            early=[k for k,(_,b) in enumerate(w['edges']) if uses.at(b,place)[0]]
+            for k in early[:3]:
+                refuse('holder used later',judged(w,uses,asked,dict(release,edge=k),False,cause))
 
 def sign_events(q,ids,svg):
     # Index by the complete witness, including body, operand and jump,
@@ -375,18 +484,13 @@ def check(f):
         if x is not None:examples.setdefault(what,[f.name[:-8],x])
     raw={r['body']:r for r in d['rustc']}
     tables={}
-    arrows={}
-    for m in d['marks']['list']:
-        if m['kind']!='Arrow':continue
-        for body,part in m['reason']['parts']:
-            for r in part['causes']:
-                if 'End' in r['fact']:
-                    arrows[body,r['fact']['End'],r.get('jump')]=(m['on'],r['data']['Event']['what'])
-    choices={}
+    survive={}
+    uses={}
     returned={}
     for w in d['witnesses']:
         returned[w['body']]=expressions(w,d['marks']['list'],note) if 'expression_ends' in w else {}
-        choices[w['body']]=departures(w,raw[w['body']],arrows,note)
+        uses[w['body']]=Uses(w,raw[w['body']])
+        survive[w['body']]=survivors(w,raw[w['body']],evaluations.Audit(w,note,raw[w['body']]),note)
         gaps=Gaps(w,raw[w['body']])
         projection=proofs(w,raw[w['body']],gaps,note)
         if 'evaluations' in w:
@@ -466,16 +570,17 @@ def check(f):
                 may,when,row,exits,failure_only=results[link]
                 ref=[mid,link,words,row]
                 i=r['fact'].get('End')
-                split=choices[body].get((i,r.get('jump')))
-                seen_from_fork=split and item['kind']=='Dot' and item['on']==split[0]
-                if seen_from_fork:
-                    origin,action,peg,bb,ending,live=split
-                    forks=r.get('forks',[])
-                    if (item['rows']!=[peg,peg] or ev['what']!=action or len(forks)!=1
-                        or forks[0]['at']!=bb or forks[0]['entering'] or
-                        forks[0]['along'][0]!=ending or forks[0]['along'][1] not in live):
-                        note('error different fork input',ref)
-                    may,when,row,exits,failure_only=True,None,peg,None,False
+                ending=ev['what'].get('End') or ev['what'].get('Transfer',{}).get('Back')
+                if i is not None and ending:
+                    # The row of the mark, or of the lender's end of an arrow.
+                    at=item['rows'][0] if item['kind']=='Dot' else row
+                    asked=[answer for (_,release,line,jump),answer in survive[body].items()
+                        if (release,line,jump)==(i,at,r.get('jump'))]
+                    cause=ending['from']['value'] if 'from' in ending else ending
+                    release=w['releases'][i]
+                    for fault in judged(w,uses[body],asked,release,ev['may'],cause):note('error '+fault,[*ref,asked])
+                    planted(w,uses[body],asked,release,at,ev['may'],cause,note)
+                    may,failure_only=ev['may'],False
                 # Retain the row evidence. A combined receipt needs
                 # independent, exact coverage over the whole expression.
                 target=returned[body].get(expression_id(r['fact']))
@@ -531,6 +636,10 @@ def check(f):
                         wanted.append((t,key(v),when,may))
                 i=r['fact'].get('End')
                 if i is not None:
+                    if may and ending:
+                        # The lines leaving the row tell who goes on (P1).
+                        note('possible end, continuation told by its lines')
+                        continue
                     reason,stops,label=joined(w,gaps,i,row,exits) if may else gaps.expected(i,row)
                     after=part.get('following',{}).get(str(i))
                     if not verify(stops,label,after) or label and label[0] not in words:

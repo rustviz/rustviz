@@ -7,6 +7,7 @@ mod events;
 mod strands;
 mod plan;
 mod ways;
+mod ends;
 mod visits;
 pub(crate) use plan::*;
 mod inspect;
