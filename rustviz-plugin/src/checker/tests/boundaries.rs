@@ -4035,3 +4035,50 @@ fn freeing_a_box_in_a_record_keeps_the_sibling() {
         assert_eq!(scope_words(t,var(t,"w.other")),["w goes out of scope. The String it owns is dropped here."]);
     });
 }
+
+#[test]
+fn the_two_fields_of_a_boxed_record_have_their_own_drop_flags() {
+    let controls="../../core.artifacts/round4/box-payload/controls/fields";
+    in_body(controls,"conditional_member",|t| {
+        let b=var(t,"b");
+        let name=var(t,"b.name");
+        let tag=var(t,"b.tag");
+        assert!(t.cleanup.iter().any(|c|c.place==b && c.frequency==Frequency::Always
+            && matches!(c.outcome,Ok(Outcome::InParts(None)))));
+        assert!(t.cleanup.iter().any(|c|c.place==name &&
+            matches!(c.outcome,Ok(Outcome::InParts(Some(rustviz_words::Frequency::Conditional(_)))))));
+        assert_eq!(scope_words(t,b),["b goes out of scope."]);
+        assert_eq!(scope_words(t,name),["b goes out of scope. If it still owns a String, that is dropped here."]);
+        assert_eq!(scope_words(t,tag),["b goes out of scope. The String it owns is dropped here."]);
+    });
+    in_body(controls,"sibling",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope."]);
+        assert_eq!(scope_words(t,var(t,"b.name")),["b goes out of scope. b.name moved on L9, so it owns nothing to drop."]);
+        assert_eq!(scope_words(t,var(t,"b.tag")),["b goes out of scope. The String it owns is dropped here."]);
+    });
+    for body in ["sole_field","all_fields"] {
+        in_body(controls,body,|t| {
+            assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope."]);
+        });
+    }
+}
+
+#[test]
+fn a_box_cleanup_on_an_early_return_keeps_its_lane_without_a_triangle() {
+    use crate::drawing::{project,graph_lines::lines::Falls};
+    in_body("inline/drop_order_early_and_tail_returns_keep_their_own_sibling","split",|t| {
+        let picture=project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==var(t,"boxed")).unwrap();
+        let exit=|row|col.drawn.dots.iter().find(|d|d.row==row).unwrap();
+        assert_ne!(exit(3).lane,exit(6).lane);
+        for row in [3,6] {
+            assert_eq!((exit(row).falls,exit(row).tick_falls),(Falls::Never,Falls::Never));
+        }
+        let ends=|field| {
+            let c=picture.columns.iter().find(|c|c.slot==var(t,field)).unwrap();
+            [3,6].map(|row|c.drawn.dots.iter().find(|d|d.row==row).unwrap().falls)
+        };
+        assert_eq!(ends("boxed.0"),[Falls::Never,Falls::Always]);
+        assert_eq!(ends("boxed.1"),[Falls::Always,Falls::Never]);
+    });
+}

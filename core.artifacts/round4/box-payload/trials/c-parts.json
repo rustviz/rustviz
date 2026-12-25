@@ -1,0 +1,31 @@
+{
+ "programs": 56,
+ "allocations": 90,
+ "no_field_drops": 37,
+ "drops": {
+  "Always": 52,
+  "Sometimes": 15
+ },
+ "errors": [
+  [
+   "inline__long_conditions_guard_loan_after_continue_keeps_the_previous_test",
+   "({'local': 19, 'projection': ['deref']}, {'local': 19, 'projection': ['deref']}, 'Always', 'Sometimes', [])",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/box_parts.py\", line 59, in match",
+    "    assert rate == case[\"frequency\"], (child, prefix, rate, case[\"frequency\"], case[\"tested\"] if \"tested\" in case else [])",
+    "           ^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError: ({'local': 19, 'projection': ['deref']}, {'local': 19, 'projection': ['deref']}, 'Always', 'Sometimes', [])"
+   ]
+  ],
+  [
+   "vfix14c_nc14_expr_tree_eval",
+   "({'local': 3, 'projection': ['deref']}, {'local': 3, 'projection': ['deref']}, 'Sometimes', 'Never', [])",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/box_parts.py\", line 59, in match",
+    "    assert rate == case[\"frequency\"], (child, prefix, rate, case[\"frequency\"], case[\"tested\"] if \"tested\" in case else [])",
+    "           ^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError: ({'local': 3, 'projection': ['deref']}, {'local': 3, 'projection': ['deref']}, 'Sometimes', 'Never', [])"
+   ]
+  ]
+ ]
+}

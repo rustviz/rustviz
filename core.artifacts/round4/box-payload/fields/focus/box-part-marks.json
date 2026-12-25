@@ -1,0 +1,45 @@
+{
+ "programs": 43,
+ "counts": {
+  "rejected caption mutations": 152,
+  "scope": 18,
+  "new caption": 73,
+  "scope only": 46,
+  "opposite successors": 8,
+  "field": 18,
+  "retained caption": 22,
+  "ordinary switch behind a pattern": 1,
+  "member": 2
+ },
+ "merged": [
+  [
+   "inline__drop_order_three_boxes_with_two_surviving_fields",
+   "chest@L3:dot:owner_go_out_of_scope",
+   "The String it owns is dropped here. chest goes out of scope.",
+   [
+    [
+     3,
+     [
+      0,
+      1
+     ],
+     null,
+     1,
+     0
+    ],
+    [
+     3,
+     [
+      0,
+      1
+     ],
+     null,
+     1,
+     10
+    ]
+   ]
+  ]
+ ],
+ "missing": [],
+ "errors": []
+}

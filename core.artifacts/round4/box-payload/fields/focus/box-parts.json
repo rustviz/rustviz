@@ -1,0 +1,10 @@
+{
+ "programs": 43,
+ "allocations": 66,
+ "no_field_drops": 28,
+ "drops": {
+  "Always": 38,
+  "Sometimes": 9
+ },
+ "errors": []
+}

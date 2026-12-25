@@ -1,0 +1,152 @@
+{
+  "cases": {
+    "occurrences": [
+      1,
+      1
+    ],
+    "confirmed destructor call": [
+      1,
+      1
+    ]
+  },
+  "examples": {
+    "occurrences": [
+      "whole",
+      "b@b11_p7@L56:dot:acquire+drop",
+      11,
+      0,
+      {
+        "at": 17,
+        "blocks": [
+          5
+        ],
+        "destructor": true,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 17
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": true,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Box",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "b",
+            "var": "b"
+          }
+        }
+      }
+    ],
+    "confirmed destructor call": [
+      "whole",
+      "b@b11_p7@L56:dot:acquire+drop",
+      11,
+      0,
+      {
+        "at": 17,
+        "blocks": [
+          5
+        ],
+        "destructor": true,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 17
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": true,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Box",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "b",
+            "var": "b"
+          }
+        }
+      }
+    ]
+  }
+}

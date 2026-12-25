@@ -362,6 +362,18 @@ impl std::ops::Deref for Cleanup {
     fn deref(&self)->&DropSite {&self.raw}
 }
 
+impl Destruction {
+    /// A move out of a nested Box can leave several explicit
+    /// deallocations for a single payload.
+    fn payload(&self,pointees:&BTreeMap<Slot,Slot>,owner:Slot)->Option<Slot> {
+        let mut slot=*pointees.get(&owner)?;
+        while self.destructors.contains_key(&slot) {
+            slot=*pointees.get(&slot)?;
+        }
+        Some(slot)
+    }
+}
+
 impl DropSite {
     fn outcome(&self,t:&Table)->Result<Outcome,UnprovedDrop> {
         use rustviz_words::Frequency as F;
@@ -430,6 +442,20 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let selection=tags.get(&(n,jump,vars[drop.place].root()));
             let variants=selection.map(|x|&x.possible);
             let incoming=|s|entries.iter().map(move |&at|flow.certainty(g,s,at));
+            let inputs=entries.iter().copied().collect::<Vec<_>>();
+            let mut opened=BTreeSet::new();
+            let mut payloads=BTreeMap::new();
+            if !drop.replaced {
+                for (&owner,method) in &drop.destructors {
+                    if method.frequency==Frequency::Never || !incoming(owner).all(|v|v.present && !v.absent) {continue}
+                    let Some(slot)=drop.payload(&pointees,owner) else {continue};
+                    if incoming(slot).any(|v|v.partial) {
+                        if t.separate_fields(drop,slot,&inputs) {opened.insert(owner);}
+                    } else if let Some(contents)=t.remaining(drop,slot,&inputs) {
+                        payloads.insert(owner,contents);
+                    }
+                }
+            }
             let start=effects.len();
             let mut record=|s:Slot,lowered:Frequency| {
                 let present=incoming(s).any(|v|v.present);
@@ -473,18 +499,16 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                         }
                     }
                 }
-                let inputs=entries.iter().copied().collect::<Vec<_>>();
-                let contents=if !drop.replaced && destructor && frequency==Frequency::Always {
-                    t.remaining(drop,&pointees,s,&inputs)
-                } else {None};
-                effects.push(DropSite {at:n,place:s,jump,inputs,frequency,lost,contents,
+                let contents=if frequency==Frequency::Always {payloads.remove(&s)} else {None};
+                effects.push(DropSite {at:n,place:s,jump,inputs:inputs.clone(),frequency,lost,contents,
                     variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
-            // A surviving owner has a drop of its own even when its
-            // contents are gone. It covers its contents, never siblings.
+            // A destructor normally covers its own contents. Opening
+            // a Box here keeps the deallocation in the evidence and
+            // visits its field drops on this same entrance.
             for (&s,part) in drop.destructors.iter().chain(&drop.parts) {
-                if drop.destructors.keys().any(|&p| p!=s && vars[p].key.contains(&vars[s].key)) {continue;}
+                if drop.destructors.keys().any(|&p|p!=s && !opened.contains(&p) && vars[p].key.contains(&vars[s].key)) {continue;}
                 record(s,part.frequency);
             }
             // An open ladder can contain several fields, an element
@@ -506,7 +530,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             let parts=&mut effects[start..];
             let root=vars[drop.place].root();
             let split=parts.iter().any(|c|c.place!=root);
-            if !split {continue;}
+            if !split && opened.is_empty() {continue;}
             let remaining=parts.iter().any(|c|c.frequency!=Frequency::Never);
             // When the whole is unconditionally there, a discriminant
             // can choose its drop glue without any choice of whether to
@@ -527,7 +551,7 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
             for part in parts {
                 part.in_parts=in_parts;
                 part.owner=Some((root,total));
-                if !in_parts || part.place==root || part.frequency==Frequency::Never {continue;}
+                if !in_parts || part.place==root || opened.contains(&part.place) || part.frequency==Frequency::Never {continue;}
                 // The same instruction can serve several exits. A move
                 // in one makes rustc open the enum in the others too.
                 // On a way that owns the field, a test choosing *how*
@@ -712,16 +736,33 @@ impl Table {
         moves
     }
 
-    /// Follow each explicit Box destructor to its dereference move
-    /// path. A field move leaves a different question for the individual
-    /// fields. A later store can have refilled a previously emptied Box.
-    fn remaining(&self,drop:&Destruction,contents:&BTreeMap<Slot,Slot>,owner:Slot,inputs:&[At])->Option<Contents> {
-        let mut slot=*contents.get(&owner)?;
-        while drop.destructors.contains_key(&slot) {
-            slot=*contents.get(&slot)?;
+    /// For a product the fields are disjoint and exist together.
+    /// Downcasts require an additional tag proof. Array projections
+    /// can cover a range of other elements. Whole-value glue can be
+    /// an alternative to the field drops in the same ladder.
+    fn separate_fields(&self,drop:&Destruction,slot:Slot,inputs:&[At])->bool {
+        let key=&self.vars[slot].key;
+        let field=|s:Slot| {
+            let path=&self.vars[s].key;
+            key.contains(path) && path!=key &&
+                path.projection[key.projection.len()..].iter().all(|p|matches!(p,Part::Field(_)))
+        };
+        if drop.parts.keys().any(|&p|key.contains(&self.vars[p].key) && !field(p)) {return false}
+        let mut split=false;
+        for &at in inputs {
+            for m in self.flow.moves(&self.graph,&self.vars,slot,at) {
+                if m.operand==slot {continue}
+                if !field(m.operand) {return false}
+                split=true;
+            }
         }
+        split
+    }
+
+    /// A later store can have refilled a previously emptied Box.
+    fn remaining(&self,drop:&Destruction,slot:Slot,inputs:&[At])->Option<Contents> {
         let values=||inputs.iter().map(|&at|self.flow.certainty(&self.graph,slot,at));
-        if values().any(|v|v.partial) || !values().any(|v|v.absent) {return None}
+        if !values().any(|v|v.absent) {return None}
         if !values().any(|v|v.present) {
             let moved=self.whole_moves(slot,inputs);
             if moved.is_empty() || moved.iter().any(|m|m.operand!=slot) {return None}

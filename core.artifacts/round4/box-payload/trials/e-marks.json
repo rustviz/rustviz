@@ -1,0 +1,181 @@
+{
+ "programs": 56,
+ "counts": {
+  "scope": 23,
+  "new caption": 97,
+  "scope only": 61,
+  "field": 19,
+  "retained caption": 25,
+  "member": 6,
+  "no direct claim": 2
+ },
+ "merged": [
+  [
+   "inline__drop_order_three_boxes_with_two_surviving_fields",
+   "chest@L3:dot:owner_go_out_of_scope",
+   "The String it owns is dropped here. chest goes out of scope.",
+   [
+    [
+     3,
+     [
+      0,
+      1
+     ],
+     null,
+     1,
+     0
+    ],
+    [
+     3,
+     [
+      0,
+      1
+     ],
+     null,
+     1,
+     10
+    ]
+   ]
+  ]
+ ],
+ "missing": [
+  [
+   "inline__drop_order_a_conditional_move_does_not_warrant_an_unconditional_array_",
+   [
+    3,
+    [
+     5,
+     1
+    ],
+    null,
+    1,
+    13
+   ],
+   {
+    "block": 13,
+    "field": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref",
+      {
+       "constant_index": {
+        "from_end": false,
+        "min_length": 2,
+        "offset": 0
+       }
+      }
+     ]
+    },
+    "nearest": {
+     "local": 1,
+     "projection": [
+      "deref",
+      "deref",
+      {
+       "constant_index": {
+        "from_end": false,
+        "min_length": 2,
+        "offset": 0
+       }
+      }
+     ]
+    },
+    "ty": "std::string::String",
+    "frequency": "Sometimes",
+    "paths": [
+     [
+      "full",
+      [
+       0,
+       4,
+       5
+      ]
+     ],
+     [
+      [
+       1,
+       2
+      ],
+      [
+       0,
+       1,
+       2,
+       3,
+       5
+      ]
+     ]
+    ]
+   }
+  ],
+  [
+   "inline__tooltip_component_certainty_guarded_boxed_variants",
+   [
+    11,
+    [
+     13,
+     0
+    ],
+    null,
+    1,
+    14
+   ],
+   {
+    "block": 14,
+    "field": {
+     "local": 1,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "nearest": {
+     "local": 1,
+     "projection": [
+      "deref",
+      {
+       "downcast": 0
+      },
+      {
+       "field": 0
+      }
+     ]
+    },
+    "ty": "std::string::String",
+    "frequency": "Sometimes",
+    "paths": [
+     [
+      "full",
+      [
+       0,
+       1,
+       13
+      ]
+     ],
+     [
+      [
+       8,
+       6
+      ],
+      [
+       0,
+       2,
+       5,
+       6,
+       8,
+       9,
+       10,
+       13
+      ]
+     ]
+    ]
+   }
+  ]
+ ],
+ "errors": []
+}

@@ -244,7 +244,15 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
             if g.nodes[node].kind==Kind::Silent && matches!(p.why.fact,Key::End(_)) {
                 g.nodes[node].kind=Kind::Meet;
             }
-            let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
+            let tag = match (p.tag,p.why.fact) {
+                ("move",_) if p.slot!=slots[c]=>"part",
+                // The owner's own cleanup is an action on this branch
+                // even when only the fields have values to drop. Scope
+                // claims still decide the triangles after contraction.
+                ("scope",Key::Cleanup(i)) if t.cleanup[i].place==p.slot &&
+                    t.cleanup[i].frequency==Frequency::Always=>"drop",
+                _=>p.tag,
+            };
             let exit=match p.why.fact {
                 Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
                 Key::FieldEnd(i)=>l::Occurs::Only(t.cleanup[t.field_ends[i].cleanup].jump),

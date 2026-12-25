@@ -1,0 +1,13 @@
+{
+ "programs": 1,
+ "counts": {
+  "rejected caption mutations": 12,
+  "field": 3,
+  "opposite successors": 1,
+  "new caption": 5,
+  "scope only": 4
+ },
+ "merged": [],
+ "missing": [],
+ "errors": []
+}
