@@ -67,23 +67,25 @@ fn every_program_renders_as_xml() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// Macro-expanded code and async functions produce no "doesn't draw" notes (design.md §0).
+/// Macro-expanded code and async functions produce no "doesn't draw" notes (design.md §0),
+/// except a function written by a macro, which is named below the page (wordings-next.md, 25 Dec).
 #[test]
 fn macro_note_only_for_own_macros() {
-    for src in [
-        "macro_rules! make { ($n:ident) => { let $n = 1; println!(\"{}\", $n); }; }\nfn main() { make!(x); }",
+    for (src, notes) in [
+        ("macro_rules! make { ($n:ident) => { let $n = 1; println!(\"{}\", $n); }; }\nfn main() { make!(x); }", &[][..]),
         // the standard library's macros have variables of their own
-        "fn main() { let a = 1; assert_eq!(a, 1); dbg!(a); let v = vec![a]; println!(\"{v:?}\"); }",
-        "macro_rules! check { ($e:expr) => { assert_eq!($e, 1) }; }\nfn main() { let a = 1; check!(a); }",
+        ("fn main() { let a = 1; assert_eq!(a, 1); dbg!(a); let v = vec![a]; println!(\"{v:?}\"); }", &[]),
+        ("macro_rules! check { ($e:expr) => { assert_eq!($e, 1) }; }\nfn main() { let a = 1; check!(a); }", &[]),
         // `?` has a variable of rustc's, wherever it stands
-        "macro_rules! get { ($e:expr) => { $e? }; }\nfn f(a: Option<i32>) -> Option<i32> { let b = get!(a); Some(b) }\nfn main() { f(None); }",
+        ("macro_rules! get { ($e:expr) => { $e? }; }\nfn f(a: Option<i32>) -> Option<i32> { let b = get!(a); Some(b) }\nfn main() { f(None); }", &[]),
         // no variable
-        "macro_rules! twice { ($e:expr) => { $e + $e }; }\nfn main() { let a = 1; let b = twice!(a); println!(\"{b}\"); }",
-        "macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }",
-        "macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }",
+        ("macro_rules! twice { ($e:expr) => { $e + $e }; }\nfn main() { let a = 1; let b = twice!(a); println!(\"{b}\"); }", &[]),
+        // a function written by a macro is named below the page (wordings-next.md, 25 Dec)
+        ("macro_rules! f { () => { fn f(x: i32) -> i32 { let y = x; y } }; }\nf!();\nfn main() { let a = f(1); println!(\"{a}\"); }", &["`f` is written by a macro, so RustViz doesn't draw it."]),
+        ("macro_rules! make { () => { let _x = 1; }; }\nasync fn get(s: String) -> usize { s.len() }\nfn main() { make!(); make!(); drop(get(String::new())); }", &[]),
     ] {
         let rv = render(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-        assert!(rv.notes().is_empty(), "{src}: {:?}", rv.notes());
+        assert_eq!(rv.notes(), notes, "{src}: {:?}", rv.notes());
     }
 }
 
