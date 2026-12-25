@@ -1,0 +1,5 @@
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+test checker::tests::boundaries::a_named_sibling_keeps_a_conditional_variant_from_standing_for_the_record ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 263 filtered out; finished in 2.05s
+test result: ok. 261 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 7.03s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

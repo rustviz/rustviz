@@ -74,6 +74,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Replacing a Box](core.artifacts/round4/box-replacements/README.md) now reports only the values still present. All 19 empty, nine conditional and two partly moved replacements passed independent replay. Rustc agreed with 64 inserted uses. Seventeen fields lost columns that only held their replacement dots. Their sentences now accompany the store. This removed 38 strict confirmations and the reverse count fell by 23. The ninth review stayed at 5,721. The replay found two additional scope triangles on one-line returns to investigate.
 
+[A conditional enum field](core.artifacts/round4/owned-fields/mixed/README.md) no longer speaks for an entire record beside a named sibling. One of 74,711 marks on all 406 programs with member cleanup changed. The hidden payload remains a gap and costs one additional reverse confirmation. Main strict counts stayed the same.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

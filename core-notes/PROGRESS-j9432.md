@@ -254,3 +254,6 @@ planted and caught 27084 {'return across rows / wrong row': [142, 89], 'return a
 2026-12-25T11:27:31Z Show only surviving values when a Box is replaced
 2026-12-25T11:27:31Z 533ac4d282ff5f791da3eb4b79e78c665ff684f3 Show only surviving values when a Box is replaced
 2026-12-25T11:31:56Z Trace the replacement drawings and compare routes on all changed pages
+2026-12-25T11:31:56Z ff128d56444a59341b8e375158b573822f8807d6 Trace the replacement drawings and compare routes on all changed pages
+2026-12-25T11:32:36Z 89/d 74710/74711 identical marks across all 395+11 pages with members, plus 9054/9055 in 73 extras. Only nested_drop_choices, dot f L59. ConditionalPart stays gap. Extra reverse 234→233 of 272. Main equality preserves C312363 X12379 U2615 unread904 9=5721/1585. 335 active tests pass. 25/25 metadata probes for sibling and #130. Picture of ti@278 in 1595_struct_arm_parts_moved has existing faulty source attribution String::new moves a Pair. Leave for source review.
+2026-12-25T11:32:36Z Keep a conditional variant separate from its named sibling

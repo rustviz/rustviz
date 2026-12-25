@@ -1,0 +1,684 @@
+[
+ {
+  "file": "nested_drop_choices.rs",
+  "marker": "sibling",
+  "probe": "f.other",
+  "expected": "accepted",
+  "span": [
+   1503,
+   1525
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "nested_drop_choices.rs",
+  "marker": "sibling",
+  "probe": "f",
+  "expected": "E0382",
+  "span": [
+   1503,
+   1519
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `f`",
+    [
+     [
+      false,
+      1472,
+      1476,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1516,
+      1517,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "nested_drop_choices.rs",
+  "marker": "sibling",
+  "probe": "f.item",
+  "expected": "E0382",
+  "span": [
+   1503,
+   1524
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of partially moved value: `f.item`",
+    [
+     [
+      false,
+      1472,
+      1476,
+      "value partially moved here"
+     ],
+     [
+      true,
+      1516,
+      1522,
+      "value used here after partial move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "empty",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   138,
+   154
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      124,
+      125,
+      "value moved here"
+     ],
+     [
+      true,
+      151,
+      152,
+      "value used here after move"
+     ],
+     [
+      false,
+      12,
+      17,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "empty",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   138,
+   155
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      55,
+      57,
+      "value moved here"
+     ],
+     [
+      false,
+      124,
+      125,
+      "value moved here"
+     ],
+     [
+      true,
+      151,
+      153,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "maybe",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   270,
+   286
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      231,
+      232,
+      "this reinitialization might get skipped"
+     ],
+     [
+      false,
+      204,
+      206,
+      "value moved here"
+     ],
+     [
+      true,
+      283,
+      284,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "maybe",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   270,
+   287
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      231,
+      232,
+      "this reinitialization might get skipped"
+     ],
+     [
+      false,
+      204,
+      206,
+      "value moved here"
+     ],
+     [
+      true,
+      283,
+      285,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "intact_or_gone",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   361,
+   377
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      351,
+      352,
+      "value moved here"
+     ],
+     [
+      true,
+      374,
+      375,
+      "value used here after move"
+     ],
+     [
+      false,
+      302,
+      303,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "intact_or_gone",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   361,
+   378
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      351,
+      352,
+      "value moved here"
+     ],
+     [
+      true,
+      374,
+      376,
+      "value used here after move"
+     ],
+     [
+      false,
+      302,
+      303,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "full",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   556,
+   572
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "full",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   556,
+   573
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "choice",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   595,
+   611
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      506,
+      507,
+      "value moved here"
+     ],
+     [
+      true,
+      608,
+      609,
+      "value used here after move"
+     ],
+     [
+      false,
+      394,
+      399,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "choice",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   595,
+   612
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      527,
+      528,
+      "this reinitialization might get skipped"
+     ],
+     [
+      false,
+      506,
+      507,
+      "value moved here"
+     ],
+     [
+      false,
+      435,
+      437,
+      "value moved here"
+     ],
+     [
+      true,
+      608,
+      610,
+      "value used here after move"
+     ],
+     [
+      false,
+      394,
+      399,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "none",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   1064,
+   1080
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      1054,
+      1055,
+      "value moved here"
+     ],
+     [
+      true,
+      1077,
+      1078,
+      "value used here after move"
+     ],
+     [
+      false,
+      966,
+      971,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "none",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   1064,
+   1081
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      1054,
+      1055,
+      "value moved here"
+     ],
+     [
+      false,
+      1035,
+      1037,
+      "value moved here"
+     ],
+     [
+      true,
+      1077,
+      1079,
+      "value used here after move"
+     ],
+     [
+      false,
+      966,
+      971,
+      "move occurs because `b` has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "new",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [
+   1090,
+   1106
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "owners.rs",
+  "marker": "new",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [
+   1090,
+   1107
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "1787_box_emptied_return_if.rs",
+  "marker": "refilled",
+  "probe": "&b",
+  "expected": "accepted",
+  "span": [
+   202,
+   219
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "1787_box_emptied_return_if.rs",
+  "marker": "refilled",
+  "probe": "&*b",
+  "expected": "accepted",
+  "span": [
+   202,
+   220
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "1787_box_emptied_return_if.rs",
+  "marker": "other",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   213,
+   229
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      132,
+      134,
+      "value moved here"
+     ],
+     [
+      true,
+      226,
+      227,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "1787_box_emptied_return_if.rs",
+  "marker": "other",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   213,
+   230
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      132,
+      134,
+      "value moved here"
+     ],
+     [
+      true,
+      226,
+      228,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "1743_return_if_rebox.rs",
+  "marker": "refilled",
+  "probe": "&b",
+  "expected": "accepted",
+  "span": [
+   176,
+   193
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "1743_return_if_rebox.rs",
+  "marker": "refilled",
+  "probe": "&*b",
+  "expected": "accepted",
+  "span": [
+   176,
+   194
+  ],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "1743_return_if_rebox.rs",
+  "marker": "other",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [
+   187,
+   203
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `b`",
+    [
+     [
+      false,
+      107,
+      109,
+      "value moved here"
+     ],
+     [
+      true,
+      200,
+      201,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "1743_return_if_rebox.rs",
+  "marker": "other",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [
+   187,
+   204
+  ],
+  "errors": [
+   [
+    "E0382",
+    "use of moved value: `*b`",
+    [
+     [
+      false,
+      107,
+      109,
+      "value moved here"
+     ],
+     [
+      true,
+      200,
+      202,
+      "value used here after move"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ }
+]

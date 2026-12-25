@@ -4126,3 +4126,10 @@ fn replacing_an_emptied_box_only_drops_a_surviving_payload() {
         });
     }
 }
+
+#[test]
+fn a_named_sibling_keeps_a_conditional_variant_from_standing_for_the_record() {
+    in_body("rare/nested_drop_choices","field",|t| {
+        assert_eq!(scope_words(t,var(t,"f")),["f goes out of scope. The String that f.other owned is dropped here."]);
+    });
+}

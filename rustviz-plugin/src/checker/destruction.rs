@@ -679,19 +679,25 @@ impl Table {
         let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
         for (id,c) in self.cleanup.iter().enumerate() {
             let (part,_)=c.member_value();
-            if c.member && !columns.contains(&part) && !self.vars[part].named_field() &&
-                self.vars[part].captured.is_none() &&
+            if c.member && !columns.contains(&part) && self.vars[part].captured.is_none() &&
                 self.vars[c.subject().0].storage!=Storage::Capture {
                 groups.entry((c.at,c.jump)).or_default().push(id);
             }
         }
         let mut joint=BTreeSet::new();
-        for ids in groups.into_values() {
-            let first=&self.cleanup[ids[0]];
+        for mut ids in groups.into_values() {
+            // A definite unnamed field can state its type with the
+            // scope. A conditional one cannot speak for the owner
+            // when a named sibling has its own separate outcome.
+            let total=ids.len();
+            ids.retain(|&id|!self.vars[self.cleanup[id].member_value().0].named_field());
+            let Some(&id)=ids.first() else {continue};
+            let first=&self.cleanup[id];
             if ids.len()==1 {
-                joint.insert(ids[0]);
+                if total==1 || first.member_value().1==Frequency::Always {joint.insert(id);}
                 continue;
             }
+            if ids.len()!=total {continue}
             if ids.iter().any(|&id|self.cleanup[id].member_value().1!=Frequency::Sometimes) {continue;}
             let slots=ids.iter().map(|&id|self.cleanup[id].member_value().0).collect::<Vec<_>>();
             if self.flow.together(&self.graph,&self.source,&slots,&first.inputs) {
