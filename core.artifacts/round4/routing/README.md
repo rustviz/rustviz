@@ -48,3 +48,11 @@ The left or upper example is 64h and the other is 67g. The three outer paths on 
 ![Seven releases from the same reference](loans.png)
 
 [Branching paths](legs.png), [aggregate operands](agg.png), [large tuple](tuple.png) and [field movement](parts.png) show other cases at their drawn coordinates. The field picture predates the changes to the top and bottom dots.
+
+## Comparing the four generated sets
+
+I rebuilt 2fdbdf5d and drew all 4,524 sources again alongside 67g. The 14 compiler errors in both sets had identical diagnostics. The earlier layout drew all 4,510 valid inputs. Of the 4,489 drawn by both, **302 lost content** with the proposed change. In all, 428 arrows and 69 function signs disappeared. There were no additions. The 21 timeouts are separate from those counts.
+
+[The comparison](../../tools/router/compare_inputs.py) checks the sources and diagnostics first, then counts each occurrence of each mark. It exits unsuccessfully on these differences and lists the [affected programs and missing marks](generated.json). For example, in `c0019_pair_owned_if_let_same_variant` the mutable borrow ending at `arr_s` on line 8 loses its arrow from `sl`. The 130 [follow-up pages](followups.json) have 721 arrows and eight reversals.
+
+The [eight movements from one place](alternatives.png) make the cost of the new arrangement visible. Paths avoid each other at the dot, but the long returns around it make the directions hard to follow.

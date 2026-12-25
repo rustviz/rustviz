@@ -7766,3 +7766,5 @@ planted and caught 27794 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T01:51:47Z Router patches #117. 4,705 unchanged marks, loans_many_in_one_variable timed out after 60 CPU s. Standalone placement missed one of seven after 104 seconds. Coordinated departures now place all seven in .005s on saved scene. Retesting 4,706.
 2026-12-25T02:03:53Z 67f 4706/4706 with 528488 marks unchanged, 1,918 damages caught, 263 backtracks plus 22 legacy sampling objections. Extra rare suite found three missing repeated moves. 67g coordinates eight departures, in verification. 66c control set 834 drawn.
 2026-12-25T02:17:00Z Check all restored inputs and isolate a layout regression on dense generated pages
+2026-12-25T02:17:00Z bac1a09bb993006677294bf0d344cb8689debdb2 Check all restored inputs and isolate a layout regression on dense generated pages
+2026-12-25T02:20:45Z Compare all generated markings with the previous layout

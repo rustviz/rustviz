@@ -1,0 +1,8068 @@
+{
+  "changed": [
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0019_pair_owned_if_let_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "x\u2082>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0025_pair_owned_match_arm_same_variant",
+      "new": 545,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0034_pair_option_owned_param_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0055_pair_result_owned_if_let_same_variant",
+      "new": 635,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b22_p0>runner@L12:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0061_pair_shared_ref_let_chain_none",
+      "new": 755,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0070_pair_shared_ref_while_let_guard_borrow",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b16_p0>runner@L8:arrow:copy"
+        ],
+        [
+          "arrow",
+          "bk1@b16_p0>runner@L8:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b16_p0>runner@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0071_pair_shared_ref_while_let_guard_flag",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "x@b18_p1>once@L9:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c0109_pair_drop_borrow_while_let_guard_call",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L13:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0110_pair_drop_borrow_if_let_none",
+      "new": 815,
+      "old": 665
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0143_pair_trait_obj_for_loop_guard_flag",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0155_pair_array_let_stmt_guard_call",
+      "new": 605,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0165_pair_array_let_else_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 102,
+      "marks": 102,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0191_pair_never_param_guard_borrow",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0195_pair_never_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 117,
+      "marks": 117,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0208_pair_box_pair_while_let_guard_flag",
+      "new": 875,
+      "old": 697
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 72,
+      "marks": 72,
+      "missing": [
+        [
+          "arrow",
+          "bk1>picked\u2082@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0230_triple_shared_ref_for_loop_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 77,
+      "marks": 77,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0238_triple_result_owned_let_else_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "flag@b21_p0>runner@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0248_triple_copy_match_arm_guard_flag",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 68,
+      "marks": 68,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>picked@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0250_triple_array_if_let_none",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "picked>arr_out@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0255_triple_result_owned_let_stmt_none",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 507,
+      "marks": 507,
+      "missing": [
+        [
+          "arrow",
+          "g2@b16_p0>runner@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0259_triple_generic_let_else_guard_borrow",
+      "new": 1145,
+      "old": 1025
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0262_triple_trait_obj_match_arm_guard_call",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0264_triple_never_let_else_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "g0@b13_p0>runner@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0267_triple_generic_if_let_none",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0292_triple_box_pair_let_chain_guard_call",
+      "new": 845,
+      "old": 695
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0296_triple_option_owned_for_loop_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0301_triple_owned_let_stmt_guard_borrow",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L8:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0305_triple_mut_ref_for_loop_none",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c0335_triple_result_owned_match_arm_guard_borrow",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p2>once@L8:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c0359_triple_option_owned_while_let_same_variant",
+      "new": 635,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "arr_p>_last@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0369_triple_option_owned_match_arm_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "g4>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0371_triple_generic_let_stmt_guard_flag",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "bk2>db@L8:arrow:mutable_borrow"
+        ],
+        [
+          "arrow",
+          "e_val>x@b21_p1@L8:arrow:move#2"
+        ]
+      ],
+      "name": "combinations__src__c0372_triple_mut_ref_match_arm_same_variant",
+      "new": 785,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 522,
+      "marks": 522,
+      "missing": [
+        [
+          "arrow",
+          "bk2@b19_p0>runner@L12:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0393_triple_drop_borrow_let_else_guard_flag",
+      "new": 1235,
+      "old": 1115
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0407_triple_result_owned_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0428_triple_option_owned_let_else_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0434_triple_generic_let_else_none",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "input_v@b18_p0>runner@L11:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0445_triple_shared_ref_for_loop_none",
+      "new": 725,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>once@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0448_triple_own_drop_while_let_none",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b21_p0>runner@L8:arrow:copy"
+        ],
+        [
+          "arrow",
+          "bk1@b21_p0>runner@L8:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b21_p0>runner@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0450_triple_shared_ref_if_let_none",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0452_triple_own_drop_let_chain_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "String::from>res_g@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "String::from>res_g@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0463_triple_array_for_loop_same_variant",
+      "new": 485,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 108,
+      "marks": 108,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L10:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0480_triple_drop_borrow_let_stmt_guard_call",
+      "new": 695,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0482_triple_array_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0485_triple_own_drop_let_else_guard_borrow",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0501_triple_never_param_same_variant",
+      "new": 695,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 106,
+      "marks": 106,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L11:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L11:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L11:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L11:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c0507_triple_array_let_stmt_guard_borrow",
+      "new": 725,
+      "old": 547
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 60,
+      "marks": 60,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>picked@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0509_triple_result_owned_let_chain_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0531_triple_owned_let_else_same_variant",
+      "new": 635,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked\u2082@L8:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0532_triple_mut_ref_if_let_guard_borrow",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "g3>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0550_triple_generic_let_else_guard_borrow",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L9:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0555_triple_trait_obj_let_stmt_guard_call",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0557_triple_shared_ref_while_let_none",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:mutable_borrow"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0567_triple_mut_ref_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 111,
+      "marks": 111,
+      "missing": [
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0570_triple_mut_ref_param_guard_borrow",
+      "new": 665,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "flag@b16_p0>runner@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0579_triple_mut_ref_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0583_triple_array_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "String::from>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "String::from>picked\u2082@L8:fn:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0587_triple_option_owned_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 73,
+      "marks": 73,
+      "missing": [
+        [
+          "arrow",
+          "bk0>val@L7:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c0595_triple_mut_ref_param_none",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L14:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0596_triple_box_pair_while_let_guard_flag",
+      "new": 845,
+      "old": 665
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 93,
+      "marks": 93,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0662_triple_owned_if_let_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L13:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0678_triple_box_pair_let_else_guard_flag",
+      "new": 815,
+      "old": 665
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0679_triple_array_let_stmt_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0690_triple_result_owned_let_else_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 68,
+      "marks": 68,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0693_triple_mut_ref_match_arm_guard_flag",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0694_triple_result_owned_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0697_triple_shared_ref_for_loop_guard_flag",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "String::from>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "String::from>picked\u2082@L8:fn:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0699_triple_owned_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c0710_triple_result_owned_while_let_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 102,
+      "marks": 102,
+      "missing": [
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0720_triple_generic_while_let_guard_flag",
+      "new": 665,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0728_triple_owned_param_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "x@b16_p1>once@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0730_triple_copy_while_let_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 92,
+      "marks": 92,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>once@L11:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c0735_triple_own_drop_while_let_guard_call",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 100,
+      "marks": 100,
+      "missing": [
+        [
+          "arrow",
+          "x@b23_p2>once@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0741_triple_zst_while_let_same_variant",
+      "new": 725,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c0763_triple_result_owned_let_chain_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 98,
+      "marks": 98,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0765_triple_array_while_let_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "flag@b14_p0>runner@L10:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L10:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L10:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0769_triple_generic_let_stmt_guard_call",
+      "new": 755,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "picked\u2082>out_t@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0784_triple_array_if_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 106,
+      "marks": 106,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0815_triple_generic_if_let_guard_borrow",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0825_triple_option_owned_let_else_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "String::from>picked\u2082@L11:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L11:arrow:move"
+        ],
+        [
+          "fn",
+          "String::from>picked\u2082@L11:fn:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L11:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c0830_triple_never_let_stmt_same_variant",
+      "new": 695,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 71,
+      "marks": 71,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0831_triple_option_owned_let_stmt_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0840_triple_never_while_let_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 92,
+      "marks": 92,
+      "missing": [
+        [
+          "arrow",
+          "picked\u2082>arr_out@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0849_triple_array_if_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 107,
+      "marks": 107,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L15:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c0882_triple_own_drop_if_let_guard_flag",
+      "new": 905,
+      "old": 727
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 116,
+      "marks": 116,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L12:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0913_triple_result_owned_let_chain_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0933_triple_option_owned_while_let_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0949_triple_array_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "bk3>picked\u2082@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c0956_triple_mut_ref_let_else_guard_flag",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c0970_triple_result_owned_let_stmt_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "bk1@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c0994_triple_shared_ref_match_arm_guard_call",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L9:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1030_triple_trait_obj_let_else_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 77,
+      "marks": 77,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L10:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1072_triple_trait_obj_param_none",
+      "new": 695,
+      "old": 517
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 73,
+      "marks": 73,
+      "missing": [
+        [
+          "arrow",
+          "x@b22_p1>picked@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1083_triple_owned_for_loop_none",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1086_triple_result_owned_for_loop_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 69,
+      "marks": 69,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1126_triple_shared_ref_while_let_none",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 102,
+      "marks": 102,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L13:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1145_triple_box_pair_for_loop_guard_call",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 77,
+      "marks": 77,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1147_triple_owned_while_let_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "picked\u2082>caller@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1151_triple_result_owned_for_loop_same_variant",
+      "new": 485,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "g2>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1166_triple_generic_let_chain_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>once@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1180_triple_option_owned_while_let_guard_call",
+      "new": 695,
+      "old": 517
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 111,
+      "marks": 111,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1219_triple_generic_param_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "flag@b14_p0>runner@L10:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1226_triple_mut_ref_for_loop_guard_call",
+      "new": 665,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 123,
+      "marks": 123,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1239_triple_box_pair_if_let_guard_call",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 90,
+      "marks": 90,
+      "missing": [
+        [
+          "arrow",
+          "x@b19_p1>val@L11:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1242_triple_result_owned_let_else_guard_borrow",
+      "new": 635,
+      "old": 547
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1255_triple_shared_ref_let_else_guard_borrow",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1263_triple_result_owned_let_stmt_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 102,
+      "marks": 102,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1264_triple_result_owned_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 71,
+      "marks": 71,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1268_triple_owned_let_stmt_guard_call",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 92,
+      "marks": 92,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1276_triple_generic_while_let_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1282_triple_trait_obj_let_else_guard_borrow",
+      "new": 695,
+      "old": 517
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1286_triple_own_drop_for_loop_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "x@b19_p1>once@L14:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1288_triple_box_pair_while_let_guard_flag",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 73,
+      "marks": 73,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1309_triple_array_if_let_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "String::from>val@L10:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "res_g>_e@L10:arrow:move"
+        ],
+        [
+          "fn",
+          "String::from>val@L10:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1313_triple_array_param_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 109,
+      "marks": 109,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1314_triple_box_pair_let_else_guard_flag",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1319_triple_array_param_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "x@b15_p1>once@L7:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1321_triple_copy_while_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "x@b26_p1>picked@L10:arrow:move"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L10:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1330_triple_trait_obj_for_loop_none",
+      "new": 695,
+      "old": 517
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1333_triple_result_owned_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 79,
+      "marks": 79,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1336_triple_owned_while_let_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 68,
+      "marks": 68,
+      "missing": [
+        [
+          "arrow",
+          "bk1>picked\u2082@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1347_triple_shared_ref_let_chain_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1373_triple_result_owned_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L9:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c1386_triple_mut_ref_if_let_guard_call",
+      "new": 635,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "x@b21_p1>once@L11:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1394_triple_shared_ref_while_let_none",
+      "new": 725,
+      "old": 547
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 121,
+      "marks": 121,
+      "missing": [
+        [
+          "arrow",
+          "flag@b26_p0>runner@L10:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L10:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L10:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1403_triple_drop_borrow_let_stmt_guard_borrow",
+      "new": 785,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 93,
+      "marks": 93,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1408_triple_array_while_let_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L7:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c1409_triple_mut_ref_param_none",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1418_triple_array_for_loop_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>once@L13:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1436_triple_box_pair_while_let_none",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked\u2082@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1452_triple_shared_ref_let_chain_guard_borrow",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 79,
+      "marks": 79,
+      "missing": [
+        [
+          "arrow",
+          "arr_p>_last@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1468_triple_mut_ref_match_arm_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 68,
+      "marks": 68,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1469_triple_result_owned_let_else_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1476_triple_trait_obj_if_let_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 101,
+      "marks": 101,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1500_triple_option_owned_let_stmt_guard_flag",
+      "new": 635,
+      "old": 457
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 102,
+      "marks": 102,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1503_triple_own_drop_while_let_guard_call",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1505_triple_result_owned_let_stmt_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L9:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1514_triple_trait_obj_let_stmt_guard_flag",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 121,
+      "marks": 121,
+      "missing": [
+        [
+          "arrow",
+          "arr_p>_last@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1519_triple_shared_ref_match_arm_same_variant",
+      "new": 575,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "flag@b20_p0>runner@L14:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1530_triple_zst_let_chain_guard_call",
+      "new": 815,
+      "old": 665
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1545_triple_owned_let_chain_guard_flag",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "val>once@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1551_triple_result_owned_while_let_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 98,
+      "marks": 98,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1564_triple_array_let_else_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 74,
+      "marks": 74,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1576_triple_never_let_stmt_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L7:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1590_triple_option_owned_while_let_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 57,
+      "marks": 57,
+      "missing": [
+        [
+          "arrow",
+          "x@b15_p1>once@L7:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c1632_triple_option_owned_while_let_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 90,
+      "marks": 90,
+      "missing": [
+        [
+          "arrow",
+          "val>e_val@L12:arrow:move#2"
+        ],
+        [
+          "arrow",
+          "e_val>x@b26_p1@L12:arrow:move#2"
+        ]
+      ],
+      "name": "combinations__src__c1636_triple_own_drop_match_arm_same_variant",
+      "new": 965,
+      "old": 695
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "arr_p>x\u2082@L11:arrow:move"
+        ],
+        [
+          "arrow",
+          "arr_p>_last\u2082@L11:arrow:move"
+        ],
+        [
+          "arrow",
+          "x\u2082>picked@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1647_triple_array_match_arm_same_variant",
+      "new": 1085,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "x@b15_p1>picked@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1650_triple_never_while_let_none",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L9:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c1657_triple_drop_borrow_param_none",
+      "new": 665,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 117,
+      "marks": 117,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1658_triple_result_owned_while_let_guard_call",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "picked\u2082>the_temporary_[String;_2]@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1665_triple_array_for_loop_same_variant",
+      "new": 695,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 118,
+      "marks": 118,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "bk1@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1692_triple_shared_ref_let_chain_guard_call",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 121,
+      "marks": 121,
+      "missing": [
+        [
+          "arrow",
+          "flag@b26_p0>runner@L10:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L10:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L10:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1710_triple_drop_borrow_let_stmt_guard_flag",
+      "new": 785,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 90,
+      "marks": 90,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1734_triple_trait_obj_if_let_guard_flag",
+      "new": 695,
+      "old": 517
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1737_triple_generic_while_let_guard_flag",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L10:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1739_triple_option_owned_for_loop_guard_borrow",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "input_v@b19_p0>runner@L12:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1741_triple_drop_borrow_let_chain_none",
+      "new": 755,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "x@b18_p1>once@L13:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1767_triple_box_pair_while_let_guard_borrow",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 92,
+      "marks": 92,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "res_g>_e@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1806_triple_array_param_same_variant",
+      "new": 755,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 119,
+      "marks": 119,
+      "missing": [
+        [
+          "arrow",
+          "flag@b18_p0>runner@L9:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L9:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L9:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1820_triple_drop_borrow_param_guard_call",
+      "new": 755,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 107,
+      "marks": 107,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L9:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c1825_triple_drop_borrow_for_loop_guard_call",
+      "new": 665,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 76,
+      "marks": 76,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c1836_triple_array_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L7:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1848_triple_result_owned_let_else_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1864_triple_own_drop_let_stmt_guard_flag",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 62,
+      "marks": 62,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>picked@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "x\u2082>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1877_triple_option_owned_match_arm_same_variant",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 68,
+      "marks": 68,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c1880_triple_array_let_else_none",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "picked\u2082>consume@L10:arrow:copy"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L10:fn:copy"
+        ]
+      ],
+      "name": "combinations__src__c1897_triple_zst_let_chain_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 101,
+      "marks": 101,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "bk1@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1910_triple_shared_ref_if_let_guard_call",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1912_triple_own_drop_match_arm_none",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 58,
+      "marks": 58,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L10:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1916_triple_copy_while_let_none",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 666,
+      "marks": 666,
+      "missing": [
+        [
+          "arrow",
+          "flag@b19_p0>runner@L12:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1935_triple_drop_borrow_let_else_same_variant",
+      "new": 1505,
+      "old": 1235
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 101,
+      "marks": 101,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1966_triple_option_owned_let_stmt_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c1969_triple_mut_ref_match_arm_guard_borrow",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c1973_triple_generic_let_chain_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 106,
+      "marks": 106,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L13:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c1987_triple_own_drop_for_loop_guard_flag",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 73,
+      "marks": 73,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2000_triple_option_owned_for_loop_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 78,
+      "marks": 78,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2018_triple_never_match_arm_guard_call",
+      "new": 665,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 113,
+      "marks": 113,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked\u2082@L11:arrow:mutable_borrow"
+        ],
+        [
+          "arrow",
+          "acc>picked\u2082@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2028_triple_mut_ref_param_same_variant",
+      "new": 725,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "val>e_val@L8:arrow:move#2"
+        ],
+        [
+          "arrow",
+          "e_val>x@b21_p1@L8:arrow:move#2"
+        ]
+      ],
+      "name": "combinations__src__c2033_triple_generic_match_arm_same_variant",
+      "new": 785,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2034_triple_generic_while_let_none",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "Box::new>picked@L13:arrow:move"
+        ],
+        [
+          "fn",
+          "Box::new>picked@L13:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2053_triple_box_pair_let_chain_none",
+      "new": 695,
+      "old": 665
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 84,
+      "marks": 84,
+      "missing": [
+        [
+          "arrow",
+          "String::from>val@L11:arrow:move#4"
+        ],
+        [
+          "fn",
+          "String::from>val@L11:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c2065_triple_result_owned_match_arm_same_variant",
+      "new": 605,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 74,
+      "marks": 74,
+      "missing": [
+        [
+          "arrow",
+          "val>e_val@L8:arrow:move#2"
+        ],
+        [
+          "arrow",
+          "e_val>x@b21_p1@L8:arrow:move#2"
+        ]
+      ],
+      "name": "combinations__src__c2081_triple_owned_match_arm_same_variant",
+      "new": 785,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 122,
+      "marks": 122,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L12:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2126_triple_generic_let_chain_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L12:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2162_triple_never_for_loop_guard_flag",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 72,
+      "marks": 72,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2164_triple_option_owned_let_else_guard_call",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "x@b17_p1>once@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2168_triple_never_while_let_guard_flag",
+      "new": 635,
+      "old": 457
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "flag@b21_p0>runner@L10:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2178_triple_generic_while_let_none",
+      "new": 695,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L8:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c2182_triple_mut_ref_match_arm_guard_flag",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "x@b16_p1>once@L13:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2189_triple_box_pair_while_let_guard_call",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2193_triple_generic_match_arm_none",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 63,
+      "marks": 63,
+      "missing": [
+        [
+          "arrow",
+          "x@b16_p1>picked@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2196_triple_never_for_loop_none",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 87,
+      "marks": 87,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2197_triple_generic_while_let_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "x@b16_p1>once@L8:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c2201_triple_copy_while_let_guard_borrow",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "x@b18_p1>once@L13:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c2220_triple_box_pair_while_let_none",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2230_triple_option_owned_while_let_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2243_triple_never_for_loop_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "arr_p>_last@L13:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2258_triple_box_pair_match_arm_same_variant",
+      "new": 815,
+      "old": 695
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 76,
+      "marks": 76,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2265_triple_never_param_guard_borrow",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "e_val>x\u2082@L10:arrow:move#2"
+        ]
+      ],
+      "name": "combinations__src__c2284_triple_drop_borrow_match_arm_same_variant",
+      "new": 695,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 76,
+      "marks": 76,
+      "missing": [
+        [
+          "arrow",
+          "flag@b14_p0>runner@L10:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2309_triple_shared_ref_let_chain_none",
+      "new": 665,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 123,
+      "marks": 123,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L14:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2317_triple_box_pair_param_guard_call",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 127,
+      "marks": 127,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b18_p0>runner@L9:arrow:move"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L9:arrow:move"
+        ],
+        [
+          "arrow",
+          "bk2\u2082>picked@L9:arrow:mutable_borrow"
+        ],
+        [
+          "fn",
+          "runner>the_call@L9:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2323_triple_drop_borrow_match_arm_same_variant",
+      "new": 935,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L11:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L11:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L11:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L11:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c2324_triple_result_owned_while_let_guard_flag",
+      "new": 725,
+      "old": 547
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2332_triple_array_if_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 88,
+      "marks": 88,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "String::from>picked\u2082@L8:arrow:move#2"
+        ],
+        [
+          "fn",
+          "String::from>picked\u2082@L8:fn:move#2"
+        ]
+      ],
+      "name": "combinations__src__c2335_triple_result_owned_let_chain_same_variant",
+      "new": 695,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2339_triple_result_owned_if_let_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "x@b15_p1>val@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2344_triple_result_owned_if_let_guard_flag",
+      "new": 485,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 79,
+      "marks": 79,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2347_triple_copy_while_let_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 119,
+      "marks": 119,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b15_p1>arr_s@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2354_triple_shared_ref_param_guard_borrow",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L14:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2364_triple_own_drop_param_same_variant",
+      "new": 845,
+      "old": 725
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 73,
+      "marks": 73,
+      "missing": [
+        [
+          "arrow",
+          "x@b16_p1>picked@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2371_triple_owned_match_arm_guard_borrow",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "bk1>picked\u2082@L7:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c2385_triple_mut_ref_for_loop_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "x@b19_p1>once@L14:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c2408_triple_box_pair_while_let_guard_call",
+      "new": 845,
+      "old": 667
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 130,
+      "marks": 130,
+      "missing": [
+        [
+          "arrow",
+          "bk0@b15_p1>arr_s@L7:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c2418_triple_mut_ref_param_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2430_triple_owned_match_arm_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 69,
+      "marks": 69,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2447_triple_owned_param_guard_flag",
+      "new": 575,
+      "old": 395
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2454_triple_array_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 67,
+      "marks": 67,
+      "missing": [
+        [
+          "arrow",
+          "x\u2082>picked@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2476_triple_result_owned_match_arm_same_variant",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 83,
+      "marks": 83,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2486_triple_generic_match_arm_guard_flag",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 107,
+      "marks": 107,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2499_triple_option_owned_if_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2511_triple_array_param_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L8:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L8:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2536_triple_array_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "bk3>picked\u2082@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2537_triple_shared_ref_let_else_guard_call",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L10:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c2541_triple_array_while_let_guard_flag",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 72,
+      "marks": 72,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>picked@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "x\u2082>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2542_triple_option_owned_match_arm_same_variant",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 119,
+      "marks": 119,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L13:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2596_triple_box_pair_param_guard_borrow",
+      "new": 815,
+      "old": 637
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 91,
+      "marks": 91,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2610_triple_owned_let_stmt_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "val>picked@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2622_triple_array_if_let_guard_borrow",
+      "new": 485,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 113,
+      "marks": 113,
+      "missing": [
+        [
+          "arrow",
+          "g0>arr_s@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2623_triple_generic_param_guard_borrow",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 89,
+      "marks": 89,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L12:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2624_triple_own_drop_match_arm_guard_call",
+      "new": 785,
+      "old": 607
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 86,
+      "marks": 86,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@b13_p0@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2632_triple_result_owned_let_stmt_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 92,
+      "marks": 92,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2648_triple_array_let_else_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2655_triple_array_let_stmt_same_variant",
+      "new": 725,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2673_triple_mut_ref_param_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "x@b13_p1>once@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2680_triple_result_owned_while_let_same_variant",
+      "new": 755,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c2691_triple_result_owned_let_chain_guard_flag",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2698_triple_shared_ref_param_guard_borrow",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2707_triple_own_drop_for_loop_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L7:arrow:static_borrow"
+        ]
+      ],
+      "name": "combinations__src__c2735_triple_shared_ref_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 93,
+      "marks": 93,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L10:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2769_triple_mut_ref_for_loop_same_variant",
+      "new": 665,
+      "old": 575
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked\u2082@L12:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2796_triple_mut_ref_let_stmt_guard_borrow",
+      "new": 755,
+      "old": 605
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L10:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2823_triple_trait_obj_match_arm_guard_call",
+      "new": 695,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 113,
+      "marks": 113,
+      "missing": [
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2828_triple_generic_param_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 101,
+      "marks": 101,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L12:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2830_triple_own_drop_param_guard_borrow",
+      "new": 785,
+      "old": 607
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "x\u2082>picked@L11:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2833_triple_array_match_arm_same_variant",
+      "new": 725,
+      "old": 547
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2851_triple_result_owned_let_chain_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2855_triple_owned_let_chain_same_variant",
+      "new": 605,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 107,
+      "marks": 107,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L17:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2867_triple_box_pair_param_none",
+      "new": 965,
+      "old": 787
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 81,
+      "marks": 81,
+      "missing": [
+        [
+          "arrow",
+          "bk2>picked\u2082@L8:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2894_triple_shared_ref_let_stmt_guard_call",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 65,
+      "marks": 65,
+      "missing": [
+        [
+          "arrow",
+          "x@b13_p1>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2896_triple_option_owned_for_loop_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "bk1>arr_s@L12:arrow:mutable_borrow"
+        ],
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L12:arrow:mutable_borrow"
+        ]
+      ],
+      "name": "combinations__src__c2901_triple_mut_ref_let_stmt_same_variant",
+      "new": 755,
+      "old": 635
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 111,
+      "marks": 111,
+      "missing": [
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#3"
+        ],
+        [
+          "arrow",
+          "String::from>arr_s@L8:arrow:move#4"
+        ],
+        [
+          "arrow",
+          "res_g>_e@L8:arrow:move"
+        ],
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#3"
+        ],
+        [
+          "fn",
+          "String::from>arr_s@L8:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c2903_triple_result_owned_param_same_variant",
+      "new": 785,
+      "old": 485
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 116,
+      "marks": 116,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L16:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2936_triple_box_pair_let_chain_guard_flag",
+      "new": 905,
+      "old": 755
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L11:arrow:copy"
+        ]
+      ],
+      "name": "combinations__src__c2956_triple_shared_ref_let_chain_guard_borrow",
+      "new": 695,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c2965_triple_array_let_else_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L11:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c2978_triple_own_drop_let_else_none",
+      "new": 755,
+      "old": 577
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 82,
+      "marks": 82,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1>once@L10:arrow:static_die"
+        ]
+      ],
+      "name": "combinations__src__c2986_triple_zst_while_let_same_variant",
+      "new": 665,
+      "old": 545
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "g0@b13_p0>runner@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c2995_triple_generic_param_none",
+      "new": 665,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L8:arrow:static_borrow"
+        ]
+      ],
+      "name": "combinations__src__c3001_triple_shared_ref_param_same_variant",
+      "new": 635,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 85,
+      "marks": 85,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3005_triple_result_owned_let_stmt_same_variant",
+      "new": 635,
+      "old": 515
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 80,
+      "marks": 80,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c3021_triple_never_for_loop_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c3042_triple_option_owned_if_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 120,
+      "marks": 120,
+      "missing": [
+        [
+          "arrow",
+          "g3@b15_p1>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3067_triple_generic_while_let_guard_borrow",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 93,
+      "marks": 93,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L9:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c3078_triple_trait_obj_let_stmt_guard_borrow",
+      "new": 665,
+      "old": 487
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L7:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c3082_triple_option_owned_if_let_guard_call",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 116,
+      "marks": 116,
+      "missing": [
+        [
+          "arrow",
+          "sl>arr_s@L8:arrow:mutable_die"
+        ]
+      ],
+      "name": "combinations__src__c3102_triple_never_param_guard_flag",
+      "new": 605,
+      "old": 427
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 59,
+      "marks": 59,
+      "missing": [
+        [
+          "arrow",
+          "String::from>val@L7:arrow:move#4"
+        ],
+        [
+          "fn",
+          "String::from>val@L7:fn:move#4"
+        ]
+      ],
+      "name": "combinations__src__c3113_triple_array_let_chain_none",
+      "new": 485,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "g_in\u2082>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3138_triple_array_while_let_same_variant",
+      "new": 575,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "shorter"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 70,
+      "marks": 70,
+      "missing": [
+        [
+          "arrow",
+          "picked>caller@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3141_triple_result_owned_match_arm_same_variant",
+      "new": 448,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "picked\u2082>consume@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "picked\u2082>consume@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c3160_triple_array_for_loop_guard_borrow",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 96,
+      "marks": 96,
+      "missing": [
+        [
+          "arrow",
+          "flag@b13_p0>runner@L7:arrow:copy"
+        ],
+        [
+          "arrow",
+          "runner>the_call@L7:arrow:move"
+        ],
+        [
+          "fn",
+          "runner>the_call@L7:fn:move"
+        ]
+      ],
+      "name": "combinations__src__c3168_triple_generic_if_let_none",
+      "new": 665,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "g2@b18_p1>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3169_triple_generic_for_loop_guard_call",
+      "new": 605,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 98,
+      "marks": 98,
+      "missing": [
+        [
+          "arrow",
+          "bk0>arr_s@L7:arrow:static_borrow"
+        ]
+      ],
+      "name": "combinations__src__c3195_triple_shared_ref_let_else_guard_call",
+      "new": 575,
+      "old": 425
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3217_triple_owned_if_let_guard_flag",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "g_in>picked\u2082@L8:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3239_triple_option_owned_let_chain_guard_call",
+      "new": 605,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 78,
+      "marks": 78,
+      "missing": [
+        [
+          "arrow",
+          "res_g>_e@L7:arrow:move"
+        ],
+        [
+          "arrow",
+          "String::from>picked\u2082@L7:arrow:move#2"
+        ],
+        [
+          "fn",
+          "String::from>picked\u2082@L7:fn:move#2"
+        ]
+      ],
+      "name": "combinations__src__c3264_triple_array_let_chain_same_variant",
+      "new": 665,
+      "old": 455
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 75,
+      "marks": 75,
+      "missing": [
+        [
+          "arrow",
+          "x@b14_p1.0>picked@L7:arrow:move"
+        ]
+      ],
+      "name": "combinations__src__c3271_triple_owned_for_loop_none",
+      "new": 575,
+      "old": 397
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 179,
+      "marks": 179,
+      "missing": [
+        [
+          "arrow",
+          "scrut>x@b34_p1@L24:arrow:move#2"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g004_res_str_guard_try_q_or_pat_multiline",
+      "new": 1385,
+      "old": 1205
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "String::from>live@L19:arrow:move#3"
+        ],
+        [
+          "fn",
+          "String::from>live@L19:fn:move#3"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g047_res_str_guard_reassign_outer_or_pat_oneline",
+      "new": 884,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 179,
+      "marks": 179,
+      "missing": [
+        [
+          "arrow",
+          "scrut>x@b34_p1@L24:arrow:move#2"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g144_either_str_guard_try_q_or_pat_multiline",
+      "new": 1385,
+      "old": 1205
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 95,
+      "marks": 95,
+      "missing": [
+        [
+          "arrow",
+          "String::from>live@L19:arrow:move#3"
+        ],
+        [
+          "fn",
+          "String::from>live@L19:fn:move#3"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g187_either_str_guard_reassign_outer_or_pat_oneline",
+      "new": 884,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 114,
+      "marks": 114,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g201_arr_slice_guard_try_q_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 108,
+      "marks": 108,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g203_arr_slice_guard_try_q_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g205_arr_slice_guard_return_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g207_arr_slice_guard_return_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g209_arr_slice_guard_break_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g211_arr_slice_guard_break_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g213_arr_slice_guard_continue_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g215_arr_slice_guard_continue_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 100,
+      "marks": 100,
+      "missing": [
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g217_arr_slice_guard_await_same_variant_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 101,
+      "marks": 101,
+      "missing": [
+        [
+          "arrow",
+          "scrut>x@b34_p1@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g221_arr_slice_guard_if_let_native_same_variant_oneline",
+      "new": 935,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g225_arr_slice_guard_if_let_chain_same_variant_oneline",
+      "new": 1025,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 105,
+      "marks": 105,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g229_arr_slice_guard_reassign_outer_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 99,
+      "marks": 99,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g231_arr_slice_guard_reassign_outer_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 110,
+      "marks": 110,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g233_arr_slice_guard_drop_outer_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 104,
+      "marks": 104,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g235_arr_slice_guard_drop_outer_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 103,
+      "marks": 103,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>x\u2082@L19:arrow:move"
+        ],
+        [
+          "arrow",
+          "scrut>_last\u2082@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g237_arr_slice_guard_panic_same_variant_oneline",
+      "new": 1385,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 97,
+      "marks": 97,
+      "missing": [
+        [
+          "arrow",
+          "scrut>the_temporary_&String@b34_p1@L19:arrow:static_borrow"
+        ],
+        [
+          "arrow",
+          "scrut>_last@L19:arrow:move"
+        ]
+      ],
+      "name": "crash_hunt__src__ch_g239_arr_slice_guard_panic_single_arm_oneline",
+      "new": 1025,
+      "old": 875
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 94,
+      "marks": 94,
+      "missing": [
+        [
+          "arrow",
+          "r2>r1@L20:arrow:mutable_die"
+        ]
+      ],
+      "name": "stress__src__se07_reborrow_chain_branches_one",
+      "new": 1085,
+      "old": 905
+    },
+    {
+      "added": [],
+      "changes": [
+        "code_panel",
+        "timeline_panel",
+        "taller"
+      ],
+      "errors": [
+        "claims",
+        "marks",
+        "timeline_panel labels"
+      ],
+      "labels": 115,
+      "marks": 115,
+      "missing": [
+        [
+          "arrow",
+          "String::from>r@L20:arrow:move#2"
+        ],
+        [
+          "fn",
+          "String::from>r@L20:fn:move#2"
+        ]
+      ],
+      "name": "stress__src__se09_closure_in_match_guard_result_drop_one",
+      "new": 995,
+      "old": 965
+    }
+  ],
+  "failed": [
+    "combinations__src__c0066_pair_shared_ref_for_loop_guard_call",
+    "combinations__src__c0083_pair_mut_ref_for_loop_guard_flag",
+    "combinations__src__c0115_pair_drop_borrow_if_let_guard_flag",
+    "combinations__src__c0285_triple_generic_while_let_guard_borrow",
+    "combinations__src__c0546_triple_drop_borrow_while_let_same_variant",
+    "combinations__src__c0993_triple_shared_ref_while_let_guard_call",
+    "combinations__src__c1146_triple_mut_ref_let_else_guard_flag",
+    "combinations__src__c1269_triple_drop_borrow_let_stmt_same_variant",
+    "combinations__src__c1303_triple_drop_borrow_let_chain_none",
+    "combinations__src__c1326_triple_mut_ref_while_let_guard_flag",
+    "combinations__src__c1585_triple_generic_for_loop_guard_flag",
+    "combinations__src__c1736_triple_generic_let_else_same_variant",
+    "combinations__src__c2025_triple_shared_ref_param_guard_flag",
+    "combinations__src__c2031_triple_drop_borrow_for_loop_same_variant",
+    "combinations__src__c2310_triple_mut_ref_let_else_guard_flag",
+    "combinations__src__c2395_triple_mut_ref_let_else_same_variant",
+    "combinations__src__c2484_triple_shared_ref_while_let_guard_flag",
+    "combinations__src__c2945_triple_shared_ref_while_let_same_variant",
+    "combinations__src__c3035_triple_generic_param_guard_borrow",
+    "combinations__src__c3069_triple_generic_for_loop_guard_borrow",
+    "combinations__src__c3144_triple_mut_ref_param_guard_call"
+  ],
+  "summary": {
+    "added": {},
+    "both": 4489,
+    "changed_content": 302,
+    "missing": {
+      "arrow": 428,
+      "fn": 69
+    },
+    "refused": 14,
+    "stopped": 21,
+    "total": 4524,
+    "valid": 4510
+  }
+}
