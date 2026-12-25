@@ -1,0 +1,55 @@
+{
+ "programs": 2,
+ "calls": 15,
+ "states": {
+  "field changes": 5,
+  "payload absent": 7,
+  "payload conditional": 3
+ },
+ "owners": {
+  "local": 12,
+  "projection": 3
+ },
+ "split": [
+  [
+   [
+    "field changes",
+    "no payload drop",
+    "scope"
+   ],
+   3
+  ],
+  [
+   [
+    "field changes",
+    "payload drop",
+    "scope"
+   ],
+   2
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "replacement"
+   ],
+   1
+  ],
+  [
+   [
+    "payload absent",
+    "no payload drop",
+    "scope"
+   ],
+   6
+  ],
+  [
+   [
+    "payload conditional",
+    "payload drop",
+    "scope"
+   ],
+   3
+  ]
+ ]
+}

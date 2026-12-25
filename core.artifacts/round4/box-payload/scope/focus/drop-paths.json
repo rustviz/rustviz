@@ -1,0 +1,690 @@
+{
+  "cases": {
+    "occurrences": [
+      93,
+      35
+    ],
+    "confirmed by second compiler dump": [
+      55,
+      17
+    ],
+    "confirmed destructor call": [
+      30,
+      19
+    ],
+    "on parent": [
+      20,
+      5
+    ],
+    "destruction of field": [
+      16,
+      4
+    ],
+    "confirmed through lowered pointer": [
+      8,
+      7
+    ],
+    "exit Always": [
+      6,
+      3
+    ],
+    "field": [
+      4,
+      2
+    ]
+  },
+  "examples": {
+    "occurrences": [
+      "box_contents_maybe_moved_join_921",
+      "f@L29:dot:acquire+drop",
+      6,
+      2,
+      {
+        "at": 76,
+        "blocks": [
+          42
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 76
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Sometimes",
+        "member": false,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Conditional",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 13,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "the value inside f",
+            "var": "f"
+          }
+        }
+      }
+    ],
+    "confirmed through lowered pointer": [
+      "box_contents_maybe_moved_join_921",
+      "f@L29:dot:acquire+drop",
+      6,
+      2,
+      {
+        "at": 76,
+        "blocks": [
+          42
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 76
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Sometimes",
+        "member": false,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 13,
+          "projection": [
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Conditional",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 13,
+              "projection": [
+                "deref"
+              ]
+            },
+            "text": "the value inside f",
+            "var": "f"
+          }
+        }
+      }
+    ],
+    "confirmed destructor call": [
+      "box_contents_maybe_moved_join_921",
+      "g@L39:dot:acquire+drop",
+      6,
+      5,
+      {
+        "at": 154,
+        "blocks": [
+          45
+        ],
+        "destructor": true,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 154
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": true,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 34,
+          "projection": []
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 34,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Box",
+          "of": {
+            "place": {
+              "local": 34,
+              "projection": []
+            },
+            "text": "g",
+            "var": "g"
+          }
+        }
+      }
+    ],
+    "on parent": [
+      "break_field_out_1280",
+      "o@L39:dot:owner_go_out_of_scope",
+      15,
+      4,
+      {
+        "at": 27,
+        "blocks": [
+          5
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 26
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 25,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Always",
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 4,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "field": 1
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 4,
+              "projection": [
+                {
+                  "field": 0
+                },
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "o.inner.tag",
+            "var": "o"
+          }
+        }
+      }
+    ],
+    "destruction of field": [
+      "break_field_out_1280",
+      "o@L39:dot:owner_go_out_of_scope",
+      15,
+      4,
+      {
+        "at": 27,
+        "blocks": [
+          5
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 26
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 25,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Always",
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 4,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "field": 1
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 4,
+              "projection": [
+                {
+                  "field": 0
+                },
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "o.inner.tag",
+            "var": "o"
+          }
+        }
+      }
+    ],
+    "confirmed by second compiler dump": [
+      "break_field_out_1280",
+      "o@L39:dot:owner_go_out_of_scope",
+      15,
+      4,
+      {
+        "at": 27,
+        "blocks": [
+          5
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 26
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 25,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Always",
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 4,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "field": 1
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 4,
+              "projection": [
+                {
+                  "field": 0
+                },
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "o.inner.tag",
+            "var": "o"
+          }
+        }
+      }
+    ],
+    "exit Always": [
+      "break_field_out_1280",
+      "o@L39:dot:owner_go_out_of_scope",
+      15,
+      4,
+      {
+        "at": 27,
+        "blocks": [
+          5
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 26
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 25,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Always",
+        "owner": [
+          {
+            "local": 4,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 4,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "field": 1
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 4,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 4,
+              "projection": [
+                {
+                  "field": 0
+                },
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "o.inner.tag",
+            "var": "o"
+          }
+        }
+      }
+    ],
+    "field": [
+      "edition2024__assignment_review_p4",
+      "pair.left@L57:dot:acquire+drop",
+      18,
+      2,
+      {
+        "at": 21,
+        "blocks": [
+          16
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 21
+            },
+            {
+              "absent": true,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 2,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 2,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Conditional",
+          "noun": "Token",
+          "of": {
+            "place": {
+              "local": 2,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "pair.left",
+            "var": "pair"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -290,6 +290,16 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, g: &Graph,
     (result,saved)
 }
 
+/// A Box may still need to free its allocation after a move out
+/// of it. Record the fate of the payload separately from the call
+/// on the allocation, with the same inputs on this way out.
+#[derive(Debug,Clone,Serialize)]
+pub(crate) struct Contents {
+    pub slot:Slot,
+    pub frequency:Frequency,
+    pub moved:Vec<Taken>,
+}
+
 /// One occurrence per place and entrance to shared cleanup. The
 /// elaborated instruction names what is dropped. The incoming values
 /// tell which of its flags can still be set on this way out.
@@ -301,6 +311,8 @@ pub(crate) struct DropSite {
     pub inputs: Vec<At>,
     pub frequency: Frequency,
     pub lost: Vec<Taken>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    contents:Option<Contents>,
     /// A field may also have its own dot. Every member still supplies
     /// evidence for the single outcome of its owner's scope.
     pub member: bool,
@@ -357,6 +369,7 @@ impl DropSite {
             if !self.member {return Ok(Outcome::InParts(None));}
             self.member_value()
         } else {self.subject()};
+        let (place,frequency)=self.contents_of(place).map_or((place,frequency),|v|(v.slot,v.frequency));
         let rate=match frequency {
             Frequency::Never=>None,
             Frequency::Always=>Some(F::Always),
@@ -372,6 +385,10 @@ impl DropSite {
 
     pub fn member_value(&self)->(Slot,Frequency) {
         self.intact.map_or((self.place,self.frequency),|s|(s,Frequency::Always))
+    }
+
+    pub fn contents_of(&self,owner:Slot)->Option<&Contents> {
+        self.contents.as_ref().filter(|_|owner==self.place)
     }
 
     pub fn subject(&self)->(Slot,Frequency) {
@@ -398,6 +415,10 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
     let tags=paths::incoming(tcx,b,raw,t);
     let origins=&source.cleanup;
     let mut effects=vec![];
+    let pointees=vars.iter().enumerate().filter_map(|(s,v)| {
+        let p=v.parent?;
+        (vars[p].ty.is_box && v.key.projection.last()==Some(&Part::Deref)).then_some((p,s))
+    }).collect::<BTreeMap<_,_>>();
     for (&n,drop) in drops {
         let single=Entrances::from([(None,BTreeSet::from([At::Before(n)]))]);
         let ways=origins.get(&n).unwrap_or(&single);
@@ -452,7 +473,11 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
                         }
                     }
                 }
-                effects.push(DropSite {at:n,place:s,jump,inputs:entries.iter().copied().collect(),frequency,lost,
+                let inputs=entries.iter().copied().collect::<Vec<_>>();
+                let contents=if !drop.replaced && destructor && frequency==Frequency::Always {
+                    t.remaining(drop,&pointees,s,&inputs)
+                } else {None};
+                effects.push(DropSite {at:n,place:s,jump,inputs,frequency,lost,contents,
                     variants:variants.cloned(),guarded,discriminant,tested,owner:None,member:false,intact:None,in_parts:false});
             };
             if drop.blocks.is_empty() {record(drop.place,drop.frequency);}
@@ -524,17 +549,20 @@ pub(super) fn occurrences<'tcx>(tcx:TyCtxt<'tcx>,b:&Body<'tcx>,raw:&[Place<'tcx>
 pub(crate) struct ExitEffect {
     explicit:BTreeMap<Point,(rustviz_words::ScopeDrop,Trail)>,
     bare:Vec<(Point,Trail)>,
+    values:BTreeMap<Point,Slot>,
 }
 
 #[derive(Clone,Default)]
 pub(crate) struct ExitProof {
     cases:BTreeMap<Point,rustviz_words::ScopeDrop>,
+    values:BTreeMap<Point,Slot>,
     choices:BTreeMap<(Point,Point),rustviz_words::Fork>,
 }
 
 impl ExitEffect {
-    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail) {
+    pub fn include(&mut self,point:Point,effect:&rustviz_words::ScopeDrop,already_ended:bool,way:Trail,value:Option<Slot>) {
         if !matches!(effect,rustviz_words::ScopeDrop::None) {
+            if let Some(s)=value {self.values.insert(point,s);}
             self.explicit.insert(point,(effect.clone(),way));
         } else if !already_ended {self.bare.push((point,way));}
     }
@@ -555,7 +583,7 @@ impl ExitEffect {
             });
             if bypass {self.explicit.insert(point,(E::None,way));}
         }
-        let mut proof=ExitProof::default();
+        let mut proof=ExitProof {values:self.values,..Default::default()};
         let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::Partial{..}|E::None))
             .map(|(&p,(_,way))|(p,*way)).collect::<Vec<_>>();
         for (n,(outcome,way)) in self.explicit {
@@ -572,6 +600,15 @@ impl ExitEffect {
 }
 
 impl ExitProof {
+    /// Give StorageDead the same subject as the destruction on this
+    /// visit. Preserve the ordinary owner if the inputs disagree.
+    pub fn value(&self,nodes:&BTreeSet<Point>)->Option<Slot> {
+        if self.values.is_empty() {return None}
+        let mut inputs=self.cases.keys().filter(|n|nodes.contains(n)).map(|n|self.values.get(n).copied());
+        let first=inputs.next()??;
+        inputs.all(|other|other==Some(first)).then_some(first)
+    }
+
     /// As with a stretch between a split and a join, only the visits
     /// passing through this graph node contribute. Separate branches
     /// can end at separate nodes even at the very same closing brace.
@@ -675,6 +712,30 @@ impl Table {
         moves
     }
 
+    /// Follow each explicit Box destructor to its dereference move
+    /// path. A field move leaves a different question for the individual
+    /// fields. A later store can have refilled a previously emptied Box.
+    fn remaining(&self,drop:&Destruction,contents:&BTreeMap<Slot,Slot>,owner:Slot,inputs:&[At])->Option<Contents> {
+        let mut slot=*contents.get(&owner)?;
+        while drop.destructors.contains_key(&slot) {
+            slot=*contents.get(&slot)?;
+        }
+        let values=||inputs.iter().map(|&at|self.flow.certainty(&self.graph,slot,at));
+        if values().any(|v|v.partial) || !values().any(|v|v.absent) {return None}
+        if !values().any(|v|v.present) {
+            let moved=self.whole_moves(slot,inputs);
+            if moved.is_empty() || moved.iter().any(|m|m.operand!=slot) {return None}
+            return Some(Contents {slot,frequency:Frequency::Never,moved});
+        }
+        // To say the value may be dropped, there must be a drop
+        // for it as well as a way of moving it out.
+        if !drop.parts.keys().any(|&p|self.vars[slot].key.contains(&self.vars[p].key)) ||
+            !inputs.iter().any(|&at|self.flow.moves(&self.graph,&self.vars,slot,at).any(|m|m.operand==slot)) {
+            return None;
+        }
+        Some(Contents {slot,frequency:Frequency::Sometimes,moved:vec![]})
+    }
+
     pub(super) fn field_ends(&self)->Vec<FieldEnd> {
         let mut groups=BTreeMap::<_,Vec<_>>::new();
         for (id,c) in self.cleanup.iter().enumerate() {
@@ -694,7 +755,8 @@ impl Table {
                 });
                 let mut fate=FieldFate::Scope;
                 if v.ty.needs_drop {
-                    let moved=self.whole_moves(s,inputs);
+                    let moved=member.and_then(|i|self.cleanup[i].contents_of(s))
+                        .map_or_else(||self.whole_moves(s,inputs),|value|value.moved.clone());
                     if !moved.is_empty() {fate=FieldFate::Moved(moved);}
                     else {
                         // An explicit field drop has its own frequency.

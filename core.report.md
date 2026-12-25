@@ -64,6 +64,8 @@ The [replacement census](core.artifacts/round4/replacements/README.md) matched a
 
 The coordinator’s full round on `8f55f5301` passed shapes, rv3_issues, units and clippy. Several suites still expect old words or rejected programs and are being reviewed separately. The round also exposed an emptied Box with a filled drop triangle. The compiler still frees its allocation after the value has moved.
 
+[An emptied Box](core.artifacts/round4/box-payload/README.md#whole-payloads-on-scope-exit) now shows where the payload moved and has no drop triangle. Conditional and full exits keep their own outcomes. All 100 changed main dots and nine control dots passed an independent replay. All 133 old allocation proofs still hold. The reverse count lost 75 positive explanations, with each decrease accounted for. The ninth review fell by 21 to 5,849 disputes on 1,614 pages. There are 62 more unread fragments. The drawing regression, 330 active unit tests and the iteration lints passed. A strict check of 14 issue cases could read none of the new inventory files, so it ran zero assertions.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

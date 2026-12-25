@@ -255,6 +255,12 @@ pub(crate) fn witnesses(t:&Table) -> Json {
             "original":part.map_or(d.frequency,|p|p.frequency),
             "moves":c.lost.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>(),
             "blocks":part.map_or(&d.blocks,|p|&p.blocks)});
+        if let Some(value)=c.contents_of(c.place) {
+            row["contents"]=json!({"place":t.vars[value.slot].key.source(),
+                "frequency":value.frequency,"outcome":c.outcome,
+                "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,value.slot,at))).collect::<Vec<_>>(),
+                "moves":value.moved.iter().map(|m|([m.at.block.index(),m.at.statement_index],m.row)).collect::<Vec<_>>()});
+        }
         if let Some(s)=c.intact {
             row["intact"]=json!({"place":t.vars[s].key.source(),
                 "inputs":c.inputs.iter().map(|&at|(at,t.flow.certainty(&t.graph,s,at))).collect::<Vec<_>>()});

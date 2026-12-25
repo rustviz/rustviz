@@ -1,0 +1,283 @@
+{
+  "counts": {
+    "avoiding path": [
+      4,
+      2
+    ],
+    "certain sign on companion": [
+      52,
+      2
+    ],
+    "change of join True to False": [
+      89,
+      2
+    ],
+    "evaluation bindings checked before projection": [
+      53,
+      2
+    ],
+    "evaluation no avoiding path": [
+      148,
+      2
+    ],
+    "evaluation several instructions False": [
+      36,
+      2
+    ],
+    "evaluation visits checked against the compiler": [
+      148,
+      2
+    ],
+    "from row True to operation False": [
+      5,
+      2
+    ],
+    "no avoiding path": [
+      144,
+      2
+    ],
+    "rejected added may": [
+      294,
+      2
+    ],
+    "several instructions False": [
+      36,
+      2
+    ],
+    "unprojected scope": [
+      93,
+      2
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "fields",
+        [
+          14,
+          22,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":2,\"projection\":[\"deref\",{\"field\":0}]},\"text\":\"b.name\",\"var\":\"b\"}",
+              "{\"Into\":\"keep\"}",
+              "Move"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "whole",
+        [
+          2,
+          23,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":2,\"projection\":[\"deref\"]},\"text\":\"the value inside b\",\"var\":\"b\"}",
+              "{\"Into\":\"keep\"}",
+              "Move"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "change of join True to False": [
+      [
+        "fields",
+        [
+          [
+            "{\"Access\":{\"at\":11,\"index\":1}}",
+            null
+          ],
+          8,
+          7
+        ]
+      ],
+      [
+        "whole",
+        [
+          [
+            "{\"Access\":{\"at\":3,\"index\":1}}",
+            null
+          ],
+          4,
+          3
+        ]
+      ]
+    ],
+    "evaluation no avoiding path": [
+      [
+        "fields",
+        [
+          1,
+          2,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"the temporary String\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "whole",
+        [
+          1,
+          2,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"the temporary String\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation several instructions False": [
+      [
+        "fields",
+        [
+          1,
+          21,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "whole",
+        [
+          1,
+          12,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "from row True to operation False": [
+      [
+        "fields",
+        [
+          [
+            "{\"Access\":{\"at\":20,\"index\":1}}",
+            null
+          ],
+          22,
+          15
+        ]
+      ],
+      [
+        "whole",
+        [
+          [
+            "{\"Access\":{\"at\":12,\"index\":1}}",
+            null
+          ],
+          23,
+          11
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "fields",
+        [
+          1,
+          5,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"the temporary String\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "whole",
+        [
+          1,
+          1,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"the temporary String\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "fields",
+        [
+          1,
+          11,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ],
+      [
+        "whole",
+        [
+          1,
+          6,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"b\",\"var\":\"b\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "fields",
+        [
+          "the_temporary_String@L5:dot:owner_go_out_of_scope",
+          [
+            "{\"Cleanup\":0}",
+            null
+          ],
+          "The temporary String goes out of scope. The String it owns is dropped here.",
+          5
+        ]
+      ],
+      [
+        "whole",
+        [
+          "the_temporary_String@L1:dot:owner_go_out_of_scope",
+          [
+            "{\"Cleanup\":0}",
+            null
+          ],
+          "The temporary String goes out of scope. The String it owns is dropped here.",
+          1
+        ]
+      ]
+    ]
+  },
+  "files": 2
+}

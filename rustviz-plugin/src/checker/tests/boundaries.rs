@@ -3981,3 +3981,57 @@ fn only_the_projected_field_contributes_its_lenders() {
         });
     }
 }
+
+fn scope_words(t:&Table,slot:Slot)->Vec<String> {
+    let picture=crate::drawing::project(t).draw(t).unwrap();
+    let col=picture.columns.iter().find(|c|c.slot==slot).unwrap();
+    col.dots.iter().map(|m|m.text().words()).filter(|s|s.contains("out of scope")).collect()
+}
+
+#[test]
+fn freeing_an_emptied_box_has_no_second_drop_of_the_string() {
+    in_body("box_contents_move_string","main",|t| {
+        let b=var(t,"b");
+        let c=t.cleanup.iter().find(|c|c.place==b).unwrap();
+        assert_eq!(c.frequency,Frequency::Always);
+        let v=c.contents_of(b).unwrap();
+        assert_eq!(v.frequency,Frequency::Never);
+        assert_eq!(v.moved.len(),1);
+        assert_eq!(v.moved[0].operand,v.slot);
+        assert!(matches!(c.outcome,Ok(Outcome::Whole(None))));
+        assert_eq!(scope_words(t,b),["b goes out of scope. The value inside b moved on L3, so it owns nothing to drop."]);
+    });
+}
+
+#[test]
+fn distinct_exits_can_free_the_same_allocation_with_or_without_a_value() {
+    let controls="../../core.artifacts/round4/box-payload/controls/whole";
+    in_body(controls,"early",|t| {
+        let mut words=scope_words(t,var(t,"b"));
+        words.sort();
+        assert_eq!(words,["b goes out of scope. The Box it owns is dropped here.",
+            "b goes out of scope. The value inside b moved on L40, so it owns nothing to drop."]);
+    });
+    in_body(controls,"selected",|t| {
+        let b=var(t,"b");
+        let c=t.cleanup.iter().find(|c|c.place==b).unwrap();
+        assert_eq!(c.frequency,Frequency::Always);
+        assert_eq!(c.contents_of(b).unwrap().frequency,Frequency::Sometimes);
+        assert!(matches!(c.outcome,Ok(Outcome::Whole(Some(rustviz_words::Frequency::Conditional(_))))));
+        assert_eq!(scope_words(t,b),["b goes out of scope. If it still owns a String, that is dropped here."]);
+    });
+    in_body(controls,"both",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope. The value inside b moved on L30 or L32, so it owns nothing to drop."]);
+    });
+    in_body(controls,"refilled",|t| {
+        assert_eq!(scope_words(t,var(t,"b")),["b goes out of scope. The Box it owns is dropped here."]);
+    });
+}
+
+#[test]
+fn freeing_a_box_in_a_record_keeps_the_sibling() {
+    in_body("../../core.artifacts/round4/box-payload/controls/fields","through_member",|t| {
+        assert_eq!(scope_words(t,var(t,"w.inner")),["w goes out of scope. The value inside w.inner moved on L34, so it owns nothing to drop."]);
+        assert_eq!(scope_words(t,var(t,"w.other")),["w goes out of scope. The String it owns is dropped here."]);
+    });
+}

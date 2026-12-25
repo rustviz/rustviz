@@ -1,0 +1,17 @@
+FAIL 1590_box_rebox_in_arm: fact dump version None: teach load_facts this shape
+FAIL 1601_box_contents_leg: fact dump version None: teach load_facts this shape
+FAIL 1639_try_box_deref: fact dump version None: teach load_facts this shape
+FAIL 1673_box_field_move_b: fact dump version None: teach load_facts this shape
+FAIL 1699_try_box_deref_early_drop: fact dump version None: teach load_facts this shape
+FAIL 1711_struct_array_elem_and_box_content_moved: fact dump version None: teach load_facts this shape
+FAIL 1725_try_box_contents_moved: fact dump version None: teach load_facts this shape
+FAIL 1735_deref_deref_write: fact dump version None: teach load_facts this shape
+FAIL 1737_join_after_return_box_contents: fact dump version None: teach load_facts this shape
+FAIL 1743_return_if_rebox: fact dump version None: teach load_facts this shape
+FAIL 1787_box_emptied_return_if: fact dump version None: teach load_facts this shape
+FAIL 1809_nested_box_move_out: fact dump version None: teach load_facts this shape
+FAIL 1813_same_name_blocks_boxes: fact dump version None: teach load_facts this shape
+FAIL 1814_drop_deref_box: fact dump version None: teach load_facts this shape
+
+0 of 14 issue tests pass
+  (0 assertions)

@@ -252,10 +252,11 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
                 noun:if joint {t.vars[c.member_value().0].ty.spelling.clone()} else {noun(v)},
             },
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
-            None if c.lost.is_empty()=>return e,
             None=>{
-                let lines=NonEmpty::collect(rows(t,&c.lost)).unwrap();
-                if c.lost.iter().all(|m|t.consumes(s,m)) {ScopeDrop::Moved {lines}}
+                let (value,lost)=c.contents_of(s).map_or((s,&c.lost),|v|(v.slot,&v.moved));
+                if lost.is_empty() {return e}
+                let lines=NonEmpty::collect(rows(t,lost)).unwrap();
+                if lost.iter().all(|m|t.consumes(value,m)) {ScopeDrop::Moved {lines}}
                 else {ScopeDrop::Partial {lines}}
             }
         };

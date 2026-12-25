@@ -1,0 +1,21 @@
+{
+ "verified": 100,
+ "programs": 59,
+ "counts": {
+  "conditional": 28,
+  "triangle Sometimes": 26,
+  "entrances": 101,
+  "ordinary edges": 27,
+  "moved": 72,
+  "triangle Never": 74,
+  "checker-only edge": 1
+ },
+ "caught": {
+  "filled triangle": 100,
+  "certain drop": 28,
+  "same successor": 28,
+  "wrong move row": 72,
+  "owner as moved operand": 72
+ },
+ "errors": []
+}

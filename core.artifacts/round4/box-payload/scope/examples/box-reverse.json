@@ -1,0 +1,225 @@
+{
+ "normal": 29,
+ "differences": 6,
+ "counts": {
+  "Box / mark without explanation": 6
+ },
+ "matched": [
+  [
+   "fields",
+   [
+    19,
+    4,
+    "Box",
+    48,
+    {
+     "local": 1,
+     "projection": [
+      "deref"
+     ]
+    },
+    "projection",
+    "mark without explanation"
+   ],
+   [
+    [
+     0,
+     null,
+     [
+      [
+       "b@b19_p4@L48:dot:no_drop+owner_go_out_of_scope",
+       [
+        4,
+        3
+       ],
+       null,
+       [
+        47
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "fields",
+   [
+    19,
+    8,
+    "Box",
+    48,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "mark without explanation"
+   ],
+   [
+    [
+     0,
+     null,
+     [
+      [
+       "b@b19_p4@L48:dot:no_drop+owner_go_out_of_scope",
+       [
+        4,
+        3
+       ],
+       null,
+       [
+        47
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "whole",
+   [
+    5,
+    3,
+    "Box",
+    12,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "mark without explanation"
+   ],
+   [
+    [
+     1,
+     null,
+     [
+      [
+       "b@b5_p1@L12:dot:no_drop+owner_go_out_of_scope",
+       [
+        4,
+        1
+       ],
+       null,
+       [
+        10
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "whole",
+   [
+    6,
+    3,
+    "Box",
+    19,
+    {
+     "local": 1,
+     "projection": []
+    },
+    "local",
+    "mark without explanation"
+   ],
+   [
+    [
+     1,
+     null,
+     [
+      [
+       "b@b6_p2@L19:dot:no_drop+owner_go_out_of_scope",
+       [
+        4,
+        3
+       ],
+       null,
+       [
+        17
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "whole",
+   [
+    8,
+    7,
+    "Box",
+    35,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "mark without explanation"
+   ],
+   [
+    [
+     1,
+     null,
+     [
+      [
+       "b@b8_p4@L35:dot:no_drop+owner_go_out_of_scope",
+       [
+        8,
+        1
+       ],
+       null,
+       [
+        30,
+        32
+       ]
+      ]
+     ]
+    ]
+   ]
+  ],
+  [
+   "whole",
+   [
+    9,
+    4,
+    "Box",
+    44,
+    {
+     "local": 2,
+     "projection": []
+    },
+    "local",
+    "mark without explanation"
+   ],
+   [
+    [
+     0,
+     23,
+     [
+      [
+       "b@b9_p5@L41:dot:no_drop+owner_go_out_of_scope",
+       [
+        4,
+        5
+       ],
+       [
+        [
+         4,
+         2
+        ],
+        [
+         4,
+         3
+        ]
+       ],
+       [
+        40
+       ]
+      ]
+     ]
+    ]
+   ]
+  ]
+ ]
+}

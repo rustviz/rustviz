@@ -434,16 +434,21 @@ impl Occurrences {
                     let path=paths.different.get(&id).map_or(paths.path,|p|p.1);
                     let end=Boundary::of(t,r,step.jump,lane);
                     exits.entry(end).or_default().facts.push((r.fact,step.jump));
-                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path));
-                    if !matches!(then,ScopeDrop::None) {effect.0=then;}
+                    let value=match r.fact {
+                        Key::Cleanup(i)=>t.cleanup[i].contents_of(end.owner),
+                        Key::FieldEnd(i)=>t.cleanup[t.field_ends[i].cleanup].contents_of(end.owner),
+                        _=>None,
+                    }.map(|v|v.slot);
+                    let effect=leaving.entry(end).or_insert((then,seen.contains(&Encounter::Event(id)),path,value));
+                    if !matches!(then,ScopeDrop::None) {effect.0=then;effect.3=value;}
                 }
                 // Testing a payload can bypass destruction of that
                 // payload. The variable still leaves on this path.
                 here.record(id);
                 occurrences.push((r,step.jump,id));
             }
-            for (key,(then,ended,path)) in leaving {
-                exits.get_mut(&key).unwrap().effect.include(step.point,then,ended,path);
+            for (key,(then,ended,path,value)) in leaving {
+                exits.get_mut(&key).unwrap().effect.include(step.point,then,ended,path,value);
             }
             for &exit in &step.exits {
                 let mut end=here.clone();
@@ -501,8 +506,13 @@ impl Occurrences {
         let mut r=placed(r,t,jump);
         if self.receipts.contains_key(&r.fact) {r.site.row=row;}
         if let Fact::Event {may,what,..}=&mut r.data {
-            if let Event::Leaves {then,..}=what {
-                *then=self.exits[&(r.site.fact,jump)].on(nodes);
+            if let Event::Leaves {then,part,noun,..}=what {
+                let exit=&self.exits[&(r.site.fact,jump)];
+                *then=exit.on(nodes);
+                if let Some(s)=exit.value(nodes) {
+                    *part=Some(t.vars[s].name.clone());
+                    *noun=super::explain::noun(&t.vars[s]);
+                }
             }
             if let Some(&choice)=self.possible.get(&(r.site.fact,jump)) {
                 *may=rustviz_words::Certainty::Possible(choice);

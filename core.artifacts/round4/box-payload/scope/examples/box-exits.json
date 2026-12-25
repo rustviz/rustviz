@@ -1,0 +1,20 @@
+{
+ "verified": 9,
+ "programs": 2,
+ "counts": {
+  "conditional": 3,
+  "triangle Sometimes": 3,
+  "entrances": 9,
+  "ordinary edges": 3,
+  "moved": 6,
+  "triangle Never": 6
+ },
+ "caught": {
+  "filled triangle": 9,
+  "certain drop": 3,
+  "same successor": 3,
+  "wrong move row": 6,
+  "owner as moved operand": 6
+ },
+ "errors": []
+}
