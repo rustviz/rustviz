@@ -26,6 +26,21 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
             };
             (field.unwrap_or(site.span),false)
         }
+        Key::Access(i) if i.at==n && t.steps[n].form==Form::Aggregate => {
+            let step=&t.steps[n];
+            let field=match step.uses.get(i.index).map(|u|u.op) {
+                Some(Operation::Move|Operation::Copy)=>{
+                    let ordinal=step.uses[..i.index].iter()
+                        .filter(|u|matches!(u.op,Operation::Move|Operation::Copy)).count();
+                    match step.components.get(ordinal).and_then(|p|p.last()) {
+                        Some(&Part::Field(f))=>src.struct_base_field(n,f),
+                        _=>None,
+                    }
+                }
+                _=>None,
+            };
+            (field.unwrap_or_else(|| src.operand(n)),false)
+        }
         _ if site.position==Position::ScopeEnd=>(site.span,true),
         Key::End(i) => {
             let loan = &t.borrows[t.relations.ends[i].loan];

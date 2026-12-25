@@ -4517,3 +4517,31 @@ fn a_mixed_branch_assignment_uses_a_general_sentence_when_not_every_way_is_named
         assert!(other_col.dots.iter().any(|m| m.text().words().contains("other moves into what state points to.")));
     });
 }
+
+#[test]
+fn struct_update_moves_use_the_base_row_and_piece() {
+    for (fixture, body, col_name, expected_row, expected_piece, src) in [
+        ("book/c5_04_struct_update", "main", "user1.username", 15, "user1",
+         include_str!("../../../tests/book/c5_04_struct_update.rs")),
+        ("struct_update_syntax", "main", "user1.username", 18, "user1",
+         include_str!("../../../tests/struct_update_syntax.rs")),
+        ("p4_owner_segments_review", "arm_update", "base.b", 46, "base",
+         include_str!("../../../tests/p4_owner_segments_review.rs")),
+        ("rtfix1_rt12_struct_update_from_box", "main", "boxed.name", 15, "*boxed",
+         include_str!("../../../tests/rtfix1_rt12_struct_update_from_box.rs")),
+    ] {
+        in_body(fixture, body, move |t| {
+            let pic = crate::drawing::project(t).draw(t).unwrap();
+            let col = pic.columns.iter().find(|c| t.vars[c.slot].name.text == col_name).unwrap();
+            let (move_dot, drawn) = col.dots.iter().zip(&col.drawn.dots)
+                .find(|(m, _)| m.text().words().contains("moves into")).unwrap();
+            assert_eq!(drawn.row, expected_row, "{fixture} move dot row");
+            let pieces: Vec<_> = move_dot.causes.iter()
+                .filter_map(|c| c.site.piece.map(|p| &src[p.0..p.1])).collect();
+            assert!(pieces.contains(&expected_piece), "{fixture} pieces: {pieces:?}");
+            let needle = format!("moved on L{expected_row}");
+            assert!(col.lines.iter().flatten().any(|l| l.mark().text().words().contains(&needle)),
+                "{fixture} missing {needle:?} on uninit line");
+        });
+    }
+}

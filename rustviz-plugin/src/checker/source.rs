@@ -175,6 +175,7 @@ pub(crate) struct Closure {
 pub(crate) struct BodySource {
     file:std::sync::Arc<rustc_span::SourceFile>,
     fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    struct_bases:BTreeMap<(BytePos,BytePos),Span>,
     initializers: BTreeMap<BytePos, (Span, Span)>,
     /// Written receivers of non-movable destinations with a column
     /// of their own, e.g. the call returning a mutable reference.
@@ -382,6 +383,15 @@ impl BodySource {
     pub fn component(&self,n:Point,index:usize)->Option<Span> {
         let site=self.sites[n].span;
         self.fields.get(&(site.lo(),site.hi(),index)).copied()
+            .or_else(|| self.struct_bases.get(&(site.lo(),site.hi())).copied())
+    }
+
+    /// The `..base` span when `index` is an unlisted field filled from the
+    /// struct-update base rather than an explicit field initializer.
+    pub fn struct_base_field(&self,n:Point,index:usize)->Option<Span> {
+        let site=self.sites[n].span;
+        if self.fields.contains_key(&(site.lo(),site.hi(),index)) { return None; }
+        self.struct_bases.get(&(site.lo(),site.hi())).copied()
     }
 
     pub fn row(&self,n:Point) -> usize {self.sites[n].row}
@@ -461,6 +471,7 @@ impl BodySource {
 pub(super) struct Surface<'tcx> {
     pub(super) captures:Vec<Capture>,
     fields:BTreeMap<(BytePos,BytePos,usize),Span>,
+    struct_bases:BTreeMap<(BytePos,BytePos),Span>,
     initializers: BTreeMap<BytePos, (Span, Span)>,
     choices:forks::Choices,
     /// Anonymous constants can belong to a struct or enum in the HIR.
@@ -564,9 +575,14 @@ impl<'tcx> Visitor<'tcx> for Surface<'tcx> {
         let key=|i|(expr.lo(),expr.hi(),i);
         match e.kind {
             E::Let(l) => self.initializer(l.pat.span, l.init.span),
-            E::Struct(_,fields,_)=>for field in fields {
-                if let Some(index)=self.types.opt_field_index(field.hir_id) {
-                    self.fields.insert(key(index.index()),field.span.source_callsite());
+            E::Struct(_,fields,tail)=>{
+                for field in fields {
+                    if let Some(index)=self.types.opt_field_index(field.hir_id) {
+                        self.fields.insert(key(index.index()),field.span.source_callsite());
+                    }
+                }
+                if let hir::StructTailExpr::Base(base)=tail {
+                    self.struct_bases.insert((expr.lo(),expr.hi()),base.span.source_callsite());
                 }
             }
             E::Tup(fields)=>for (i,field) in fields.iter().enumerate() {
@@ -824,7 +840,7 @@ impl Surface<'_> {
 }
 
 pub(super) fn surface(tcx:TyCtxt<'_>,d:LocalDefId)->Surface<'_> {
-    let mut syntax=Surface {captures:vec![],fields:Default::default(),initializers:BTreeMap::new(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
+    let mut syntax=Surface {captures:vec![],fields:Default::default(),struct_bases:Default::default(),initializers:BTreeMap::new(),choices:Default::default(),types:tcx.typeck(d),tokens:Default::default(),calls:Default::default(),tcx,named:BTreeMap::new(),forwarded:BTreeMap::new(),ops:Operations::default(),arms:vec![],
         jumps:vec![],loops:vec![],tests:vec![],patterns:vec![],lets:vec![],bindings:vec![],local:None};
     syntax.visit_body(tcx.hir_body_owned_by(d));
     // A gap reaching from the opening brace to a statement has
@@ -1043,6 +1059,14 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
                 }
             }
         }
+        // A struct update fills its unlisted fields from `..base`, which
+        // executes after the explicit fields on `base`'s line.
+        if steps[n].form==Form::Aggregate {
+            let s=site.span.source_callsite();
+            if let Some(&base)=syntax.struct_bases.get(&(s.lo(),s.hi())) {
+                site.row=syntax.end(base);
+            }
+        }
         // A replacement happens after evaluating this assignment's
         // right side. Its enclosing statement may contain other arms
         // and other assignments, each with its own place.
@@ -1068,7 +1092,7 @@ pub(super) fn read<'tcx>(mut syntax:Surface<'tcx>, d: LocalDefId, b: &Body<'tcx>
     }
     let (receivers,write_targets)=targets.name(&syntax,vars,&bindings);
     let file=tcx.sess.source_map().lookup_source_file(span.lo());
-    let mut source=BodySource {file,receivers,write_targets,fields:syntax.fields,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
+    let mut source=BodySource {file,receivers,write_targets,fields:syntax.fields,struct_bases:syntax.struct_bases,initializers:syntax.initializers,forks:Forks::new(b,&syntax.choices,g,&sites),tokens:syntax.tokens, frame, ops:syntax.ops, next, cleanup:Default::default(), span, first, last, gaps, insertions, boundaries, bindings, parameters, sites, arms: syntax.arms, edges, tails };
     source.cleanup=entrances(g,&source);
     source
 }
