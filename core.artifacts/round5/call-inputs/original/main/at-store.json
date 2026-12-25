@@ -1,0 +1,22 @@
+{
+ "counts": {
+  "all/all": 3149,
+  "causes": 2516,
+  "claims": 2220,
+  "marks": 2215,
+  "missing/missing": 63,
+  "names": 2832,
+  "opposite/opposite": 1
+ },
+ "files": 4706,
+ "pages": {
+  "all/all": 474,
+  "causes": 474,
+  "claims": 474,
+  "marks": 474,
+  "missing/missing": 10,
+  "names": 474,
+  "opposite/opposite": 1
+ },
+ "review": 11
+}

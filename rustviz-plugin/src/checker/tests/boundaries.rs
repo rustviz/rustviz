@@ -4792,3 +4792,42 @@ fn required_lenders_survive_transfers_but_not_a_choice_of_different_inputs() {
         });
     }
 }
+
+#[test]
+fn loans_live_in_other_values_cannot_supply_a_reference_result() {
+    let controls="../../core.artifacts/round5/carriers/independent";
+    for body in ["input","optional","immediate"] {
+        in_body(controls,body,move |t| {
+            let s=var(t,"moved");
+            let call=stores(t,s).find(|&n|t.steps[n].call.is_some()).unwrap();
+            let candidates=&t.relations.assigned[call];
+            for name in ["a","b"] {
+                let id=*candidates.iter().find(|&&l|t.borrows[l].place==var(t,name)).unwrap();
+                if body!="immediate" {assert!(t.limits.certain[call].contains(id));}
+                assert!(!t.relations.coupled.contains(&(call,id)),"{body} {name}");
+            }
+            assert!(t.supplied_loans(call).is_empty(),"{body}");
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+            let texts=col.dots.iter().map(|m|m.text().words()).collect::<Vec<_>>();
+            assert!(texts.iter().any(|s|s=="moved is assigned an immutable reference."),"{texts:?}");
+            let at=col.lines.iter().flatten().map(|line|line.mark().text().words()).collect::<Vec<_>>();
+            assert!(at.iter().any(|s|s=="moved holds an immutable reference."),"{at:?}");
+            assert!(!at.iter().any(|s|s.contains("that borrows")),"{at:?}");
+        });
+    }
+    // An indirect store need not leave a known address. It can still
+    // constrain the type of the result through an argument on every path.
+    for (path,body,name,expected) in [
+        ("identity_cell_set","main","r",&["a","b"][..]),
+        ("identity_cell_ptr","main","r",&["a","b"]),
+        ("iter_mut_holder_1399","adapters","e2",&["a1","t1","refs"]),
+    ] {
+        in_body(path,body,move |t| {
+            let s=var(t,name);
+            let call=stores(t,s).find(|&n|t.steps[n].call.is_some()).unwrap();
+            let loans=t.supplied_loans(call);
+            assert_eq!(loans.iter().map(|l|l.what().text.as_str()).collect::<Vec<_>>(),expected,"{path}");
+        });
+    }
+}

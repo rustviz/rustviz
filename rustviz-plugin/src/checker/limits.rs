@@ -392,6 +392,8 @@ impl Table {
     /// Loan inputs the signature couples to a single call result.
     /// A union of alternative arguments would overstate its sources.
     fn supplied(&self,n:Point)->Option<Vec<usize>> {
+        let dst=&self.vars[self.steps[n].dest()?].key;
+        let result=self.reaching.after(n);
         let mut inputs=vec![];
         for &id in &self.relations.assigned[n] {
             let b=&self.borrows[id];
@@ -409,6 +411,9 @@ impl Table {
                     defs.peek().is_some() && defs.all(|r|r.loan==id && r.current && r.invalidated.is_none())
                 }) {continue}
             }
+            // Two loans can be live through unrelated references
+            // even if the call receives only one on each path.
+            if !result.required(dst,b.origin(&self.vars)?) {return None}
             inputs.push(id);
         }
         Some(inputs)

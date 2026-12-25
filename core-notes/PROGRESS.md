@@ -8366,3 +8366,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:11:55Z 2ee6a2befad5dca4acb0e55be90bf96563fbbcbb Record the combined core and test baseline with its outstanding checks
 2026-12-25T23:20:03Z After 2ee6a2bef, 95/f full 4706 requested. 60 compiler controls, 27 drawing assertions. 95/d main lost 10 positives, trial f retained them. #149 on d found 61 stretches with the definition on a different jump, includes bare declarations. Through #153.
 2026-12-25T23:27:18Z Name the lenders of a container only when they reach it together
+2026-12-25T23:27:18Z 54fa02101d36ad36ab50f00e5dc6c4d746253b4d Name the lenders of a container only when they reach it together
+2026-12-25T23:39:25Z Require a path through the actual call argument before naming lenders of a result

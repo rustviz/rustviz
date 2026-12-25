@@ -69,10 +69,21 @@ def ask(job):
                 expected=want, errors=errors, agreed=ok)
 
 
+def additional():
+    for row,holder in [(68,"it3"),(69,"o"),(73,"it4"),(76,"it5"),(79,"it6"),
+                       (82,"it7"),(85,"it8"),(104,"it2")]:
+        yield "iter_mut_holder_1399", row, holder, "t1", "E0505"
+    for place in ("a","b","c"):
+        yield "p4_indexed_review",11,"chosen",place,"E0505"
+    for place in ("a","b","c","d"):
+        yield "p4_indexed_review",21,"corner",place,"E0505"
+
+
 if __name__ == "__main__":
-    source, output = (Path(p).resolve() for p in sys.argv[1:])
+    source, output = (Path(p).resolve() for p in sys.argv[1:3])
+    trials=additional if sys.argv[3:]==["--additional"] else cases
     with ThreadPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
-        records = list(pool.map(ask, ((2*i+n,case,bool(n)) for i,case in enumerate(cases()) for n in (0,1))))
+        records = list(pool.map(ask, ((2*i+n,case,bool(n)) for i,case in enumerate(trials()) for n in (0,1))))
     (output/"lifetimes.json").write_text(json.dumps(records,indent=1)+"\n")
     bad = [r for r in records if not r["agreed"]]
     print("lifetimes", len(records), Counter(r["expected"] for r in records), len(bad), "errors",bad[:1])

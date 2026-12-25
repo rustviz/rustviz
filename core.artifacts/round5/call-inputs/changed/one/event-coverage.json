@@ -1,0 +1,229 @@
+{
+  "counts": {
+    "an end may stand before a step without its loan": [
+      12,
+      1
+    ],
+    "avoiding path": [
+      9,
+      1
+    ],
+    "certain sign on companion": [
+      21,
+      1
+    ],
+    "change of join True to False": [
+      59,
+      1
+    ],
+    "evaluation bindings checked before projection": [
+      31,
+      1
+    ],
+    "evaluation no avoiding path": [
+      101,
+      1
+    ],
+    "evaluation rejected end on no path": [
+      9,
+      1
+    ],
+    "evaluation several instructions False": [
+      9,
+      1
+    ],
+    "evaluation visits checked against the compiler": [
+      105,
+      1
+    ],
+    "from row True to operation False": [
+      9,
+      1
+    ],
+    "no avoiding path": [
+      87,
+      1
+    ],
+    "plain no lending": [
+      27,
+      1
+    ],
+    "rejected added may": [
+      183,
+      1
+    ],
+    "rejected end on no path": [
+      9,
+      1
+    ],
+    "rejected planted holder used later": [
+      27,
+      1
+    ],
+    "rejected planted possible end, no way keeps the loan": [
+      27,
+      1
+    ],
+    "release on every way": [
+      18,
+      1
+    ],
+    "several instructions False": [
+      14,
+      1
+    ],
+    "unprojected scope": [
+      28,
+      1
+    ]
+  },
+  "examples": {
+    "avoiding path": [
+      [
+        "independent",
+        [
+          3,
+          5,
+          [
+            [
+              "give",
+              "{\"place\":{\"local\":3,\"projection\":[]},\"text\":\"r\",\"var\":\"r\"}",
+              "{\"New\":{\"noun\":\"Option\"}}",
+              "Copy"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "change of join True to False": [
+      [
+        "independent",
+        [
+          [
+            "{\"Access\":{\"at\":1,\"index\":1}}",
+            null
+          ],
+          4,
+          2
+        ]
+      ]
+    ],
+    "evaluation no avoiding path": [
+      [
+        "independent",
+        [
+          1,
+          0,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Option\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "evaluation several instructions False": [
+      [
+        "independent",
+        [
+          1,
+          26,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "from row True to operation False": [
+      [
+        "independent",
+        [
+          [
+            "{\"Access\":{\"at\":8,\"index\":1}}",
+            null
+          ],
+          5,
+          6
+        ]
+      ]
+    ],
+    "no avoiding path": [
+      [
+        "independent",
+        [
+          1,
+          1,
+          [
+            [
+              "own",
+              "{\"Transfer\":{\"Parameter\":{\"from\":\"Caller\",\"noun\":\"Option\",\"passing\":\"Copy\",\"to\":{\"at\":{\"Column\":[1,0]},\"value\":{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"s\",\"var\":\"s\"}}}}}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "plain no lending": [
+      [
+        "independent",
+        [
+          "moved@b5_p0>a@b5_p0@L7:arrow:static_die",
+          [
+            "{\"End\":0}",
+            null
+          ],
+          "moved isn’t used after this, so the immutable borrow of a ends here.",
+          7
+        ]
+      ]
+    ],
+    "release on every way": [
+      [
+        "independent",
+        [
+          1,
+          7,
+          0
+        ]
+      ]
+    ],
+    "several instructions False": [
+      [
+        "independent",
+        [
+          1,
+          8,
+          [
+            [
+              "scope",
+              "{\"place\":{\"local\":1,\"projection\":[]},\"text\":\"a\",\"var\":\"a\"}"
+            ],
+            null
+          ]
+        ]
+      ]
+    ],
+    "unprojected scope": [
+      [
+        "independent",
+        [
+          "s@b3_p0@L1:dot:duplicate+owner_go_out_of_scope+parameter",
+          [
+            "{\"Scope\":[1,1]}",
+            null
+          ],
+          "The caller copies an Option into s. s is copied to the caller. s goes out of scope.",
+          1
+        ]
+      ]
+    ]
+  },
+  "files": 1
+}

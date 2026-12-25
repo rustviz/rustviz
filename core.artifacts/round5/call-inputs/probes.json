@@ -1,0 +1,662 @@
+[
+ {
+  "case": "single",
+  "tall": true,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=a; r } else {  other }; let result=id(choice);  read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    223,
+    224,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=b; r } else {  other }; let result=id(choice);  read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    223,
+    224,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else { let _test=a; other }; let result=id(choice);  read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    235,
+    236,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else { let _test=b; other }; let result=id(choice);  read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    235,
+    236,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice); let _test=a; read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    268,
+    269,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice); let _test=b; read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    268,
+    269,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(r); read(other); read(result); let _test=a; }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(r); read(other); read(result); let _test=b; }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": true,
+  "point": "control",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(r); read(other); read(result);  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=a; r } else {  other }; let result=id(choice);  read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    223,
+    224,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=b; r } else {  other }; let result=id(choice);  read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else { let _test=a; other }; let result=id(choice);  read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else { let _test=b; other }; let result=id(choice);  read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    235,
+    236,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice); let _test=a; read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    268,
+    269,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice); let _test=b; read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    268,
+    269,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(result); let _test=a; }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(result); let _test=b; }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "single",
+  "tall": false,
+  "point": "control",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  r } else {  other }; let result=id(choice);  read(result);  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=a; Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    223,
+    224,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=b; Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    223,
+    224,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else { let _test=a; Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    241,
+    242,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else { let _test=b; Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    241,
+    242,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap(); let _test=a; read(r); read(other); read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    285,
+    286,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap(); let _test=b; read(r); read(other); read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    285,
+    286,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result); let _test=a; }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result); let _test=b; }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": true,
+  "point": "control",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(r); read(other); read(result);  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=a; Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    223,
+    224,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "left",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c { let _test=b; Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else { let _test=a; Some(other) }; let result=choice.unwrap();  read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "right",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else { let _test=b; Some(other) }; let result=choice.unwrap();  read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    241,
+    242,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap(); let _test=a; read(result);  }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    285,
+    286,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "join",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap(); let _test=b; read(result);  }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    285,
+    286,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(result); let _test=a; }",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(result); let _test=b; }",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "option",
+  "tall": false,
+  "point": "control",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet choice=if c {  Some(r) } else {  Some(other) }; let result=choice.unwrap();  read(result);  }",
+  "inserted": "",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "both",
+  "tall": false,
+  "point": "before",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet result=both(r,other); let _test=a;let _read=&result; }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    231,
+    232,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "both",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet result=both(r,other); let _read=&result; let _test=a;}",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "both",
+  "tall": false,
+  "point": "before",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet result=both(r,other); let _test=b;let _read=&result; }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    231,
+    232,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "both",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet result=both(r,other); let _read=&result; let _test=b;}",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "before",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _test=a;let _read=&result; }",
+  "inserted": "let _test=a;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    315,
+    316,
+    "a"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _read=&result; let _test=a;}",
+  "inserted": "let _test=a;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "before",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _test=b;let _read=&result; }",
+  "inserted": "let _test=b;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    315,
+    316,
+    "b"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _read=&result; let _test=b;}",
+  "inserted": "let _test=b;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "before",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _test=last;let _read=&result; }",
+  "inserted": "let _test=last;",
+  "expected": "E0505",
+  "observed": [
+   [
+    "E0505",
+    "cannot move out of `last` because it is borrowed",
+    315,
+    319,
+    "last"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "array",
+  "tall": false,
+  "point": "after",
+  "source": "fn id(s:&String)->&String{s}\nfn both<'a>(s:&'a String,t:&'a String)->&'a String{if s.len()>t.len(){s}else{t}}\nfn read(_: &String){}\nfn input(a:String,b:String,c:bool){\n   let r=&a; let other=&b;\nlet mut v=[r,other]; let last=String::new(); v[0]=&last; let chosen=v[c as usize];let result=chosen.as_str(); let _read=&result; let _test=last;}",
+  "inserted": "let _test=last;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

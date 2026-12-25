@@ -353,7 +353,8 @@ impl Transfers<'_> {
                 if !result.iter().any(|s| s.loan == id) {
                     let current=self.named(h,id);
                     if let Some(s)=self.loans[id].origin(self.vars) {
-                        if current && step.inputs().any(|u|self.supplies(h,u,s,id)) {
+                        if current && (self.rel.coupled.contains(&(n,id)) ||
+                            step.inputs().any(|u|self.supplies(h,u,s,id))) {
                             require(&mut origins,dst.clone(),s,Presence::Whole);
                         }
                     }

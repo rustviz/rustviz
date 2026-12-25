@@ -1,0 +1,23 @@
+# A loan live elsewhere can be absent from the argument
+
+The [earlier dot](original/ref-0.png) names both a and b. In this [program](../carriers/independent.rs) r and other keep both loans in force. The choice passed to id supplies just one of them on each path. The [revised dot](changed/ref-0.png) and [line](changed/ref-1.png) describe the reference. [Unwrapping an Option](changed/ref-2.png) has the same property.
+
+## The decision
+
+`Table::supplied` checked that every tracked loan was live on all paths. `one_result` additionally checked that the value came from a single call. A call can be unique even when the sources of its argument vary. Both the assignment and the state of the reference need proof from the actual call result.
+
+A complete proof can follow the common origins of the supplied value. For an indirect write it can also follow rustc's lifetime constraints through a live argument to the result. Each local edge used in this second proof has to occur at a location that dominates the call. We use rustc's MIR dominators and the same `subset_base` edges the checker uses for lifetime ties. A lifetime tie does not determine the address of a pointer.
+
+## The missed property
+
+The original tests distinguished calls from branches making separate calls. They did not pass alternatives to one call while keeping the original references alive elsewhere. The first independent walk also started only from finished lines and brackets, missing the same assertion on a dot or arrow. [The compiler trials](probes.json) vary that other use without varying the argument, then check both arms, the join and after the last use. Of 46 trials, rustc accepted 21 and rejected 25 with E0505 at the inserted move. Without the extra use, moving the other arm's lender is legal on either arm. With that use, it is illegal on both. The joined value alone cannot tell the two cases apart.
+
+## Where else
+
+[The original scan](original/main/supplied.json) counted 2,220 claims on 2,215 marks, 2,832 names and 2,516 contributing causes. It includes arrows, their function marks and receipts attached to assignments. In 110 cases the marked expression matched one unique producing call before a store. Another 183 had only the store for this test. Starting solely [at the shared store](original/main/at-store.json) flagged one pair in `assign_branch_ref_arms_1393` and [one in the extra set](original/extra/at-store.json) in `receipts_on_each_way`. The first receipt belongs to `first(&v)`, the second to `x.as_str()`. In each case rustc gives that exact call its own span in just one arm. Following the call on that arm resolves both. In contrast, the [planted program](original/one/supplied.json) has 12 opposite pairs over six marks even at the actual calls. The [repair](changed/one/mark-pairs.json) changes ten marks, including the lines and brackets, without removing any marks.
+
+Just requiring a route from stored operands [lost 46 marks' detail](rejected/mark-pairs.json) on ten of the 1,010 pages with named lenders. That version reduced the number of receipt claims to 2,184. It even omitted names on lines for `Cell::get` and results obtained from mutable iterators, where compiler trials require them. The lifetime proof keeps those names.
+
+On all 4,706 inputs [the final comparison](changed/main/mark-pairs.json) kept [all 2,220 receipt claims](changed/main/supplied.json). Six panels regained 14 container intervals naming their lenders. Relative to the last commit, 4,695 independently traceable pairs rose to 4,728 and ten untraced pairs rose to 24. The 24 line and bracket pairs and 63 receipt cases outside this operand walk concern alias writes, shared cells, iteration and indexing. The [48 earlier trials](../carriers/lifetimes.json) and [30 additional trials](lifetimes.json) include each disputed lender. Reading just the holder kept the restriction in force. In the additional pairs every move before that read was rejected and every move after it was accepted. The remaining decrease from 4,765 to 4,728 is 37. There are no remaining opposing paths in either walk on these pages. The 73 extra programs and eight earlier controls had no mark changes. [359 active library tests](tests.log) passed.
+
+Run [carrier_supplied.py](../../tools/carrier_supplied.py) with a `pages.py --checks` directory. It returns nonzero for any unresolved path and preserves the paths in `supplied.issues.json.gz`. Run [supplied_probes.py](../../tools/supplied_probes.py) with a destination JSON path, and [carrier_lifetimes.py](../../tools/carrier_lifetimes.py) with rustviz-plugin/tests, an output directory and `--additional` for the indexed and indirect cases.

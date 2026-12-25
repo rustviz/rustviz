@@ -82,6 +82,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Lenders at a join](core.artifacts/round5/carriers/README.md) now have to reach the container together. On 4,706 inputs, 120 panels changed. The independent walk found 593 lender and interval pairs with opposing paths before the change and none after. The number supported on every path also fell by 70. I kept that loss visible. Rustc agreed on all 108 inserted uses and controls. All 358 active library tests passed. A separate case with loans live through other references exposed the analogous error on a call receipt.
 
+[Reference results](core.artifacts/round5/call-inputs/README.md) now use the call's own inputs. A lifetime tie through an indirect store counts only with evidence on every path. On the main pages all 2,220 earlier receipt claims stayed, and six panels regained 14 container intervals with named lenders. Compared with the combined branch, the decrease in independently traceable pairs is now 37. The 63 receipt and 24 line or bracket cases that this walk cannot trace have separate compiler evidence. All 359 active library tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

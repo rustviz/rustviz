@@ -1,0 +1,5 @@
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+test checker::tests::boundaries::loans_live_in_other_values_cannot_supply_a_reference_result ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 286 filtered out; finished in 2.25s
+test result: ok. 284 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 9.11s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

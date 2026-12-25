@@ -1,0 +1,20 @@
+{
+ "counts": {
+  "all/all": 46,
+  "causes": 37,
+  "claims": 30,
+  "marks": 29,
+  "names": 39,
+  "opposite/opposite": 1
+ },
+ "files": 73,
+ "pages": {
+  "all/all": 5,
+  "causes": 5,
+  "claims": 5,
+  "marks": 5,
+  "names": 5,
+  "opposite/opposite": 1
+ },
+ "review": 1
+}
