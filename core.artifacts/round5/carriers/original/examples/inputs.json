@@ -1,0 +1,26 @@
+{
+ "counts": {
+  "IsBorrowing claims": 57,
+  "all/all": 43,
+  "carrier causes": 65,
+  "carrier marks": 57,
+  "container": 65,
+  "multiple": 27,
+  "opposite/opposite": 50,
+  "other": 63,
+  "owner": 2
+ },
+ "disputed": 7,
+ "inputs": 8,
+ "pages": {
+  "IsBorrowing claims": 7,
+  "all/all": 6,
+  "carrier causes": 7,
+  "carrier marks": 7,
+  "container": 7,
+  "multiple": 5,
+  "opposite/opposite": 7,
+  "other": 7,
+  "owner": 1
+ }
+}

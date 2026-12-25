@@ -1,0 +1,9 @@
+{
+ "programs": 120,
+ "intervals": 403,
+ "counts": {
+  "opposite/opposite": 377,
+  "missing/missing": 26
+ },
+ "errors": []
+}

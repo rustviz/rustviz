@@ -37,6 +37,14 @@ impl Variable {
 }
 
 impl Borrow {
+    /// Identify a named lender across stores. Two arms can issue
+    /// different loans from the same place, including two addresses
+    /// of one static. Restrictions still require their own evidence.
+    pub(super) fn origin(&self,vars:&[Variable])->Option<Slot> {
+        if self.source!=Source::Reference {return None}
+        self.shared_lender(vars).or_else(||(!vars[self.place].temporary()).then_some(self.place))
+    }
+
     pub(super) fn shared_lender(&self, vars:&[Variable])->Option<Slot> {
         if self.tracked || self.source!=Source::Reference || self.how!=Some(How::Shared) {return None}
         vars[self.place].shared_place(self.place)
@@ -413,8 +421,7 @@ impl Table {
     /// Live origins of one stored value. The address may be unknown
     /// even though the reference keeps several loans in force. Only
     /// report those together if one call requires all of them.
-    fn one_result(&self,n:Point,v:&Variable,state:&State)->Vec<usize> {
-        let history=self.reaching.get(&self.graph,At::Before(n));
+    fn one_result(&self,history:&history::History,n:Point,v:&Variable,state:&State)->Vec<usize> {
         let mut defs=history.contents(&v.key).filter(|r|r.definition && r.in_place==v.key);
         let Some(call)=defs.next().and_then(|r|r.call) else {return vec![]};
         if !defs.all(|r|r.call==Some(call)) {return vec![]}
@@ -424,15 +431,17 @@ impl Table {
             self.relations.holders(n,id).any(|h|h==v.root())) {ids} else {vec![]}
     }
 
-    pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
+    pub fn lenders(&self,s:Slot,at:At,state:&State)->Vec<rustviz_words::Loan> {
         if state.carries.is_empty() {return vec![]}
         let v=&self.vars[s];
 
+        let n=self.graph.point(at);
+        let history=self.reaching.get(&self.graph,at);
         let mut names=Vec::<rustviz_words::Loan>::new();
         // An unknown caller address, even if only one local loan
         // reaches the join, is another possible value of a reference.
         let ids=if v.ty.reference.is_some() {
-            self.one_result(n,v,state)
+            self.one_result(history,n,v,state)
         } else {state.carries.clone()};
         for id in ids {
             let b=&self.borrows[id];
@@ -441,6 +450,12 @@ impl Table {
             if state.former.contains(&id) {
                 if v.ty.reference.is_some() {return vec![]}
                 continue;
+            }
+            // A list of lenders asserts that all of them reach
+            // this value on every incoming path. A mixture of
+            // alternatives cannot support that list.
+            if v.ty.reference.is_none() && !b.origin(&self.vars).is_some_and(|p|history.required(&v.key,p)) {
+                return vec![]
             }
             if let Some(loan)=self.loan(id) {
                 if !names.iter().any(|l|l.what()==loan.what()) {names.push(loan);}

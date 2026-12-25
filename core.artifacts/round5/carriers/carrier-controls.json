@@ -1,0 +1,1149 @@
+{
+ "verified": 27,
+ "caught": {
+  "wrong holder": 27,
+  "extra lender": 27
+ },
+ "errors": [],
+ "records": [
+  {
+   "file": "calls",
+   "body": "direct",
+   "mark": "r@b6_p0@L5-6:line:partial_privilege",
+   "row": 6,
+   "text": "r holds an Option that borrows DATA.",
+   "paths": {
+    "DATA": {
+     "targets": [
+      [
+       [
+        0,
+        4
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        4
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "calls",
+   "body": "joined",
+   "mark": "r@b7_p1@L9-10:line:partial_privilege",
+   "row": 10,
+   "text": "r holds an Option that borrows fallback and DATA.",
+   "paths": {
+    "fallback": {
+     "targets": [
+      [
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        1,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ]
+    },
+    "DATA": {
+     "targets": [
+      [
+       [
+        0,
+        5
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        5
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "calls",
+   "body": "one_way",
+   "mark": "r@b9_p2@L13-15:line:partial_privilege",
+   "row": 14,
+   "text": "r holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "where",
+   "body": "alternatives",
+   "mark": "choice@b4_p0@L11-15:line:partial_privilege",
+   "row": 13,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "where",
+   "body": "single",
+   "mark": "choice@b5_p1@L17-19:line:partial_privilege",
+   "row": 19,
+   "text": "choice holds an Option that borrows a.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "where",
+   "body": "optional",
+   "mark": "choice@b6_p2@L22-25:line:partial_privilege",
+   "row": 24,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "where",
+   "body": "joined",
+   "mark": "choice@b7_p3@L27-29:line:partial_privilege",
+   "row": 29,
+   "text": "choice holds an Option that borrows a and b.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        0,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "targets": [
+      [
+       [
+        0,
+        8
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        8
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "alternatives",
+   "body": "local",
+   "mark": "choice@b7_p0@L6-8:line:partial_privilege",
+   "row": 7,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "same",
+   "mark": "choice@b8_p1@L10-11:line:partial_privilege",
+   "row": 11,
+   "text": "choice holds an Option that borrows a.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        1,
+        1
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "alternatives",
+   "body": "optional",
+   "mark": "choice@b9_p2@L14-16:line:partial_privilege",
+   "row": 15,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "global",
+   "mark": "choice@b10_p3@L18-20:line:partial_privilege",
+   "row": 19,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "through_call",
+   "mark": "result@L23-25:line:partial_privilege",
+   "row": 24,
+   "text": "result holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "moved",
+   "mark": "copied@L28-30:line:partial_privilege",
+   "row": 29,
+   "text": "copied holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "both",
+   "mark": "pair@b13_p0@L32-33:line:partial_privilege",
+   "row": 33,
+   "text": "pair holds a tuple that borrows a and b.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        0,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "targets": [
+      [
+       [
+        0,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "alternatives",
+   "body": "distinct_fields",
+   "mark": "pair@b14_p1@L37-39:line:partial_privilege",
+   "row": 38,
+   "text": "pair holds a tuple.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "over_write",
+   "mark": "choice@b15_p6@L42-44:line:full_privilege",
+   "row": 43,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "successive",
+   "mark": "choice@b16_p7@L46-48:line:full_privilege",
+   "row": 47,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "alternatives",
+   "body": "successive",
+   "mark": "choice@b16_p7@L48-49:line:full_privilege",
+   "row": 49,
+   "text": "choice holds an Option that borrows b.",
+   "paths": {
+    "b": {
+     "targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        2,
+        1
+       ],
+       [
+        4,
+        5
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "alternatives",
+   "body": "again",
+   "mark": "choice@b17_p8@L54-56:line:full_privilege",
+   "row": 56,
+   "text": "choice holds an Option that borrows b.",
+   "paths": {
+    "b": {
+     "targets": [
+      [
+       [
+        3,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         3
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        3,
+        3
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         3
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "alternatives",
+   "body": "again",
+   "mark": "choice@b17_p8@L56-58:line:full_privilege",
+   "row": 57,
+   "text": "choice holds an Option.",
+   "paths": {}
+  },
+  {
+   "file": "flows",
+   "body": "swap",
+   "mark": "pair@b8_p0@L4-6:line:partial_privilege",
+   "row": 5,
+   "text": "pair holds a Two that borrows a and b.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        1,
+        2
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        6
+       ],
+       [
+        2,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        1,
+        2
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        6
+       ],
+       [
+        2,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "targets": [
+      [
+       [
+        2,
+        2
+       ],
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        6
+       ],
+       [
+        1,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        2,
+        2
+       ],
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        6
+       ],
+       [
+        1,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "flows",
+   "body": "swap",
+   "mark": "moved@b8_p0@L6-7:line:partial_privilege",
+   "row": 7,
+   "text": "moved holds a Two that borrows a and b.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        1,
+        2
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        6
+       ],
+       [
+        2,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        1,
+        2
+       ],
+       [
+        1,
+        3
+       ],
+       [
+        2,
+        6
+       ],
+       [
+        2,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ]
+    },
+    "b": {
+     "targets": [
+      [
+       [
+        2,
+        2
+       ],
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        6
+       ],
+       [
+        1,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        2,
+        2
+       ],
+       [
+        2,
+        3
+       ],
+       [
+        1,
+        6
+       ],
+       [
+        1,
+        7
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         2,
+         3,
+         4
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "flows",
+   "body": "call",
+   "mark": "moved@b11_p1@L15-16:line:partial_privilege",
+   "row": 16,
+   "text": "moved owns a Vec that borrows a.",
+   "paths": {
+    "a": {
+     "targets": [
+      [
+       [
+        1,
+        8
+       ],
+       [
+        1,
+        9
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        1,
+        8
+       ],
+       [
+        1,
+        9
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "flows",
+   "body": "maybe",
+   "mark": "moved@b12_p2@L21-22:line:partial_privilege",
+   "row": 22,
+   "text": "moved owns a Vec.",
+   "paths": {}
+  },
+  {
+   "file": "flows",
+   "body": "changing",
+   "mark": "pair@b13_p1@L26-28:line:full_privilege",
+   "row": 27,
+   "text": "pair holds a Two.",
+   "paths": {}
+  },
+  {
+   "file": "flows",
+   "body": "projected",
+   "mark": "copy@L33-34:line:partial_privilege",
+   "row": 34,
+   "text": "copy holds a Line that borrows text and what earlier.label points to.",
+   "paths": {
+    "text": {
+     "targets": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        0,
+        4
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        0,
+        4
+       ],
+       [
+        0,
+        11
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ]
+    },
+    "what earlier.label points to": {
+     "targets": [
+      [
+       [
+        0,
+        11
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        11
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "file": "flows",
+   "body": "written",
+   "mark": "value@b24_p1@L39-41:line:partial_privilege",
+   "row": 41,
+   "text": "value holds a Through that borrows text and tag.",
+   "paths": {
+    "text": {
+     "targets": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        0,
+        4
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         4
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        3
+       ],
+       [
+        0,
+        4
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         4
+        ]
+       ]
+      ]
+     ]
+    },
+    "tag": {
+     "targets": [
+      [
+       [
+        0,
+        7
+       ],
+       [
+        0,
+        8
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         4
+        ]
+       ]
+      ]
+     ],
+     "checked_targets": [
+      [
+       [
+        0,
+        7
+       ],
+       [
+        0,
+        8
+       ]
+      ],
+      [
+       [
+        true,
+        [
+         0,
+         1,
+         2,
+         4
+        ]
+       ]
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}

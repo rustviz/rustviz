@@ -201,13 +201,13 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
 pub(super) fn reference(t:&Table,s:Slot,at:At,row:&impl Fn(&Taken)->usize) -> Status {
     let st=t.state(s,at);
     if !st.value.whole() {return unavailable(t,s,&st,false,at,row);}
-    resource(t,s,&st,t.graph.point(at))
+    resource(t,s,&st,at)
 }
 
-fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
+fn resource(t:&Table,s:Slot,state:&State,at:At) -> Status {
     let v = &t.vars[s];
     if let Some(status)=target(t,s,state) {return status;}
-    if let Some(borrows)=NonEmpty::collect(t.lenders(s,n,state)) {
+    if let Some(borrows)=NonEmpty::collect(t.lenders(s,at,state)) {
         return Status::Carrier {what:Keeper(name(t,s)),owns:v.ty.needs_drop,noun:noun(v),borrows};
     }
     held(t,s)
@@ -237,7 +237,6 @@ fn unavailable(t:&Table,s:Slot,state:&State,until_new:bool,position:At,row:&impl
 }
 
 pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>,interval:&Interval,row:&impl Fn(&Taken)->usize) -> Status {
-    let at=t.graph.point(place);
     let state=&interval.state;
     if !state.value.whole() {return unavailable(t,s,state,interval.until_new,place,row);}
     let group:Vec<_>=interval.group(t).collect();
@@ -246,7 +245,7 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
         let lo=|| t.restriction_on(first.loan,s).unwrap();
         if group.iter().all(|l| t.internal_guard(l.loan)) {
             return if t.vars[borrow.into].guard_of.is_some_and(|b| b.index()==t.vars[s].root()) {
-                resource(t,s,state,at)
+                resource(t,s,state,place)
             } else {
                 Status::Guard { what:name(t,s) }
             };
@@ -274,5 +273,5 @@ pub(super) fn edge(t:&Table,s:Slot,place:At,line:Option<rustviz_words::Deadline>
     if state.readable {
         if let Some(access)=&state.shared {return shared(t,s,access)}
     }
-    resource(t,s,state,at)
+    resource(t,s,state,place)
 }

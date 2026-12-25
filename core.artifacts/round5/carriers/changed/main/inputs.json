@@ -1,0 +1,28 @@
+{
+ "counts": {
+  "IsBorrowing claims": 2562,
+  "all/all": 4695,
+  "carrier causes": 3762,
+  "carrier marks": 2562,
+  "container": 2728,
+  "missing/missing": 10,
+  "multiple": 676,
+  "other": 2931,
+  "owner": 831,
+  "reference": 1034
+ },
+ "disputed": 4,
+ "inputs": 4706,
+ "pages": {
+  "IsBorrowing claims": 837,
+  "all/all": 837,
+  "carrier causes": 837,
+  "carrier marks": 837,
+  "container": 641,
+  "missing/missing": 4,
+  "multiple": 218,
+  "other": 708,
+  "owner": 188,
+  "reference": 268
+ }
+}

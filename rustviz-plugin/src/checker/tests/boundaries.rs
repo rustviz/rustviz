@@ -1325,6 +1325,7 @@ fn rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass() {
     in_body("inline/ref_last_line","last_line",|t| {
         let last=var(t,"last");
         let line=var(t,"line");
+        let input=var(t,"text");
         let picture=crate::drawing::project(t).draw(t).unwrap();
         let col=picture.columns.iter().find(|c|c.slot==last).unwrap();
         // The reborrow through line is made on L4, but reaches
@@ -1339,7 +1340,16 @@ fn rebinding_a_name_does_not_relabel_the_value_from_the_previous_pass() {
             assert_eq!(entries,BTreeSet::from([current]),"L{row}");
             let text=gap.mark().text().words();
             assert_eq!(text.contains("what line points to"),current,"L{row} {text}");
-            assert!(text.contains("what text points to"),"L{row} {text}");
+            // L2 stores None. Both the first pass and a pass
+            // following L8 can reach the head and the loop exit.
+            // The source loan reaches all those points, but only
+            // immediately after L8 is it in last on every path.
+            let source=history.contents(&t.vars[last].key)
+                .find(|r|t.borrows[r.loan].source==Source::Reference &&
+                    t.vars[t.borrows[r.loan].place].root()==input).unwrap();
+            assert_eq!(history.required(&t.vars[last].key,t.borrows[source.loan].place),row==9);
+            assert_eq!(text.contains("what text points to"),row==9,"L{row} {text}");
+            if row!=9 {assert_eq!(text,"last holds an Option.");}
         }
     });
 }
@@ -2029,7 +2039,7 @@ fn one_lifetime_can_keep_more_than_the_stored_address_borrowed() {
                 let state=t.state(target,at);
                 assert_eq!(state.target,Referent::Several);
                 assert!(state.readable);
-                assert!(t.lenders(target,t.graph.point(at),&state).is_empty());
+                assert!(t.lenders(target,at,&state).is_empty());
             }
         });
     }
@@ -4725,4 +4735,60 @@ fn conditional_call_argument_moves_keep_their_operand_piece() {
                 "conditional call arg {name} got pieces {pieces:?}");
         }
     });
+}
+
+#[test]
+fn name_a_carriers_lenders_only_if_they_reach_it_together() {
+    use rustviz_words::{State,Stretch};
+    let base="inline/geometry_routes_invalidated_conditional_or_independent_holder";
+    for (suffix,expected) in [("",&["fallback","DATA"][..]),("_2",&[][..]),("_3",&["DATA"][..])] {
+        in_body(&format!("{base}{suffix}"),"run",move |t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==var(t,"choice")).unwrap();
+            let line=col.lines.iter().flatten().find(|l|l.site.row==4 && matches!(l.stretch,Stretch::Here(_))).unwrap();
+            let by=match &line.stretch {
+                Stretch::Here(State::Held{..})=>Vec::new(),
+                Stretch::Here(State::Carrier{borrows,..})=>borrows.as_slice().iter().map(|b|b.what().text.as_str()).collect(),
+                _=>panic!("{line:?}"),
+            };
+            assert_eq!(by,expected);
+        });
+    }
+}
+
+#[test]
+fn required_lenders_survive_transfers_but_not_a_choice_of_different_inputs() {
+    use rustviz_words::{State,Stretch};
+    let examples="../../core.artifacts/round5/carriers/controls/flows";
+    for (path,body,name,row,expected) in [
+        (examples,"swap","pair",5,&["a","b"][..]),
+        (examples,"swap","moved",7,&["a","b"]),
+        (examples,"call","moved",16,&["a"]),
+        (examples,"maybe","moved",22,&[]),
+        (examples,"changing","pair",27,&[]),
+        (examples,"projected","copy",34,&["text","what earlier.label points to"]),
+        (examples,"written","value",41,&["text","tag"]),
+        ("crfix2_repeat_array_slot","main","arr",8,&["s","t"]),
+        ("field_reborrow_param_1538","from_call","h3",33,&["what m3 points to","what r3 points to"]),
+        // The same loan is still live on both ways through r. Its liveness
+        // cannot establish that the result of pass holds it on both ways.
+        ("../../core.artifacts/round5/carriers/independent","independent","moved",7,&[]),
+    ] {
+        in_body(path,body,move |t| {
+            let picture=crate::drawing::project(t).draw(t).unwrap();
+            let col=picture.columns.iter().find(|c|c.slot==var(t,name)).unwrap();
+            let mut stretches=0;
+            for line in col.lines.iter().flatten().filter(|l|l.site.row==row) {
+                let names=match &line.stretch {
+                    Stretch::Here(State::Held{..})=>Vec::new(),
+                    Stretch::Here(State::Carrier{borrows,..})=>
+                        borrows.as_slice().iter().map(|l|l.what().text.as_str()).collect(),
+                    _=>continue,
+                };
+                stretches+=1;
+                assert_eq!(names,expected,"{body} {name} L{row}");
+            }
+            assert!(stretches>0,"{body} {name} L{row}");
+        });
+    }
 }

@@ -1,0 +1,1406 @@
+[
+ {
+  "file": "identity_cell_ptr",
+  "row": 8,
+  "holder": "r",
+  "expr": "&mut b",
+  "after": false,
+  "span": [
+   153,
+   178
+  ],
+  "expected": "E0502",
+  "errors": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    [
+     [
+      true,
+      170,
+      176,
+      "mutable borrow occurs here"
+     ],
+     [
+      false,
+      126,
+      128,
+      "immutable borrow occurs here"
+     ],
+     [
+      false,
+      194,
+      196,
+      "immutable borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "identity_cell_ptr",
+  "row": 8,
+  "holder": "r",
+  "expr": "&mut b",
+  "after": true,
+  "span": [
+   173,
+   198
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "identity_cell_set",
+  "row": 7,
+  "holder": "r",
+  "expr": "&mut b",
+  "after": false,
+  "span": [
+   120,
+   145
+  ],
+  "expected": "E0502",
+  "errors": [
+   [
+    "E0502",
+    "cannot borrow `b` as mutable because it is also borrowed as immutable",
+    [
+     [
+      true,
+      137,
+      143,
+      "mutable borrow occurs here"
+     ],
+     [
+      false,
+      94,
+      96,
+      "immutable borrow occurs here"
+     ],
+     [
+      false,
+      161,
+      163,
+      "immutable borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "identity_cell_set",
+  "row": 7,
+  "holder": "r",
+  "expr": "&mut b",
+  "after": true,
+  "span": [
+   140,
+   165
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 26,
+  "holder": "e2",
+  "expr": "t1",
+  "after": false,
+  "span": [
+   962,
+   983
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t1` because it is borrowed",
+    [
+     [
+      true,
+      979,
+      981,
+      "move out of `t1` occurs here"
+     ],
+     [
+      false,
+      903,
+      906,
+      "borrow of `t1` occurs here"
+     ],
+     [
+      false,
+      786,
+      788,
+      "binding `t1` declared here"
+     ],
+     [
+      false,
+      999,
+      1002,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 26,
+  "holder": "e2",
+  "expr": "t1",
+  "after": true,
+  "span": [
+   983,
+   1004
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 29,
+  "holder": "e3",
+  "expr": "t1",
+  "after": false,
+  "span": [
+   1066,
+   1087
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t1` because it is borrowed",
+    [
+     [
+      true,
+      1083,
+      1085,
+      "move out of `t1` occurs here"
+     ],
+     [
+      false,
+      903,
+      906,
+      "borrow of `t1` occurs here"
+     ],
+     [
+      false,
+      786,
+      788,
+      "binding `t1` declared here"
+     ],
+     [
+      false,
+      1103,
+      1106,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 29,
+  "holder": "e3",
+  "expr": "t1",
+  "after": true,
+  "span": [
+   1087,
+   1108
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "iter_next_into_holder_1395",
+  "row": 25,
+  "holder": "el2",
+  "expr": "t1",
+  "after": false,
+  "span": [
+   954,
+   975
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t1` because it is borrowed",
+    [
+     [
+      true,
+      971,
+      973,
+      "move out of `t1` occurs here"
+     ],
+     [
+      false,
+      902,
+      905,
+      "borrow of `t1` occurs here"
+     ],
+     [
+      false,
+      786,
+      788,
+      "binding `t1` declared here"
+     ],
+     [
+      false,
+      991,
+      995,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "iter_next_into_holder_1395",
+  "row": 25,
+  "holder": "el2",
+  "expr": "t1",
+  "after": true,
+  "span": [
+   976,
+   997
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "field_reborrow_param_1538",
+  "row": 33,
+  "holder": "h3",
+  "expr": "m3",
+  "after": false,
+  "span": [
+   861,
+   882
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `m3` because it is borrowed",
+    [
+     [
+      true,
+      878,
+      880,
+      "move out of `m3` occurs here"
+     ],
+     [
+      false,
+      839,
+      843,
+      "borrow of `*m3` occurs here"
+     ],
+     [
+      false,
+      796,
+      798,
+      "binding `m3` declared here"
+     ],
+     [
+      false,
+      898,
+      901,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "field_reborrow_param_1538",
+  "row": 33,
+  "holder": "h3",
+  "expr": "m3",
+  "after": true,
+  "span": [
+   882,
+   903
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "crfix2_repeat_array_slot",
+  "row": 8,
+  "holder": "arr",
+  "expr": "s",
+  "after": false,
+  "span": [
+   242,
+   262
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      259,
+      260,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      217,
+      219,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      144,
+      145,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      278,
+      282,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "crfix2_repeat_array_slot",
+  "row": 8,
+  "holder": "arr",
+  "expr": "s",
+  "after": true,
+  "span": [
+   264,
+   284
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "crfix2_repeat_array_slot",
+  "row": 8,
+  "holder": "arr",
+  "expr": "t",
+  "after": false,
+  "span": [
+   242,
+   262
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      259,
+      260,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      238,
+      240,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      175,
+      176,
+      "binding `t` declared here"
+     ],
+     [
+      false,
+      278,
+      282,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "crfix2_repeat_array_slot",
+  "row": 8,
+  "holder": "arr",
+  "expr": "t",
+  "after": true,
+  "span": [
+   264,
+   284
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "s2",
+  "after": false,
+  "span": [
+   382,
+   403
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s2` because it is borrowed",
+    [
+     [
+      true,
+      399,
+      401,
+      "move out of `s2` occurs here"
+     ],
+     [
+      false,
+      280,
+      283,
+      "borrow of `s2` occurs here"
+     ],
+     [
+      false,
+      158,
+      160,
+      "binding `s2` declared here"
+     ],
+     [
+      false,
+      419,
+      421,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "s2",
+  "after": true,
+  "span": [
+   402,
+   423
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "t",
+  "after": false,
+  "span": [
+   382,
+   402
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      399,
+      400,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      329,
+      331,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      337,
+      338,
+      "borrow occurs due to use in closure"
+     ],
+     [
+      false,
+      418,
+      420,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "t",
+  "after": true,
+  "span": [
+   402,
+   422
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "s",
+  "after": false,
+  "span": [
+   382,
+   402
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      399,
+      400,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      377,
+      379,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      232,
+      233,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      418,
+      420,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_capture",
+  "row": 16,
+  "holder": "h",
+  "expr": "s",
+  "after": true,
+  "span": [
+   402,
+   422
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "s2",
+  "after": false,
+  "span": [
+   394,
+   415
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s2` because it is borrowed",
+    [
+     [
+      true,
+      411,
+      413,
+      "move out of `s2` occurs here"
+     ],
+     [
+      false,
+      280,
+      283,
+      "borrow of `s2` occurs here"
+     ],
+     [
+      false,
+      158,
+      160,
+      "binding `s2` declared here"
+     ],
+     [
+      false,
+      431,
+      433,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "s2",
+  "after": true,
+  "span": [
+   414,
+   435
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "t",
+  "after": false,
+  "span": [
+   394,
+   414
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      411,
+      412,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      362,
+      364,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      195,
+      196,
+      "binding `t` declared here"
+     ],
+     [
+      false,
+      430,
+      432,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "t",
+  "after": true,
+  "span": [
+   414,
+   434
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "s",
+  "after": false,
+  "span": [
+   394,
+   414
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      411,
+      412,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      389,
+      391,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      232,
+      233,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      430,
+      432,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_nested",
+  "row": 17,
+  "holder": "h",
+  "expr": "s",
+  "after": true,
+  "span": [
+   414,
+   434
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "s2",
+  "after": false,
+  "span": [
+   384,
+   405
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s2` because it is borrowed",
+    [
+     [
+      true,
+      401,
+      403,
+      "move out of `s2` occurs here"
+     ],
+     [
+      false,
+      280,
+      283,
+      "borrow of `s2` occurs here"
+     ],
+     [
+      false,
+      158,
+      160,
+      "binding `s2` declared here"
+     ],
+     [
+      false,
+      421,
+      423,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "s2",
+  "after": true,
+  "span": [
+   404,
+   425
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "t",
+  "after": false,
+  "span": [
+   384,
+   404
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      401,
+      402,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      350,
+      352,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      195,
+      196,
+      "binding `t` declared here"
+     ],
+     [
+      false,
+      420,
+      422,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "t",
+  "after": true,
+  "span": [
+   404,
+   424
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "s",
+  "after": false,
+  "span": [
+   384,
+   404
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      401,
+      402,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      379,
+      381,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      232,
+      233,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      420,
+      422,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_raw",
+  "row": 16,
+  "holder": "h",
+  "expr": "s",
+  "after": true,
+  "span": [
+   404,
+   424
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "s2",
+  "after": false,
+  "span": [
+   397,
+   418
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s2` because it is borrowed",
+    [
+     [
+      true,
+      414,
+      416,
+      "move out of `s2` occurs here"
+     ],
+     [
+      false,
+      280,
+      283,
+      "borrow of `s2` occurs here"
+     ],
+     [
+      false,
+      158,
+      160,
+      "binding `s2` declared here"
+     ],
+     [
+      false,
+      434,
+      436,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "s2",
+  "after": true,
+  "span": [
+   417,
+   438
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "t",
+  "after": false,
+  "span": [
+   397,
+   417
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      414,
+      415,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      354,
+      356,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      195,
+      196,
+      "binding `t` declared here"
+     ],
+     [
+      false,
+      433,
+      435,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "t",
+  "after": true,
+  "span": [
+   417,
+   437
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "s",
+  "after": false,
+  "span": [
+   397,
+   417
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      414,
+      415,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      392,
+      394,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      232,
+      233,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      433,
+      435,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alias_d_via",
+  "row": 15,
+  "holder": "h",
+  "expr": "s",
+  "after": true,
+  "span": [
+   417,
+   437
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "s2",
+  "after": false,
+  "span": [
+   350,
+   371
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s2` because it is borrowed",
+    [
+     [
+      true,
+      367,
+      369,
+      "move out of `s2` occurs here"
+     ],
+     [
+      false,
+      274,
+      277,
+      "borrow of `s2` occurs here"
+     ],
+     [
+      false,
+      158,
+      160,
+      "binding `s2` declared here"
+     ],
+     [
+      false,
+      387,
+      389,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "s2",
+  "after": true,
+  "span": [
+   370,
+   391
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "t",
+  "after": false,
+  "span": [
+   350,
+   370
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t` because it is borrowed",
+    [
+     [
+      true,
+      367,
+      368,
+      "move out of `t` occurs here"
+     ],
+     [
+      false,
+      318,
+      320,
+      "borrow of `t` occurs here"
+     ],
+     [
+      false,
+      195,
+      196,
+      "binding `t` declared here"
+     ],
+     [
+      false,
+      386,
+      388,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "t",
+  "after": true,
+  "span": [
+   370,
+   390
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "s",
+  "after": false,
+  "span": [
+   350,
+   370
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `s` because it is borrowed",
+    [
+     [
+      true,
+      367,
+      368,
+      "move out of `s` occurs here"
+     ],
+     [
+      false,
+      345,
+      347,
+      "borrow of `s` occurs here"
+     ],
+     [
+      false,
+      226,
+      227,
+      "binding `s` declared here"
+     ],
+     [
+      false,
+      386,
+      388,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "proof_argument_alias",
+  "row": 15,
+  "holder": "h",
+  "expr": "s",
+  "after": true,
+  "span": [
+   370,
+   390
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 28,
+  "holder": "it",
+  "expr": "t1",
+  "after": false,
+  "span": [
+   1033,
+   1054
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `t1` because it is borrowed",
+    [
+     [
+      true,
+      1050,
+      1052,
+      "move out of `t1` occurs here"
+     ],
+     [
+      false,
+      903,
+      906,
+      "borrow of `t1` occurs here"
+     ],
+     [
+      false,
+      786,
+      788,
+      "binding `t1` declared here"
+     ],
+     [
+      false,
+      1070,
+      1073,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "iter_mut_holder_1399",
+  "row": 28,
+  "holder": "it",
+  "expr": "t1",
+  "after": true,
+  "span": [
+   1054,
+   1075
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ }
+]

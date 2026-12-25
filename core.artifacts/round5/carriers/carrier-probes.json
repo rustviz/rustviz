@@ -1,0 +1,1495 @@
+[
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* left */",
+  "expr": "a",
+  "span": [
+   143,
+   158
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      155,
+      156,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      130,
+      132,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      46,
+      47,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      177,
+      178,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* left */",
+  "expr": "&a",
+  "span": [
+   143,
+   159
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* left */",
+  "expr": "b",
+  "span": [
+   143,
+   158
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* left */",
+  "expr": "&b",
+  "span": [
+   143,
+   159
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* right */",
+  "expr": "a",
+  "span": [
+   211,
+   226
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* right */",
+  "expr": "&a",
+  "span": [
+   211,
+   227
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* right */",
+  "expr": "b",
+  "span": [
+   211,
+   226
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      223,
+      224,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      198,
+      200,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      57,
+      58,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      246,
+      247,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* right */",
+  "expr": "&b",
+  "span": [
+   211,
+   227
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* alternatives */",
+  "expr": "a",
+  "span": [
+   244,
+   259
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      256,
+      257,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      130,
+      132,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      46,
+      47,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      286,
+      292,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* alternatives */",
+  "expr": "&a",
+  "span": [
+   244,
+   260
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* alternatives */",
+  "expr": "b",
+  "span": [
+   244,
+   259
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      256,
+      257,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      198,
+      200,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      57,
+      58,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      286,
+      292,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* alternatives */",
+  "expr": "&b",
+  "span": [
+   244,
+   260
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* after */",
+  "expr": "a",
+  "span": [
+   284,
+   299
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* after */",
+  "expr": "&a",
+  "span": [
+   284,
+   300
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* after */",
+  "expr": "b",
+  "span": [
+   284,
+   299
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "alternatives",
+  "marker": "/* after */",
+  "expr": "&b",
+  "span": [
+   284,
+   300
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "single",
+  "marker": "/* same */",
+  "expr": "a",
+  "span": [
+   405,
+   420
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      417,
+      418,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      376,
+      378,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      308,
+      309,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      439,
+      445,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "single",
+  "marker": "/* same */",
+  "expr": "&a",
+  "span": [
+   405,
+   421
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "single",
+  "marker": "/* same */",
+  "expr": "b",
+  "span": [
+   405,
+   420
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "single",
+  "marker": "/* same */",
+  "expr": "&b",
+  "span": [
+   405,
+   421
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "optional",
+  "marker": "/* optional */",
+  "expr": "a",
+  "span": [
+   540,
+   555
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      552,
+      553,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      515,
+      517,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      447,
+      448,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      578,
+      584,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "optional",
+  "marker": "/* optional */",
+  "expr": "&a",
+  "span": [
+   540,
+   556
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "optional",
+  "marker": "/* optional */",
+  "expr": "b",
+  "span": [
+   540,
+   555
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "optional",
+  "marker": "/* optional */",
+  "expr": "&b",
+  "span": [
+   540,
+   556
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "joined",
+  "marker": "/* together */",
+  "expr": "a",
+  "span": [
+   660,
+   675
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      672,
+      673,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      630,
+      632,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      584,
+      585,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      698,
+      704,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "joined",
+  "marker": "/* together */",
+  "expr": "&a",
+  "span": [
+   660,
+   676
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "joined",
+  "marker": "/* together */",
+  "expr": "b",
+  "span": [
+   660,
+   675
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      672,
+      673,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      642,
+      644,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      651,
+      652,
+      "borrow occurs due to use in closure"
+     ],
+     [
+      false,
+      698,
+      704,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "where.rs",
+  "name": "joined",
+  "marker": "/* together */",
+  "expr": "&b",
+  "span": [
+   660,
+   676
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "calls.rs",
+  "name": "joined",
+  "marker": "read(r);",
+  "expr": "fallback",
+  "span": [
+   271,
+   293
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `fallback` because it is borrowed",
+    [
+     [
+      true,
+      283,
+      291,
+      "move out of `fallback` occurs here"
+     ],
+     [
+      false,
+      246,
+      248,
+      "borrow of `fallback` occurs here"
+     ],
+     [
+      false,
+      255,
+      263,
+      "borrow occurs due to use in closure"
+     ],
+     [
+      false,
+      298,
+      299,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "calls.rs",
+  "name": "joined",
+  "marker": "read(r);",
+  "expr": "&fallback",
+  "span": [
+   271,
+   294
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "calls.rs",
+  "name": "one_way",
+  "marker": "read(r);",
+  "expr": "fallback",
+  "span": [
+   379,
+   401
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `fallback` because it is borrowed",
+    [
+     [
+      true,
+      391,
+      399,
+      "move out of `fallback` occurs here"
+     ],
+     [
+      false,
+      361,
+      370,
+      "borrow of `fallback` occurs here"
+     ],
+     [
+      false,
+      293,
+      301,
+      "binding `fallback` declared here"
+     ],
+     [
+      false,
+      406,
+      407,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "calls.rs",
+  "name": "one_way",
+  "marker": "read(r);",
+  "expr": "&fallback",
+  "span": [
+   379,
+   402
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "through_call",
+  "marker": "see(result);",
+  "expr": "a",
+  "span": [
+   767,
+   782
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      779,
+      780,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      707,
+      709,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      639,
+      640,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      786,
+      792,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "through_call",
+  "marker": "see(result);",
+  "expr": "&a",
+  "span": [
+   767,
+   783
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "through_call",
+  "marker": "see(result);",
+  "expr": "b",
+  "span": [
+   767,
+   782
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      779,
+      780,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      725,
+      727,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      650,
+      651,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      786,
+      792,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "through_call",
+  "marker": "see(result);",
+  "expr": "&b",
+  "span": [
+   767,
+   783
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "moved",
+  "marker": "see(copied);",
+  "expr": "a",
+  "span": [
+   913,
+   928
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      925,
+      926,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      859,
+      861,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      791,
+      792,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      932,
+      938,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "moved",
+  "marker": "see(copied);",
+  "expr": "&a",
+  "span": [
+   913,
+   929
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "moved",
+  "marker": "see(copied);",
+  "expr": "b",
+  "span": [
+   913,
+   928
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      925,
+      926,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      877,
+      879,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      802,
+      803,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      932,
+      938,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "moved",
+  "marker": "see(copied);",
+  "expr": "&b",
+  "span": [
+   913,
+   929
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "successive",
+  "marker": "choice = Some(&b);",
+  "expr": "a",
+  "span": [
+   1433,
+   1448
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "successive",
+  "marker": "choice = Some(&b);",
+  "expr": "&a",
+  "span": [
+   1433,
+   1449
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "again",
+  "marker": "see(choice);",
+  "expr": "a",
+  "span": [
+   1627,
+   1642
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      1639,
+      1640,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      1546,
+      1548,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      1480,
+      1481,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      1646,
+      1652,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "again",
+  "marker": "see(choice);",
+  "expr": "&a",
+  "span": [
+   1627,
+   1643
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "again",
+  "marker": "see(choice);",
+  "expr": "b",
+  "span": [
+   1627,
+   1642
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      1639,
+      1640,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      1590,
+      1592,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      1491,
+      1492,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      1646,
+      1652,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "alternatives.rs",
+  "name": "again",
+  "marker": "see(choice);",
+  "expr": "&b",
+  "span": [
+   1627,
+   1643
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&pair);",
+  "expr": "a",
+  "span": [
+   186,
+   201
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      198,
+      199,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      141,
+      143,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      79,
+      80,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      205,
+      210,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&pair);",
+  "expr": "&a",
+  "span": [
+   186,
+   202
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&pair);",
+  "expr": "b",
+  "span": [
+   186,
+   201
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      198,
+      199,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      148,
+      150,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      90,
+      91,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      205,
+      210,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&pair);",
+  "expr": "&b",
+  "span": [
+   186,
+   202
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&moved);",
+  "expr": "a",
+  "span": [
+   224,
+   239
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      236,
+      237,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      141,
+      143,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      79,
+      80,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      243,
+      249,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&moved);",
+  "expr": "&a",
+  "span": [
+   224,
+   240
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&moved);",
+  "expr": "b",
+  "span": [
+   224,
+   239
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `b` because it is borrowed",
+    [
+     [
+      true,
+      236,
+      237,
+      "move out of `b` occurs here"
+     ],
+     [
+      false,
+      148,
+      150,
+      "borrow of `b` occurs here"
+     ],
+     [
+      false,
+      90,
+      91,
+      "binding `b` declared here"
+     ],
+     [
+      false,
+      243,
+      249,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "swap",
+  "marker": "see(&moved);",
+  "expr": "&b",
+  "span": [
+   224,
+   240
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "call",
+  "marker": "drop(moved);",
+  "expr": "a",
+  "span": [
+   422,
+   437
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      434,
+      435,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      392,
+      394,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      330,
+      331,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      442,
+      447,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "call",
+  "marker": "drop(moved);",
+  "expr": "&a",
+  "span": [
+   422,
+   438
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "maybe",
+  "marker": "drop(moved);",
+  "expr": "a",
+  "span": [
+   556,
+   571
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `a` because it is borrowed",
+    [
+     [
+      true,
+      568,
+      569,
+      "move out of `a` occurs here"
+     ],
+     [
+      false,
+      524,
+      526,
+      "borrow of `a` occurs here"
+     ],
+     [
+      false,
+      446,
+      447,
+      "binding `a` declared here"
+     ],
+     [
+      false,
+      576,
+      581,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "maybe",
+  "marker": "drop(moved);",
+  "expr": "&a",
+  "span": [
+   556,
+   572
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "projected",
+  "marker": "read(copy);",
+  "expr": "text",
+  "span": [
+   919,
+   937
+  ],
+  "expected": "E0505",
+  "errors": [
+   [
+    "E0505",
+    "cannot move out of `text` because it is borrowed",
+    [
+     [
+      true,
+      931,
+      935,
+      "move out of `text` occurs here"
+     ],
+     [
+      false,
+      864,
+      869,
+      "borrow of `text` occurs here"
+     ],
+     [
+      false,
+      818,
+      822,
+      "binding `text` declared here"
+     ],
+     [
+      false,
+      942,
+      946,
+      "borrow later used here"
+     ]
+    ]
+   ]
+  ],
+  "agreed": true
+ },
+ {
+  "file": "flows.rs",
+  "name": "projected",
+  "marker": "read(copy);",
+  "expr": "&text",
+  "span": [
+   919,
+   938
+  ],
+  "expected": "accepted",
+  "errors": [],
+  "agreed": true
+ }
+]

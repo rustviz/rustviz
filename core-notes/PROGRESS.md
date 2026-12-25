@@ -8363,3 +8363,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T23:04:06Z 356 unit tests on combined. Unfinished #127.3 first trial clears 584 potentially misleading paths, loses 106 known positive routes too. Strengthening proof around projected reborrows and exchanged fields before taking. #149 reproduced. #150 applied to both.
 2026-12-25T23:06:24Z #151 proposed parameters and a question on const and static in outbox/wordings151.md. #127.3 13 unsupported removals down to 1 in focus set, improving.
 2026-12-25T23:11:55Z Record the combined core and test baseline with its outstanding checks
+2026-12-25T23:11:55Z 2ee6a2befad5dca4acb0e55be90bf96563fbbcbb Record the combined core and test baseline with its outstanding checks
+2026-12-25T23:20:03Z After 2ee6a2bef, 95/f full 4706 requested. 60 compiler controls, 27 drawing assertions. 95/d main lost 10 positives, trial f retained them. #149 on d found 61 stretches with the definition on a different jump, includes bare declarations. Through #153.
+2026-12-25T23:27:18Z Name the lenders of a container only when they reach it together
