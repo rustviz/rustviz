@@ -11,7 +11,10 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from xml.etree import ElementTree
-import gzip, json, sys, os, html
+import gzip, json, sys, os, html, unicodedata
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from drop_paths import intact_field
 
 root = Path(sys.argv[1])
 
@@ -173,23 +176,91 @@ def kind(b, q):
     return "argument" if v["arg"] else "local"
 
 
-def caption(what, claims, text):
+def caption(what, claims, text, noun=None, bullets=None):
     if "dropped" not in text:
         return False
+
+    def printed(form, heading):
+        # The flat hover uses a lower-case initial and separates the
+        # statements under a shared heading with a semicolon. The actual
+        # bullet has its own punctuation and the heading is a field.
+        start = form[0].upper() + form[1:]
+        if bullets is not None and not any(
+            line.get("heading") == heading and
+            (line["text"] == start or line["text"].endswith(". " + start))
+            for line in bullets
+        ):
+            return False
+        return start in text or (heading and (form in text or form[:-1] + ";" in text))
+
     for item in claims:
-        c = item["claim"]
-        if what == "IfPresent" and c == "DroppedIfThere":
-            return True
-        if not isinstance(what, dict) or not isinstance(c, dict):
-            continue
-        if "Dropped" in what and what["Dropped"] == c.get("ItsDropped"):
-            return True
-        if "Old" in what and what["Old"]["of"] == c.get("OldDropped", {}).get("of"):
-            return True
+        heading = item.get("when")
+        for c in [item["claim"], *item.get("also", [])]:
+            if what == "IfPresent":
+                if noun is None and c == "DroppedIfThere":  # old untyped claim
+                    return True
+                if noun and c == {"DroppedIfThere": {"noun": noun}} and any(
+                    printed(f"if it still owns {a} {noun}, that is dropped here.", heading)
+                    for a in ("a", "an")
+                ):
+                    return True
+            if not isinstance(what, dict) or not isinstance(c, dict):
+                continue
+            if "Dropped" in what and what["Dropped"] == c.get("ItsDropped"):
+                return True
+            if "Old" not in what or what["Old"]["of"] != c.get("OldDropped", {}).get("of"):
+                continue
+            old = what["Old"]
+            if "noun" not in old:
+                return True
+            name, ty = old["of"]["text"], old["noun"]
+            conditional = old["frequency"] == "Conditional"
+            if c["OldDropped"] != dict(of=old["of"], noun=ty, conditional=conditional):
+                continue
+            if conditional:
+                forms = [f"if {name} still owns {a} {ty}, that is dropped here." for a in ("a", "an")]
+            elif item.get("may"):
+                forms = [f"if it does, the {ty} that {name} owned is dropped."]
+            else:
+                forms = [f"the {ty} that {name} owned is dropped here."]
+            if any(printed(f, heading) for f in forms):
+                return True
     return False
 
 
-def drawn(q):
+def underline(source, rows, piece):
+    """Which characters of the panel are in this fact's source interval?"""
+    def units(prefix):
+        col = pos = 0
+        for char in prefix:
+            if char == "\t":
+                pos += 4 - col % 4
+                col += 4 - col % 4
+            else:
+                pos += 1 + (ord(char) > 0xffff)
+                if not unicodedata.combining(char):
+                    col += 1 + (unicodedata.east_asian_width(char) in ("W", "F"))
+        return pos
+
+    start, end = piece
+    result = []
+    offset = 0
+    for row, line in enumerate(source.split(b"\n"), 1):
+        if offset >= end:
+            break
+        a, b = max(0, start - offset), min(end - offset, len(line))
+        offset += len(line) + 1
+        if a >= b or str(row) not in rows:
+            continue
+        part = line[a:b].decode()
+        if part.strip():
+            prefix = line[:a].decode()
+            left = prefix + part[:len(part) - len(part.lstrip())]
+            result.append([rows[str(row)], units(left), units(prefix + part.rstrip())])
+    return result
+
+
+def drawn(q, source):
     marks = q["checks"]["marks"]
     ids = dict(marks["elements"])
     facts = defaultdict(list)
@@ -208,13 +279,21 @@ def drawn(q):
                 i = c["fact"]["Member" if member else "Cleanup"]
                 event = c["data"]["Event"]["what"]
                 what = event["Leaves"]["then"] if "Leaves" in event else event["Destruction"]
+                noun = event.get("Leaves", {}).get("noun")
                 if member:
                     part = what["Part"]
+                    noun = part["noun"]
                     table = next(t for t in q["checks"]["witnesses"] if t["body"] == b)
                     cleanup = table["cleanup"][i]
-                    assert cleanup["member"] and cleanup["place"] == part["of"]["place"]
+                    field = cleanup["place"]
+                    if "intact" in cleanup:
+                        raw = next(t for t in q["checks"]["rustc"] if t["body"] == b)
+                        assert intact_field(table, raw, i)
+                        field = cleanup["intact"]["place"]
+                    assert cleanup["member"] and field == part["of"]["place"]
                     assert cleanup["frequency"] != "Never" and not cleanup["replaced"]
-                    conditional = cleanup["frequency"] == "Sometimes" or c["data"]["Event"]["may"]
+                    conditional = (cleanup["frequency"] == "Sometimes" and "intact" not in cleanup
+                                   or c["data"]["Event"]["may"])
                     assert (part["frequency"] == "Conditional") == conditional
                     what = "IfPresent" if conditional else {"Dropped": {"noun": part["noun"]}}
                 claims = q["claims"].get(mid, [])
@@ -224,17 +303,35 @@ def drawn(q):
                     assert cleanup["place"] not in m["on"]["Column"]["places"]
                     facts[b, i].append((mid, c["at"], m["on"]["Column"]["places"], None))
                     continue
-                proof = caption(what, claims, text)
+                details = json.loads(tag.get("data-rv-details", "{}"))
+                bullets = details.get("items")
+                if isinstance(what, dict) and "Old" in what:
+                    event = c["data"]["Event"]
+                    claims = [s for s in claims if s.get("when") == event["when"]
+                              and s.get("may", False) == event["may"]]
+                    if bullets is not None:
+                        piece = underline(source, q["checks"]["rows"], c["piece"])
+                        bullets = [line for line in bullets if piece and any(
+                            details["pieces"][j-1] == piece for j in line["pieces"]
+                        )]
+                proof = caption(what, claims, text, noun, bullets)
                 if proof:
-                    assert not caption(what, [], text)
-                    assert not caption(what, claims, "")
+                    assert not caption(what, [], text, noun, bullets)
+                    assert not caption(what, claims, "", noun, bullets)
+                    if bullets and (what == "IfPresent" or "Old" in what):
+                        assert not caption(what, claims, text, noun, [])
+                    if isinstance(what, dict) and "Old" in what and "noun" in what["Old"]:
+                        old = what["Old"]
+                        for swap in [dict(noun=""), dict(of=dict(old["of"], place={})),
+                                     dict(frequency="Always" if old["frequency"] == "Conditional" else "Conditional")]:
+                            assert not caption({"Old": dict(old, **swap)}, claims, text, noun, bullets), (mid, old, swap)
                 facts[b, i].append((mid, c["at"], m["on"]["Column"]["places"], proof))
     return facts
 
 
-def check(key):
+def check(key, path):
     q = json.load(gzip.open(root / "pages" / (key + ".json.gz")))
-    marks = drawn(q)
+    marks = drawn(q, Path(path).read_text().encode())
     data = q["checks"]
     tables = {t["body"]: t for t in data["witnesses"]}
     stats = Counter()
@@ -425,14 +522,15 @@ def check(key):
 
 
 if __name__ == "__main__":
-    files = sorted(json.loads((root / "sources.json").read_bytes()))
+    sources = json.loads((root / "sources.json").read_bytes())
+    files = sorted(sources)
     counts = Counter()
     pages = Counter()
     records = {}
     issues = {}
     with ProcessPoolExecutor(int(os.environ["STEVEDORE_THREADS"])) as pool:
         for f, (c, r, i) in zip(
-            files, pool.map(check, files, chunksize=8), strict=True
+            files, pool.map(check, files, map(sources.get, files), chunksize=8), strict=True
         ):
             counts.update(c)
             pages.update(c.keys())

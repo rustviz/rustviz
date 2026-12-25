@@ -1,0 +1,1052 @@
+{
+  "cases": {
+    "occurrences": [
+      34,
+      6
+    ],
+    "confirmed by second compiler dump": [
+      33,
+      5
+    ],
+    "on parent": [
+      17,
+      2
+    ],
+    "destruction of field": [
+      17,
+      2
+    ],
+    "field": [
+      10,
+      1
+    ],
+    "confirmed intact field": [
+      9,
+      1
+    ],
+    "exit Sometimes": [
+      8,
+      1
+    ],
+    "Sometimes to Always": [
+      8,
+      2
+    ],
+    "complete owner with internal glue": [
+      5,
+      1
+    ],
+    "exit Always": [
+      1,
+      1
+    ],
+    "confirmed through lowered pointer": [
+      1,
+      1
+    ]
+  },
+  "examples": {
+    "occurrences": [
+      "assignment_or_borrow",
+      "v@L9:dot:acquire+drop",
+      3,
+      2,
+      {
+        "at": 45,
+        "blocks": [
+          8
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 45
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Vec",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "v",
+            "var": "v"
+          }
+        }
+      }
+    ],
+    "confirmed by second compiler dump": [
+      "assignment_or_borrow",
+      "v@L9:dot:acquire+drop",
+      3,
+      2,
+      {
+        "at": 45,
+        "blocks": [
+          8
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 45
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": []
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Vec",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "v",
+            "var": "v"
+          }
+        }
+      }
+    ],
+    "confirmed intact field": [
+      "intact_drop_fields",
+      null,
+      6,
+      4,
+      {
+        "at": 38,
+        "blocks": [
+          15
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": true,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 31
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "intact": {
+          "inputs": [
+            [
+              {
+                "Along": 31
+              },
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ]
+          ],
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "jump": 29,
+        "ladder": "Sometimes",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      }
+    ],
+    "on parent": [
+      "intact_drop_fields",
+      "u@b8_p1@L15:dot:owner_go_out_of_scope",
+      8,
+      3,
+      {
+        "at": 24,
+        "blocks": [
+          14
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": true,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 25
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "intact": {
+          "inputs": [
+            [
+              {
+                "Along": 25
+              },
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ]
+          ],
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "jump": 23,
+        "ladder": "Sometimes",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "Option",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "u",
+            "var": "u"
+          }
+        }
+      }
+    ],
+    "destruction of field": [
+      "intact_drop_fields",
+      "u@b8_p1@L15:dot:owner_go_out_of_scope",
+      8,
+      3,
+      {
+        "at": 24,
+        "blocks": [
+          14
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": true,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 25
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "intact": {
+          "inputs": [
+            [
+              {
+                "Along": 25
+              },
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ]
+          ],
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "jump": 23,
+        "ladder": "Sometimes",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "Option",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "u",
+            "var": "u"
+          }
+        }
+      }
+    ],
+    "exit Sometimes": [
+      "intact_drop_fields",
+      "u@b8_p1@L15:dot:owner_go_out_of_scope",
+      8,
+      3,
+      {
+        "at": 24,
+        "blocks": [
+          14
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": true,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 25
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "intact": {
+          "inputs": [
+            [
+              {
+                "Along": 25
+              },
+              {
+                "absent": false,
+                "ever": true,
+                "partial": false,
+                "present": true,
+                "stored": true
+              }
+            ]
+          ],
+          "place": {
+            "local": 1,
+            "projection": [
+              {
+                "field": 0
+              }
+            ]
+          }
+        },
+        "jump": 23,
+        "ladder": "Sometimes",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "Option",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "u",
+            "var": "u"
+          }
+        }
+      }
+    ],
+    "field": [
+      "intact_drop_fields",
+      "fresh@b8_p1@L18:dot:owner_go_out_of_scope",
+      8,
+      5,
+      {
+        "at": 34,
+        "blocks": [
+          6
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Before": 34
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Always",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 2
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "Option",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 2
+                }
+              ]
+            },
+            "text": "fresh",
+            "var": "fresh"
+          }
+        }
+      }
+    ],
+    "Sometimes to Always": [
+      "intact_drop_fields",
+      "the_temporary_closure@b26_p1@L66:dot:owner_go_out_of_scope",
+      26,
+      10,
+      {
+        "at": 34,
+        "blocks": [
+          24
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Before": 34
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            },
+            {
+              "downcast": 0
+            },
+            {
+              "field": 1
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                },
+                {
+                  "downcast": 0
+                },
+                {
+                  "field": 1
+                }
+              ]
+            },
+            "text": "the field 1 of the value inside First",
+            "var": "u"
+          }
+        }
+      }
+    ],
+    "exit Always": [
+      "intact_drop_fields",
+      "u@b26_p7@L63:dot:owner_go_out_of_scope",
+      26,
+      3,
+      {
+        "at": 24,
+        "blocks": [
+          21
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": true,
+        "inputs": [
+          [
+            {
+              "Along": 25
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": 23,
+        "ladder": "Always",
+        "member": true,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Sometimes"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": true,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": false,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Part": {
+          "frequency": "Always",
+          "noun": "E",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 0
+                }
+              ]
+            },
+            "text": "u",
+            "var": "u"
+          }
+        }
+      }
+    ],
+    "complete owner with internal glue": [
+      "intact_drop_fields",
+      "item@b30_p5@L90:dot:acquire+drop",
+      30,
+      0,
+      {
+        "at": 5,
+        "blocks": [
+          19
+        ],
+        "destructor": false,
+        "frequency": "Sometimes",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 5
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Sometimes",
+        "member": false,
+        "moves": [],
+        "original": "Sometimes",
+        "owner": [
+          {
+            "local": 1,
+            "projection": []
+          },
+          "Always"
+        ],
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "downcast": 1
+            },
+            {
+              "field": 0
+            }
+          ]
+        },
+        "replaced": true,
+        "variants": [
+          0,
+          1
+        ],
+        "whole": {
+          "local": 1,
+          "projection": []
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "Option",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": []
+            },
+            "text": "item",
+            "var": "item"
+          }
+        }
+      }
+    ],
+    "confirmed through lowered pointer": [
+      "match_arm_release",
+      "q2@b8_p1@L9:dot:acquire+drop",
+      8,
+      0,
+      {
+        "at": 8,
+        "blocks": [
+          2
+        ],
+        "destructor": false,
+        "frequency": "Always",
+        "guarded": false,
+        "in_parts": false,
+        "inputs": [
+          [
+            {
+              "Before": 8
+            },
+            {
+              "absent": false,
+              "ever": true,
+              "partial": false,
+              "present": true,
+              "stored": true
+            }
+          ]
+        ],
+        "jump": null,
+        "ladder": "Always",
+        "member": false,
+        "moves": [],
+        "original": "Always",
+        "owner": null,
+        "owner_inputs": [
+          {
+            "absent": false,
+            "ever": true,
+            "partial": false,
+            "present": true,
+            "stored": true
+          }
+        ],
+        "place": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 1
+            },
+            "deref"
+          ]
+        },
+        "replaced": true,
+        "variants": null,
+        "whole": {
+          "local": 1,
+          "projection": [
+            {
+              "field": 1
+            },
+            "deref"
+          ]
+        }
+      },
+      {
+        "Old": {
+          "frequency": "Always",
+          "noun": "String",
+          "of": {
+            "place": {
+              "local": 1,
+              "projection": [
+                {
+                  "field": 1
+                },
+                "deref"
+              ]
+            },
+            "text": "q2",
+            "var": "q2"
+          }
+        }
+      }
+    ]
+  }
+}

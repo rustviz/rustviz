@@ -54,6 +54,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [A certain move of one field](core.artifacts/round4/mixed/README.md) now explains why the whole value is unavailable. This cleared all 47 disagreements about partial moves between neighboring columns. The raw count of strokes with other than one sentence rose by 87 in the main set and 2 in the additional set. The new bullets keep different fields with their own lines. All 2,666 compiler copies agreed with the checks. The 315 active unit tests and both drawing damage tests passed.
 
+The [replacement census](core.artifacts/round4/replacements/README.md) matched all 14,001 normal compiler blocks to the earlier count. Of 63 missing explanations, 12 are already present and 51 remain on 37 pages. Two more are missing in the additional tests. The frozen judge leaves 5,807 disputes after nine rules on these main pages.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

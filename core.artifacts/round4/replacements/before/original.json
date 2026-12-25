@@ -1,0 +1,1615 @@
+[
+ {
+  "program": "assign_unmodelled_place",
+  "body": 8,
+  "block": 11,
+  "operation": "Drop",
+  "line": 28,
+  "place": {
+   "local": 15,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    5,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "copy_write_contract_1966",
+  "body": 6,
+  "block": 12,
+  "operation": "Drop",
+  "line": 18,
+  "place": {
+   "local": 17,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    6,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "edition2024__join_write_review",
+  "body": 4,
+  "block": 23,
+  "operation": "Drop",
+  "line": 10,
+  "place": {
+   "local": 3,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    2,
+    "exact",
+    "said",
+    [
+     "s@b4_p1@L10:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "edition2024__join_write_review",
+  "body": 5,
+  "block": 32,
+  "operation": "Drop",
+  "line": 16,
+  "place": {
+   "local": 5,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    0,
+    "exact",
+    "said",
+    [
+     "s@b5_p2@L16:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "edition2024__join_write_review",
+  "body": 5,
+  "block": 34,
+  "operation": "Drop",
+  "line": 18,
+  "place": {
+   "local": 5,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    2,
+    "exact",
+    "said",
+    [
+     "s@b5_p2@L18:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "edition2024__join_write_review",
+  "body": 5,
+  "block": 36,
+  "operation": "Drop",
+  "line": 23,
+  "place": {
+   "local": 5,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    5,
+    "exact",
+    "said",
+    [
+     "s@b5_p2@L23:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "edition2024__rv3_1969_00002",
+  "body": 5,
+  "block": 24,
+  "operation": "Drop",
+  "line": 17,
+  "place": {
+   "local": 55,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "element_write_in_arm",
+  "body": 3,
+  "block": 23,
+  "operation": "Drop",
+  "line": 21,
+  "place": {
+   "local": 31,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    4,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "element_write_in_arm",
+  "body": 3,
+  "block": 36,
+  "operation": "Drop",
+  "line": 29,
+  "place": {
+   "local": 45,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    9,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "element_write_in_arm",
+  "body": 3,
+  "block": 41,
+  "operation": "Drop",
+  "line": 31,
+  "place": {
+   "local": 48,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    10,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "field_of_method_result_assign",
+  "body": 9,
+  "block": 10,
+  "operation": "Drop",
+  "line": 8,
+  "place": {
+   "local": 14,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    3,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "geometry_1907__rv3_1907_2711_10_fork_without_dot",
+  "body": 3,
+  "block": 18,
+  "operation": "Drop",
+  "line": 8,
+  "place": {
+   "local": 1,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    4,
+    "exact",
+    "said",
+    [
+     "s@L8:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "get_mut_write_861",
+  "body": 6,
+  "block": 36,
+  "operation": "Drop",
+  "line": 22,
+  "place": {
+   "local": 55,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    4,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign",
+  "body": 5,
+  "block": 13,
+  "operation": "Drop",
+  "line": 19,
+  "place": {
+   "local": 26,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    3,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign",
+  "body": 5,
+  "block": 17,
+  "operation": "Drop",
+  "line": 20,
+  "place": {
+   "local": 29,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    5,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign",
+  "body": 5,
+  "block": 45,
+  "operation": "Drop",
+  "line": 30,
+  "place": {
+   "local": 77,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    16,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign",
+  "body": 5,
+  "block": 52,
+  "operation": "Drop",
+  "line": 33,
+  "place": {
+   "local": 89,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    22,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign_through_ref",
+  "body": 4,
+  "block": 1,
+  "operation": "Drop",
+  "line": 13,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "index_assign_through_ref",
+  "body": 5,
+  "block": 8,
+  "operation": "Drop",
+  "line": 22,
+  "place": {
+   "local": 16,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__arm_occurrences_temporary_end_follows_success",
+  "body": 4,
+  "block": 20,
+  "operation": "Drop",
+  "line": 7,
+  "place": {
+   "local": 26,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    3,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution",
+  "body": 5,
+  "block": 2,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 3,
+   "projection": [
+    "deref",
+    {
+     "field": 0
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_a_nested_projection_is_not_a_single_field",
+  "body": 4,
+  "block": 2,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    },
+    {
+     "field": 0
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_a_reassigned_source_cannot_name_the_first_call",
+  "body": 4,
+  "block": 2,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_a_returned_reference_does_not_identify_either_argument",
+  "body": 5,
+  "block": 1,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 6,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue",
+  "body": 5,
+  "block": 1,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself",
+  "body": 4,
+  "block": 2,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 3,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+  "body": 4,
+  "block": 5,
+  "operation": "Drop",
+  "line": 5,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_replacing_a_box_field_names_the_old_box",
+  "body": 4,
+  "block": 3,
+  "operation": "Drop",
+  "line": 3,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__drop_order_returned_reference_can_select_either_caller_place",
+  "body": 5,
+  "block": 2,
+  "operation": "Drop",
+  "line": 4,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref",
+    {
+     "field": 0
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_index_mut_receipts_follow_their_arm_in_both_styles",
+  "body": 3,
+  "block": 2,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 6,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_index_mut_receipts_follow_their_arm_in_both_styles",
+  "body": 3,
+  "block": 6,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 9,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    1,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "body": 3,
+  "block": 3,
+  "operation": "Drop",
+  "line": 1,
+  "place": {
+   "local": 8,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "body": 4,
+  "block": 1,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref",
+    {
+     "field": 1
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_only_the_element_store_gets_an_index_mut_result",
+  "body": 16,
+  "block": 1,
+  "operation": "Drop",
+  "line": 13,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_same_subscript_in_different_collections_keeps_its_owner",
+  "body": 3,
+  "block": 1,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 6,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__index_result_same_subscript_in_different_collections_keeps_its_owner",
+  "body": 3,
+  "block": 4,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 9,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_one_dot_needs_one_order_for_the_writes_and_their_releas_4",
+  "body": 3,
+  "block": 3,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_distinguishes_the_two_inputs_on_a_row",
+  "body": 3,
+  "block": 1,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_distinguishes_the_two_inputs_on_a_row",
+  "body": 3,
+  "block": 5,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 7,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous",
+  "body": 3,
+  "block": 2,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_2",
+  "body": 3,
+  "block": 1,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 6,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_2",
+  "body": 3,
+  "block": 5,
+  "operation": "Drop",
+  "line": 2,
+  "place": {
+   "local": 11,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__indexed_places_replacement_uses_the_stable_index_and_refuses_ambiguous_3",
+  "body": 11,
+  "block": 1,
+  "operation": "Drop",
+  "line": 9,
+  "place": {
+   "local": 4,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__opt_take_seat",
+  "body": 3,
+  "block": 20,
+  "operation": "Drop",
+  "line": 14,
+  "place": {
+   "local": 37,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    6,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "inline__tooltip_indexed_replacement_drops_the_old_resource",
+  "body": 3,
+  "block": 5,
+  "operation": "Drop",
+  "line": 4,
+  "place": {
+   "local": 7,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1642_projected_branch_writes",
+  "body": 5,
+  "block": 30,
+  "operation": "Drop",
+  "line": 26,
+  "place": {
+   "local": 43,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    10,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1642_projected_branch_writes",
+  "body": 5,
+  "block": 26,
+  "operation": "Drop",
+  "line": 24,
+  "place": {
+   "local": 40,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    8,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1686_pattern_else_lender",
+  "body": 3,
+  "block": 13,
+  "operation": "Drop",
+  "line": 12,
+  "place": {
+   "local": 21,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1791_short_circuit_reassignment",
+  "body": 3,
+  "block": 15,
+  "operation": "Drop",
+  "line": 6,
+  "place": {
+   "local": 3,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    0,
+    "exact",
+    "said",
+    [
+     "s@L6:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1791_short_circuit_reassignment",
+  "body": 4,
+  "block": 16,
+  "operation": "Drop",
+  "line": 13,
+  "place": {
+   "local": 3,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    0,
+    "exact",
+    "said",
+    [
+     "t@L13:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "known_bugs__1791_short_circuit_reassignment",
+  "body": 5,
+  "block": 14,
+  "operation": "Drop",
+  "line": 20,
+  "place": {
+   "local": 3,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    1,
+    "exact",
+    "said",
+    [
+     "x@L20:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "learner__rc_weak_parent",
+  "body": 10,
+  "block": 8,
+  "operation": "Drop",
+  "line": 15,
+  "place": {
+   "local": 10,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "loop_maybe_init_nested_assign_1514",
+  "body": 3,
+  "block": 23,
+  "operation": "Drop",
+  "line": 11,
+  "place": {
+   "local": 2,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    3,
+    "exact",
+    "said",
+    [
+     "s@L11:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "place_without_column",
+  "body": 5,
+  "block": 11,
+  "operation": "Drop",
+  "line": 17,
+  "place": {
+   "local": 12,
+   "projection": [
+    "deref",
+    {
+     "field": 0
+    }
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    6,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "refcell_deref_assign_move",
+  "body": 4,
+  "block": 5,
+  "operation": "Drop",
+  "line": 6,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "rv3_1916_same_row_assignment",
+  "body": 3,
+  "block": 21,
+  "operation": "Drop",
+  "line": 8,
+  "place": {
+   "local": 1,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    3,
+    "exact",
+    "said",
+    [
+     "s@L8:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "rv3_1916_same_row_assignment",
+  "body": 3,
+  "block": 11,
+  "operation": "Drop",
+  "line": 8,
+  "place": {
+   "local": 1,
+   "projection": []
+  },
+  "original": "unspoken replacement Always",
+  "before": "said",
+  "proof": [
+   [
+    6,
+    "exact",
+    "said",
+    [
+     "s@L8:dot:acquire+drop"
+    ],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "rv3_1969_review",
+  "body": 6,
+  "block": 1,
+  "operation": "Drop",
+  "line": 20,
+  "place": {
+   "local": 5,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    0,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "rv3_issues__1791_short_circuit_assign",
+  "body": 3,
+  "block": 15,
+  "operation": "Drop",
+  "line": 4,
+  "place": {
+   "local": 3,
+   "projection": []
+  },
+  "original": "unspoken replacement Sometimes",
+  "before": "said",
+  "proof": [
+   [
+    0,
+    "exact",
+    "said",
+    [
+     "s@L4:dot:acquire+drop"
+    ],
+    "Sometimes",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "struct_literal_moves_1143",
+  "body": 35,
+  "block": 5,
+  "operation": "Drop",
+  "line": 111,
+  "place": {
+   "local": 9,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    4,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "try_reassign_1151",
+  "body": 10,
+  "block": 10,
+  "operation": "Drop",
+  "line": 43,
+  "place": {
+   "local": 13,
+   "projection": [
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    4,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "write_through_element_ref",
+  "body": 6,
+  "block": 14,
+  "operation": "Drop",
+  "line": 23,
+  "place": {
+   "local": 37,
+   "projection": [
+    "deref",
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    2,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ },
+ {
+  "program": "write_through_element_ref",
+  "body": 6,
+  "block": 18,
+  "operation": "Drop",
+  "line": 24,
+  "place": {
+   "local": 40,
+   "projection": [
+    "deref",
+    "deref"
+   ]
+  },
+  "original": "missing replacement through reference",
+  "before": "missing replacement through reference",
+  "proof": [
+   [
+    4,
+    "exact",
+    "missing mark",
+    [],
+    "Always",
+    null
+   ]
+  ]
+ }
+]
