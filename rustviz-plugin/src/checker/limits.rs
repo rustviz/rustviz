@@ -331,15 +331,60 @@ impl Table {
         stored.map_or(Referent::Unknown,Referent::Known)
     }
 
-    /// Live origins of the stored value that can still be named.
-    /// A reference needs one source. Losing the name of an alternative
-    /// never makes the remaining one the unique source. An aggregate
-    /// can keep several loans alive independently.
+    /// Loan inputs the signature couples to a single call result.
+    /// A union of alternative arguments would overstate its sources.
+    fn supplied(&self,n:Point)->Option<Vec<usize>> {
+        let mut inputs=vec![];
+        for &id in &self.relations.assigned[n] {
+            let b=&self.borrows[id];
+            if b.source!=Source::Reference || self.vars[b.place].temporary() {continue}
+            if b.tracked {
+                if !self.limits.certain[n].contains(id) {return None}
+            } else {
+                // Reborrowing through a shared reference need not
+                // introduce a BorrowSet loan. Require the actual input
+                // to have this definition on every incoming way.
+                let history=self.reaching.get(&self.graph,At::Before(n));
+                if !self.steps[n].inputs().any(|u|{
+                    let key=&self.vars[u.slot].key;
+                    let mut defs=history.contents(key).filter(|r|r.definition && &r.in_place==key).peekable();
+                    defs.peek().is_some() && defs.all(|r|r.loan==id && r.current && r.invalidated.is_none())
+                }) {continue}
+            }
+            inputs.push(id);
+        }
+        Some(inputs)
+    }
+
+    pub fn supplied_loans(&self,n:Point)->Vec<rustviz_words::Loan> {
+        self.supplied(n).into_iter().flatten().filter_map(|id|self.loan(id)).collect()
+    }
+
+    /// Live origins of one stored value. The address may be unknown
+    /// even though the reference keeps several loans in force. Only
+    /// report those together if one call requires all of them.
+    fn one_result(&self,n:Point,v:&Variable,state:&State)->Vec<usize> {
+        let history=self.reaching.get(&self.graph,At::Before(n));
+        let mut defs=history.contents(&v.key).filter(|r|r.definition && r.in_place==v.key);
+        let Some(call)=defs.next().and_then(|r|r.call) else {return vec![]};
+        if !defs.all(|r|r.call==Some(call)) {return vec![]}
+        let ids=self.supplied(call).unwrap_or_default();
+        if ids.iter().all(|&id|state.carries.contains(&id) && !state.former.contains(&id) &&
+            (!self.borrows[id].tracked || self.limits.certain[n].contains(id)) &&
+            self.relations.holders(n,id).any(|h|h==v.root())) {ids} else {vec![]}
+    }
+
     pub fn lenders(&self,s:Slot,n:Point,state:&State)->Vec<rustviz_words::Loan> {
+        if state.carries.is_empty() {return vec![]}
         let v=&self.vars[s];
-        if state.target==Referent::Several {return vec![]}
+
         let mut names=Vec::<rustviz_words::Loan>::new();
-        for &id in &state.carries {
+        // An unknown caller address, even if only one local loan
+        // reaches the join, is another possible value of a reference.
+        let ids=if v.ty.reference.is_some() {
+            self.one_result(n,v,state)
+        } else {state.carries.clone()};
+        for id in ids {
             let b=&self.borrows[id];
             if b.source!=Source::Reference || b.place==s || self.vars[b.place].temporary() ||
                 !self.relations.holders(n,id).any(|h|h==v.root()) {continue;}
@@ -351,7 +396,7 @@ impl Table {
                 if !names.iter().any(|l|l.what()==loan.what()) {names.push(loan);}
             }
         }
-        if v.ty.reference.is_some() && names.len()>1 {names.clear();}
+        if v.ty.reference.is_none() && state.target==Referent::Several {names.clear();}
         names
     }
 

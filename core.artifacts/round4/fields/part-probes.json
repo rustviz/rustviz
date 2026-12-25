@@ -1,0 +1,1020 @@
+[
+  {
+    "case": "Some whole",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Option<String>) { let other=x;  drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Some whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=matches!(x,Some(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of moved value: `x`",
+        64,
+        65,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Option<String>) { let other=x; let observed=matches!(x,Some(_)); drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Some whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        55,
+        57,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Option<String>) { let other=x; let observed=&x; drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Some payload",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Option<String>) {if let Some(text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Some payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Some(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        72,
+        73,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Option<String>) {if let Some(text)=x { let observed=matches!(x,Some(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Some payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        63,
+        65,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Option<String>) {if let Some(text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Some guarded",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Option<String>) {match x { Some(text) if text.len()>4 => {  drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Some guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Some(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        92,
+        93,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Option<String>) {match x { Some(text) if text.len()>4 => { let observed=matches!(x,Some(_)); drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Some guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        83,
+        85,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Option<String>) {match x { Some(text) if text.len()>4 => { let observed=&x; drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Some borrow",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Option<String>) {if let Some(ref text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Some borrow",
+    "expected": null,
+    "inserted": "let observed=matches!(x,Some(_));",
+    "observed": [],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Option<String>) {if let Some(ref text)=x { let observed=matches!(x,Some(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Some borrow",
+    "expected": null,
+    "inserted": "let observed=&x;",
+    "observed": [],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Option<String>) {if let Some(ref text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok whole",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) { let other=x;  drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Ok whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=matches!(x,Ok(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of moved value: `x`",
+        71,
+        72,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) { let other=x; let observed=matches!(x,Ok(_)); drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Ok whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        62,
+        64,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) { let other=x; let observed=&x; drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Ok payload",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Ok(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        77,
+        78,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(text)=x { let observed=matches!(x,Ok(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        68,
+        70,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok guarded",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {match x { Ok(text) if text.len()>4 => {  drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Ok guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Ok(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        97,
+        98,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {match x { Ok(text) if text.len()>4 => { let observed=matches!(x,Ok(_)); drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Ok guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        88,
+        90,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {match x { Ok(text) if text.len()>4 => { let observed=&x; drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Ok borrow",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(ref text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok borrow",
+    "expected": null,
+    "inserted": "let observed=matches!(x,Ok(_));",
+    "observed": [],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(ref text)=x { let observed=matches!(x,Ok(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Ok borrow",
+    "expected": null,
+    "inserted": "let observed=&x;",
+    "observed": [],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {if let Ok(ref text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err whole",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) { let other=x;  drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Err whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=matches!(x,Err(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of moved value: `x`",
+        71,
+        72,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) { let other=x; let observed=matches!(x,Err(_)); drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Err whole",
+    "expected": "E0382",
+    "expected_diagnostic": "of moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        62,
+        64,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) { let other=x; let observed=&x; drop(other); }",
+    "tall": false
+  },
+  {
+    "case": "Err payload",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {if let Err(text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Err(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        78,
+        79,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {if let Err(text)=x { let observed=matches!(x,Err(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err payload",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        69,
+        71,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {if let Err(text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err guarded",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {match x { Err(text) if text.len()>4 => {  drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Err guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=matches!(x,Err(_));",
+    "observed": [
+      [
+        "E0382",
+        "use of partially moved value: `x`",
+        98,
+        99,
+        "x"
+      ]
+    ],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {match x { Err(text) if text.len()>4 => { let observed=matches!(x,Err(_)); drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Err guarded",
+    "expected": "E0382",
+    "expected_diagnostic": "partially moved value",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        89,
+        91,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {match x { Err(text) if text.len()>4 => { let observed=&x; drop(text); }, _=>{} } }",
+    "tall": false
+  },
+  {
+    "case": "Err borrow",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "fn probe(x:Result<String,String>) {if let Err(ref text)=x {  drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err borrow",
+    "expected": null,
+    "inserted": "let observed=matches!(x,Err(_));",
+    "observed": [],
+    "ok": true,
+    "point": "tag",
+    "source": "fn probe(x:Result<String,String>) {if let Err(ref text)=x { let observed=matches!(x,Err(_)); drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "Err borrow",
+    "expected": null,
+    "inserted": "let observed=&x;",
+    "observed": [],
+    "ok": true,
+    "point": "whole",
+    "source": "fn probe(x:Result<String,String>) {if let Err(ref text)=x { let observed=&x; drop(text); } }",
+    "tall": false
+  },
+  {
+    "case": "(String,u32) .0",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,u32)) { let text=x.0;  drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,u32) .0",
+    "expected": "E0382",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        134,
+        136,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,u32)) { let text=x.0; let observed=&x; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,u32) .0",
+    "expected": null,
+    "inserted": "let observed=&x.1;",
+    "observed": [],
+    "ok": true,
+    "point": "sibling",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,u32)) { let text=x.0; let observed=&x.1; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,u32) .0",
+    "expected": "E0382",
+    "inserted": "let observed=&x.0;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x.0`",
+        134,
+        138,
+        "&x.0"
+      ]
+    ],
+    "ok": true,
+    "point": "part",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,u32)) { let text=x.0; let observed=&x.0; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .0",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.0;  drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .0",
+    "expected": "E0382",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        137,
+        139,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.0; let observed=&x; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .0",
+    "expected": null,
+    "inserted": "let observed=&x.1;",
+    "observed": [],
+    "ok": true,
+    "point": "sibling",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.0; let observed=&x.1; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .0",
+    "expected": "E0382",
+    "inserted": "let observed=&x.0;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x.0`",
+        137,
+        141,
+        "&x.0"
+      ]
+    ],
+    "ok": true,
+    "point": "part",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.0; let observed=&x.0; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .1",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.1;  drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .1",
+    "expected": "E0382",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        137,
+        139,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.1; let observed=&x; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .1",
+    "expected": null,
+    "inserted": "let observed=&x.0;",
+    "observed": [],
+    "ok": true,
+    "point": "sibling",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.1; let observed=&x.0; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "(String,String) .1",
+    "expected": "E0382",
+    "inserted": "let observed=&x.1;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x.1`",
+        137,
+        141,
+        "&x.1"
+      ]
+    ],
+    "ok": true,
+    "point": "part",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:(String,String)) { let text=x.1; let observed=&x.1; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Person .name",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Person) { let text=x.name;  drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Person .name",
+    "expected": "E0382",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        131,
+        133,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Person) { let text=x.name; let observed=&x; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Person .name",
+    "expected": null,
+    "inserted": "let observed=&x.age;",
+    "observed": [],
+    "ok": true,
+    "point": "sibling",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Person) { let text=x.name; let observed=&x.age; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Person .name",
+    "expected": "E0382",
+    "inserted": "let observed=&x.name;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x.name`",
+        131,
+        138,
+        "&x.name"
+      ]
+    ],
+    "ok": true,
+    "point": "part",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Person) { let text=x.name; let observed=&x.name; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Stack .label",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "baseline",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Stack) { let text=x.label;  drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Stack .label",
+    "expected": "E0382",
+    "inserted": "let observed=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `x`",
+        131,
+        133,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "whole",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Stack) { let text=x.label; let observed=&x; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Stack .label",
+    "expected": null,
+    "inserted": "let observed=&x.items;",
+    "observed": [],
+    "ok": true,
+    "point": "sibling",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Stack) { let text=x.label; let observed=&x.items; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "Stack .label",
+    "expected": "E0382",
+    "inserted": "let observed=&x.label;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x.label`",
+        131,
+        139,
+        "&x.label"
+      ]
+    ],
+    "ok": true,
+    "point": "part",
+    "source": "struct Person {name:String,age:u32}\nstruct Stack {items:Vec<i32>, label:String}\nfn probe(x:Stack) { let text=x.label; let observed=&x.label; drop(text); }",
+    "tall": true
+  },
+  {
+    "case": "exit left",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.0);  }",
+    "tall": true
+  },
+  {
+    "case": "exit left",
+    "expected": "E0382",
+    "inserted": "let observed=&t;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `t`",
+        61,
+        63,
+        "&t"
+      ]
+    ],
+    "ok": true,
+    "point": "t",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.0); let observed=&t; }",
+    "tall": true
+  },
+  {
+    "case": "exit left",
+    "expected": "E0382",
+    "inserted": "let observed=&t.0;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `t.0`",
+        61,
+        65,
+        "&t.0"
+      ]
+    ],
+    "ok": true,
+    "point": "t.0",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.0); let observed=&t.0; }",
+    "tall": true
+  },
+  {
+    "case": "exit left",
+    "expected": null,
+    "inserted": "let observed=&t.1;",
+    "observed": [],
+    "ok": true,
+    "point": "t.1",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.0); let observed=&t.1; }",
+    "tall": true
+  },
+  {
+    "case": "exit right",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.1);  }",
+    "tall": true
+  },
+  {
+    "case": "exit right",
+    "expected": "E0382",
+    "inserted": "let observed=&t;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `t`",
+        61,
+        63,
+        "&t"
+      ]
+    ],
+    "ok": true,
+    "point": "t",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.1); let observed=&t; }",
+    "tall": true
+  },
+  {
+    "case": "exit right",
+    "expected": null,
+    "inserted": "let observed=&t.0;",
+    "observed": [],
+    "ok": true,
+    "point": "t.0",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.1); let observed=&t.0; }",
+    "tall": true
+  },
+  {
+    "case": "exit right",
+    "expected": "E0382",
+    "inserted": "let observed=&t.1;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `t.1`",
+        61,
+        65,
+        "&t.1"
+      ]
+    ],
+    "ok": true,
+    "point": "t.1",
+    "source": "fn probe(t:(String,String),c:bool) { drop(t.1); let observed=&t.1; }",
+    "tall": true
+  },
+  {
+    "case": "exit both ways",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "",
+    "source": "fn probe(t:(String,String),c:bool) { if c {drop(t.0);} else {drop(t.1);}  }",
+    "tall": true
+  },
+  {
+    "case": "exit both ways",
+    "expected": "E0382",
+    "inserted": "let observed=&t;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of partially moved value: `t`",
+        86,
+        88,
+        "&t"
+      ]
+    ],
+    "ok": true,
+    "point": "t",
+    "source": "fn probe(t:(String,String),c:bool) { if c {drop(t.0);} else {drop(t.1);} let observed=&t; }",
+    "tall": true
+  },
+  {
+    "case": "exit both ways",
+    "expected": "E0382",
+    "inserted": "let observed=&t.0;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `t.0`",
+        86,
+        90,
+        "&t.0"
+      ]
+    ],
+    "ok": true,
+    "point": "t.0",
+    "source": "fn probe(t:(String,String),c:bool) { if c {drop(t.0);} else {drop(t.1);} let observed=&t.0; }",
+    "tall": true
+  },
+  {
+    "case": "exit both ways",
+    "expected": "E0382",
+    "inserted": "let observed=&t.1;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `t.1`",
+        86,
+        90,
+        "&t.1"
+      ]
+    ],
+    "ok": true,
+    "point": "t.1",
+    "source": "fn probe(t:(String,String),c:bool) { if c {drop(t.0);} else {drop(t.1);} let observed=&t.1; }",
+    "tall": true
+  },
+  {
+    "case": "exit untouched",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "",
+    "source": "fn probe(t:(String,String),c:bool) {   }",
+    "tall": true
+  },
+  {
+    "case": "exit untouched",
+    "expected": null,
+    "inserted": "let observed=&t;",
+    "observed": [],
+    "ok": true,
+    "point": "t",
+    "source": "fn probe(t:(String,String),c:bool) {  let observed=&t; }",
+    "tall": true
+  },
+  {
+    "case": "exit untouched",
+    "expected": null,
+    "inserted": "let observed=&t.0;",
+    "observed": [],
+    "ok": true,
+    "point": "t.0",
+    "source": "fn probe(t:(String,String),c:bool) {  let observed=&t.0; }",
+    "tall": true
+  },
+  {
+    "case": "exit untouched",
+    "expected": null,
+    "inserted": "let observed=&t.1;",
+    "observed": [],
+    "ok": true,
+    "point": "t.1",
+    "source": "fn probe(t:(String,String),c:bool) {  let observed=&t.1; }",
+    "tall": true
+  }
+]

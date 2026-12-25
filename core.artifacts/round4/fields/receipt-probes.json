@@ -1,0 +1,998 @@
+[
+  {
+    "case": "either named",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        220,
+        229,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either named",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either named",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        220,
+        229,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either named",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        236,
+        245,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        236,
+        245,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        239,
+        248,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        239,
+        248,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "either field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {if left.len() > right.len() { left } else { right }}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        173,
+        182,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        189,
+        198,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        192,
+        201,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "first field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'_ str)->&'a str {left}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        173,
+        182,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        173,
+        182,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal named",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(&x,&y);  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        189,
+        198,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        189,
+        198,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str()); y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal adjusted",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=choose(x.as_str(),y.as_str());  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": "E0502",
+    "inserted": "x.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `x` as mutable because it is also borrowed as immutable",
+        192,
+        201,
+        "x.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; x.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": null,
+    "inserted": "x.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); x.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base x",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": "E0502",
+    "inserted": "y.clear();",
+    "observed": [
+      [
+        "E0502",
+        "cannot borrow `y` as mutable because it is also borrowed as immutable",
+        192,
+        201,
+        "y.clear()"
+      ]
+    ],
+    "ok": true,
+    "point": "before y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail; y.clear(); let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": null,
+    "inserted": "y.clear();",
+    "observed": [],
+    "ok": true,
+    "point": "after y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len(); y.clear(); }",
+    "tall": false
+  },
+  {
+    "case": "literal field",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "base y",
+    "source": "fn choose<'a>(left:&'a str,right:&'a str)->&'a str {\"ok\"}\nstruct Pair<'s>{tail:&'s str}\nfn probe(){let mut x=String::new();let mut y=String::new();let result=Pair { tail:choose(&x,&y) }.tail;  let k=result.len();  }",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        112,
+        114,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "arm x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x; let seen=&x; moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        155,
+        157,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "join x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }}; let seen=&x; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": null,
+    "inserted": "let seen=&y;",
+    "observed": [],
+    "ok": true,
+    "point": "arm y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x; let seen=&y; moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate x",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        155,
+        157,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "join y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }}; let seen=&y; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": null,
+    "inserted": "let seen=&x;",
+    "observed": [],
+    "ok": true,
+    "point": "arm x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y; let seen=&x; moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        155,
+        157,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "join x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }}; let seen=&x; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        143,
+        145,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "arm y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y; let seen=&y; moved} }};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "separate y",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        155,
+        157,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "join y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=Row{name:if flag { {let moved=x;  moved} } else { {let moved=y;  moved} }}; let seen=&y; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        111,
+        113,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "arm x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x; let seen=&x; moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        161,
+        163,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "join x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}}; let seen=&x; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": null,
+    "inserted": "let seen=&y;",
+    "observed": [],
+    "ok": true,
+    "point": "arm y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x; let seen=&y; moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole x",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        161,
+        163,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "join y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}}; let seen=&y; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": null,
+    "inserted": "let seen=&x;",
+    "observed": [],
+    "ok": true,
+    "point": "arm x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y; let seen=&x; moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": "E0382",
+    "inserted": "let seen=&x;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `x`",
+        161,
+        163,
+        "&x"
+      ]
+    ],
+    "ok": true,
+    "point": "join x",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}}; let seen=&x; drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": null,
+    "inserted": "",
+    "observed": [],
+    "ok": true,
+    "point": "none y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        150,
+        152,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "arm y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y; let seen=&y; moved}}};  drop(row.name);}",
+    "tall": false
+  },
+  {
+    "case": "whole y",
+    "expected": "E0382",
+    "inserted": "let seen=&y;",
+    "observed": [
+      [
+        "E0382",
+        "borrow of moved value: `y`",
+        161,
+        163,
+        "&y"
+      ]
+    ],
+    "ok": true,
+    "point": "join y",
+    "source": "struct Row{name:String}\nfn probe(x:String,y:String,flag:bool){let row=if flag {Row{name:{let moved=x;  moved}}} else {Row{name:{let moved=y;  moved}}}; let seen=&y; drop(row.name);}",
+    "tall": false
+  }
+]

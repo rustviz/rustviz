@@ -124,14 +124,14 @@ fn target(t:&Table,s:Slot,st:&State) -> Option<Status> {
 pub(super) fn reference(t:&Table,s:Slot,at:At) -> Status {
     let st=t.state(s,at);
     if !st.value.whole() {return unavailable(t,s,&st,false,at);}
-    target(t,s,&st).unwrap_or_else(||held(t,s))
+    resource(t,s,&st,t.graph.point(at))
 }
 
 fn resource(t:&Table,s:Slot,state:&State,n:Point) -> Status {
     let v = &t.vars[s];
     if let Some(status)=target(t,s,state) {return status;}
     if let Some(borrows)=NonEmpty::collect(t.lenders(s,n,state)) {
-        return Status::Carrier {what:Keeper(name(t,s)),noun:noun(v),borrows};
+        return Status::Carrier {what:Keeper(name(t,s)),owns:v.ty.needs_drop,noun:noun(v),borrows};
     }
     held(t,s)
 }

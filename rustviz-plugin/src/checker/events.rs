@@ -40,7 +40,15 @@ pub(crate) struct Step {
     pub components: Vec<Vec<Part>>,
     /// A reference written by a constant (no MIR Borrow operand).
     pub constant: Option<usize>,
+    /// rustc represented this &str as slice data in the operand.
+    pub literal: bool,
+    pub literals: Vec<Vec<Part>>,
     pub unlisted: Option<Outside>,
+}
+fn string_literal(op:&mir::Operand<'_>)->bool {
+    matches!(op,mir::Operand::Constant(value) if matches!(value.const_,
+        mir::Const::Val(mir::ConstValue::Slice{..},t)
+        if matches!(t.kind(),ty::Ref(_,inner,m) if !m.is_mut() && matches!(inner.kind(),ty::Str))))
 }
 pub(super) fn environment(kind:Option<rustc_hir::CoroutineKind>)->rustviz_words::Environment {
     use rustc_hir::{CoroutineKind,CoroutineDesugaring,CoroutineSource};
@@ -319,7 +327,8 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                             }
                         }
                     }
-                    Rvalue::Use(mir::Operand::Constant(_)) => {
+                    Rvalue::Use(mir::Operand::Constant(value)) => {
+                        step.literal=string_literal(&mir::Operand::Constant(value.clone()));
                         step.form = Form::Assign;
                         let dst = p.intern(a.0);
                         step.constant = label(&mut loans, dst, &p.vars[dst], Source::Constant, at);
@@ -333,14 +342,15 @@ pub(super) fn read<'tcx>(tcx: TyCtxt<'tcx>, raw: &'tcx BodyWithBorrowckFacts<'tc
                             if !fields.is_empty() {reborrows(tcx,def,b,p,&fields,&mut loans);}
                         }
                         for (i, op) in ops.iter_enumerated() {
-                            if op.place().is_none() { continue; }
-                            step.components.push(match **kind {
+                            let path=match **kind {
                                 mir::AggregateKind::Adt(def, v, _, _, _) if tcx.adt_def(def).is_enum() =>
                                     vec![Part::Downcast(v.index()), Part::Field(i.index())],
                                 mir::AggregateKind::Array(_) =>
                                     vec![Part::ConstantIndex { offset: i.index() as u64, min_length: ops.len() as u64, from_end: false }],
                                 _ => vec![Part::Field(i.index())],
-                            });
+                            };
+                            if op.place().is_some() {step.components.push(path);}
+                            else if string_literal(op) {step.literals.push(path);}
                         }
                         step.form = Form::Aggregate;
                         step.closure=match **kind {

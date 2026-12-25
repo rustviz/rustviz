@@ -232,6 +232,7 @@ impl Boundary {
             Key::Scope(_,s)=>s,
             Key::Access(i)=>t.operand(i).slot,
             Key::Cleanup(i)=>t.cleanup[i].subject().0,
+            Key::FieldEnd(i)=>t.field_ends[i].slot,
             _=>unreachable!(),
         };
         // A zero-length StorageDead may follow a Drop whose span
@@ -404,7 +405,7 @@ impl Occurrences {
                 // The normal successor of a replacing Drop is the
                 // assignment. Match the instruction, never its caption.
                 match &classes[id].0 {
-                    Meaning::Receipt(Receipt::Into{..})|Meaning::Other(Event::Change{..})=>{
+                    Meaning::Receipt(Receipt::Into{..}|Receipt::Moved{..})|Meaning::Other(Event::Change{..})=>{
                         writes.insert((step.point,step.jump),id);
                     }
                     Meaning::Other(Event::Destruction(Destruction::Old{..}))=>{

@@ -531,7 +531,7 @@ impl ExitEffect {
             if bypass {self.explicit.insert(point,(E::None,way));}
         }
         let mut proof=ExitProof::default();
-        let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::None))
+        let skipped=self.explicit.iter().filter(|(_, (outcome,_))|matches!(outcome,E::Moved{..}|E::Partial{..}|E::None))
             .map(|(&p,(_,way))|(p,*way)).collect::<Vec<_>>();
         for (n,(outcome,way)) in self.explicit {
             if matches!(outcome,E::Dropped{..}) {
@@ -555,13 +555,18 @@ impl ExitProof {
         let mut dropped=None;
         let mut skipped=None;
         let mut moved=BTreeSet::new();
+        let mut partial=false;
         for (&n,effect) in &self.cases {
             if !nodes.contains(&n) {continue;}
             match effect {
                 E::IfPresent(_)=>return effect.clone(),
                 E::Dropped{..}=>dropped=Some((n,effect)),
                 E::None=>skipped=Some(n),
-                E::Moved{lines}=>{skipped.get_or_insert(n);moved.extend(lines.as_slice());}
+                E::Moved{lines}|E::Partial{lines}=>{
+                    skipped.get_or_insert(n);
+                    partial |= matches!(effect,E::Partial{..});
+                    moved.extend(lines.as_slice());
+                }
             }
         }
         if let Some((a,effect))=dropped {
@@ -571,7 +576,7 @@ impl ExitProof {
             };
         }
         if skipped.is_some_and(|n|matches!(self.cases[&n],E::None)) {return E::None;}
-        NonEmpty::collect(moved).map_or(E::None,|lines|E::Moved{lines})
+        NonEmpty::collect(moved).map_or(E::None,|lines|if partial {E::Partial{lines}} else {E::Moved{lines}})
     }
 }
 
@@ -601,5 +606,87 @@ impl Table {
             }
         }
         joint
+    }
+}
+
+/// A field has a separate move path, even when a single Drop of
+/// its owner performs all cleanup. The point and jump of that Drop
+/// identify the storage whose lifetime ends.
+#[derive(Debug,Serialize)]
+pub(crate) struct FieldEnd {
+    pub cleanup:usize,
+    pub slot:Slot,
+    pub member:Option<usize>,
+    pub fate:FieldFate,
+}
+
+#[derive(Debug,Serialize)]
+pub(crate) enum FieldFate {
+    Scope,
+    Moved(Vec<Taken>),
+    Drop(rustviz_words::Frequency),
+}
+
+impl Table {
+    /// A move of a child is never a move of the whole, even if it
+    /// happens to remove the only part needing destruction.
+    pub fn consumes(&self,s:Slot,m:&Taken)->bool {
+        self.vars[m.operand].key.contains(&self.vars[s].key)
+    }
+
+    fn whole_moves(&self,s:Slot,inputs:&[At])->Vec<Taken> {
+        let mut moves=Vec::new();
+        for &at in inputs {
+            if self.flow.certainty(&self.graph,s,at).present ||
+                self.flow.can_skip_move(&self.graph,s,at) {return vec![]}
+            let n=moves.len();
+            for m in self.flow.moves(&self.graph,&self.vars,s,at) {
+                if !self.consumes(s,&m) {return vec![]}
+                moves.push(m);
+            }
+            if moves.len()==n {return vec![]}
+        }
+        moves
+    }
+
+    pub(super) fn field_ends(&self)->Vec<FieldEnd> {
+        let mut groups=BTreeMap::<_,Vec<_>>::new();
+        for (id,c) in self.cleanup.iter().enumerate() {
+            let root=c.subject().0;
+            if self.destruction[&c.at].replaced || self.routes.fields(root).is_empty() {continue}
+            groups.entry((root,c.at,c.jump)).or_default().push(id);
+        }
+        let mut out=vec![];
+        for ((root,_,_),ids) in groups {
+            let first=ids[0];
+            let inputs=&self.cleanup[first].inputs;
+            for &s in self.routes.fields(root) {
+                let v=&self.vars[s];
+                let member=ids.iter().copied().find(|&id| {
+                    let c=&self.cleanup[id];
+                    c.member && c.place==s
+                });
+                let mut fate=FieldFate::Scope;
+                if v.ty.needs_drop {
+                    let moved=self.whole_moves(s,inputs);
+                    if !moved.is_empty() {fate=FieldFate::Moved(moved);}
+                    else {
+                        // An explicit field drop has its own frequency.
+                        // A drop of an intact owner supplies all fields.
+                        for &id in &ids {
+                            let c=&self.cleanup[id];
+                            let rate=match c.outcome {
+                                Ok(Outcome::InParts(x)) if self.vars[c.place].key.contains(&v.key)=>x,
+                                Ok(Outcome::Whole(x))=>x,
+                                _=>None,
+                            };
+                            if let Some(rate)=rate {fate=FieldFate::Drop(rate);break}
+                        }
+                    }
+                }
+                out.push(FieldEnd {cleanup:member.unwrap_or(first),slot:s,member,fate});
+            }
+        }
+        out
     }
 }

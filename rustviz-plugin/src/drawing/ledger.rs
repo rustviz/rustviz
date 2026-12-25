@@ -82,7 +82,7 @@ pub(super) fn appearance(r:&Reason) -> Appearance<'_> {
                 ScopeDrop::None=>"scope",
                 ScopeDrop::Dropped {..}=>"drop",
                 ScopeDrop::IfPresent(_)=>"drop-if",
-                ScopeDrop::Moved {..}=>"never",
+                ScopeDrop::Moved {..}|ScopeDrop::Partial {..}=>"never",
             }),
             Event::Destruction(d) => Dot(match d {
                 Destruction::Part {frequency:Frequency::Always,..} => "drop",
@@ -192,6 +192,9 @@ impl Ledger<Complete> {
         let mut expected = Vec::new();
         for (n,step) in t.steps.iter().enumerate() {
             for index in 0..step.uses.len() { expected.push(Access(Input { at:n,index })); }
+            if let Some(s)=step.dest().filter(|_|!step.check() && step.form!=Form::Diverge) {
+                expected.extend(t.routes.fields(s).iter().map(|&f|Field(n,f)));
+            }
         }
         for (d,detached) in t.detached.iter().enumerate() {
             for i in 0..detached.step.uses.len() { expected.push(OffGraph(d,i)); }
@@ -204,6 +207,7 @@ impl Ledger<Complete> {
             if c.member {expected.push(Member(i));}
         }
         expected.extend((0..t.saved.len()).map(Saved));
+        expected.extend((0..t.field_ends.len()).map(FieldEnd));
         let mut actual = Vec::new();
         for entry in &self.entries {
             if !matches!(entry.fact,Entry(_)|Scope(..)) { actual.push(entry.fact); }

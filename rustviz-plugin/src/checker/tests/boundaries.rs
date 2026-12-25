@@ -248,7 +248,13 @@ fn the_field_acts_on_its_own_column_and_the_whole_loses_a_part() {
         let whole=&picture.columns[col(p)];
         assert!(whole.lines.iter().flatten().any(|m| matches!(m.stretch,
             rustviz_words::Stretch::Here(rustviz_words::State::Moved {whole:Some(_),..}))));
-        assert!(picture.columns[col(age)].dots.iter().any(|m|!m.text().is_empty()));
+        let says=|s,words:&str|picture.columns[col(s)].dots.iter().any(|m|m.text().words()==words);
+        assert!(says(field,"String::from moves a String into p.name."));
+        assert!(says(age,"p.age is assigned a u32."));
+        assert!(says(n,"p.name moves into n."));
+        assert!(says(field,"p goes out of scope. p.name moved on L8, so it owns nothing to drop."));
+        assert!(says(age,"p goes out of scope."));
+        assert!(says(p,"p goes out of scope."));
     });
 }
 
@@ -570,18 +576,34 @@ fn only_a_remaining_field_has_a_destructor_in_the_ladder() {
     in_body("bkfix3_review","fields",|t| {
         let root=var(t,"t");
         let picture=crate::drawing::project(t).draw(t).unwrap();
-        let effects=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
-            .flat_map(|c| c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
-                if let Fact::Event {what:Event::Destruction(rustviz_words::Destruction::Part {
-                    of, noun, frequency:rustviz_words::Frequency::Always
-                }),..}=&r.data {
-                    assert_eq!(of,&t.vars[c.slot].name);
-                    Some((t.vars[c.slot].label.as_str(),serde_json::to_value(noun).unwrap()))
-                } else {None})).collect::<Vec<_>>();
-        assert_eq!(effects,vec![("t.items",serde_json::json!("Vec"))]);
+        // StorageDead and Drop can justify the same dot. Only
+        // one real field destructor and one displayed effect.
+        let mut effects=vec![];
+        let mut sites=vec![];
+        for c in picture.columns.iter().filter(|c|t.vars[c.slot].root()==root) {
+            for dot in &c.dots {
+                for r in &dot.causes {
+                    if let Fact::Event {what:Event::Leaves{part:Some(of),what,then:End::Dropped{noun},..},..}=&r.data {
+                        assert_eq!(what.name(),&t.vars[root].name);
+                        assert_eq!(of,&t.vars[c.slot].name);
+                        assert_eq!(serde_json::to_value(noun).unwrap(),"Vec");
+                        if let rustviz_page::plan::Key::FieldEnd(i)=r.fact {
+                            let id=t.field_ends[i].member.unwrap();
+                            assert_eq!(t.cleanup[id].frequency,Frequency::Always);
+                            sites.push(t.cleanup[id].place);
+                        }
+                    }
+                }
+                if dot.text().words().contains("is dropped here") {
+                    effects.push((t.vars[c.slot].label.as_str(),dot.text().words()));
+                }
+            }
+        }
+        assert_eq!(sites,[var(t,"t.items")]);
+        assert_eq!(effects,[("t.items","t goes out of scope. The Vec it owns is dropped here.".into())]);
         let scopes=picture.columns.iter().filter(|c|t.vars[c.slot].root()==root)
             .flat_map(|c|c.dots.iter().flat_map(|d|&d.causes).filter_map(move |r|
-                if let Fact::Event {what:Event::Leaves{what,then},..}=&r.data {
+                if let Fact::Event {what:Event::Leaves{part:None,what,then,..},..}=&r.data {
                     Some((c.slot,what.name(),then))
                 } else {None})).collect::<Vec<_>>();
         // Both rungs of drop glue supply evidence for one scope.
@@ -1174,12 +1196,22 @@ fn the_flag_for_the_whole_and_the_discriminant_are_tested_together() {
         assert_eq!(d.frequency,Frequency::Never);
         let draw=crate::drawing::project(t).draw(t).unwrap();
         let col=draw.columns.iter().find(|c|c.slot==r).unwrap();
-        // A substring test for "dropped here" also matched the
-        // negative sentence. rustc rejects both &r and drop(r)
-        // after this match. The two arms consume r on L5 and L7.
+        // unwrap consumes r on L5. On L7 rustc reports a
+        // *partially* moved value after Err(b). Neither arm has
+        // anything to drop. Keep both sites and name only the scope.
+        let mut sites=BTreeSet::new();
+        for dot in &col.dots {
+            for reason in &dot.causes {
+                use rustviz_words::{Event,Fact,ScopeDrop};
+                if let Fact::Event {what:Event::Leaves {then:ScopeDrop::Partial{lines},..},..}=&reason.data {
+                    sites.extend(lines.as_slice().iter().map(|r|r.number().get()));
+                }
+            }
+        }
+        assert_eq!(sites,BTreeSet::from([5,7]));
         let text=col.dots.iter().map(|m|m.text().words()).collect::<Vec<_>>();
-        let exits=text.iter().filter(|line|line.contains("dropped")).collect::<Vec<_>>();
-        assert_eq!(exits,["r goes out of scope. Its value moved on L5 or L7, so nothing is dropped here."]);
+        let exits=text.iter().filter(|line|line.contains("out of scope")).collect::<Vec<_>>();
+        assert_eq!(exits,["r goes out of scope."]);
         assert!(col.dots.iter().all(|m|m.drops(false)==(crate::drawing::graph_lines::lines::Falls::Never,crate::drawing::graph_lines::lines::Falls::Never)));
     });
 }
@@ -1322,11 +1354,11 @@ fn the_move_into_a_pattern_and_the_copy_to_drop_use_different_xs() {
         }
         let sent=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
             if pic.columns[c].slot==xs[1].slot)).unwrap();
-        assert_eq!(sent.mark.text().words(),"The value inside Some moves to x₂.");
+        assert_eq!(sent.mark.text().words(),"The value inside Some moves into x₂.");
         for (i,name) in [(2,"x₃"),(3,"x₄")] {
             let a=pic.arrows.iter().find(|a|matches!(a.to,End::Dot(c,_)
                 if pic.columns[c].slot==xs[i].slot)).unwrap();
-            assert_eq!(a.mark.text().words(),format!("The value inside Some is copied to {name}."));
+            assert_eq!(a.mark.text().words(),format!("The value inside Some is copied into {name}."));
         }
         let dropped=pic.arrows.iter().find(|a|matches!(a.from,End::Dot(c,_)
             if pic.columns[c].slot==xs[3].slot)).unwrap();
@@ -1577,7 +1609,7 @@ fn a_selected_replacement_can_still_find_no_old_value() {
                 frequency:Frequency::Conditional(_),..}),..}))).unwrap();
         let proof=mark.causes.iter().flat_map(|r|r.data.forks()).next().unwrap();
         assert_ne!(proof.along[0],proof.along[1]);
-        assert_eq!(mark.text().words(),"s gets a String. If s still has its old value, that is dropped here.");
+        assert_eq!(mark.text().words(),"String::new moves a String into s. If s still owns a String, that is dropped here.");
     });
 }
 
@@ -1603,7 +1635,7 @@ fn two_writes_on_one_dot_keep_the_old_value_proof_of_each_assignment() {
             else {panic!("{writes:?}")};
         assert!(a<b && first!=second);
         assert_ne!(proof.along[0],proof.along[1]);
-        assert_eq!(mark.text().words(),"s gets a String. If s still has its old value, that is dropped here. The old value of s is dropped here.");
+        assert_eq!(mark.text().words(),"String::new moves a String into s. String::from moves a String into s. If s still owns a String, that is dropped here. The String that s owned is dropped here.");
     });
 }
 
@@ -2013,11 +2045,11 @@ fn two_scope_ends_on_one_row_do_not_share_a_drop_flag() {
             match f {
                 Frequency::Never=>{
                     assert_eq!(d.falls,Falls::Never);
-                    assert_eq!(caption,"x goes out of scope. Its value moved on L4, so nothing is dropped here.");
+                    assert_eq!(caption,"x goes out of scope. Its String moved on L4, so it owns nothing to drop.");
                 }
                 Frequency::Always=>{
                     assert_eq!(d.falls,Falls::Always);
-                    assert_eq!(caption,"x goes out of scope. Its String is dropped here.");
+                    assert_eq!(caption,"x goes out of scope. The String it owns is dropped here.");
                 }
                 Frequency::Sometimes=>panic!("{caption}"),
             }
@@ -2150,8 +2182,9 @@ fn a_field_can_drop_but_only_its_owner_goes_out_of_scope() {
             .map(|d|d.text().words()).collect::<Vec<_>>();
         assert_eq!(dots(p).iter().filter(|s|s.contains("p goes out of scope")).map(|x|x.as_str()).collect::<Vec<_>>(),
             ["p goes out of scope."]);
-        assert!(!dots(right).iter().any(|s|s.contains("out of scope")));
-        assert!(dots(right).iter().any(|s|s=="Its String is dropped here."),"{:?}",dots(right));
+        assert!(!dots(right).iter().any(|s|s.contains("p.right goes out of scope")));
+        assert_eq!(dots(right).iter().filter(|s|s.contains("out of scope")).map(|s|s.as_str()).collect::<Vec<_>>(),
+            ["p goes out of scope. The String it owns is dropped here."]);
     });
 }
 
@@ -2178,7 +2211,7 @@ fn an_unmentioned_part_drops_on_its_parent() {
         assert!(cols.iter().all(|c|t.vars[c.slot].label!="t.1"));
         let col=cols.iter().find(|c|c.slot==owner).unwrap();
         let words=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>();
-        assert!(words.iter().any(|w|w=="t goes out of scope. Its Vec<i32> is dropped here."),"{words:?}");
+        assert!(words.iter().any(|w|w=="t goes out of scope. The Vec<i32> it owns is dropped here."),"{words:?}");
     });
 }
 
@@ -2189,8 +2222,8 @@ fn a_conditional_part_gets_the_only_hollow_triangle() {
         let pic=crate::drawing::project(t).draw(t).unwrap();
         for (label,rate,words) in [
             ("t",Falls::Never,"t goes out of scope."),
-            ("t.0",Falls::Always,"Its String is dropped here."),
-            ("t.1",Falls::Sometimes,"If it still has its value, that is dropped here."),
+            ("t.0",Falls::Always,"t goes out of scope. The String it owns is dropped here."),
+            ("t.1",Falls::Sometimes,"t goes out of scope. If it still owns a String, that is dropped here."),
         ] {
             let col=pic.columns.iter().find(|c|t.vars[c.slot].label==label).unwrap();
             let dots=col.drawn.dots.iter().zip(&col.dots)
@@ -2230,7 +2263,8 @@ fn a_scope_end_and_its_triangle_require_the_same_written_fork() {
                 let mut proof=None;
                 for r in &mark.causes {
                     let Fact::Event{what:Event::Leaves{then:ScopeDrop::IfPresent(f),..},..}=&r.data else {continue};
-                    assert_eq!(mark.text().words(),format!("{owner} goes out of scope. If it still has its value, that is dropped here."));
+                    let noun=if owner=="o" {"an Option"} else {"a String"};
+                    assert_eq!(mark.text().words(),format!("{owner} goes out of scope. If it still owns {noun}, that is dropped here."));
                     assert_eq!(mark.drops(false),(Falls::Sometimes,Falls::Never));
                     assert_eq!(r.data.forks().collect::<Vec<_>>(),[*f]);
                     assert_eq!(f.kind,kind);
@@ -2490,11 +2524,22 @@ fn a_field_returning_with_its_parent_meets_the_other_drop_lane() {
         for c in pic.columns {
             if !t.vars[c.slot].field || t.vars[c.slot].root()!=root {continue;}
             let d=&c.drawn;
-            let dot=d.dots.iter().find(|q|q.row==4).unwrap();
+            // If b? is false, both fields are dropped. Otherwise
+            // each field is missing on one side of the inner if.
+            // L4 now has one dot for each of those distinct exits.
+            let dots=d.dots.iter().filter(|q|q.row==4).collect::<Vec<_>>();
             let tips=d.pieces.iter().filter(|p|d.rows[&p.to]==4).collect::<Vec<_>>();
             assert_eq!(tips.len(),2);
             assert_ne!(tips[0].lane,tips[1].lane);
-            assert!(tips.iter().all(|p|d.meets[&p.to]==dot.lane));
+            use crate::drawing::graph_lines::lines::Falls;
+            assert_eq!(dots.len(),2);
+            assert_ne!(dots[0].lane,dots[1].lane);
+            assert_eq!(dots.iter().filter(|q|q.falls==Falls::Always).count(),1);
+            assert_eq!(dots.iter().filter(|q|q.falls==Falls::Sometimes).count(),1);
+            for p in tips {
+                let dot=dots.iter().find(|q|q.lane==p.lane).unwrap();
+                assert_eq!(d.meets[&p.to],dot.lane);
+            }
             checked+=1;
         }
         assert_eq!(checked,2);
@@ -2962,7 +3007,9 @@ fn the_outcome_of_one_scope_end_includes_both_entrances() {
                                     assert_eq!(m.drops(false),(Falls::Always,Falls::Never));
                                 }
                                 Frequency::Never=>{
-                                    assert!(matches!(then,ScopeDrop::Moved{..}));
+                                    let ScopeDrop::Partial{lines}=then else {panic!("{then:?}")};
+                                    assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[3]);
+                                    assert_eq!(m.text().words(),"The temporary Result<String, String> goes out of scope.");
                                     assert_eq!(m.drops(false),(Falls::Never,Falls::Never));
                                 }
                                 Frequency::Sometimes=>panic!("a single path has a definite outcome"),
@@ -3017,6 +3064,7 @@ fn a_return_keeps_its_own_outcome_when_it_shares_the_cleanup() {
                     ScopeDrop::Dropped{..}=>{dropped.insert(r.jump);}
                     ScopeDrop::Moved{..}=>{moved.insert(r.jump);}
                     ScopeDrop::IfPresent(_)=>panic!("{name} {r:?}"),
+                    ScopeDrop::Partial{..}=>panic!("expected a move of the entire argument"),
                     ScopeDrop::None=>{}
                 }
             }
@@ -3109,7 +3157,12 @@ fn rejecting_a_guard_does_not_take_the_jump_in_its_body() {
                 assert_eq!(dot.row,t.source.row(r.jump.unwrap_or(r.at)));
                 match then {
                     ScopeDrop::Dropped{..}=>assert_eq!(line,5),
-                    ScopeDrop::Moved{..}=>assert_eq!(line,4),
+                    ScopeDrop::Partial{lines}=>{
+                        assert_eq!(line,4);
+                        assert_eq!(lines.as_slice().iter().map(|r|r.number().get()).collect::<Vec<_>>(),[4]);
+                        assert!(!t.consumes(owner,&taken.lost[0]));
+                        assert!(!mark.text().words().contains("Its Option"));
+                    }
                     other=>panic!("{line} {other:?}"),
                 }
                 seen.insert(line);
@@ -3260,5 +3313,74 @@ fn a_branch_cannot_supply_a_reference_retired_on_its_sibling() {
         assert!(!col.strand.iter().any(|p|p.points.iter().any(|&x|t.graph.point(x)==here) &&
             matches!(p.line.stretch,Stretch::Here(_))));
         assert!(col.drawn.dots.iter().any(|d|d.row==11));
+    });
+}
+
+#[test]
+fn each_strand_and_the_store_show_both_lenders_of_one_call() {
+    with("book/c10_07_longest_inner_scope",|t|{
+        let s=var(t,"result");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let col=picture.columns.iter().find(|c|c.slot==s).unwrap();
+        let expected="result holds an immutable reference that borrows string1 and string2.";
+        assert!(col.lines.iter().flatten().any(|l|l.mark().text().words()==expected));
+        assert!(col.strand.iter().any(|p|p.line.mark().text().words()==expected));
+        assert!(col.dots.iter().any(|m|m.text().words()==
+            "result is assigned an immutable reference that borrows string1 and string2."));
+    });
+}
+
+#[test]
+fn a_move_out_of_a_guarded_payload_names_its_recipient() {
+    in_body("inline/scope_conditions_a_guard_can_leave_the_payload_in_place","f",|t|{
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let dot=picture.columns.iter().filter(|c|t.vars[c.slot].label=="s")
+            .flat_map(|c|&c.dots).map(|m|m.text().words())
+            .find(|s|s.contains("The value inside Some moves into s.")).unwrap();
+        assert!(dot.contains("len borrows s immutably until it returns."));
+    });
+}
+
+#[test]
+fn each_call_still_supplies_its_own_result_after_a_shared_store() {
+    in_body("rare/receipts_on_each_way","take",|t|{
+        use crate::drawing::End;
+        let s=var(t,"row.name");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let dst=picture.columns.iter().position(|c|c.slot==s).unwrap();
+        let mut names=BTreeSet::new();
+        for a in &picture.arrows {
+            if let (End::Call(n),End::Dot(c,_))=(a.from,a.to) {
+                if c!=dst {continue}
+                let f=&t.steps[n].call.as_ref().unwrap().name;
+                let expected=format!("{f} moves a String into row.name.");
+                assert_eq!(a.mark.text().words(),expected);
+                names.insert(f.as_str());
+            }
+        }
+        assert_eq!(names,BTreeSet::from(["left","right"]));
+        assert!(picture.columns[dst].dots.iter().any(|m| {
+            let text=m.text().words();
+            text.contains("left moves a String into row.name.") && text.contains("right moves a String into row.name.")
+        }));
+        let tail=picture.columns.iter().find(|c|c.slot==var(t,"row.tail")).unwrap();
+        assert!(tail.dots.iter().any(|d|d.text().words()=="row.tail is assigned an immutable reference to a string literal."));
+    });
+}
+
+#[test]
+fn a_literal_can_reach_the_same_field_as_a_call_result() {
+    in_body("rare/receipts_on_each_way","literal",|t|{
+        let s=var(t,"row.tail");
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        let tail=picture.columns.iter().find(|c|c.slot==s).unwrap();
+        assert!(tail.dots.iter().any(|d|{
+            let text=d.text().words();
+            text.contains("row.tail is assigned an immutable reference to a string literal.") &&
+                text.contains("row.tail is assigned an immutable reference that borrows x.")
+        }));
+        for l in tail.lines.iter().flatten().chain(tail.strand.iter().map(|s|&s.line)) {
+            assert!(!l.mark().text().words().contains("that borrows x"));
+        }
     });
 }

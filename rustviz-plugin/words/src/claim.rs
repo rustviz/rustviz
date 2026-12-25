@@ -1,7 +1,7 @@
 //! A claim and its certainty are also the data exported for independent checks.
 use super::{Callee,TypeName,Row,Deadline,as_borrows, Keeper, Loan, Loans, Case, Place};
 use serde::Serialize;
-use crate::Wording as W;
+use crate::{Wording as W,Assignment,Passing,Captured,ClosureBody,Method};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Name {
@@ -54,7 +54,8 @@ impl Environment {
 /// Where a value goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum To {
-    /// A variable, or the caller.
+    Caller,
+    /// A variable.
     Place(Name),
     /// A call, a closure, a `match`: in the words of the page.
     Into(Callee),
@@ -107,29 +108,32 @@ fn no(v: &bool) -> bool { !*v }
 pub enum Claim {
     Holds { what: Name, owns: bool, noun: TypeName },
     IsReference { what: Name, how: How, to: Name },
-    IsBorrowing { what: Keeper, noun: TypeName, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
+    IsBorrowing { what: Keeper, owns: bool, noun: TypeName, #[serde(flatten, serialize_with = "as_borrows")] borrows: Vec<Loan> },
     NoValue { what: Name, may: bool },
     MovedOut { what: Vec<Name>, lines: Vec<Row>, may: bool, whole: Option<Name>, until_new: bool },
     Borrowed { #[serde(flatten)] loan: Loan, by: Vec<Keeper>, may: bool, line: Option<Deadline> },
     OtherPathBeside,
-    GetsNew { what: Name, noun: TypeName },
-    CallerGetsThis { noun: TypeName },
-    Passed { noun: TypeName, to: Name },
+    GetsNew { what: Name, noun: TypeName, supply:Assignment },
+    CallerGetsThis { noun: TypeName, producer:Option<Callee> },
+    Passed { noun: TypeName, to: Name, passing:Passing },
     ResultIsTemporary { of: Callee, noun: TypeName },
     Moves { what: Name, to: To },
-    CopiedTo { what: Name, to: Name, into: bool },
+    CopiedTo { what: Name, to: Name, into: bool, #[serde(skip_serializing_if="no")] caller:bool },
     CopiedIntoNew { what: Name, noun: Option<TypeName> },
     Reads { what: Name, discriminant: bool },
-    Changes { what: Name },
-    ChangesThrough { what: Name, through: Name },
+    Changes { what: Name, noun:TypeName },
+    ChangesThrough { what: Name, noun:TypeName, through: Name },
     BorrowMade { by: By, #[serde(flatten)] loan: Loan, then: Then,
                  #[serde(skip_serializing_if="no")] reborrow: bool },
     BorrowEnds { last: Option<Keeper>, #[serde(flatten)] loans: Loans, branch: bool },
     OutOfScope { what: crate::ScopedName },
     ItsDropped { noun: TypeName },
-    DroppedIfThere,
-    ItMovedOut { lines: Vec<Row> },
-    OldDropped { of: Name, conditional: bool },
+    DroppedIfThere { noun:TypeName },
+    ItMovedOut { noun:TypeName, lines: Vec<Row> },
+    OldDropped { of: Name, noun:TypeName, conditional: bool },
+    PartMoved { what:Name, lines:Vec<Row> },
+    Body(ClosureBody),
+    Capture { by:Name, place:Name, mode:Captured },
     NotMut { what: Name },
     PassingMutable { what:Name,binding:Option<crate::Binding> },
     Assigning { what: Name, noun: TypeName, copies: bool, binding:Option<crate::Binding> },
@@ -168,25 +172,28 @@ struct Filled {
     form: W,
     fields: Vec<(&'static str, String)>,
     how: Option<How>,
+    caller: bool,
 }
 macro_rules! fill {
     ($form:expr $(, $key:literal=$v:expr)* $(;)?) => {
-        Filled { form: $form, fields: vec![$(($key, ($v).to_string())),*], how: None }
+        Filled { form: $form, fields: vec![$(($key, ($v).to_string())),*], how: None, caller:false }
     }
 }
 impl Filled {
+    fn returning(mut self,caller:bool)->Self { self.caller=caller; self }
     fn with(mut self, how: How) -> Self { self.how = Some(how); self }
 
     /// Scan the template alone. Code (including a `{s}` inside an
     /// expression) is opaque. Do not substitute inside earlier fields.
     fn words(&self) -> String {
         let mut fixed = self.form.template().replace("can't","can’t").replace("isn't","isn’t");
+        if self.caller { fixed=fixed.replace(" into {f}"," to {f}"); }
         if let Some(how) = self.how {
             if how == How::Mutable { fixed = fixed.replace("an immutable|mutable","a mutable"); }
             fixed = fixed.replace("immutable|mutable",how.adjective()).replace("immutably|mutably",how.adverb());
         }
         if self.fields.iter().any(|(key,noun)| *key == "T" && an(noun)) {
-            fixed = fixed.replace(" a {T}"," an {T}");
+            fixed = fixed.replace(" a {T}"," an {T}").replace("A {T}","An {T}");
         }
         let mut rest = fixed.strip_suffix('.').unwrap();
         let mut out = String::new();
@@ -218,8 +225,8 @@ impl Claim {
         match self {
             Holds { what, owns, noun } => fill!(if *owns { W::Own } else { W::Hold }, "x"=what,"T"=noun.label()),
             IsReference { what, how, to } => fill!(W::Reference,"r"=what,"place"=to).with(*how),
-            IsBorrowing { what, noun, borrows } =>
-                fill!(W::Carry,"x"=what,"T"=noun.label(),"s"=list(&borrows.iter().flat_map(Loan::subjects).collect::<Vec<_>>(),"and")),
+            IsBorrowing { what, owns, noun, borrows } =>
+                fill!(if *owns {W::OwnCarry} else {W::Carry},"x"=what,"T"=noun.label(),"s"=list(&borrows.iter().flat_map(Loan::subjects).collect::<Vec<_>>(),"and")),
             NoValue { what, may } => fill!(if *may { W::MaybeEmpty } else { W::Empty },"x"=what),
             MovedOut { what, lines, may, whole, until_new } => {
                 let moved = list(what,if *may { "or" } else { "and" });
@@ -245,20 +252,37 @@ impl Claim {
                 a
             }
             OtherPathBeside => fill!(W::Other),
-            GetsNew { what, noun } => fill!(if may { W::MayGets } else { W::Gets },"x"=what,"T"=noun.label()),
-            CallerGetsThis { noun } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun.label()),
-            Passed { noun, to } => fill!(W::Passed,"x"=to,"T"=noun.label()),
+            GetsNew { what, noun, supply } => match supply {
+                Assignment::Value => fill!(if may { W::MayAssigned } else { W::Assigned },"x"=what,"T"=noun.label()),
+                Assignment::Produced(f) => fill!(if may { W::MayCallMoves } else { W::CallMoves },"f"=f.label(),"x"=what,"T"=noun.label()),
+                Assignment::StringLiteral => fill!(if may { W::MayStringLiteral } else { W::StringLiteral },"x"=what),
+                Assignment::Reference {how,lenders} =>
+                    fill!(if may { W::MayReferenceResult } else { W::ReferenceResult },"x"=what,"s"=list(lenders.as_slice(),"and")).with(*how),
+            },
+            CallerGetsThis { noun, producer:None } => fill!(if may { W::MayCaller } else { W::Caller },"T"=noun.label()),
+            CallerGetsThis { noun, producer:Some(f) } =>
+                fill!(if may { W::MayCallReturns } else { W::CallReturns },"f"=f.label(),"T"=noun.label()),
+            Passed { noun, to, passing } => fill!(match passing {
+                Passing::MutableReference=>W::Passed,Passing::Copy=>W::CopiedParameter,Passing::Move=>W::MovedParameter,
+            },"x"=to,"T"=noun.label()),
             ResultIsTemporary { of, noun } => fill!(W::Temporary,"f"=of.label(),"T"=noun.label()),
-            Moves { what, to: To::Place(to) } => fill!(if may { W::MayMove } else { W::Move },"x"=what,"y"=to),
+            Moves { what, to: To::Place(to) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=to),
+            Moves { what, to: To::Caller } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"="the caller").returning(true),
             Moves { what, to: To::Into(f) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=f.label()),
             Moves { what, to: To::Capture(kind) } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=kind.name()),
             Moves { what, to: To::New { noun } } => fill!(if may { W::MayMoveInto } else { W::MoveInto },"x"=what,"f"=new(noun)),
-            CopiedTo { what, to, into:false } => fill!(if may { W::MayCopy } else { W::Copy },"x"=what,"y"=to),
-            CopiedTo { what, to, into:true } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=to),
+            CopiedTo { what, to, caller, .. } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=to).returning(*caller),
             CopiedIntoNew { what, noun } => fill!(if may { W::MayCopyInto } else { W::CopyInto },"x"=what,"f"=new(noun)),
             Reads { what,.. } => fill!(if may { W::MayRead } else { W::Read },"x"=what),
-            Changes { what } => fill!(if may { W::MayChange } else { W::Change },"x"=what),
-            ChangesThrough { what, through } => fill!(if may { W::MayThrough } else { W::Through },"x"=what,"r"=through),
+            Changes { what,noun } => fill!(if may { W::MayAssigned } else { W::Assigned },"x"=what,"T"=noun.label()),
+            ChangesThrough { what,noun,through } => fill!(if may { W::MayThrough } else { W::Through },"x"=what,"T"=noun.label(),"r"=through),
+            BorrowMade { by:By::ThisLine, loan, reborrow, .. } => {
+                if *reborrow {
+                    fill!(if may { W::MayReborrowed } else { W::Reborrowed },"place"=loan.what())
+                } else {
+                    fill!(if may { W::MayBorrowed } else { W::Borrowed },"s"=loan.what())
+                }.with(loan.how())
+            }
             BorrowMade { by, loan, then, reborrow } => {
                 let s = loan.what();
                 match (reborrow,matches!(then,Then::OnlyHere)) {
@@ -277,9 +301,17 @@ impl Claim {
             }
             OutOfScope { what } => fill!(if may { W::MayScope } else { W::Scope },"x"=what.name()),
             ItsDropped { noun } => fill!(if may { W::MayDrop } else { W::Drop },"T"=noun.label()),
-            DroppedIfThere => fill!(W::IfPresent),
-            ItMovedOut { lines } => fill!(W::NoDrop,"n"=rows(lines)),
-            OldDropped { of, conditional } => fill!(if *conditional { W::IfOld } else if may { W::MayOld } else { W::Old },"x"=of),
+            DroppedIfThere {noun} => fill!(W::IfPresent,"T"=noun.label()),
+            ItMovedOut {noun,lines} => fill!(W::NoDrop,"T"=noun.label(),"n"=rows(lines)),
+            OldDropped {of,noun,conditional} => fill!(if *conditional { W::IfOld } else if may { W::MayOld } else { W::Old },"T"=noun.label(),"x"=of),
+            PartMoved {what,lines} => fill!(W::PartMoved,"s.part"=what,"n"=rows(lines)),
+            Body(ClosureBody::Anonymous) => fill!(W::Closure),
+            Body(ClosureBody::Named(c)) => fill!(W::ClosureNamed,"c"=c),
+            Body(ClosureBody::Passed(f)) => fill!(W::ClosurePassed,"f"=f.label()),
+            Capture {by,place,mode} => match mode {
+                Captured::Reference(how) => fill!(W::CaptureReference,"c"=by,"s"=place).with(*how),
+                Captured::Value(method) => fill!(if *method==Method::Move {W::CaptureMove} else {W::CaptureCopy},"c"=by,"s"=place),
+            },
             PassingMutable {what,..} => fill!(W::PassMut,"x"=what),
             Assigning { what, noun, copies,.. } =>
                 fill!(if *copies { W::CopyType } else { W::MoveType },"x"=what,"T"=noun.label()),
@@ -374,7 +406,7 @@ mod tests {
             maybe(Claim::OutOfScope { what:crate::ScopedName::sample(n("x")) }),
             maybe(Claim::ItsDropped { noun: crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }),
         ];
-        assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, its String is dropped.");
+        assert_eq!(print(&text), "The immutable borrow of form.name may end here. x may go out of scope here. If it does, the String it owns is dropped.");
         assert_eq!(print(&[]), "");
     }
 
@@ -401,17 +433,32 @@ mod coverage {
             Holds { what:name(), owns:true, noun:noun() },
             Holds { what:"x".into(), owns:false, noun:crate::TypeName::of(crate::TypeForm::Rust("i32".parse().unwrap())) },
             IsReference { what:"r".into(), how:How::Mutable, to:name() },
-            IsBorrowing { what:who(), noun:crate::TypeName::of(crate::TypeForm::Rust("Option".parse().unwrap())), borrows:vec![loan()] },
-            PassingMutable {what:name(),binding:None}, OtherPathBeside, GetsNew { what:name(), noun:noun() }, CallerGetsThis { noun:noun() },
-            ResultIsTemporary { of:Callee::written("f",0..1).unwrap(), noun:noun() }, Passed { noun:noun(), to:name() },
-            Moves { what:name(), to:To::Place("y".into()) }, Moves { what:name(), to:To::Into(Callee::written("f",0..1).unwrap()) },
-            CopiedTo { what:"i".into(), to:"n".into(), into:false },
-            CopiedTo { what:"i".into(), to:"f".into(), into:true },
-            Reads { what:name(), discriminant:true }, Changes { what:name() },
-            ChangesThrough { what:name(), through:"r".into() },
+            IsBorrowing { what:who(), owns:false, noun:crate::TypeName::of(crate::TypeForm::Rust("Option".parse().unwrap())), borrows:vec![loan()] },
+            PassingMutable {what:name(),binding:None}, OtherPathBeside, GetsNew { what:name(), noun:noun(), supply:Assignment::Value }, CallerGetsThis { noun:noun(), producer:None },
+            IsBorrowing {what:who(),owns:true,noun:noun(),borrows:vec![loan()]},
+            GetsNew {what:name(),noun:noun(),supply:Assignment::Produced(Callee::written("f",0..1).unwrap())},
+            GetsNew {what:name(),noun:noun(),supply:Assignment::Reference {how:How::Shared,lenders:crate::NonEmpty::collect([name()]).unwrap()}},
+            GetsNew {what:name(),noun:noun(),supply:Assignment::StringLiteral},
+            CallerGetsThis {noun:noun(),producer:Some(Callee::written("g",0..1).unwrap())},
+            Passed {noun:noun(),to:name(),passing:Passing::Copy},
+            Passed {noun:noun(),to:name(),passing:Passing::Move},
+            Body(ClosureBody::Anonymous),
+            Body(ClosureBody::Named(name())),
+            Body(ClosureBody::Passed(Callee::written("map",0..3).unwrap())),
+            Capture {by:name(),place:"r".into(),mode:Captured::Reference(How::Mutable)},
+            Capture {by:name(),place:"r".into(),mode:Captured::Value(Method::Move)},
+            Capture {by:name(),place:"r".into(),mode:Captured::Value(Method::Copy)},
+            BorrowMade {by:By::ThisLine,loan:loan(),then:Then::Made,reborrow:false},
+            BorrowMade {by:By::ThisLine,loan:loan(),then:Then::Made,reborrow:true},
+            PartMoved {what:name(),lines:vec![crate::printed(5)]},
+            ResultIsTemporary { of:Callee::written("f",0..1).unwrap(), noun:noun() }, Passed { noun:noun(), to:name(), passing:Passing::MutableReference },
+            Moves { what:name(), to:To::Into(Callee::written("f",0..1).unwrap()) },
+            CopiedTo { what:"i".into(), to:"f".into(), into:true, caller:false },
+            Reads { what:name(), discriminant:true },
+            ChangesThrough { what:name(), noun:noun(), through:"r".into() },
             BorrowEnds { last:None, loans:loan().into(), branch:false },
-            OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun() }, DroppedIfThere,
-            ItMovedOut { lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
+            OutOfScope { what:crate::ScopedName::sample(name()) }, ItsDropped { noun:noun() }, DroppedIfThere {noun:noun()},
+            ItMovedOut { noun:noun(),lines:vec![crate::printed(4),crate::printed(6)] }, NotMut { what:name() },
             Reserved { by:By::Call(Callee::written("push",0..4).unwrap()), loan:Loan::of_a_test("v",How::Mutable) },
             Guard { what:name() }, RawPointer { what:"p".into(), to:name() },
             Signature { of:"first".into(), result:"r".into(), inputs:["a".into(),"b".into()] },
@@ -426,7 +473,7 @@ mod coverage {
         for b in [false,true] {
             data.push(Assigning {what:name(),noun:noun(),copies:b,binding:None});
             data.push(NoValue { what:name(), may:b });
-            data.push(OldDropped { of:name(), conditional:b });
+            data.push(OldDropped { of:name(), noun:noun(), conditional:b });
             data.push(BorrowEnds { last:Some(who()), loans:loan().into(), branch:b });
             data.push(MovedOut { what:vec!["s.a".into()], lines:vec![crate::printed(5)], may:b, whole:Some(name()), until_new:false });
             for c in [false,true] {
@@ -453,9 +500,29 @@ mod coverage {
         assert_eq!(actual,W::ALL);
         assert_eq!(data[1].long(),"x holds an i32");
         assert_eq!(data[2].long(),"r is a mutable reference to s");
-        assert!(data.iter().any(|c| c.long() == "Its value moved on L4 or L6, so nothing is dropped here"));
+        assert!(data.iter().any(|c| c.long() == "Its String moved on L4 or L6, so it owns nothing to drop"));
         assert_eq!(BorrowMade { by:By::Call(Callee::written("fill",0..4).unwrap()), loan:Loan::of_a_test("what v points to",How::Mutable),
              then:Then::OnlyHere, reborrow:true }.long(), "fill reborrows what v points to mutably until it returns");
+    }
+
+    #[test]
+    fn place_and_function_destinations_use_into_and_the_caller_takes_to() {
+        let x=Name::from("x");
+        let y=Name::from("y");
+        let a=Claim::Moves {what:x.clone(),to:To::Place(y.clone())};
+        let b=Claim::Moves {what:x.clone(),to:To::Caller};
+        let c=Claim::CopiedTo {what:x.clone(),to:y,into:false,caller:false};
+        let d=Claim::CopiedTo {what:x.clone(),to:"the caller".into(),into:false,caller:true};
+        assert_eq!(a.long(),"x moves into y");
+        assert_eq!(b.long(),"x moves to the caller");
+        assert_eq!(c.long(),"x is copied into y");
+        assert_eq!(d.long(),"x is copied to the caller");
+        let noun=crate::TypeName::of(crate::TypeForm::Rust("i32".parse().unwrap()));
+        let change=Claim::Changes {what:x,noun:noun.clone()};
+        assert_eq!(change.long(),"x is assigned an i32");
+        let copy=Claim::CallerGetsThis {noun,producer:None};
+        assert_eq!(copy.long(),"An i32 is returned to the caller");
+        assert_eq!(copy.fill(true).words(),"An i32 may be returned to the caller");
     }
 
     #[test]
@@ -471,8 +538,8 @@ mod coverage {
     fn source_is_opaque_and_one_condition_covers_several_facts() {
         let mut text: Text = vec![Claim::OutOfScope { what:crate::ScopedName::sample("line".into()) }.into(),Claim::ItsDropped { noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap())) }.into()];
         for s in &mut text { s.when = Some(Case::Early); }
-        assert_eq!(print(&text),"When ? returns early, line goes out of scope; its String is dropped here.");
+        assert_eq!(print(&text),"When ? returns early, line goes out of scope; the String it owns is dropped here.");
         let s = Claim::Moves { what:"v[{s}]".into(), to:To::Place("w[{x}]".into()) };
-        assert_eq!(s.long(),"v[{s}] moves to w[{x}]");
+        assert_eq!(s.long(),"v[{s}] moves into w[{x}]");
     }
 }

@@ -3,7 +3,7 @@
 //! appearance table and the words layer.
 use super::{explain::*, ledger::*};
 use crate::checker::*;
-use rustviz_words::{By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
+use rustviz_words::{Assignment,Passing,How,By,Duration,Event,Keeper,Located,Method,NonEmpty,Passage,Receipt,Then,To};
 use rustviz_words::{Destruction as Disposal, ScopeDrop,Frequency as Rate,State as Status};
 use std::collections::BTreeSet;
 
@@ -29,7 +29,7 @@ fn destination(t:&Table,r:&Route) -> Located<Tip,To> {
     let n=r.via.last().unwrap().at;
     let to=match r.to {
         Sink::Value(s) => To::New {noun:t.vars[s].ty.noun.clone()},
-        Sink::Caller => To::Place("the caller".into()),
+        Sink::Caller => To::Caller,
         Sink::Call(f) => To::Into(call_name(t,f)),
         Sink::Place(s) => To::Place(name(t,s)),
         Sink::Component {of,..} if t.vars[of].temporary() && !t.temporaries.hidden(&t.vars[of]) =>
@@ -111,10 +111,55 @@ fn transfer(t:&Table,i:Input,e:&mut Entry) {
     }
 }
 
-fn receipt(t:&Table,s:Slot) -> Receipt {
+fn passing(v:&Variable)->Passing {
+    if v.ty.reference==Some(How::Mutable) {Passing::MutableReference}
+    else if v.ty.copy {Passing::Copy}
+    else {Passing::Move}
+}
+
+fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
     let v=&t.vars[s];
-    if s==0 {Receipt::Caller {noun:noun(v)}}
-    else {Receipt::Into {what:name(t,s),noun:noun(v)}}
+    let producer=match supply {
+        Supplier::Call(n) if !v.ty.copy=>Some(call_name(t,n)),
+        _=>None,
+    };
+    let noun=noun(v);
+    if s==0 {return Receipt::Caller {noun,producer}}
+    let what=name(t,s);
+    let mut assignment=Assignment::Value;
+    if let Supplier::Operand(input)=supply {
+        let op=t.operand(input);
+        if op.op==Operation::Move && !t.vars[op.slot].ty.copy {
+            return Receipt::Moved {from:name(t,op.slot),what};
+        }
+    }
+    if let Some(how)=v.ty.reference {
+        match supply {
+            Supplier::Literal(_)=>assignment=Assignment::StringLiteral,
+            Supplier::Reference(n)=>{
+                let id=t.steps[n].loan.unwrap();
+                let b=&t.borrows[id];
+                if let Some(loan)=t.loan(id) {
+                    return Receipt::Borrow {what,loan,reborrow:t.vars[b.place].behind_ref.is_some()};
+                }
+            }
+            Supplier::Call(n)=>{
+                let mut names=vec![];
+                for loan in t.supplied_loans(n) {
+                    if !names.contains(loan.what()) {names.push(loan.what().clone());}
+                }
+                if let Some(lenders)=NonEmpty::collect(names) {assignment=Assignment::Reference {how,lenders};}
+            }
+            Supplier::Operand(_)|Supplier::InPlace=>{}
+        }
+    } else if let Some(f)=producer {assignment=Assignment::Produced(f);}
+    Receipt::Into {what,noun,supply:assignment}
+}
+
+fn received(t:&Table,e:&mut Entry) {
+    for &supply in t.routes.suppliers(e.at,e.slot) {
+        e.event(t,Event::Store(receipt(t,e.slot,supply)));
+    }
 }
 
 fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
@@ -123,7 +168,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     if step.form==Form::Diverge || s==0 && v.ty.unit || v.static_address() {return;}
     if t.source.parameters.contains(&n) {
         return e.event(t,Event::Transfer(Passage::Parameter {
-            from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
+            passing:passing(v),from:Tip::Caller,to:Located::new(Tip::Column(s,n),name(t,s)),noun:noun(v),
         }));
     }
     let init=t.flow.certainty(&t.graph,s,At::Before(n));
@@ -132,9 +177,14 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             Some(Sink::Read|Sink::Value(_))|None => Tip::Column(s,n),
             Some(end) => terminal(t,end,t.routes.destination[n].unwrap()),
         };
+        // The call supplies a component rather than the whole
+        // aggregate when the field has no column of its own.
+        let supply=if matches!(t.routes.result[n],Some(Sink::Component{..})) {
+            Supplier::InPlace
+        } else {Supplier::Call(n)};
         let arrival=match target {
-            Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest),
-            Tip::Caller => receipt(t,0),
+            Tip::Column(dest,_) if !t.temporaries.hidden(&t.vars[dest]) => receipt(t,dest,supply),
+            Tip::Caller => receipt(t,0,supply),
             Tip::Expression => unreachable!("a return expression is a source"),
             Tip::Column(..)|Tip::Call(_) => Receipt::Temporary {of:call_name(t,n),noun:noun(v)},
         };
@@ -147,7 +197,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
         if !t.routes.forwarded.contains(&n) {
             let method = if v.ty.copy { Method::Copy } else { Method::Move };
             e.event(t, Event::Transfer(Passage::Result {
-                from: Tip::Expression, to: Located::new(Tip::Caller, receipt(t,s)), method,
+                from: Tip::Expression, to: Located::new(Tip::Caller, receipt(t,s,Supplier::InPlace)), method,
             }));
         }
     } else if v.behind_ref.is_some() {
@@ -157,10 +207,10 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
             v.key.projection.len()==1 && !t.temporaries.hidden(&t.vars[q])) {
             (name(t,target),Some(base.name.clone()))
         } else {(name(t,s),None)};
-        e.event(t,Event::Change {what,through});
+        e.event(t,Event::Change {what,noun:noun(v),through});
     } else if s!=0 && init.whole() && v.ty.copy && v.ty.reference.is_none() {
-        e.event(t,Event::Change {what:name(t,s),through:None});
-    } else {e.event(t,Event::Store(receipt(t,s)));}
+        e.event(t,Event::Change {what:name(t,s),noun:noun(v),through:None});
+    } else {received(t,e);}
 }
 
 fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry {
@@ -175,25 +225,27 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
             rate
         }
         Outcome::InParts(_)=> {
-            e.event(t,Event::Leaves {what:t.scope_name(s).unwrap(),then:ScopeDrop::None});
+            e.event(t,Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),then:ScopeDrop::None});
             return e
         }
     };
     let event=if d.replaced {
         let Some(frequency)=frequency else {return e};
-        Event::Destruction(Disposal::Old {of:name(t,s),frequency})
+        Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(v),frequency})
     } else {
         let then=match frequency {
             Some(Rate::Always)=>ScopeDrop::Dropped {
                 noun:if joint {t.vars[c.place].ty.spelling.clone()} else {noun(v)},
             },
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
+            None if c.lost.is_empty()=>return e,
             None=>{
-                let Some(lines)=NonEmpty::collect(rows(t,&c.lost)) else {return e};
-                ScopeDrop::Moved {lines}
+                let lines=NonEmpty::collect(rows(t,&c.lost)).unwrap();
+                if c.lost.iter().all(|m|t.consumes(s,m)) {ScopeDrop::Moved {lines}}
+                else {ScopeDrop::Partial {lines}}
             }
         };
-        Event::Leaves {what:t.scope_name(s).unwrap(),then}
+        Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),then}
     };
     e.event(t,event);
     e
@@ -218,7 +270,7 @@ fn access(t:&Table,i:Input) -> Entry {
         // consumes a reference nor ends any of its active loans.
         Operation::Close => {
             if let Some(what)=t.scope_end(s,At::Before(n)) {
-                e.event(t,Event::Leaves {what,then:ScopeDrop::None});
+                e.event(t,Event::Leaves {part:None,what,noun:noun(&t.vars[s]),then:ScopeDrop::None});
             }
         }
         Operation::Store => store(t,n,s,&mut e),
@@ -269,8 +321,17 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
             site.row=t.source.first;
             if v.storage==Storage::Argument {
                 arguments.insert(s);
+                for &part in t.routes.fields(s) {
+                    let mut a=Entry::new(Key::Entry(part),0,part);
+                    let mut origin=a.site(t);
+                    origin.row=t.source.first;
+                    a.facts.push(event(t,origin,Event::Store(Receipt::Into {
+                        what:name(t,part),noun:noun(&t.vars[part]),supply:Assignment::Value,
+                    })));
+                    entries.push(a);
+                }
                 e.facts.push(event(t,site,Event::Transfer(Passage::Parameter {
-                    from:Tip::Caller,to:Located::new(Tip::Column(s,0),name(t,s)),noun:noun(v),
+                    passing:passing(v),from:Tip::Caller,to:Located::new(Tip::Column(s,0),name(t,s)),noun:noun(v),
                 })));
             } else {e.state(site,captured(t,s));}
             entries.push(e);
@@ -278,12 +339,19 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     }
     for (n,step) in t.steps.iter().enumerate() {
         for index in 0..step.uses.len() {entries.push(access(t,Input {at:n,index}));}
+        if let Some(s)=step.dest().filter(|_|!step.check() && step.form!=Form::Diverge) {
+            for &part in t.routes.fields(s) {
+                let mut a=Entry::new(Key::Field(n,part),n,part);
+                received(t,&mut a);
+                entries.push(a);
+            }
+        }
         if step.form==Form::Return {
             for &s in &arguments {
                 if t.routes.uses[s].closes.is_empty() {
                     let Some(what)=t.scope_end(s,At::Before(n)) else {continue};
                     let mut e=Entry::new(Key::Scope(n,s),n,s);
-                    e.event(t,Event::Leaves {what,then:ScopeDrop::None});
+                    e.event(t,Event::Leaves {part:None,what,noun:noun(&t.vars[s]),then:ScopeDrop::None});
                     entries.push(e);
                 }
             }
@@ -296,12 +364,48 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
     let members=entries.iter().filter(|e|!e.facts.is_empty())
         .flat_map(|e|std::iter::successors(Some(e.slot),|&s|t.vars[s].parent))
         .map(|s|super::plan::owner(t,s)).collect::<std::collections::BTreeSet<_>>();
+    // A Copy owner has StorageDead but no Drop. Preserve its real
+    // scope event on the columns of its fields. After a Drop this
+    // bare scope can meet the explicit outcome just as for the owner.
+    let mut scopes=vec![];
+    for e in &entries {
+        for r in &e.facts {
+            let rustviz_words::Fact::Event {what:Event::Leaves {what,..},..}=&r.data else {continue};
+            for &s in t.routes.fields(e.slot) {
+                let mut f=Entry::new(Key::Scope(e.at,s),e.at,s);
+                f.event(t,Event::Leaves {what:what.clone(),part:Some(name(t,s)),
+                    noun:noun(&t.vars[s]),then:ScopeDrop::None});
+                scopes.push(f);
+            }
+        }
+    }
+    entries.extend(scopes);
+    let mut assigned=BTreeSet::new();
+    for (i,field) in t.field_ends.iter().enumerate() {
+        let c=&t.cleanup[field.cleanup];
+        let s=field.slot;
+        let mut e=Entry::new(Key::FieldEnd(i),c.at,s);
+        if let Some(id)=field.member {
+            assigned.insert(id);
+            e.includes.push(Key::Member(id));
+        }
+        let term=noun(&t.vars[s]);
+        let then=match &field.fate {
+            FieldFate::Scope=>ScopeDrop::None,
+            FieldFate::Moved(m)=>ScopeDrop::Moved {lines:NonEmpty::collect(rows(t,m)).unwrap()},
+            FieldFate::Drop(Rate::Always)=>ScopeDrop::Dropped {noun:term.clone()},
+            FieldFate::Drop(Rate::Conditional(f))=>ScopeDrop::IfPresent(*f),
+        };
+        e.event(t,Event::Leaves {what:t.scope_name(c.subject().0).unwrap(),part:Some(name(t,s)),
+            noun:term,then});
+        entries.push(e);
+    }
     let shared=t.common_fate(&members);
     for (id,c) in t.cleanup.iter().enumerate() {
-        let joint=shared.contains(&id);
+        let joint=shared.contains(&id) && !assigned.contains(&id);
         let outcome=c.outcome?;
         entries.push(destruction(t,id,c,outcome,joint));
-        if joint {continue;}
+        if joint || assigned.contains(&id) {continue;}
         if let Outcome::InParts(Some(frequency))=outcome {
             let s=c.place;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};

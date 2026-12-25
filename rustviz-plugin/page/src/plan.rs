@@ -54,12 +54,15 @@ pub enum Key {
     Header(Slot),
     Line(Slot, At),
     Access(Input),
+    /// A write of the owner initializes this component too.
+    Field(Point,Slot),
     OffGraph(usize, usize),
     Issue(usize),
     End(usize),
     Drop(Point),
     Cleanup(usize),
     Member(usize),
+    FieldEnd(usize),
     Saved(usize),
     Scope(Point, Slot),
 }

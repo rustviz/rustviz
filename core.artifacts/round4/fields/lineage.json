@@ -1,0 +1,17 @@
+{
+  "start": "2fdbdf5d",
+  "totals": {
+    "before": 8426,
+    "same path": 8250,
+    "moved out": 1,
+    "removed or rewritten": 175,
+    "moved in": 1,
+    "added or rewritten": 737,
+    "after": 8988
+  },
+  "destinations": {
+    "src/checker/events.rs": {
+      "src/checker/tests/boundaries.rs": 1
+    }
+  }
+}

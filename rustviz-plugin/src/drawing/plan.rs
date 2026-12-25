@@ -211,6 +211,7 @@ pub(crate) fn plan(t:&Table) -> Result<Plan,Incomplete> {
             let tag = if p.tag=="move" && p.slot!=slots[c] { "part" } else { p.tag };
             let exit=match p.why.fact {
                 Key::Cleanup(i)|Key::Member(i)=>l::Occurs::Only(t.cleanup[i].jump),
+                Key::FieldEnd(i)=>l::Occurs::Only(t.cleanup[t.field_ends[i].cleanup].jump),
                 _=>l::Occurs::Every,
             };
             g.columns[c].marks.push(l::Mark { node,what:tag.into(),exit });

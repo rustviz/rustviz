@@ -146,7 +146,7 @@ mod tests {
         assert!(label.contains("<text pointer-events=\"none\" x=\"10\""),"{label}");
         assert!(!label.contains("tooltip-trigger") && !label.contains("data-rv-hover"));
         let raw = put(&svg.replace("a&gt;b", "a>b"), &marks, &Texts { of: vec![holds,moves,none] });
-        assert!(raw.contains("data-tooltip-text=\"a moves to b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
+        assert!(raw.contains("data-tooltip-text=\"a moves into b.\" data-rv-id=\"a>b@L2:arrow\"") && !raw.contains("old"), "{raw}");
         assert_eq!(out, "<g><circle data-tooltip-text=\"v owns a Vec&amp;lt;u8&amp;gt;.\" data-rv-id=\"v@L1:dot\"/><g pointer-events=\"none\" data-rv-id=\"a&gt;b@L2:arrow\"/><text pointer-events=\"none\" data-rv-id=\"hdr:v\">v</text></g>");
     }
 }

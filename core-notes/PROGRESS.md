@@ -7768,3 +7768,7 @@ planted and caught 27794 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T02:17:00Z Check all restored inputs and isolate a layout regression on dense generated pages
 2026-12-25T02:17:00Z bac1a09bb993006677294bf0d344cb8689debdb2 Check all restored inputs and isolate a layout regression on dense generated pages
 2026-12-25T02:20:45Z Compare all generated markings with the previous layout
+2026-12-25T02:20:45Z 8fe31cea493a7b25a9cccf617ab462510c577b5e Compare all generated markings with the previous layout
+2026-12-25T02:31:35Z written65l Give each named field its own receipts and consequences and use the 93 agreed forms
+written65l boundary files 87 compiler tokens 130 strings 212
+2026-12-25T02:33:11Z Explain field receipts on each way and name what each part still owns

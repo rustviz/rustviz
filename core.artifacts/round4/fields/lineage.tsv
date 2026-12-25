@@ -1,0 +1,20 @@
+file	before	same path	moved out	removed or rewritten	moved in	added or rewritten	after
+page/src/plan.rs	287	287	0	0	0	3	290
+page/src/svg/page_texts.rs	141	140	0	1	0	1	141
+src/checker/destruction.rs	578	575	0	3	0	85	660
+src/checker/events.rs	390	386	1	3	0	14	400
+src/checker/history.rs	272	269	0	3	0	6	275
+src/checker/limits.rs	398	391	0	7	0	48	439
+src/checker/mod.rs	119	118	0	1	0	3	121
+src/checker/routes.rs	273	269	0	4	0	82	351
+src/checker/tests/boundaries.rs	3122	3091	0	31	1	148	3240
+src/drawing/events.rs	320	298	0	22	0	124	422
+src/drawing/explain.rs	181	179	0	2	0	2	181
+src/drawing/ledger.rs	239	238	0	1	0	5	243
+src/drawing/plan.rs	593	593	0	0	0	1	594
+src/drawing/ways.rs	481	480	0	1	0	2	482
+words/src/claim.rs	447	405	0	42	0	108	513
+words/src/fact.rs	224	215	0	9	0	34	249
+words/src/say.rs	255	237	0	18	0	28	265
+words/src/wording.rs	106	79	0	27	0	43	122
+changed files	8426	8250	1	175	1	737	8988

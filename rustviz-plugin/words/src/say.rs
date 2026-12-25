@@ -11,7 +11,7 @@ fn state(s:&State) -> Claim {
     match s.clone() {
         State::Held {what,owns,noun} => Claim::Holds {what,owns,noun},
         State::Reference {what,how,to} => Claim::IsReference {what,how,to},
-        State::Carrier {what,noun,borrows} => Claim::IsBorrowing {what,noun,borrows:borrows.as_slice().to_vec()},
+        State::Carrier {what,owns,noun,borrows} => Claim::IsBorrowing {what,owns,noun,borrows:borrows.as_slice().to_vec()},
         State::Empty {what,may} => Claim::NoValue {what,may:may.possible()},
         State::Moved {what,lines,may,whole,until_new} => Claim::MovedOut {
             what:what.as_slice().to_vec(),lines:lines.as_slice().to_vec(),may:may.possible(),whole,until_new,
@@ -24,8 +24,12 @@ fn state(s:&State) -> Claim {
 
 fn receipt(r:Receipt) -> Claim {
     match r {
-        Receipt::Into {what,noun} => Claim::GetsNew {what,noun},
-        Receipt::Caller {noun} => Claim::CallerGetsThis {noun},
+        Receipt::Moved {from,what} => Claim::Moves {what:from,to:To::Place(what)},
+        Receipt::Borrow {what,loan,reborrow} => Claim::BorrowMade {
+            by:By::Holder(Keeper(what)),loan,then:Then::Made,reborrow
+        },
+        Receipt::Into {what,noun,supply} => Claim::GetsNew {what,noun,supply},
+        Receipt::Caller {noun,producer} => Claim::CallerGetsThis {noun,producer},
         Receipt::Temporary {of,noun} => Claim::ResultIsTemporary {of,noun},
     }
 }
@@ -34,9 +38,10 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::Transfer(transfer) => match transfer {
             Passage::Give {from,to,method:Method::Move} => Claim::Moves {what:from.value,to:to.value},
             Passage::Give {from,to,method:Method::Copy} => match to.value {
-                To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false},
-                To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true},
-                To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true},
+                To::Caller => Claim::CopiedTo {what:from.value,to:"the caller".into(),into:false,caller:true},
+                To::Place(to) => Claim::CopiedTo {what:from.value,to,into:false,caller:false},
+                To::Into(f) => Claim::CopiedTo {what:from.value,to:f.into(),into:true,caller:false},
+                To::Capture(kind) => Claim::CopiedTo {what:from.value,to:kind.name(),into:true,caller:false},
                 To::New {noun} => Claim::CopiedIntoNew {what:from.value,noun},
             },
             Passage::Lend {from,to,duration} => match duration {
@@ -44,19 +49,19 @@ fn event<A>(e:Event<A>) -> Claim {
                 Duration::Reserved => Claim::Reserved {by:to.value,loan:from.value},
             },
             Passage::Back {from,to,branch} => Claim::BorrowEnds {last:from.value,loans:to.value.into(),branch},
-            Passage::Parameter {to,noun,..} => Claim::Passed {to:to.value,noun},
+            Passage::Parameter {to,noun,passing,..} => Claim::Passed {to:to.value,noun,passing},
             Passage::Result {to,..} => receipt(to.value),
         },
         Event::Store(r) => receipt(r),
         Event::Inspect {what,discriminant} => Claim::Reads {what,discriminant},
-        Event::Change {what,through:None} => Claim::Changes {what},
-        Event::Change {what,through:Some(through)} => Claim::ChangesThrough {what,through},
+        Event::Change {what,noun,through:None} => Claim::Changes {what,noun},
+        Event::Change {what,noun,through:Some(through)} => Claim::ChangesThrough {what,noun,through},
         Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
             Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
-            Destruction::Part {frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere,
-            Destruction::Old {of,frequency} => Claim::OldDropped {of,conditional:matches!(frequency,Frequency::Conditional(_))},
+            Destruction::Part {noun,frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere {noun},
+            Destruction::Old {of,noun,frequency} => Claim::OldDropped {of,noun,conditional:matches!(frequency,Frequency::Conditional(_))},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},
@@ -76,6 +81,8 @@ fn say<A:Clone>(fact:&Fact<A>) -> Option<Sentence> {
         Fact::State(Stretch::Elsewhere) => Claim::OtherPathBeside,
         Fact::State(Stretch::Inside{..}) => return None,
         Fact::Rule(r) => match r.clone() {
+            Rule::Body(what) => Claim::Body(what),
+            Rule::Capture {by,place,mode} => Claim::Capture {by,place,mode},
             Rule::PassingMutable {what,binding} => Claim::PassingMutable {what,binding},
             Rule::Assigning {what,noun,copies,binding} => Claim::Assigning {what,noun,copies,binding},
             Rule::Immutable {what} => Claim::NotMut {what},
@@ -185,12 +192,15 @@ pub fn with_limits<'a,A:Clone+'a>(
         let n=groups.iter().position(|g|g.facts[0].when==sentence.when)
             .unwrap_or_else(||{groups.push(Group::default());groups.len()-1});
         groups[n].add(sentence,limit);
-        if let Fact::Event {what:Event::Leaves {then,..},when,may}=fact {
+        if let Fact::Event {what:Event::Leaves {noun,part,then,..},when,may}=fact {
             let claim=match then {
-                ScopeDrop::None=>continue,
+                ScopeDrop::None|ScopeDrop::Partial{..}=>continue,
                 ScopeDrop::Dropped {noun}=>Claim::ItsDropped {noun:noun.clone()},
-                ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere,
-                ScopeDrop::Moved {lines}=>Claim::ItMovedOut {lines:lines.as_slice().to_vec()},
+                ScopeDrop::IfPresent(_)=>Claim::DroppedIfThere {noun:noun.clone()},
+                ScopeDrop::Moved {lines}=>match part {
+                    Some(what)=>Claim::PartMoved {what:what.clone(),lines:lines.as_slice().to_vec()},
+                    None=>Claim::ItMovedOut {noun:noun.clone(),lines:lines.as_slice().to_vec()},
+                },
             };
             groups[n].add(Sentence {when:*when,may:may.possible(),claim},None);
         }
@@ -214,9 +224,9 @@ mod tests {
     }
     #[test]
     fn movement_and_caption_have_the_same_two_ends() {
-        check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves to t.");
-        check(Passage::Parameter {from:7,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller passes a String as s.");
-        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s gets a String.");
+        check(Passage::Give {from:Located::new(7,"s".into()),to:Located::new(11,To::Place("t".into())),method:Method::Move},"s moves into t.");
+        check(Passage::Parameter {from:7,passing:Passing::Move,to:Located::new(11,"s".into()),noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))},"The caller moves a String into s.");
+        check(Passage::Result {from:7,to:Located::new(11,Receipt::Into {what:"s".into(),supply:Assignment::Value,noun:crate::TypeName::of(crate::TypeForm::Rust("String".parse().unwrap()))}),method:Method::Move},"s is assigned a String.");
     }
     #[test]
     fn two_loans_of_one_place_have_two_identities_and_one_subject() {
