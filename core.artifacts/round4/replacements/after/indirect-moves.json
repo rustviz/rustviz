@@ -1,0 +1,477 @@
+[
+ {
+  "suite": "main",
+  "program": "field_of_method_result_assign",
+  "mark": "v.last_mut().unwrap().s@L8:dot:acquire+drop",
+  "left": "v.last_mut().unwrap().s",
+  "name": "v.last_mut().unwrap().s",
+  "span": [
+   248,
+   271
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      248,
+      271,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "get_mut_write_861",
+  "mark": "what_names.get_mut(0).unwrap()_points_to@L22:dot:acquire+drop",
+  "left": "*names.get_mut(0).unwrap()",
+  "name": "what names.get_mut(0).unwrap() points to",
+  "span": [
+   501,
+   527
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      501,
+      527,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__arm_occurrences_temporary_end_follows_success",
+  "mark": "what_a.borrow_mut()_points_to@L7:dot:acquire+drop",
+  "left": "*a.borrow_mut()",
+  "name": "what a.borrow_mut() points to",
+  "span": [
+   254,
+   269
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of dereference of `RefMut<'_, Option<String>>`",
+    [
+     [
+      254,
+      269,
+      "move occurs because value has type `Option<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution",
+  "mark": "target(c).0@L3:dot:acquire+drop",
+  "left": "target(c).0",
+  "name": "target(c).0",
+  "span": [
+   120,
+   131
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      120,
+      131,
+      "move occurs because value has type `T`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_a_nested_projection_is_not_a_single_field",
+  "mark": "slot(&mut_a).1.0@L3:dot:acquire+drop",
+  "left": "slot(&mut a).1.0",
+  "name": "slot(&mut a).1.0",
+  "span": [
+   172,
+   188
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      172,
+      188,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_a_reassigned_source_cannot_name_the_first_call",
+  "mark": "slot(&mut_a).1@L3:dot:acquire+drop",
+  "left": "slot(&mut a).1",
+  "name": "slot(&mut a).1",
+  "span": [
+   142,
+   156
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      142,
+      156,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_a_returned_reference_does_not_identify_either_argument",
+  "mark": "choose(c,_d,_yes).1@L3:dot:acquire+drop",
+  "left": "choose(c, d, yes).1",
+  "name": "choose(c, d, yes).1",
+  "span": [
+   250,
+   269
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      250,
+      269,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue",
+  "mark": "get(c).1@L3:dot:acquire+drop",
+  "left": "get(c).1",
+  "name": "get(c).1",
+  "span": [
+   111,
+   119
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      111,
+      119,
+      "move occurs because value has type `T`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_direct_referent_is_not_a_field_or_the_reference_itself",
+  "mark": "what_give(x)_points_to@L3:dot:acquire+drop",
+  "left": "*give(x)",
+  "name": "what give(x) points to",
+  "span": [
+   97,
+   105
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      97,
+      105,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_early_exit_destroys_the_rhs_temporary",
+  "mark": "fetch(c,_flag)?.1@L5:dot:acquire+drop",
+  "left": "fetch(c, flag)?.1",
+  "name": "fetch(c, flag)?.1",
+  "span": [
+   204,
+   221
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      204,
+      221,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_replacing_a_box_field_names_the_old_box",
+  "mark": "pair(c).1@L3:dot:acquire+drop",
+  "left": "pair(c).1",
+  "name": "pair(c).1",
+  "span": [
+   136,
+   145
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      136,
+      145,
+      "move occurs because value has type `Box<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "inline__drop_order_returned_reference_can_select_either_caller_place",
+  "mark": "whichever(one,_two,_c).0@L4:dot:acquire+drop",
+  "left": "whichever(one, two, c).0",
+  "name": "whichever(one, two, c).0",
+  "span": [
+   248,
+   272
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      248,
+      272,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "learner__rc_weak_parent",
+  "mark": "what_child.parent.borrow_mut()_points_to@L15:dot:acquire+drop",
+  "left": "*child.parent.borrow_mut()",
+  "name": "what child.parent.borrow_mut() points to",
+  "span": [
+   314,
+   340
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of dereference of `RefMut<'_, std::rc::Weak<String>>`",
+    [
+     [
+      314,
+      340,
+      "move occurs because value has type `std::rc::Weak<String>`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "place_without_column",
+  "mark": "v.last_mut().unwrap().name@L17:dot:acquire+drop",
+  "left": "v.last_mut().unwrap().name",
+  "name": "v.last_mut().unwrap().name",
+  "span": [
+   581,
+   607
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      581,
+      607,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "main",
+  "program": "refcell_deref_assign_move",
+  "mark": "what_cell.borrow_mut()_points_to@L6:dot:acquire+drop",
+  "left": "*cell.borrow_mut()",
+  "name": "what cell.borrow_mut() points to",
+  "span": [
+   139,
+   157
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of dereference of `RefMut<'_, String>`",
+    [
+     [
+      139,
+      157,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "examples",
+  "program": "choices",
+  "mark": "what_(if_a_{_x_}_else_{_y_})_points_to@L2:dot:acquire+drop",
+  "left": "*(if a { x } else { y })",
+  "name": "what (if a { x } else { y }) points to",
+  "span": [
+   84,
+   108
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      84,
+      108,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "examples",
+  "program": "references",
+  "mark": "what_v.get_mut(i).unwrap()_points_to@b6_p1@L14:dot:acquire+drop",
+  "left": "*v.get_mut(i).unwrap()",
+  "name": "what v.get_mut(i).unwrap() points to",
+  "span": [
+   386,
+   408
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      386,
+      408,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "examples",
+  "program": "references",
+  "mark": "what_v.get_mut(i).unwrap()_points_to@b6_p0@L15:dot:acquire+drop",
+  "left": "*v.get_mut(i).unwrap()",
+  "name": "what v.get_mut(i).unwrap() points to",
+  "span": [
+   418,
+   440
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      418,
+      440,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ },
+ {
+  "suite": "examples",
+  "program": "unicode",
+  "mark": "slot(a,_\"/*literal*/_&_<_>\").0@L9:dot:acquire+drop",
+  "left": "slot(a, \"/*literal*/ & < >\").0",
+  "name": "slot(a, \"/*literal*/ & < >\").0",
+  "span": [
+   314,
+   344
+  ],
+  "agreed": true,
+  "errors": [
+   [
+    "E0507",
+    "cannot move out of a mutable reference",
+    [
+     [
+      314,
+      344,
+      "move occurs because value has type `String`, which does not implement the `Copy` trait"
+     ]
+    ]
+   ]
+  ]
+ }
+]

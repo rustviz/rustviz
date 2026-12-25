@@ -93,3 +93,7 @@ Question for the coordinator: rustc accepts an unsafe read of static mut while r
 2026-12-25T09:57:19Z Name a static once per definition, across all its MIR addresses
 2026-12-25T09:57:19Z 2562271baea6567dae1cd378d84be68180dcac3d Name a static once per definition, across all its MIR addresses
 2026-12-25T09:58:16Z Check which extra accesses rustc forbids through a shared field or static
+2026-12-25T09:58:16Z f980b910a8173dd52f6921673a81725d6c6502ee Check which extra accesses rustc forbids through a shared field or static
+2026-12-25T10:03Z Received #124. Shapes passed, book, learner, fixture_facts, regressions, borrow, page_basics, pages failed on 8f55f5301. The expectation port and review belong to the other session. No edits to rustviz-lib/tests here. Await real gaps from the coordinator. Trial 86b leaves 4 of the 16 earlier silent lender reports in focus, 2 mutable-static controls. 23 changed state intervals on focus and 41 on controls agree with a separate operand walk. Full comparison in progress.
+2026-12-25T10:11Z 86c 14 reported programs all drew. One silent lender remaining (unsafe mutable static). All 4 controls drew with two silent mutable statics. No other cross-column flags there. Rustc var_used_at records the wildcard r.0 even though there is no read event. An intervening write in the paired wildcard test yields E0506. Main and strict runs in progress. 87 proof independent of this build on 85f snapshots.
+2026-12-25T10:11:34Z Check moves through all 19 indirect replacement destinations with rustc
