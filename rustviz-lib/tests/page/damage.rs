@@ -318,6 +318,11 @@ pub const DAMAGES: &[Damage] = &[
     Damage { rule: "dots-on-one-spot", what: "a dot is drawn twice", hurt: |p| dots(p, |_| true, |r, d| copy(&mut r.timeline, &d.said.id, (0.0, 0.0))) },
     Damage { rule: "tick-loose", what: "a tick is half a row too low", hurt: |p| (0..p.page.ticks.len()).map(|i| hurt(move |r| edit_tick(&mut r.timeline, i, false, |e| moved(e, (0.0, 15.0))))).collect() },
     Damage { rule: "bracket-loose", what: "a bracket ends between two rows", hurt: |p| p.page.brackets.iter().map(|b| hurt(move |r| shift_bracket(&mut r.timeline, &b.said.id, (0.0, 15.0)))).collect() },
+    Damage { rule: "pointer-misses", what: "a pointer path leaves out a leg at a join", hurt: |p| lines(p, |s| !s.inlets.is_empty() && !s.touch.is_empty(),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| attribute(t, "points", |_| written(&s.points))))) },
+    Damage { rule: "pointer-misses", what: "a pointer path cuts a corner", hurt: |p| lines(p, |s| !s.touch.is_empty()
+        && s.points.iter().any(|&q| super::read::off(q, (s.first(), s.last())) > 2.0),
+        |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| attribute(t, "points", |_| written(&[s.first(), s.last()]))))) },
     Damage { rule: "pointer-misses", what: "the last polyline is displaced", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |t| moved(t, (6.0, 0.0))))) },
     Damage { rule: "pointer-misses", what: "the last polyline is lost", hurt: |p| lines(p, |_| true, |r, s| edit(&mut r.timeline, &s.said.id, |e| last_polyline(e, |_| "</g>".into()))) },
     Damage { rule: "pointer-misses", what: "the pointer finds a line beside where it is", hurt: |p| lines(p, |s| !s.touch.is_empty(), |r, s| edit(&mut r.timeline, &s.said.id, |e| edit_touch(e, |t| moved(t, (6.0, 0.0))))) },

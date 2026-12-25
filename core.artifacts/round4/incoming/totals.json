@@ -1,0 +1,2106 @@
+{
+  "main-drawing": {
+    "before": {
+      "inputs": 4706,
+      "checked": 4706,
+      "arrows": 48142,
+      "hops": 876,
+      "totals": {
+        "id-wrong": [
+          0,
+          0
+        ],
+        "same-head": [
+          162,
+          129
+        ],
+        "colour-missing": [
+          0,
+          0
+        ],
+        "colour-fixed": [
+          0,
+          0
+        ],
+        "size-negative": [
+          0,
+          0
+        ],
+        "texts-withheld": [
+          0,
+          0
+        ],
+        "inner-name": [
+          0,
+          0
+        ],
+        "mark-unlisted": [
+          0,
+          0
+        ],
+        "mark-omitted": [
+          0,
+          0
+        ],
+        "state-misdrawn": [
+          4163,
+          1119
+        ],
+        "wrong-height": [
+          0,
+          0
+        ],
+        "row-misnumbered": [
+          0,
+          0
+        ],
+        "arrow-elsewhere": [
+          0,
+          0
+        ],
+        "unknown-shape": [
+          0,
+          0
+        ],
+        "line-loose": [
+          5589,
+          1627
+        ],
+        "fork-without-dot": [
+          5527,
+          1928
+        ],
+        "lines-on-one-another": [
+          0,
+          0
+        ],
+        "dots-on-one-spot": [
+          0,
+          0
+        ],
+        "tick-loose": [
+          0,
+          0
+        ],
+        "bracket-loose": [
+          841,
+          581
+        ],
+        "pointer-misses": [
+          16789,
+          2393
+        ],
+        "off-the-page": [
+          0,
+          0
+        ],
+        "arrow-end-loose": [
+          0,
+          0
+        ],
+        "arrow-through-dot": [
+          1,
+          1
+        ],
+        "arrow-over-sign": [
+          0,
+          0
+        ],
+        "arrow-along-line": [
+          21,
+          17
+        ],
+        "arrow-steep-at-dot": [
+          2,
+          2
+        ],
+        "arrow-in-later-row": [
+          0,
+          0
+        ],
+        "arrows-on-one-shaft": [
+          0,
+          0
+        ],
+        "arrows-too-close": [
+          4,
+          4
+        ],
+        "arrow-heads-overlap": [
+          0,
+          0
+        ],
+        "arrow-too-close-to-mark": [
+          1,
+          1
+        ],
+        "arrow-bend-on-shaft": [
+          6,
+          3
+        ],
+        "arrow-over-head": [
+          7,
+          6
+        ],
+        "arrow-backtracks": [
+          264,
+          186
+        ],
+        "arrow-short-end-piece": [
+          0,
+          0
+        ],
+        "arrow-tour": [
+          0,
+          0
+        ],
+        "arrows-read-as-one": [
+          0,
+          0
+        ],
+        "tick-in-the-way": [
+          0,
+          0
+        ],
+        "sign-covered": [
+          0,
+          0
+        ],
+        "names-overlap": [
+          0,
+          0
+        ],
+        "move-unsaid": [
+          96,
+          57
+        ],
+        "borrow-unsaid": [
+          207,
+          111
+        ],
+        "mark-without-text": [
+          18085,
+          2535
+        ]
+      },
+      "damage_pages": 46,
+      "standard_damages": 46,
+      "trials": {
+        "a column has another's name": {
+          "rule": "same-head",
+          "programs": 46,
+          "tried": 130,
+          "missed": 0
+        },
+        "two marks of one id": {
+          "rule": "id-wrong",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot that tells something doesn't name its event": {
+          "rule": "id-wrong",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a column has a number without a colour": {
+          "rule": "colour-missing",
+          "programs": 46,
+          "tried": 136,
+          "missed": 0
+        },
+        "a dot is always red": {
+          "rule": "colour-fixed",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot of a size below nothing": {
+          "rule": "size-negative",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the texts of the code panel couldn't be checked": {
+          "rule": "texts-withheld",
+          "programs": 46,
+          "tried": 46,
+          "missed": 0
+        },
+        "a text says `Anonymous resource`": {
+          "rule": "inner-name",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot, a line or an arrow is drawn that no list has": {
+          "rule": "mark-unlisted",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow is omitted from the painted timeline": {
+          "rule": "mark-omitted",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "a function call sign is omitted from the painted timeline": {
+          "rule": "mark-omitted",
+          "programs": 45,
+          "tried": 122,
+          "missed": 0
+        },
+        "a line of a value that is there is dashed as if it couldn't be used": {
+          "rule": "state-misdrawn",
+          "programs": 41,
+          "tried": 115,
+          "missed": 0
+        },
+        "a line of a value that is gone looks alive": {
+          "rule": "state-misdrawn",
+          "programs": 38,
+          "tried": 95,
+          "missed": 0
+        },
+        "a dot is drawn half a row too low": {
+          "rule": "wrong-height",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a line is drawn one row too low": {
+          "rule": "wrong-height",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is on the row after the one it is listed on": {
+          "rule": "row-misnumbered",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow is drawn the wrong way round": {
+          "rule": "arrow-elsewhere",
+          "programs": 42,
+          "tried": 98,
+          "missed": 0
+        },
+        "a hollow stroke loses a rail": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the sides of a hollow stroke lie too far apart": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a line in a style of its own": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is a square": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is moved by a transform": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the dot at a line's end is missing": {
+          "rule": "line-loose",
+          "programs": 46,
+          "tried": 136,
+          "missed": 0
+        },
+        "the dot where a line parts is missing": {
+          "rule": "fork-without-dot",
+          "programs": 23,
+          "tried": 42,
+          "missed": 0
+        },
+        "the dot where lines meet is missing": {
+          "rule": "fork-without-dot",
+          "programs": 6,
+          "tried": 10,
+          "missed": 0
+        },
+        "a line is on the column beside its own": {
+          "rule": "lines-on-one-another",
+          "programs": 46,
+          "tried": 135,
+          "missed": 0
+        },
+        "a dot is drawn twice": {
+          "rule": "dots-on-one-spot",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a bracket ends between two rows": {
+          "rule": "bracket-loose",
+          "programs": 28,
+          "tried": 61,
+          "missed": 0
+        },
+        "the last polyline is displaced": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the last polyline is lost": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the pointer finds a line beside where it is": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the pointer finds nothing": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the figure is too narrow": {
+          "rule": "off-the-page",
+          "programs": 46,
+          "tried": 46,
+          "missed": 0
+        },
+        "an arrow is drawn between two rows": {
+          "rule": "arrow-end-loose",
+          "programs": 46,
+          "tried": 126,
+          "missed": 0
+        },
+        "a dot is in the way of an arrow": {
+          "rule": "arrow-through-dot",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "a call sign is in the way of an arrow": {
+          "rule": "arrow-over-sign",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow is laid along a line": {
+          "rule": "arrow-along-line",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow leaves its dot at 10\u00b0 along its own column line": {
+          "rule": "arrow-steep-at-dot",
+          "programs": 42,
+          "tried": 91,
+          "missed": 0
+        },
+        "two parallel shafts run 7 px apart (less than one shaft width of background)": {
+          "rule": "arrows-too-close",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "two arrowheads pile onto one dot from nearly the same direction": {
+          "rule": "arrow-heads-overlap",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "a call sign stands only 3.5 px from an arrow shaft": {
+          "rule": "arrow-too-close-to-mark",
+          "programs": 35,
+          "tried": 90,
+          "missed": 0
+        },
+        "a column header stands only 3.5 px from an arrow shaft": {
+          "rule": "arrow-too-close-to-mark",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow bends right on another arrow's shaft": {
+          "rule": "arrow-bend-on-shaft",
+          "programs": 35,
+          "tried": 90,
+          "missed": 0
+        },
+        "an arrow crosses another shaft at a shallow 10\u00b0 angle": {
+          "rule": "arrow-bend-on-shaft",
+          "programs": 40,
+          "tried": 100,
+          "missed": 0
+        },
+        "an arrow's shaft runs straight across another arrow's head": {
+          "rule": "arrow-over-head",
+          "programs": 45,
+          "tried": 133,
+          "missed": 0
+        },
+        "two arrowheads touch within 0.5 px of each other": {
+          "rule": "arrow-over-head",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow makes a pointless right-then-left hook mid-flight": {
+          "rule": "arrow-backtracks",
+          "programs": 42,
+          "tried": 104,
+          "missed": 0
+        },
+        "an arrow bends 1 px behind its arrowhead base": {
+          "rule": "arrow-short-end-piece",
+          "programs": 38,
+          "tried": 78,
+          "missed": 0
+        },
+        "an arrow detours past an outside column and back": {
+          "rule": "arrow-tour",
+          "programs": 45,
+          "tried": 120,
+          "missed": 0
+        },
+        "an arrow bends down over the next row": {
+          "rule": "arrow-in-later-row",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow is drawn twice": {
+          "rule": "arrows-on-one-shaft",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow starts right behind another's head": {
+          "rule": "arrows-read-as-one",
+          "programs": 45,
+          "tried": 119,
+          "missed": 0
+        },
+        "a call sign beside a column is on its dot": {
+          "rule": "sign-covered",
+          "programs": 45,
+          "tried": 118,
+          "missed": 0
+        },
+        "a raised call sign sits only 0.5 px clear of its dot": {
+          "rule": "sign-covered",
+          "programs": 44,
+          "tried": 110,
+          "missed": 0
+        },
+        "two call signs are on one spot": {
+          "rule": "sign-covered",
+          "programs": 46,
+          "tried": 132,
+          "missed": 0
+        },
+        "two columns are too close for their names": {
+          "rule": "names-overlap",
+          "programs": 46,
+          "tried": 129,
+          "missed": 0
+        },
+        "the arrow of a move is missing": {
+          "rule": "move-unsaid",
+          "programs": 39,
+          "tried": 83,
+          "missed": 0
+        },
+        "the arrow or the call sign of a loan is missing": {
+          "rule": "borrow-unsaid",
+          "programs": 44,
+          "tried": 113,
+          "missed": 0
+        },
+        "a line has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a dot has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "the last pen on a waiting line loses its dashes": {
+          "rule": "unknown-shape",
+          "programs": 3,
+          "tried": 4,
+          "missed": 0
+        },
+        "an incoming leg belongs to another variable": {
+          "rule": "unknown-shape",
+          "programs": 4,
+          "tried": 8,
+          "missed": 0
+        },
+        "a tick is half a row too low": {
+          "rule": "tick-loose",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a call sign stands where a tick ends": {
+          "rule": "tick-in-the-way",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a tick is on the side of its dot that an arrow uses": {
+          "rule": "tick-in-the-way",
+          "programs": 4,
+          "tried": 4,
+          "missed": 0
+        }
+      },
+      "misses": []
+    },
+    "after": {
+      "inputs": 4706,
+      "checked": 4706,
+      "arrows": 48142,
+      "hops": 876,
+      "totals": {
+        "id-wrong": [
+          0,
+          0
+        ],
+        "same-head": [
+          162,
+          129
+        ],
+        "colour-missing": [
+          0,
+          0
+        ],
+        "colour-fixed": [
+          0,
+          0
+        ],
+        "size-negative": [
+          0,
+          0
+        ],
+        "texts-withheld": [
+          0,
+          0
+        ],
+        "inner-name": [
+          0,
+          0
+        ],
+        "mark-unlisted": [
+          0,
+          0
+        ],
+        "mark-omitted": [
+          0,
+          0
+        ],
+        "state-misdrawn": [
+          4163,
+          1119
+        ],
+        "wrong-height": [
+          0,
+          0
+        ],
+        "row-misnumbered": [
+          0,
+          0
+        ],
+        "arrow-elsewhere": [
+          0,
+          0
+        ],
+        "unknown-shape": [
+          0,
+          0
+        ],
+        "line-loose": [
+          5589,
+          1627
+        ],
+        "fork-without-dot": [
+          5527,
+          1928
+        ],
+        "lines-on-one-another": [
+          0,
+          0
+        ],
+        "dots-on-one-spot": [
+          0,
+          0
+        ],
+        "tick-loose": [
+          0,
+          0
+        ],
+        "bracket-loose": [
+          841,
+          581
+        ],
+        "pointer-misses": [
+          16720,
+          2359
+        ],
+        "off-the-page": [
+          0,
+          0
+        ],
+        "arrow-end-loose": [
+          0,
+          0
+        ],
+        "arrow-through-dot": [
+          1,
+          1
+        ],
+        "arrow-over-sign": [
+          0,
+          0
+        ],
+        "arrow-along-line": [
+          21,
+          17
+        ],
+        "arrow-steep-at-dot": [
+          2,
+          2
+        ],
+        "arrow-in-later-row": [
+          0,
+          0
+        ],
+        "arrows-on-one-shaft": [
+          0,
+          0
+        ],
+        "arrows-too-close": [
+          4,
+          4
+        ],
+        "arrow-heads-overlap": [
+          0,
+          0
+        ],
+        "arrow-too-close-to-mark": [
+          1,
+          1
+        ],
+        "arrow-bend-on-shaft": [
+          6,
+          3
+        ],
+        "arrow-over-head": [
+          7,
+          6
+        ],
+        "arrow-backtracks": [
+          264,
+          186
+        ],
+        "arrow-short-end-piece": [
+          0,
+          0
+        ],
+        "arrow-tour": [
+          0,
+          0
+        ],
+        "arrows-read-as-one": [
+          0,
+          0
+        ],
+        "tick-in-the-way": [
+          0,
+          0
+        ],
+        "sign-covered": [
+          0,
+          0
+        ],
+        "names-overlap": [
+          0,
+          0
+        ],
+        "move-unsaid": [
+          96,
+          57
+        ],
+        "borrow-unsaid": [
+          207,
+          111
+        ],
+        "mark-without-text": [
+          18085,
+          2535
+        ]
+      },
+      "damage_pages": 46,
+      "standard_damages": 46,
+      "trials": {
+        "a column has another's name": {
+          "rule": "same-head",
+          "programs": 46,
+          "tried": 130,
+          "missed": 0
+        },
+        "two marks of one id": {
+          "rule": "id-wrong",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot that tells something doesn't name its event": {
+          "rule": "id-wrong",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a column has a number without a colour": {
+          "rule": "colour-missing",
+          "programs": 46,
+          "tried": 136,
+          "missed": 0
+        },
+        "a dot is always red": {
+          "rule": "colour-fixed",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot of a size below nothing": {
+          "rule": "size-negative",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the texts of the code panel couldn't be checked": {
+          "rule": "texts-withheld",
+          "programs": 46,
+          "tried": 46,
+          "missed": 0
+        },
+        "a text says `Anonymous resource`": {
+          "rule": "inner-name",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot, a line or an arrow is drawn that no list has": {
+          "rule": "mark-unlisted",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow is omitted from the painted timeline": {
+          "rule": "mark-omitted",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "a function call sign is omitted from the painted timeline": {
+          "rule": "mark-omitted",
+          "programs": 45,
+          "tried": 122,
+          "missed": 0
+        },
+        "a line of a value that is there is dashed as if it couldn't be used": {
+          "rule": "state-misdrawn",
+          "programs": 41,
+          "tried": 115,
+          "missed": 0
+        },
+        "a line of a value that is gone looks alive": {
+          "rule": "state-misdrawn",
+          "programs": 38,
+          "tried": 95,
+          "missed": 0
+        },
+        "a dot is drawn half a row too low": {
+          "rule": "wrong-height",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a line is drawn one row too low": {
+          "rule": "wrong-height",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is on the row after the one it is listed on": {
+          "rule": "row-misnumbered",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow is drawn the wrong way round": {
+          "rule": "arrow-elsewhere",
+          "programs": 42,
+          "tried": 98,
+          "missed": 0
+        },
+        "a hollow stroke loses a rail": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the sides of a hollow stroke lie too far apart": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a line in a style of its own": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is a square": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a dot is moved by a transform": {
+          "rule": "unknown-shape",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the dot at a line's end is missing": {
+          "rule": "line-loose",
+          "programs": 46,
+          "tried": 136,
+          "missed": 0
+        },
+        "the dot where a line parts is missing": {
+          "rule": "fork-without-dot",
+          "programs": 23,
+          "tried": 42,
+          "missed": 0
+        },
+        "the dot where lines meet is missing": {
+          "rule": "fork-without-dot",
+          "programs": 6,
+          "tried": 10,
+          "missed": 0
+        },
+        "a line is on the column beside its own": {
+          "rule": "lines-on-one-another",
+          "programs": 46,
+          "tried": 135,
+          "missed": 0
+        },
+        "a dot is drawn twice": {
+          "rule": "dots-on-one-spot",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "a bracket ends between two rows": {
+          "rule": "bracket-loose",
+          "programs": 28,
+          "tried": 61,
+          "missed": 0
+        },
+        "a pointer path cuts a corner": {
+          "rule": "pointer-misses",
+          "programs": 31,
+          "tried": 76,
+          "missed": 0
+        },
+        "the last polyline is displaced": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the last polyline is lost": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "the pointer finds a line beside where it is": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the pointer finds nothing": {
+          "rule": "pointer-misses",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "the figure is too narrow": {
+          "rule": "off-the-page",
+          "programs": 46,
+          "tried": 46,
+          "missed": 0
+        },
+        "an arrow is drawn between two rows": {
+          "rule": "arrow-end-loose",
+          "programs": 46,
+          "tried": 126,
+          "missed": 0
+        },
+        "a dot is in the way of an arrow": {
+          "rule": "arrow-through-dot",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "a call sign is in the way of an arrow": {
+          "rule": "arrow-over-sign",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow is laid along a line": {
+          "rule": "arrow-along-line",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow leaves its dot at 10\u00b0 along its own column line": {
+          "rule": "arrow-steep-at-dot",
+          "programs": 42,
+          "tried": 91,
+          "missed": 0
+        },
+        "two parallel shafts run 7 px apart (less than one shaft width of background)": {
+          "rule": "arrows-too-close",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "two arrowheads pile onto one dot from nearly the same direction": {
+          "rule": "arrow-heads-overlap",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "a call sign stands only 3.5 px from an arrow shaft": {
+          "rule": "arrow-too-close-to-mark",
+          "programs": 35,
+          "tried": 90,
+          "missed": 0
+        },
+        "a column header stands only 3.5 px from an arrow shaft": {
+          "rule": "arrow-too-close-to-mark",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow bends right on another arrow's shaft": {
+          "rule": "arrow-bend-on-shaft",
+          "programs": 35,
+          "tried": 90,
+          "missed": 0
+        },
+        "an arrow crosses another shaft at a shallow 10\u00b0 angle": {
+          "rule": "arrow-bend-on-shaft",
+          "programs": 40,
+          "tried": 100,
+          "missed": 0
+        },
+        "an arrow's shaft runs straight across another arrow's head": {
+          "rule": "arrow-over-head",
+          "programs": 45,
+          "tried": 133,
+          "missed": 0
+        },
+        "two arrowheads touch within 0.5 px of each other": {
+          "rule": "arrow-over-head",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow makes a pointless right-then-left hook mid-flight": {
+          "rule": "arrow-backtracks",
+          "programs": 42,
+          "tried": 104,
+          "missed": 0
+        },
+        "an arrow bends 1 px behind its arrowhead base": {
+          "rule": "arrow-short-end-piece",
+          "programs": 38,
+          "tried": 78,
+          "missed": 0
+        },
+        "an arrow detours past an outside column and back": {
+          "rule": "arrow-tour",
+          "programs": 45,
+          "tried": 120,
+          "missed": 0
+        },
+        "an arrow bends down over the next row": {
+          "rule": "arrow-in-later-row",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "an arrow is drawn twice": {
+          "rule": "arrows-on-one-shaft",
+          "programs": 36,
+          "tried": 91,
+          "missed": 0
+        },
+        "an arrow starts right behind another's head": {
+          "rule": "arrows-read-as-one",
+          "programs": 45,
+          "tried": 119,
+          "missed": 0
+        },
+        "a call sign beside a column is on its dot": {
+          "rule": "sign-covered",
+          "programs": 45,
+          "tried": 118,
+          "missed": 0
+        },
+        "a raised call sign sits only 0.5 px clear of its dot": {
+          "rule": "sign-covered",
+          "programs": 44,
+          "tried": 110,
+          "missed": 0
+        },
+        "two call signs are on one spot": {
+          "rule": "sign-covered",
+          "programs": 46,
+          "tried": 132,
+          "missed": 0
+        },
+        "two columns are too close for their names": {
+          "rule": "names-overlap",
+          "programs": 46,
+          "tried": 129,
+          "missed": 0
+        },
+        "the arrow of a move is missing": {
+          "rule": "move-unsaid",
+          "programs": 39,
+          "tried": 83,
+          "missed": 0
+        },
+        "the arrow or the call sign of a loan is missing": {
+          "rule": "borrow-unsaid",
+          "programs": 44,
+          "tried": 113,
+          "missed": 0
+        },
+        "a line has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a dot has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 138,
+          "missed": 0
+        },
+        "an arrow has lost its text": {
+          "rule": "mark-without-text",
+          "programs": 46,
+          "tried": 134,
+          "missed": 0
+        },
+        "the last pen on a waiting line loses its dashes": {
+          "rule": "unknown-shape",
+          "programs": 3,
+          "tried": 4,
+          "missed": 0
+        },
+        "an incoming leg belongs to another variable": {
+          "rule": "unknown-shape",
+          "programs": 4,
+          "tried": 8,
+          "missed": 0
+        },
+        "a pointer path leaves out a leg at a join": {
+          "rule": "pointer-misses",
+          "programs": 4,
+          "tried": 8,
+          "missed": 0
+        },
+        "a tick is half a row too low": {
+          "rule": "tick-loose",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a call sign stands where a tick ends": {
+          "rule": "tick-in-the-way",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a tick is on the side of its dot that an arrow uses": {
+          "rule": "tick-in-the-way",
+          "programs": 4,
+          "tried": 4,
+          "missed": 0
+        }
+      },
+      "misses": []
+    }
+  },
+  "rare-drawing": {
+    "before": {
+      "inputs": 72,
+      "checked": 72,
+      "arrows": 892,
+      "hops": 16,
+      "totals": {
+        "id-wrong": [
+          0,
+          0
+        ],
+        "same-head": [
+          0,
+          0
+        ],
+        "colour-missing": [
+          0,
+          0
+        ],
+        "colour-fixed": [
+          0,
+          0
+        ],
+        "size-negative": [
+          0,
+          0
+        ],
+        "texts-withheld": [
+          0,
+          0
+        ],
+        "inner-name": [
+          0,
+          0
+        ],
+        "mark-unlisted": [
+          0,
+          0
+        ],
+        "mark-omitted": [
+          0,
+          0
+        ],
+        "state-misdrawn": [
+          91,
+          18
+        ],
+        "wrong-height": [
+          0,
+          0
+        ],
+        "row-misnumbered": [
+          0,
+          0
+        ],
+        "arrow-elsewhere": [
+          0,
+          0
+        ],
+        "unknown-shape": [
+          0,
+          0
+        ],
+        "line-loose": [
+          44,
+          23
+        ],
+        "fork-without-dot": [
+          71,
+          18
+        ],
+        "lines-on-one-another": [
+          0,
+          0
+        ],
+        "dots-on-one-spot": [
+          0,
+          0
+        ],
+        "tick-loose": [
+          0,
+          0
+        ],
+        "bracket-loose": [
+          2,
+          1
+        ],
+        "pointer-misses": [
+          414,
+          40
+        ],
+        "off-the-page": [
+          0,
+          0
+        ],
+        "arrow-end-loose": [
+          0,
+          0
+        ],
+        "arrow-through-dot": [
+          0,
+          0
+        ],
+        "arrow-over-sign": [
+          0,
+          0
+        ],
+        "arrow-along-line": [
+          1,
+          1
+        ],
+        "arrow-steep-at-dot": [
+          1,
+          1
+        ],
+        "arrow-in-later-row": [
+          0,
+          0
+        ],
+        "arrows-on-one-shaft": [
+          0,
+          0
+        ],
+        "arrows-too-close": [
+          2,
+          2
+        ],
+        "arrow-heads-overlap": [
+          1,
+          1
+        ],
+        "arrow-too-close-to-mark": [
+          2,
+          1
+        ],
+        "arrow-bend-on-shaft": [
+          3,
+          2
+        ],
+        "arrow-over-head": [
+          3,
+          2
+        ],
+        "arrow-backtracks": [
+          15,
+          6
+        ],
+        "arrow-short-end-piece": [
+          0,
+          0
+        ],
+        "arrow-tour": [
+          0,
+          0
+        ],
+        "arrows-read-as-one": [
+          0,
+          0
+        ],
+        "tick-in-the-way": [
+          0,
+          0
+        ],
+        "sign-covered": [
+          0,
+          0
+        ],
+        "names-overlap": [
+          0,
+          0
+        ],
+        "move-unsaid": [
+          3,
+          2
+        ],
+        "borrow-unsaid": [
+          0,
+          0
+        ],
+        "mark-without-text": [
+          435,
+          47
+        ]
+      },
+      "damage_pages": 0,
+      "standard_damages": 46,
+      "trials": {},
+      "misses": []
+    },
+    "after": {
+      "inputs": 72,
+      "checked": 72,
+      "arrows": 892,
+      "hops": 16,
+      "totals": {
+        "id-wrong": [
+          0,
+          0
+        ],
+        "same-head": [
+          0,
+          0
+        ],
+        "colour-missing": [
+          0,
+          0
+        ],
+        "colour-fixed": [
+          0,
+          0
+        ],
+        "size-negative": [
+          0,
+          0
+        ],
+        "texts-withheld": [
+          0,
+          0
+        ],
+        "inner-name": [
+          0,
+          0
+        ],
+        "mark-unlisted": [
+          0,
+          0
+        ],
+        "mark-omitted": [
+          0,
+          0
+        ],
+        "state-misdrawn": [
+          91,
+          18
+        ],
+        "wrong-height": [
+          0,
+          0
+        ],
+        "row-misnumbered": [
+          0,
+          0
+        ],
+        "arrow-elsewhere": [
+          0,
+          0
+        ],
+        "unknown-shape": [
+          0,
+          0
+        ],
+        "line-loose": [
+          44,
+          23
+        ],
+        "fork-without-dot": [
+          71,
+          18
+        ],
+        "lines-on-one-another": [
+          0,
+          0
+        ],
+        "dots-on-one-spot": [
+          0,
+          0
+        ],
+        "tick-loose": [
+          0,
+          0
+        ],
+        "bracket-loose": [
+          2,
+          1
+        ],
+        "pointer-misses": [
+          406,
+          40
+        ],
+        "off-the-page": [
+          0,
+          0
+        ],
+        "arrow-end-loose": [
+          0,
+          0
+        ],
+        "arrow-through-dot": [
+          0,
+          0
+        ],
+        "arrow-over-sign": [
+          0,
+          0
+        ],
+        "arrow-along-line": [
+          1,
+          1
+        ],
+        "arrow-steep-at-dot": [
+          1,
+          1
+        ],
+        "arrow-in-later-row": [
+          0,
+          0
+        ],
+        "arrows-on-one-shaft": [
+          0,
+          0
+        ],
+        "arrows-too-close": [
+          2,
+          2
+        ],
+        "arrow-heads-overlap": [
+          1,
+          1
+        ],
+        "arrow-too-close-to-mark": [
+          2,
+          1
+        ],
+        "arrow-bend-on-shaft": [
+          3,
+          2
+        ],
+        "arrow-over-head": [
+          3,
+          2
+        ],
+        "arrow-backtracks": [
+          15,
+          6
+        ],
+        "arrow-short-end-piece": [
+          0,
+          0
+        ],
+        "arrow-tour": [
+          0,
+          0
+        ],
+        "arrows-read-as-one": [
+          0,
+          0
+        ],
+        "tick-in-the-way": [
+          0,
+          0
+        ],
+        "sign-covered": [
+          0,
+          0
+        ],
+        "names-overlap": [
+          0,
+          0
+        ],
+        "move-unsaid": [
+          3,
+          2
+        ],
+        "borrow-unsaid": [
+          0,
+          0
+        ],
+        "mark-without-text": [
+          435,
+          47
+        ]
+      },
+      "damage_pages": 0,
+      "standard_damages": 46,
+      "trials": {},
+      "misses": []
+    }
+  },
+  "main-routes": {
+    "before": {
+      "inputs": 4706,
+      "checked": 4706,
+      "arrows": 48142,
+      "hops": 876,
+      "totals": {
+        "gone-looks-alive": [
+          1284,
+          690
+        ],
+        "value-looks-gone": [
+          39,
+          19
+        ],
+        "partly-wrong": [
+          193,
+          136
+        ],
+        "value-not-drawn": [
+          850,
+          176
+        ],
+        "goes-unsaid": [
+          146,
+          92
+        ],
+        "loop-line-short": [
+          0,
+          0
+        ],
+        "event-without-dot": [
+          3741,
+          1045
+        ],
+        "dot-without-event": [
+          1394,
+          970
+        ],
+        "dot-on-another-row": [
+          8892,
+          2920
+        ],
+        "triangle-false": [
+          77,
+          52
+        ],
+        "triangle-missing": [
+          300,
+          186
+        ],
+        "triangle-too-sure": [
+          0,
+          0
+        ],
+        "maybe-unsaid": [
+          0,
+          0
+        ],
+        "arms-on-one-line": [
+          49,
+          41
+        ],
+        "arrival-unsaid": [
+          16,
+          11
+        ],
+        "way-broken": [
+          2142,
+          907
+        ],
+        "way-impossible": [
+          4748,
+          1305
+        ]
+      },
+      "damage_pages": 46,
+      "standard_damages": 46,
+      "trials": {
+        "a line goes on as if a value weren't moved or dropped": {
+          "rule": "gone-looks-alive",
+          "programs": 32,
+          "tried": 70,
+          "missed": 0
+        },
+        "a column is empty": {
+          "rule": "value-not-drawn",
+          "programs": 38,
+          "tried": 84,
+          "missed": 0
+        },
+        "a line ends inside a loop whose next pass reads the value": {
+          "rule": "loop-line-short",
+          "programs": 12,
+          "tried": 28,
+          "missed": 0
+        },
+        "the dot of a move, a loan or a write is missing": {
+          "rule": "event-without-dot",
+          "programs": 46,
+          "tried": 135,
+          "missed": 0
+        },
+        "a dot says that something is dropped, and nothing is": {
+          "rule": "dot-without-event",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a dot is three rows too low": {
+          "rule": "dot-on-another-row",
+          "programs": 46,
+          "tried": 130,
+          "missed": 0
+        },
+        "a triangle where a value is only lent or made": {
+          "rule": "triangle-false",
+          "programs": 40,
+          "tried": 103,
+          "missed": 0
+        },
+        "the triangle of a drop is missing": {
+          "rule": "triangle-missing",
+          "programs": 43,
+          "tried": 90,
+          "missed": 0
+        },
+        "an arrow leads to another column than the value": {
+          "rule": "arrival-unsaid",
+          "programs": 39,
+          "tried": 80,
+          "missed": 0
+        },
+        "the end of one way hangs on another's line": {
+          "rule": "way-impossible",
+          "programs": 15,
+          "tried": 24,
+          "missed": 0
+        },
+        "a line doesn't show that a part is gone": {
+          "rule": "partly-wrong",
+          "programs": 23,
+          "tried": 47,
+          "missed": 0
+        },
+        "a line looks as if the value were gone": {
+          "rule": "value-looks-gone",
+          "programs": 26,
+          "tried": 65,
+          "missed": 0
+        },
+        "a line looks as if a part were gone": {
+          "rule": "partly-wrong",
+          "programs": 26,
+          "tried": 65,
+          "missed": 0
+        },
+        "the dots of two arms stand on one lane": {
+          "rule": "arms-on-one-line",
+          "programs": 4,
+          "tried": 7,
+          "missed": 0
+        },
+        "a piece in the middle of a line is missing": {
+          "rule": "way-broken",
+          "programs": 7,
+          "tried": 12,
+          "missed": 0
+        },
+        "a hollow triangle is filled": {
+          "rule": "triangle-too-sure",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a hollow triangle is missing": {
+          "rule": "maybe-unsaid",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "the tick is missing where a way ends that had the value": {
+          "rule": "goes-unsaid",
+          "programs": 3,
+          "tried": 5,
+          "missed": 0
+        }
+      },
+      "misses": []
+    },
+    "after": {
+      "inputs": 4706,
+      "checked": 4706,
+      "arrows": 48142,
+      "hops": 876,
+      "totals": {
+        "gone-looks-alive": [
+          1284,
+          690
+        ],
+        "value-looks-gone": [
+          39,
+          19
+        ],
+        "partly-wrong": [
+          193,
+          136
+        ],
+        "value-not-drawn": [
+          850,
+          176
+        ],
+        "goes-unsaid": [
+          146,
+          92
+        ],
+        "loop-line-short": [
+          0,
+          0
+        ],
+        "event-without-dot": [
+          3741,
+          1045
+        ],
+        "dot-without-event": [
+          1394,
+          970
+        ],
+        "dot-on-another-row": [
+          8892,
+          2920
+        ],
+        "triangle-false": [
+          77,
+          52
+        ],
+        "triangle-missing": [
+          300,
+          186
+        ],
+        "triangle-too-sure": [
+          0,
+          0
+        ],
+        "maybe-unsaid": [
+          0,
+          0
+        ],
+        "arms-on-one-line": [
+          49,
+          41
+        ],
+        "arrival-unsaid": [
+          16,
+          11
+        ],
+        "way-broken": [
+          2142,
+          907
+        ],
+        "way-impossible": [
+          4748,
+          1305
+        ]
+      },
+      "damage_pages": 46,
+      "standard_damages": 46,
+      "trials": {
+        "a line goes on as if a value weren't moved or dropped": {
+          "rule": "gone-looks-alive",
+          "programs": 32,
+          "tried": 70,
+          "missed": 0
+        },
+        "a column is empty": {
+          "rule": "value-not-drawn",
+          "programs": 38,
+          "tried": 84,
+          "missed": 0
+        },
+        "a line ends inside a loop whose next pass reads the value": {
+          "rule": "loop-line-short",
+          "programs": 12,
+          "tried": 28,
+          "missed": 0
+        },
+        "the dot of a move, a loan or a write is missing": {
+          "rule": "event-without-dot",
+          "programs": 46,
+          "tried": 135,
+          "missed": 0
+        },
+        "a dot says that something is dropped, and nothing is": {
+          "rule": "dot-without-event",
+          "programs": 46,
+          "tried": 137,
+          "missed": 0
+        },
+        "a dot is three rows too low": {
+          "rule": "dot-on-another-row",
+          "programs": 46,
+          "tried": 130,
+          "missed": 0
+        },
+        "a triangle where a value is only lent or made": {
+          "rule": "triangle-false",
+          "programs": 40,
+          "tried": 103,
+          "missed": 0
+        },
+        "the triangle of a drop is missing": {
+          "rule": "triangle-missing",
+          "programs": 43,
+          "tried": 90,
+          "missed": 0
+        },
+        "an arrow leads to another column than the value": {
+          "rule": "arrival-unsaid",
+          "programs": 39,
+          "tried": 80,
+          "missed": 0
+        },
+        "the end of one way hangs on another's line": {
+          "rule": "way-impossible",
+          "programs": 15,
+          "tried": 24,
+          "missed": 0
+        },
+        "a line doesn't show that a part is gone": {
+          "rule": "partly-wrong",
+          "programs": 23,
+          "tried": 47,
+          "missed": 0
+        },
+        "a line looks as if the value were gone": {
+          "rule": "value-looks-gone",
+          "programs": 26,
+          "tried": 65,
+          "missed": 0
+        },
+        "a line looks as if a part were gone": {
+          "rule": "partly-wrong",
+          "programs": 26,
+          "tried": 65,
+          "missed": 0
+        },
+        "the dots of two arms stand on one lane": {
+          "rule": "arms-on-one-line",
+          "programs": 4,
+          "tried": 7,
+          "missed": 0
+        },
+        "a piece in the middle of a line is missing": {
+          "rule": "way-broken",
+          "programs": 7,
+          "tried": 12,
+          "missed": 0
+        },
+        "a hollow triangle is filled": {
+          "rule": "triangle-too-sure",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "a hollow triangle is missing": {
+          "rule": "maybe-unsaid",
+          "programs": 9,
+          "tried": 18,
+          "missed": 0
+        },
+        "the tick is missing where a way ends that had the value": {
+          "rule": "goes-unsaid",
+          "programs": 3,
+          "tried": 5,
+          "missed": 0
+        }
+      },
+      "misses": []
+    }
+  },
+  "rare-routes": {
+    "before": {
+      "inputs": 72,
+      "checked": 72,
+      "arrows": 892,
+      "hops": 16,
+      "totals": {
+        "gone-looks-alive": [
+          19,
+          6
+        ],
+        "value-looks-gone": [
+          0,
+          0
+        ],
+        "partly-wrong": [
+          13,
+          5
+        ],
+        "value-not-drawn": [
+          15,
+          4
+        ],
+        "goes-unsaid": [
+          1,
+          1
+        ],
+        "loop-line-short": [
+          0,
+          0
+        ],
+        "event-without-dot": [
+          36,
+          14
+        ],
+        "dot-without-event": [
+          68,
+          13
+        ],
+        "dot-on-another-row": [
+          225,
+          36
+        ],
+        "triangle-false": [
+          1,
+          1
+        ],
+        "triangle-missing": [
+          5,
+          5
+        ],
+        "triangle-too-sure": [
+          0,
+          0
+        ],
+        "maybe-unsaid": [
+          0,
+          0
+        ],
+        "arms-on-one-line": [
+          1,
+          1
+        ],
+        "arrival-unsaid": [
+          0,
+          0
+        ],
+        "way-broken": [
+          13,
+          9
+        ],
+        "way-impossible": [
+          142,
+          23
+        ]
+      },
+      "damage_pages": 0,
+      "standard_damages": 46,
+      "trials": {},
+      "misses": []
+    },
+    "after": {
+      "inputs": 72,
+      "checked": 72,
+      "arrows": 892,
+      "hops": 16,
+      "totals": {
+        "gone-looks-alive": [
+          19,
+          6
+        ],
+        "value-looks-gone": [
+          0,
+          0
+        ],
+        "partly-wrong": [
+          13,
+          5
+        ],
+        "value-not-drawn": [
+          15,
+          4
+        ],
+        "goes-unsaid": [
+          1,
+          1
+        ],
+        "loop-line-short": [
+          0,
+          0
+        ],
+        "event-without-dot": [
+          36,
+          14
+        ],
+        "dot-without-event": [
+          68,
+          13
+        ],
+        "dot-on-another-row": [
+          225,
+          36
+        ],
+        "triangle-false": [
+          1,
+          1
+        ],
+        "triangle-missing": [
+          5,
+          5
+        ],
+        "triangle-too-sure": [
+          0,
+          0
+        ],
+        "maybe-unsaid": [
+          0,
+          0
+        ],
+        "arms-on-one-line": [
+          1,
+          1
+        ],
+        "arrival-unsaid": [
+          0,
+          0
+        ],
+        "way-broken": [
+          13,
+          9
+        ],
+        "way-impossible": [
+          142,
+          23
+        ]
+      },
+      "damage_pages": 0,
+      "standard_damages": 46,
+      "trials": {},
+      "misses": []
+    }
+  }
+}

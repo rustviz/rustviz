@@ -90,6 +90,25 @@ fn paint_run(s:&Stroke, hash:u64, ink:&mut String) {
     ink.push_str(&draw(&s.points));
 }
 
+/// A leg enters the main stroke just below a join. Visit it in
+/// both directions so one continuous pointer path covers the whole
+/// drawing, including when several legs meet at the same height.
+fn pointer_path(runs:&[Stroke])->Vec<Xy> {
+    let mut path=vec![runs[0].points[0]];
+    for run in runs {
+        let mut legs=run.inlets.iter().peekable();
+        for &end in &run.points[1..] {
+            while let Some(&[arm,join])=legs.next_if(|leg|leg[1].1<=end.1) {
+                if path.last()!=Some(&join) {path.push(join);}
+                path.extend([arm,join]);
+            }
+            if path.last()!=Some(&end) {path.push(end);}
+        }
+        debug_assert!(legs.next().is_none());
+    }
+    path
+}
+
 /// The waiting path keeps its own ink on either side of a dot.
 /// One pointer target follows all of it, including a change of pen.
 fn paint(runs:&[Stroke], hash:u64, rv:&str, interactive:bool)->String {
@@ -99,9 +118,9 @@ fn paint(runs:&[Stroke], hash:u64, rv:&str, interactive:bool)->String {
     if !interactive {
         return format!("        <g data-rv-hover=\"\"{rv}>{ink}</g>\n");
     }
-    let path=runs.iter().enumerate().flat_map(|(i,r)|r.points.iter().skip(usize::from(i>0)));
+    let path=pointer_path(runs);
     let dim = if s.dim { " opacity=\"0.4\"" } else { "" };
-    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(path))
+    format!("        <g class=\"tooltip-trigger\" data-rv-hover=\"\"{rv}{dim}>{ink}<polyline points=\"{}\" style=\"fill: none; stroke: transparent; stroke-width: 7px; pointer-events: stroke;\"/></g>\n", points(&path))
 }
 
 /// A dot's events by the names the page uses.
@@ -221,6 +240,26 @@ mod line_targets {
                 points:vec![(5.,top as f64),(5.,bottom as f64)], inlets:vec![]});
         }
         stretches(&c,parts)
+    }
+
+    #[test]
+    fn one_pointer_path_reaches_every_incoming_leg() {
+        let mut lines=example(&[(5,7,1,31,2,Brush::Hollow),(7,8,31,61,1,Brush::Part)]);
+        let runs=&mut lines[0].0;
+        runs[0].inlets=vec![
+            [(30.,1.),(5.,11.)],[(55.,1.),(5.,11.)],
+        ];
+        runs[1].inlets=vec![[(30.,31.),(5.,41.)]];
+        assert_eq!(pointer_path(runs),[
+            (5.,1.),(5.,11.),(30.,1.),(5.,11.),(55.,1.),(5.,11.),
+            (5.,31.),(5.,41.),(30.,31.),(5.,41.),(5.,61.),
+        ]);
+        let visible=paint(runs,1,"",true);
+        assert_eq!(visible.matches("pointer-events: stroke").count(),1);
+        assert_eq!(visible.matches("tooltip-trigger").count(),1);
+        let silent=paint(runs,1,"",false);
+        assert!(!silent.contains("transparent"));
+        assert!(!silent.contains("tooltip-trigger"));
     }
 
     #[test]

@@ -8348,3 +8348,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-25T08:04:15Z 7dca1b9dc4c85fa7fb7b7c76af8ae09dc7d892db Read compiler locations and typed events in the drawing damage tests
 2026-12-25T08:18:26Z 81i tests 7112+1118 damages all caught. Frozen main drawing 51983→51765, routes 23899→23871, rare 1089→1088 and 540→539. Unknown shapes 102+5→0. New pointer findings on 69+8 branch legs. 82a scratch fixes all 77, no visible change and 331503 browser triggers passed.
 2026-12-25T08:18:26Z Check each painted run and the arms joining it
+2026-12-25T08:18:26Z 84685fad32fa17100d7660aaf15034fa0d396083 Check each painted run and the arms joining it
+2026-12-25T08:28:11Z 82a pointer paths fixed 69+8 middles. Main 51696 drawing, 23871 routes, rare 1080 and 539. 7196 and 1118 changed pages in damage tests all caught. Full Chromium 331503 passed. 83a scratch #115 47 partial disagreements to zero on current 4706. Old grammar still misses 116996 fragments. Every changed interval checked, 120 generated and 2520 compiler probes agree.
+2026-12-25T08:28:11Z Let the pointer follow each short arm into the main stroke

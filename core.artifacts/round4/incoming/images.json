@@ -1,0 +1,119 @@
+[
+  {
+    "name": "break_loop_keeps_loan",
+    "stage": "old",
+    "x": 1379.5,
+    "y": 700,
+    "client": [
+      1379.5,
+      700
+    ],
+    "id": "names@L22-24:line:partial_privilege",
+    "hit": false,
+    "text": "",
+    "placard": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "break_loop_keeps_loan",
+    "stage": "new",
+    "x": 1379.5,
+    "y": 700,
+    "client": [
+      1379.5,
+      700
+    ],
+    "owner": "names@L22-24:line:partial_privilege",
+    "id": "names@L22-24:line:partial_privilege",
+    "hit": true,
+    "text": "names owns a Vec.",
+    "placard": [
+      1391,
+      716,
+      1507.0625,
+      742
+    ]
+  },
+  {
+    "name": "break_loop_keeps_loan",
+    "stage": "old",
+    "x": 720,
+    "y": 400,
+    "client": [
+      720,
+      400
+    ],
+    "id": "grid@L12-20:line:partial_privilege",
+    "hit": false,
+    "text": "",
+    "placard": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "break_loop_keeps_loan",
+    "stage": "new",
+    "x": 720,
+    "y": 400,
+    "client": [
+      720,
+      400
+    ],
+    "owner": "grid@L12-20:line:partial_privilege",
+    "id": "grid@L12-20:line:partial_privilege",
+    "hit": true,
+    "text": "grid owns a Vec.",
+    "placard": [
+      732,
+      416,
+      832.0625,
+      442
+    ]
+  },
+  {
+    "name": "if_exit_borrow_end",
+    "stage": "old",
+    "x": 977,
+    "y": 670,
+    "client": [
+      977,
+      670
+    ],
+    "id": "t@L21-23:line:partial_privilege",
+    "hit": false,
+    "text": "",
+    "placard": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "name": "if_exit_borrow_end",
+    "stage": "new",
+    "x": 977,
+    "y": 670,
+    "client": [
+      977,
+      670
+    ],
+    "owner": "t@L21-23:line:partial_privilege",
+    "id": "t@L21-23:line:partial_privilege",
+    "hit": true,
+    "text": "t owns a String.",
+    "placard": [
+      989,
+      686,
+      1083.71875,
+      712
+    ]
+  }
+]

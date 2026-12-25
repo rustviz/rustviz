@@ -1,7 +1,7 @@
 //! The lines, dots, ticks and brackets as shapes: do they meet, does one hide
 //! another, can the pointer find them? Nothing here asks what they mean.
 
-use super::read::{far, gap, off_line, pieces, Dot, Page, Stroke, Xy};
+use super::read::{far, gap, off, off_line, pieces, Dot, Page, Stroke, Xy};
 use super::{found, Found, Program, Rule};
 use std::collections::BTreeMap;
 
@@ -136,6 +136,16 @@ fn bracket_loose(p: &Program) -> Vec<Found> {
     out
 }
 
+/// Test both endpoints and the whole length between them. A pointer
+/// path could take a shortcut between two bends on the right line.
+fn strays((a, b): (Xy, Xy), misses: impl Fn(Xy) -> bool) -> bool {
+    let n = (far(a, b).ceil() as usize).max(1);
+    (0..=n).any(|i| {
+        let fraction = i as f64 / n as f64;
+        misses((a.0 + (b.0 - a.0) * fraction, a.1 + (b.1 - a.1) * fraction))
+    })
+}
+
 fn pointer_misses(p: &Program) -> Vec<Found> {
     let mut out = Vec::new();
     let mut missing: std::collections::BTreeSet<_> = p.list.of.iter()
@@ -143,13 +153,15 @@ fn pointer_misses(p: &Program) -> Vec<Found> {
         .map(|(id, _)| id).collect();
     for s in &p.page.strokes {
         missing.remove(&s.said.id);
-        for &(a, b) in &s.inlets {
-            if off_line(a, &s.touch) > 1.5 || off_line(b, &s.touch) > 1.5 {
-                out.push(found(&s.said.id, format!("inlet from {a:?} to {b:?} outside the pointer path")));
+        let misses = |q| off_line(q, &s.touch) > 1.5;
+        for &leg in &s.inlets {
+            if strays(leg, misses) {
+                out.push(found(&s.said.id, format!("inlet from {:?} to {:?} outside the pointer path", leg.0, leg.1)));
             }
         }
-        if s.touch.len() < 2 || s.touch.iter().any(|q| off_line(*q, &s.points) > 1.5)
-            || s.points.iter().any(|q| off_line(*q, &s.touch) > 1.5) {
+        let outside = |q| !s.segments().any(|seg| off(q, seg) <= 1.5);
+        if s.touch.len() < 2 || s.touch.windows(2).any(|p| strays((p[0], p[1]), outside))
+            || s.points.windows(2).any(|p| strays((p[0], p[1]), misses)) {
             out.push(found(&s.said.id, format!("found along {:?}, drawn along {:?}", s.touch, s.points)));
         }
     }

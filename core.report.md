@@ -48,6 +48,8 @@ The [member check](core.artifacts/round4/member-check/README.md) now proves the 
 
 [Reading every pen and incoming leg](core.artifacts/round4/joining-lines/README.md) removed the last unknown shapes. It exposed 69 uncovered incoming legs on 49 main pages and eight on two additional pages. Both suites caught every change in 8,230 trials. The comparison records the new state, fork, triangle and route findings.
 
+[The pointer now follows the incoming legs](core.artifacts/round4/incoming/README.md). Chromium reached the middle of all 77 and all 331,503 hover targets on 4,778 pages. All 17,126 remaining pointer reports match silent strokes inside expressions, checked individually against the drawing, its compiler position and the statement gaps. The raw reports remain available.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.
