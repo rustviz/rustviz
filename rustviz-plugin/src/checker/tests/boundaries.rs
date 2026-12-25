@@ -3910,7 +3910,15 @@ fn reborrowing_a_shared_field_follows_the_current_holder_across_a_join() {
             let loan=lending_at(t,"pair.0",row).unwrap();
             assert_eq!(loan.by.as_slice()[0].0.text,"r");
             assert_eq!(loan.may.possible(),possible);
-            assert!(lending_at(t,"pair.0",row+1).is_none());
+            if row==122 {
+                assert!(lending_at(t,"pair.0",row+1).is_none());
+            } else {
+                // Both `pair` (L123) and `r` (L124) have had their last use,
+                // so `pair.0` stops at L124 instead of continuing to L125.
+                let pic=crate::drawing::project(t).draw(t).unwrap();
+                let col=pic.columns.iter().find(|c|t.vars[c.slot].name.text=="pair.0").unwrap();
+                assert!(col.lines.iter().flatten().all(|l|l.site.row!=125));
+            }
         }
     });
 }
@@ -4177,4 +4185,31 @@ fn a_dot_and_its_outgoing_stretch_share_one_continuing_holder() {
             assert!(limit.limit.by.as_slice().iter().any(|k|k.0.text==expected));
         });
     }
+}
+#[test]
+fn a_projected_field_stops_when_its_enclosing_reference_or_holder_ends() {
+    in_body("field_mut_borrow_through_ref","main",|t| {
+        let r=var(t,"r");
+        let ra=t.vars.iter().position(|v|v.name.text=="r.a").unwrap();
+        let on_r=t.intervals(r);
+        let on_ra=t.intervals(ra);
+        assert!(on_r.iter().any(|i|i.tenure==Tenure::AfterUse));
+        for (ir,ira) in on_r.iter().zip(&on_ra) {
+            if ir.tenure!=Tenure::Within && ira.state.limits.is_empty() {
+                assert_ne!(ira.tenure,Tenure::Within);
+            }
+        }
+    });
+    in_body("learner/lifetimes_editor_holds_mut","main",|t| {
+        let ed=var(t,"editor");
+        let edits=t.vars.iter().position(|v|v.name.text=="editor.edits").unwrap();
+        let on_ed=t.intervals(ed);
+        let on_edits=t.intervals(edits);
+        assert!(on_ed.iter().any(|i|i.tenure==Tenure::Spent));
+        for (ie,ifield) in on_ed.iter().zip(&on_edits) {
+            if ie.tenure==Tenure::Spent {
+                assert_eq!(ifield.tenure,Tenure::Spent);
+            }
+        }
+    });
 }

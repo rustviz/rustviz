@@ -211,6 +211,16 @@ impl Table {
         std::borrow::Cow::Owned(Interval { state,restriction,may,finish,until_new,needed,tenure })
     }
 
+    /// The enclosing place whose tenure bounds a projected field's tenure.
+    /// Captures inside a closure body and static items are their own roots.
+    fn enclosing_owner(&self, slot: Slot) -> Option<Slot> {
+        let v = &self.vars[slot];
+        if v.captured == Some(slot) || v.static_item() || v.storage == Storage::Indirect {
+            return None;
+        }
+        v.parent
+    }
+
     pub fn live(&self,slot:Slot,n:Point)->bool {
         self.flow.local_live(slot,n) && !self.relations.cleanup_only.contains(&(n,slot))
     }
@@ -312,6 +322,20 @@ impl Table {
             else { Tenure::Within };
             a.until_new = !a.state.value.whole() && future.assigned;
             a.finish=a.restriction.and_then(|r|future.last.get(&r)?.as_ref()).cloned();
+        }
+        // A projected field cannot outlive an enclosing reference's last
+        // use or an enclosing borrow-carrying holder's invalidation.
+        if let Some(parent) = self.enclosing_owner(slot) {
+            let outer = self.intervals(parent);
+            for (a, p) in intervals.iter_mut().zip(&outer) {
+                if a.tenure == Tenure::Within {
+                    match p.tenure {
+                        Tenure::Spent => a.tenure = Tenure::Spent,
+                        Tenure::AfterUse if a.mode().is_none() => a.tenure = Tenure::AfterUse,
+                        _ => {}
+                    }
+                }
+            }
         }
         intervals
     }
