@@ -4220,3 +4220,30 @@ fn a_field_call_in_a_forwarded_aggregate_does_not_produce_the_whole_struct() {
         }
     });
 }
+
+#[test]
+fn borrowing_a_captured_owner_says_borrows_not_reborrows() {
+    in_body("book/c13_12_closure_borrow_then_use","main::{closure#0}",|t| {
+        let list=var(t,"list");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==list).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("borrows list immutably"),"{text}");
+        assert!(!text.contains("reborrows"),"{text}");
+    });
+    in_body("alias_d_capture","main::{closure#0}",|t| {
+        let slot=var(t,"t");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==slot).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("x borrows t immutably."),"{text}");
+        assert!(!text.contains("reborrows"),"{text}");
+    });
+    in_body("rare/captured_referent","main::{closure#0}",|t| {
+        let r=var(t,"r");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==r).unwrap();
+        let text:String=col.dots.iter().map(|m|m.text().words()).collect();
+        assert!(text.contains("reborrows what r points to mutably"),"{text}");
+    });
+}

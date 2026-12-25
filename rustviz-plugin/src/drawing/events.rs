@@ -65,7 +65,7 @@ fn borrow(t:&Table,b:&Borrow,r:&Route) -> (By,Duration) {
         Sink::Component {of,..} if !t.temporaries.hidden(&t.vars[of]) => By::Holder(Keeper(name(t,of))),
         _ => By::ThisLine,
     };
-    (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_ref.is_some()})
+    (by,Duration::Borrow {then,reborrow:!b.through.is_empty() || t.vars[b.place].behind_source_ref})
 }
 
 fn transfer(t:&Table,i:Input,e:&mut Entry) {
@@ -141,7 +141,7 @@ fn receipt(t:&Table,s:Slot,supply:Supplier)->Receipt {
                 let id=t.steps[n].loan.unwrap();
                 let b=&t.borrows[id];
                 if let Some(loan)=t.loan(id) {
-                    return Receipt::Borrow {what,loan,reborrow:t.vars[b.place].behind_ref.is_some()};
+                    return Receipt::Borrow {what,loan,reborrow:t.vars[b.place].behind_source_ref};
                 }
             }
             Supplier::Call(n)=>{

@@ -75,6 +75,9 @@ pub(crate) struct Variable {
     pub binding: Option<Binding>,
     pub can_move_out: bool,
     pub behind_ref: Option<How>,
+    /// True only when this place lies behind a reference written in the
+    /// source, excluding the compiler's closure-environment reference.
+    pub behind_source_ref: bool,
     pub field: bool,
     /// Closures carry the debug binding on a projection of the environment.
     pub captured: Option<Slot>,
@@ -435,7 +438,7 @@ impl<'tcx> Places<'tcx> {
                         Binding::Mutable { used: crate::checker::session::uses_mut(body, local) }
                     } else { Binding::Fixed }
                 }),
-                can_move_out: true, behind_ref: None,
+                can_move_out: true, behind_ref: None, behind_source_ref: false,
             });
             debug_assert_eq!(id, local.index());
         }
@@ -469,6 +472,10 @@ impl<'tcx> Places<'tcx> {
                     rustviz_words::Captured::Reference(how)=>Some(how),
                     rustviz_words::Captured::Value(_)=>None,
                 };
+                v.behind_source_ref = upvar.place.projections.iter().enumerate().any(|(i, p)| {
+                    p.kind == rustc_middle::hir::place::ProjectionKind::Deref
+                        && !upvar.place.ty_before_projection(i).is_box()
+                });
                 let root=upvar.get_root_variable();
                 if names_in_body.binding_names(&tcx,root.owner).forwarded.get(&root)
                     .is_some_and(|&target|syntax.forward(id,target)) {continue}
@@ -570,6 +577,9 @@ impl<'tcx> Places<'tcx> {
                     if let Some(how) = v.ty.reference {
                         v.writable = how == How::Mutable && v.behind_ref != Some(How::Shared);
                         v.behind_ref = Some(if v.writable { How::Mutable } else { How::Shared });
+                        if !(v.storage == Storage::Capture && v.captured.is_none()) {
+                            v.behind_source_ref = true;
+                        }
                     }
                     v.can_move_out &= v.ty.is_box;
                     v.name.text=self.vars[slot].dereferenced(&self.vars);
@@ -626,6 +636,7 @@ impl<'tcx> Places<'tcx> {
                     v.storage=target.storage;
                     v.field=false;
                     v.behind_ref=target.behind_ref;
+                    v.behind_source_ref=target.behind_source_ref;
                 }
             }
             v.name.place = Some(v.key.source());
