@@ -108,6 +108,12 @@ impl Variable {
         self.static_def.is_some() && self.key.projection==[Part::Deref]
     }
 
+    /// A struct or tuple field that can be named at the end of its
+    /// binding, even when no expression in the body mentions it.
+    pub fn named_field(&self)->bool {
+        self.field && !self.temporary() && self.captured.is_none() && self.name.var.is_some()
+    }
+
     pub fn borrowed_capture(&self, slot: Slot) -> bool {
         self.captured == Some(slot) && self.behind_ref.is_some() && !self.can_move_out && !self.ty.copy
     }

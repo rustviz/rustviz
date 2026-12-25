@@ -527,13 +527,22 @@ impl Plan {
                 if let Some(limit)=duration {self.add(t,ways,row,&mut mark,limit);}
             }
             mark.causes.sort_by_key(|r| {
-                if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after);}
+                if let Some(&(id,after))=ways.replacement.get(&(r.fact,r.jump)) {return (0,id,after,None);}
                 let rank=match &r.data {
                     Fact::Event {what:Event::Leaves {..},..} => 2,
                     Fact::Event {what:Event::Destruction(_),..} => 3,
                     _=>1,
                 };
-                (rank,0,false)
+                // Field numbers follow the declaration, whereas slot
+                // numbers can follow the order of arms in a pattern.
+                let field=match r.fact {
+                    Key::Member(i)=>{
+                        let v=&t.vars[t.cleanup[i].member_value().0];
+                        v.named_field().then_some(&v.key)
+                    }
+                    _=>None,
+                };
+                (rank,0,false,field)
             });
             (dot.falls,dot.tick_falls)=mark.drops(dot.spur);
             dots.push(mark);

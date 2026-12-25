@@ -1,0 +1,182 @@
+{
+ "all Drop": [
+  28118,
+  4076
+ ],
+ "unwind Drop": [
+  14352,
+  4016
+ ],
+ "normal Drop": [
+  13766,
+  3996
+ ],
+ "said": [
+  13096,
+  3938
+ ],
+ "rejected empty claim": [
+  13096,
+  3938
+ ],
+ "rejected empty hover": [
+  13096,
+  3938
+ ],
+ "rejected other place": [
+  13096,
+  3938
+ ],
+ "place local": [
+  9935,
+  3455
+ ],
+ "said / local": [
+  9394,
+  3390
+ ],
+ "place argument": [
+  1714,
+  846
+ ],
+ "said / argument": [
+  1683,
+  828
+ ],
+ "place temporary": [
+  1278,
+  554
+ ],
+ "said / temporary": [
+  1236,
+  547
+ ],
+ "place projection": [
+  1038,
+  530
+ ],
+ "said / projection": [
+  747,
+  418
+ ],
+ "all Box": [
+  523,
+  127
+ ],
+ "hidden Desugaring(ForLoop)": [
+  463,
+  303
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  444,
+  302
+ ],
+ "mark without explanation": [
+  368,
+  196
+ ],
+ "unwind Box": [
+  288,
+  124
+ ],
+ "mark without explanation / projection": [
+  239,
+  127
+ ],
+ "normal Box": [
+  235,
+  119
+ ],
+ "mark without explanation / local": [
+  91,
+  60
+ ],
+ "inside dropped owner": [
+  64,
+  38
+ ],
+ "inside dropped owner / Drop": [
+  55,
+  37
+ ],
+ "conditional part without column": [
+  49,
+  26
+ ],
+ "hidden conditional part": [
+  49,
+  26
+ ],
+ "hidden conditional part / projection": [
+  42,
+  23
+ ],
+ "place environment": [
+  36,
+  29
+ ],
+ "said / environment": [
+  36,
+  29
+ ],
+ "mark without explanation / argument": [
+  22,
+  15
+ ],
+ "hidden Desugaring(ForLoop) / temporary": [
+  19,
+  9
+ ],
+ "mark without explanation / temporary": [
+  16,
+  12
+ ],
+ "some entrances only": [
+  12,
+  9
+ ],
+ "some entrances only / projection": [
+  10,
+  9
+ ],
+ "inside dropped owner / Box": [
+  9,
+  8
+ ],
+ "hidden owner": [
+  8,
+  8
+ ],
+ "hidden owner / argument": [
+  8,
+  8
+ ],
+ "hidden conditional part / temporary": [
+  7,
+  4
+ ],
+ "hidden Desugaring(Await)": [
+  4,
+  3
+ ],
+ "hidden Desugaring(Await) / local": [
+  4,
+  3
+ ],
+ "some entrances only / local": [
+  2,
+  2
+ ],
+ "in frame": [
+  2,
+  2
+ ],
+ "impossible variant": [
+  1,
+  1
+ ],
+ "impossible variant / argument": [
+  1,
+  1
+ ]
+}

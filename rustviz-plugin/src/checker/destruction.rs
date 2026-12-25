@@ -674,7 +674,8 @@ impl Table {
         let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
         for (id,c) in self.cleanup.iter().enumerate() {
             let (part,_)=c.member_value();
-            if c.member && !columns.contains(&part) && self.vars[part].captured.is_none() &&
+            if c.member && !columns.contains(&part) && !self.vars[part].named_field() &&
+                self.vars[part].captured.is_none() &&
                 self.vars[c.subject().0].storage!=Storage::Capture {
                 groups.entry((c.at,c.jump)).or_default().push(id);
             }

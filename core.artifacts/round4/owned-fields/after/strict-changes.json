@@ -1,0 +1,34 @@
+{
+ "paired dot IDs": 0,
+ "identical after pairing": 327243,
+ "before": {
+  "confirmed": 312401,
+  "contradicted": 12510,
+  "undecided": 2493
+ },
+ "after": {
+  "confirmed": 312401,
+  "contradicted": 12379,
+  "undecided": 2635
+ },
+ "removed": {
+  "confirmed/when/scope/": 1,
+  "contradicted/drop/dropped/part": 111,
+  "contradicted/drop/dropped/paths": 13,
+  "contradicted/drop/dropped/scope": 1,
+  "contradicted/when/dropped/part": 5,
+  "contradicted/when/dropped/type": 1,
+  "undecided/drop/dropped/": 3,
+  "undecided/drop/stillmaybe/": 23,
+  "undecided/when/dropped/": 2,
+  "undecided/when/stillmaybe/": 1
+ },
+ "added": {
+  "confirmed/when/scope/": 1,
+  "undecided/drop/old/": 135,
+  "undecided/drop/oldmaybe/": 27,
+  "undecided/when/dropped/": 1,
+  "undecided/when/old/": 7,
+  "undecided/when/oldmaybe/": 1
+ }
+}

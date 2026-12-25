@@ -1,0 +1,362 @@
+[
+ {
+  "file": "hidden.rs",
+  "marker": "two",
+  "probe": "b.0",
+  "expected": "accepted",
+  "span": [165,181],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "two",
+  "probe": "b.2",
+  "expected": "accepted",
+  "span": [165,181],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "two",
+  "probe": "b.1",
+  "expected": "E0382",
+  "span": [165,181],
+  "errors": [["E0382","use of moved value: `b.1`",[[false,155,158,"value moved here"],[true,177,180,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "two",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [165,180],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,155,158,"value partially moved here"],[true,177,179,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "two",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [165,179],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,155,158,"value partially moved here"],[true,177,178,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "one",
+  "probe": "p.r#type",
+  "expected": "accepted",
+  "span": [220,241],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "one",
+  "probe": "p.name",
+  "expected": "E0382",
+  "span": [220,239],
+  "errors": [["E0382","use of moved value: `p.name`",[[false,207,213,"value moved here"],[true,232,238,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "one",
+  "probe": "p",
+  "expected": "E0382",
+  "span": [220,234],
+  "errors": [["E0382","use of partially moved value: `p`",[[false,207,213,"value partially moved here"],[true,232,233,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "inside",
+  "probe": "rec.packet.r#type",
+  "expected": "accepted",
+  "span": [289,319],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "inside",
+  "probe": "rec.bytes",
+  "expected": "accepted",
+  "span": [289,311],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "inside",
+  "probe": "rec.packet",
+  "expected": "E0382",
+  "span": [289,312],
+  "errors": [["E0382","use of partially moved value: `rec.packet`",[[false,267,282,"value partially moved here"],[true,301,311,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "inside",
+  "probe": "rec.packet.name",
+  "expected": "E0382",
+  "span": [289,317],
+  "errors": [["E0382","use of moved value: `rec.packet.name`",[[false,267,282,"value moved here"],[true,301,316,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "inside",
+  "probe": "rec",
+  "expected": "E0382",
+  "span": [289,305],
+  "errors": [["E0382","use of partially moved value: `rec`",[[false,267,282,"value partially moved here"],[true,301,304,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "rest",
+  "probe": "b.1",
+  "expected": "accepted",
+  "span": [414,430],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "rest",
+  "probe": "b.2",
+  "expected": "accepted",
+  "span": [414,430],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "rest",
+  "probe": "b.0",
+  "expected": "E0382",
+  "span": [414,430],
+  "errors": [["E0382","use of moved value: `b.0`",[[false,408,411,"value moved here"],[true,426,429,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "rest",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [414,429],
+  "errors": [["E0382","use of partially moved value: `*b`",[[false,408,411,"value partially moved here"],[true,426,428,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "rest",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [414,428],
+  "errors": [["E0382","use of partially moved value: `b`",[[false,408,411,"value partially moved here"],[true,426,427,"value used here after partial move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "empty",
+  "probe": "b.0",
+  "expected": "E0382",
+  "span": [452,468],
+  "errors": [["E0382","use of moved value: `b.0`",[[false,447,449,"value moved here"],[true,464,467,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "empty",
+  "probe": "b.1",
+  "expected": "E0382",
+  "span": [452,468],
+  "errors": [["E0382","use of moved value: `b.1`",[[false,447,449,"value moved here"],[true,464,467,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "empty",
+  "probe": "b.2",
+  "expected": "E0382",
+  "span": [452,468],
+  "errors": [["E0382","use of moved value: `b.2`",[[false,447,449,"value moved here"],[true,464,467,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "empty",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [452,467],
+  "errors": [["E0382","use of moved value: `*b`",[[false,447,449,"value moved here"],[true,464,466,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "empty",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [452,466],
+  "errors": [["E0382","use of moved value: `b`",[[false,447,449,"value moved here"],[true,464,465,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "all",
+  "probe": "b.0",
+  "expected": "accepted",
+  "span": [481,497],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "all",
+  "probe": "b.1",
+  "expected": "accepted",
+  "span": [481,497],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "all",
+  "probe": "b.2",
+  "expected": "accepted",
+  "span": [481,497],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "all",
+  "probe": "*b",
+  "expected": "accepted",
+  "span": [481,496],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "all",
+  "probe": "b",
+  "expected": "accepted",
+  "span": [481,495],
+  "errors": [],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "join",
+  "probe": "b.0",
+  "expected": "E0382",
+  "span": [503,519],
+  "errors": [["E0382","use of moved value: `b.0`",[[false,447,449,"value moved here"],[false,408,411,"value moved here"],[true,515,518,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "join",
+  "probe": "b.1",
+  "expected": "E0382",
+  "span": [503,519],
+  "errors": [["E0382","use of moved value: `b.1`",[[false,447,449,"value moved here"],[true,515,518,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "join",
+  "probe": "b.2",
+  "expected": "E0382",
+  "span": [503,519],
+  "errors": [["E0382","use of moved value: `b.2`",[[false,447,449,"value moved here"],[true,515,518,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "join",
+  "probe": "*b",
+  "expected": "E0382",
+  "span": [503,518],
+  "errors": [["E0382","use of moved value: `*b`",[[false,447,449,"value moved here"],[true,515,517,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "hidden.rs",
+  "marker": "join",
+  "probe": "b",
+  "expected": "E0382",
+  "span": [503,517],
+  "errors": [["E0382","use of moved value: `b`",[[false,447,449,"value moved here"],[true,515,516,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_three_places.rs",
+  "marker": "main",
+  "probe": "t.0",
+  "expected": "E0382",
+  "span": [166,187],
+  "errors": [["E0382","use of moved value: `t.0`",[[false,106,107,"value moved here"],[true,183,186,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_three_places.rs",
+  "marker": "main",
+  "probe": "t.1",
+  "expected": "E0382",
+  "span": [166,187],
+  "errors": [["E0382","use of moved value: `t.1`",[[false,121,122,"value moved here"],[true,183,186,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_three_places.rs",
+  "marker": "main",
+  "probe": "t.2",
+  "expected": "E0382",
+  "span": [166,187],
+  "errors": [["E0382","use of moved value: `t.2`",[[false,136,137,"value moved here"],[true,183,186,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_join_review.rs",
+  "marker": "parent",
+  "probe": "t.1.1",
+  "expected": "E0382",
+  "span": [366,389],
+  "errors": [["E0382","use of moved value: `t.1.1`",[[false,323,324,"value moved here"],[true,383,388,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_join_review.rs",
+  "marker": "parent",
+  "probe": "t.2.1",
+  "expected": "E0382",
+  "span": [366,389],
+  "errors": [["E0382","use of moved value: `t.2.1`",[[false,310,311,"value moved here"],[true,383,388,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_join_review.rs",
+  "marker": "temporary_parent",
+  "probe": "t.1.1",
+  "expected": "E0382",
+  "span": [1108,1131],
+  "errors": [["E0382","use of moved value: `t.1.1`",[[false,1065,1066,"value moved here"],[true,1125,1130,"value used here after move"]]]],
+  "agreed": true
+ },
+ {
+  "file": "or_pattern_join_review.rs",
+  "marker": "temporary_parent",
+  "probe": "t.2.1",
+  "expected": "E0382",
+  "span": [1108,1131],
+  "errors": [["E0382","use of moved value: `t.2.1`",[[false,1052,1053,"value moved here"],[true,1125,1130,"value used here after move"]]]],
+  "agreed": true
+ }
+]

@@ -87,9 +87,10 @@ fn event<A>(e:Event<A>) -> Claim {
         Event::End {last,loan,branch} => Claim::BorrowEnds {last,loans:loan.into(),branch},
         Event::Leaves {what,..} => Claim::OutOfScope {what},
         Event::Destruction(d) => match d {
+            Destruction::Old {of,noun,frequency} | Destruction::Part {of,noun,frequency,named:true} =>
+                Claim::OldDropped {of,noun,conditional:matches!(frequency,Frequency::Conditional(_))},
             Destruction::Part {noun,frequency:Frequency::Always,..} => Claim::ItsDropped {noun},
             Destruction::Part {noun,frequency:Frequency::Conditional(_),..} => Claim::DroppedIfThere {noun},
-            Destruction::Old {of,noun,frequency} => Claim::OldDropped {of,noun,conditional:matches!(frequency,Frequency::Conditional(_))},
         },
         Event::Address {pointer,target} => Claim::RawPointer {what:pointer,to:target},
         Event::UntilDrop {loan,holder,line} => Claim::UntilDrop {loan,holder,line},

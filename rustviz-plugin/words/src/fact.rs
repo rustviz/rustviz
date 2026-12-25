@@ -173,9 +173,13 @@ impl Serialize for Frequency {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Destruction {
     Old { of:Name, noun:TypeName, frequency:Frequency },
-    /// A member with its own timeline is destroyed at its owner's
-    /// scope boundary. It has no scope of its own.
-    Part { of:Name, noun:TypeName, frequency:Frequency },
+    /// A member is destroyed at its owner's scope boundary. On the
+    /// owner's timeline the field can be named explicitly.
+    Part {
+        of:Name, noun:TypeName, frequency:Frequency,
+        #[serde(skip_serializing_if="std::ops::Not::not")]
+        named:bool,
+    },
 }
 
 /// The subject of a scope is always a whole binding or temporary.

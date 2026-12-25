@@ -268,6 +268,7 @@ impl Mark {
                     (lo, 0, Reverse(lo)),
                 Event::End { .. } | Event::Transfer(Passage::Back { .. }) => (hi, 1, Reverse(lo)),
                 Event::Leaves { .. } => (hi, 2, Reverse(lo)),
+                Event::Destruction(Destruction::Part { named:true, .. }) => (hi, 3, Reverse(lo)),
                 _ => (hi, 0, Reverse(lo)),
             }
         });

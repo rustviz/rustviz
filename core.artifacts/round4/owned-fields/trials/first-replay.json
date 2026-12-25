@@ -1,0 +1,93 @@
+{
+ "programs": 98,
+ "counts": {
+  "rejected alterations": 705,
+  "named occurrences": 141,
+  "distinct fields on dots": 141,
+  "one field": 125,
+  "several fields": 8,
+  "conditional": 24
+ },
+ "errors": [
+  [
+   "edition2024__progen_1906_2711_42_oracle_borrowed",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "edition2024__progen_1906_2711_44_oracle_usable",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "inline__partial_rails_partial_exit_before_try_refill",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "known_bugs__1595_struct_arm_parts_moved",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 115, in check",
+    "    assert all(q != field for q, _ in columns[b])",
+    "           ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "known_bugs__1653_or_pattern_unreachable",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "known_bugs__1711_struct_inner_moves",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "known_bugs__1761_try_field_and_whole_assignment",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "try_partial_move_1184",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 143, in check",
+    "    assert shapes[mid] != \"Never\"",
+    "           ^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ]
+ ]
+}

@@ -1,0 +1,38 @@
+{
+ "programs": 100,
+ "counts": {
+  "enclosing move path": 141,
+  "rejected alterations": 835,
+  "named occurrences": 167,
+  "distinct fields on dots": 167,
+  "one field": 149,
+  "several fields": 9,
+  "exit tick": 7,
+  "replacement-only column": 1,
+  "conditional": 28,
+  "difference on ordinary edges": 26,
+  "exact move path": 26
+ },
+ "errors": [
+  [
+   "rtfix1_rt05_match_at_ref_and_guard",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 223, in check",
+    "    assert \"goes out of scope.\" in lines[0][\"text\"]",
+    "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ],
+  [
+   "shapes__v13_s39_big150",
+   [
+    "  File \"/home/cyrus/.local/share/stevedore/worktrees-20261222/j9432-g1/core.artifacts/tools/field_names.py\", line 223, in check",
+    "    assert \"goes out of scope.\" in lines[0][\"text\"]",
+    "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "AssertionError"
+   ],
+   ""
+  ]
+ ]
+}

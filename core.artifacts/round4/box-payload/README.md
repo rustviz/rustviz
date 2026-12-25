@@ -69,7 +69,7 @@ An [early return](fields/part-5.png) still has its own branch. In [one trial](tr
 
 In `inline/drop_order_partial_or_whole_move_keeps_the_payload_guard` the pattern has an imaginary edge from block 2 to 1. The replay requires both checked outcomes there. It also proves opposite outcomes on ordinary paths, through 0, 1, 4, 9, 3, 12 with the field present and 0, 2, 5, 6, 7, 12 with the field gone.
 
-[Two siblings of the same type](fields/part-4.png) still need attention. The only written field is `chest.1`. Two distinct String drops reach the owner at blocks 0 and 10. Both have their own cause. Their identical wording appears once. The reader cannot tell how many Strings remain from the sentence alone. In note 126, the coordinator confirmed that kind 15 can name these fields directly.
+[Two siblings of the same type](fields/part-4.png) exposed one more issue, resolved [in the next change](../owned-fields/README.md). The only written field is `chest.1`. Two distinct String drops reach the owner at blocks 0 and 10. Both have their own cause. Their identical wording appears once. The reader cannot tell how many Strings remain from the sentence alone. In note 126, the coordinator confirmed that kind 15 can name these fields directly.
 
 ### All changes to the main drawings
 
@@ -88,3 +88,5 @@ The [original reverse count](fields/drop-census.json) falls by 60 to 13,096 of 1
 [Neighbour findings](fields/neighbours.json) stay identical at 583 main and 13 extra. The neighbour reader leaves 117,007 main tooltip fragments unparsed, 52 fewer, with one more distinct fragment. The browser checked [10,075 hover groups](fields/focus.browser.json) and [398 on controls](fields/examples.browser.json) with no mismatch. All 332 active unit tests passed with three ignored. Clippy's iteration checks and the full and empty Box drawing regression passed.
 
 The two damage tests passed. [The independent drawing readers](fields/geometry.json) still exit with findings. The 122 focused pages had 2,198 drawing findings before and after. The route reader went from 932 to 929. It lost three objections to filled triangles and added none. The controls kept 31 and 22 findings. The readers detected all 519 drawing and 80 route alterations on each side.
+
+The [following comparison](../owned-fields/README.md) gives each surviving unmentioned field its own name on the owner dot, including both fields of `chest`.

@@ -1,0 +1,150 @@
+{
+ "all Drop": [
+  527,
+  60
+ ],
+ "normal Drop": [
+  271,
+  59
+ ],
+ "unwind Drop": [
+  256,
+  55
+ ],
+ "said": [
+  236,
+  57
+ ],
+ "rejected empty claim": [
+  236,
+  57
+ ],
+ "rejected empty hover": [
+  236,
+  57
+ ],
+ "rejected other place": [
+  236,
+  57
+ ],
+ "place argument": [
+  82,
+  20
+ ],
+ "said / argument": [
+  81,
+  20
+ ],
+ "place local": [
+  79,
+  39
+ ],
+ "said / local": [
+  75,
+  39
+ ],
+ "place projection": [
+  55,
+  14
+ ],
+ "said / projection": [
+  32,
+  10
+ ],
+ "place temporary": [
+  32,
+  13
+ ],
+ "said / temporary": [
+  29,
+  13
+ ],
+ "place environment": [
+  24,
+  2
+ ],
+ "said / environment": [
+  19,
+  2
+ ],
+ "conditional part without column": [
+  13,
+  2
+ ],
+ "hidden conditional part": [
+  13,
+  2
+ ],
+ "hidden conditional part / projection": [
+  13,
+  2
+ ],
+ "mark without explanation": [
+  10,
+  7
+ ],
+ "mark without explanation / projection": [
+  7,
+  5
+ ],
+ "missing mark": [
+  7,
+  1
+ ],
+ "missing mark / environment": [
+  5,
+  1
+ ],
+ "hidden Desugaring(ForLoop)": [
+  3,
+  1
+ ],
+ "hidden Desugaring(ForLoop) / local": [
+  3,
+  1
+ ],
+ "all Box": [
+  3,
+  1
+ ],
+ "unwind Box": [
+  2,
+  1
+ ],
+ "some entrances only": [
+  2,
+  2
+ ],
+ "missing mark / projection": [
+  2,
+  1
+ ],
+ "mark without explanation / temporary": [
+  2,
+  2
+ ],
+ "hidden Desugaring(Await)": [
+  1,
+  1
+ ],
+ "hidden Desugaring(Await) / local": [
+  1,
+  1
+ ],
+ "normal Box": [
+  1,
+  1
+ ],
+ "some entrances only / temporary": [
+  1,
+  1
+ ],
+ "mark without explanation / argument": [
+  1,
+  1
+ ],
+ "some entrances only / projection": [
+  1,
+  1
+ ]
+}

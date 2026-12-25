@@ -1,0 +1,18 @@
+{
+ "programs": 106,
+ "counts": {
+  "enclosing move path": 148,
+  "rejected alterations": 870,
+  "named occurrences": 174,
+  "distinct fields on dots": 174,
+  "one field": 156,
+  "several fields": 9,
+  "exit tick": 7,
+  "replacement-only column": 1,
+  "conditional": 29,
+  "difference on ordinary edges": 26,
+  "exact move path": 26,
+  "earlier acquisition": 2
+ },
+ "errors": []
+}

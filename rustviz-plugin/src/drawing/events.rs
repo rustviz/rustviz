@@ -426,7 +426,8 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};
             let mut e=Entry::new(Key::Member(id),c.at,column);
             let ty=if column==s {noun(&t.vars[s])} else {t.vars[s].ty.spelling.clone()};
-            e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency}));
+            let named=column!=s && t.vars[s].named_field();
+            e.event(t,Event::Destruction(Disposal::Part {of:name(t,s),noun:ty,frequency,named}));
             entries.push(e);
         }
     }

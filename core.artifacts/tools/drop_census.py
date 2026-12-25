@@ -295,7 +295,17 @@ def drawn(q, source):
                     conditional = (cleanup["frequency"] == "Sometimes" and "intact" not in cleanup
                                    or c["data"]["Event"]["may"])
                     assert (part["frequency"] == "Conditional") == conditional
-                    what = "IfPresent" if conditional else {"Dropped": {"noun": part["noun"]}}
+                    if part.get("named"):
+                        assert cleanup["owner"][0] in m["on"]["Column"]["places"]
+                        assert field not in m["on"]["Column"]["places"]
+                        assert part["of"]["text"] and part["noun"]
+                        # A member on the owner's dot uses the same
+                        # explicit place wording as a replaced value.
+                        # Keep the member checks and require both the
+                        # name and its exact source bullet below.
+                        what = {"Old": part}
+                    else:
+                        what = "IfPresent" if conditional else {"Dropped": {"noun": part["noun"]}}
                 claims = q["claims"].get(mid, [])
                 text = html.unescape(tag.get("data-tooltip-text", ""))
                 if member and c["fact"] in group.get("omitted", []):

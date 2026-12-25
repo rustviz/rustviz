@@ -1,0 +1,2 @@
+{'file': 'or_pattern_join_review.rs', 'marker': 'temporary_parent', 'probe': 't.1.1', 'expected': 'E0382', 'span': [1093, 1116], 'errors': [['E0425', 'cannot find value `t` in this scope', [[True, 1110, 1111, None]]]], 'agreed': False}
+{'file': 'or_pattern_join_review.rs', 'marker': 'temporary_parent', 'probe': 't.2.1', 'expected': 'E0382', 'span': [1093, 1116], 'errors': [['E0425', 'cannot find value `t` in this scope', [[True, 1110, 1111, None]]]], 'agreed': False}

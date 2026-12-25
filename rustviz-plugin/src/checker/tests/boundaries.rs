@@ -2285,7 +2285,7 @@ fn an_unmentioned_part_drops_on_its_parent() {
         assert!(cols.iter().all(|c|t.vars[c.slot].label!="t.1"));
         let col=cols.iter().find(|c|c.slot==owner).unwrap();
         let words=col.dots.iter().map(|d|d.text().words()).collect::<Vec<_>>();
-        assert!(words.iter().any(|w|w=="t goes out of scope. The Vec<i32> it owns is dropped here."),"{words:?}");
+        assert!(words.iter().any(|w|w=="t goes out of scope. The Vec<i32> that t.1 owned is dropped here."),"{words:?}");
     });
 }
 
@@ -4081,5 +4081,18 @@ fn a_box_cleanup_on_an_early_return_keeps_its_lane_without_a_triangle() {
         };
         assert_eq!(ends("boxed.0"),[Falls::Never,Falls::Always]);
         assert_eq!(ends("boxed.1"),[Falls::Always,Falls::Never]);
+    });
+}
+
+#[test]
+fn drops_on_the_owner_identify_both_unmentioned_fields() {
+    in_body("inline/drop_order_three_boxes_with_two_surviving_fields","take_middle",|t| {
+        let chest=var(t,"chest");
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        assert!(!pic.columns.iter().any(|c|matches!(t.vars[c.slot].label.as_str(),"chest.0"|"chest.2")));
+        assert_eq!(scope_words(t,chest),["chest goes out of scope. The String that chest.0 owned is dropped here. The String that chest.2 owned is dropped here."]);
+    });
+    with("or_pattern_three_places",|t| {
+        assert_eq!(scope_words(t,var(t,"t")),["t goes out of scope. If t.1 still owns a String, that is dropped here. If t.2 still owns a String, that is dropped here."]);
     });
 }

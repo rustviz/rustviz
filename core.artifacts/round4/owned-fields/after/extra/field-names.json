@@ -1,0 +1,12 @@
+{
+ "programs": 4,
+ "counts": {
+  "enclosing move path": 4,
+  "rejected alterations": 20,
+  "named occurrences": 4,
+  "distinct fields on dots": 4,
+  "one field": 4,
+  "conditional": 1
+ },
+ "errors": []
+}

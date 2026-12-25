@@ -1,0 +1,19 @@
+{
+  "counts": {
+    "5.states": 12,
+    "arrow": 16,
+    "branch_line": 6,
+    "branch_line.no-claim": 2,
+    "call": 1,
+    "dot": 47,
+    "fn": 6,
+    "header": 17,
+    "line": 41,
+    "line.no-claim": 10
+  },
+  "problems": {},
+  "programs": 1,
+  "statuses": {
+    "ok": 1
+  }
+}

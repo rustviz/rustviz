@@ -85,6 +85,9 @@ def event(x, may):
         return 'OutOfScope', dict(what=y['what'])
     if name == 'Destruction':
         t, v = one(y)
+        if t == 'Part' and v.get('named'):
+            assert v['of']['place']['projection'] and v['of']['text'] and v['noun']
+            return 'OldDropped', dict(of=v['of'], conditional=v['frequency'] == 'Conditional', noun=v['noun'])
         if t == 'Part':
             return ('DroppedIfThere',only(v, 'noun')) if v['frequency']=='Conditional' else ('ItsDropped',dict(noun=v['noun']))
         if t == 'Old':
