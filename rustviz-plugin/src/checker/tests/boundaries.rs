@@ -2819,6 +2819,11 @@ fn a_borrow_ends_on_a_row_only_if_no_way_leaves_with_it() {
         ("oneline_if_repoint_1188","main",12,"a","The immutable borrow of a may end here."),
         // The guard can fail, and the arm goes on to use the reference.
         ("learner/match_ref_mut_guard","main",5,"","The mutable borrow of the value inside Some may end here."),
+        // Nothing is chosen behind the arm, even on its own row.
+        ("known_bugs/1662_arm_loan_kinds","arms",11,"","r isn’t used on this branch, so the mutable borrow of s ends here."),
+        ("learner/maps_get_or_default_ref","main",10,"","The immutable borrow of scores ends here."),
+        // Another way within the arm keeps it.
+        ("inline/temporary_intervals_another_test_in_the_selected_arm_can_skip_the_copy","write",3,"text","The immutable borrow of text may end here."),
         // The test at the closing brace makes a borrow of its own.
         ("learner/mutex_while_let_temporary","main",11,"queue","The immutable borrow of queue ends here."),
     ] {

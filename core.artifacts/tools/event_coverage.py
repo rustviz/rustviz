@@ -309,8 +309,16 @@ def survivors(w,raw,audit,note):
                 i=r['fact']['End']
                 a=branch(r,nodes[k][1])
                 # Where the arm is still being chosen, others share the row.
-                if a is not None and w['arms'][a]['lane'] is None and any(linked[x]==linked[k] and n<len(w['decisions'])
-                        and a not in w['decisions'][n][1] for x,(n,*_) in enumerate(nodes)):a=None
+                # Code after the arm can share it as well, but no choice.
+                if a is not None and w['arms'][a]['lane'] is None:
+                    todo=[y for q,y in ends if linked[y]==linked[k]
+                          and w['releases'][q['fact']['End']]['loan']==w['releases'][i]['loan']]
+                    above=set()
+                    while todo:
+                        x=todo.pop()
+                        if x in above:continue
+                        above.add(x);todo+=[prev for prev,_,_ in nodes[x][2] if prev is not None]
+                    if any(nodes[x][0]<len(w['decisions']) and a not in w['decisions'][nodes[x][0]][1] for x in above):a=None
                 groups[w['releases'][i]['loan'],linked[k],a].append((r,i,k))
             for (loan,part,lane),releases in groups.items():
                 alive=lambda e:e<len(edges) and loan in active[e]
@@ -318,10 +326,15 @@ def survivors(w,raw,audit,note):
                 # For each visit, may the old loan or a new one be here?
                 here=[]
                 left=set()
+                placed=lambda n:n<len(w['decisions'])
+                within=lambda n,e:lane in (w['decisions'][n][1] if placed(n) else [])+(w['edge_arms'][e] if e is not None and e<len(edges) else [])
                 for k,(n,_,ins,es,_) in enumerate(nodes):
                     has=set()
                     if linked[k]==part:
                         for prev,e,_ in ins:
+                            # The way goes on behind the arm, with the loan.
+                            if lane is not None and prev is not None and alive(e) and placed(n) and within(nodes[prev][0],e) and not within(n,None):
+                                left|=here[prev]
                             if alive(e) or ended.get(k,-1)==e:
                                 has|=here[prev] if prev is not None else {'old'}
                         if n<len(w['locations']):
@@ -332,8 +345,7 @@ def survivors(w,raw,audit,note):
                     ways=[(e,has) for e in es]
                     if n<len(w['locations']):ways+=[(e,has-{'new'}) for e in after[n]-drawn]
                     for e,kinds in ways:
-                        arms=(w['decisions'][n][1] if n<len(w['decisions']) else [])+(w['edge_arms'][e] if e is not None and e<len(edges) else [])
-                        if lane is not None and lane not in arms:continue
+                        if lane is not None and not within(n,e):continue
                         if alive(e) if e is not None else loan in escaping and n not in stopped:left|=kinds
                 possible=any(here[k]&left for _,_,k in releases)
                 note('release with a surviving way' if possible else 'release on every way',[slot,row,loan])
