@@ -1,13 +1,11 @@
 //! What a page says, as facts: the tables of the corpus tests ask for these,
 //! not for sentences. The plugin hands over its claims as data
 //! (`RV_CLAIMS=1`): for each mark the sentences of its text with their kind,
-//! places, lines and conditions. A [`Fact`] is what a table states about
-//! Rust; `holds` is the one place that knows which claims say it. So a
+//! places, lines and conditions (`rustviz-plugin/words/src/claim.rs`, the 24
+//! kinds and 93 wordings of `wordings.md`). A [`Fact`] is what a table states
+//! about Rust; `holds_on` is the one place that knows which claims say it. So a
 //! sentence can be reworded, or two claims become one, without a change to a
 //! table.
-//!
-//! A text is quoted only where the wording itself was decided
-//! (maintainer-tools, docs/rustviz3/tooltip-style.md).
 
 use serde_json::Value;
 
@@ -35,7 +33,7 @@ pub enum Fact {
     Copies(&'static str, &'static str),
     /// It gets a value here.
     Gets(&'static str),
-    /// It is dropped here, on every way or on those of the condition.
+    /// It is dropped here, on every way or on those of a fixed introduction.
     Drops(&'static str),
     /// It is dropped if it still has a value, or on some ways only.
     MayDrop(&'static str),
@@ -47,54 +45,51 @@ pub enum Fact {
     Gone(&'static str),
     /// It moved out on some of the ways here.
     MayBeGone(&'static str),
-    /// The rest can still be used.
-    StillUsable(&'static str),
     /// (At the variable's name.) Its type is `Copy`: assigning it copies it.
     CopyType(&'static str),
-    /// Its type isn't `Copy`: assigning it to another variable moves it.
+    /// Its type isn't `Copy`: assigning or passing it moves (or reborrows) it.
     MoveType(&'static str),
     /// Its type isn't `Copy`, and it can't move out of what it is a part of.
     CantMoveOut(&'static str),
-    /// It must be `mut`, and this is the first line that needs it (0: any line).
-    MustBeMut(&'static str, usize),
     /// Its `let`, pattern or parameter has no `mut`.
     NotMut(&'static str),
     /// It has no `mut`, and holds a mutable reference.
     HoldsMutRef(&'static str),
     /// It has a text at all.
     Anything,
-    /// The fact holds on some of the ways here, and the text names them.
+    /// The fact holds on some of the ways here ("may" or a fixed introduction).
     Sometimes(&'static Fact),
-    /// The fact holds on the ways this piece of source names.
-    On(&'static str, &'static Fact),
 }
 pub use Fact::*;
 
-/// One sentence of a mark.
-struct Said<'a> { when: Vec<&'a str>, kind: &'a str, of: &'a Value, /** What holds from this line on. */ from: bool }
+/// One sentence of a mark (unpacked from `words::Caption`'s wire JSON).
+struct Said<'a> {
+    /// Fixed introduction (`When ? succeeds`, `When ? returns early`, `On each pass`, `After the last pass`).
+    when: Option<&'a str>,
+    /// True when the sentence or its claim carries `"may": true`.
+    may: bool,
+    kind: &'a str,
+    of: &'a Value,
+}
 
 fn said<'a>(sentences: &'a Value) -> Vec<Said<'a>> {
-    fn open<'a>(claim: &'a Value, when: Vec<&'a str>, from: bool, out: &mut Vec<Said<'a>>) {
+    fn open<'a>(claim: &'a Value, when: Option<&'a str>, may: bool, out: &mut Vec<Said<'a>>) {
         let (kind, of) = match claim {
             Value::String(s) => (s.as_str(), &Value::Null),
             Value::Object(o) => { let (k, v) = o.iter().next().expect("a claim has a kind"); (k.as_str(), v) }
             _ => return,
         };
-        // ("x may move to y": the same claim, on some of the ways.)
-        if kind == "May" { let mut when = when; when.push("may"); return open(of, when, from, out); }
-        // (Two forms hold another claim.)
-        if let Some(inner) = of.get("claim") {
-            let mut when = when;
-            when.extend(of.get("when").and_then(Value::as_str));
-            return open(inner, when, from || kind == "FromLine", out);
-        }
-        let mut when = when;
-        when.extend(of.get("when").and_then(Value::as_str));
-        out.push(Said { when, kind, of, from });
+        let may = may || of.get("may").and_then(Value::as_bool) == Some(true);
+        out.push(Said { when, may, kind, of });
     }
     let mut out = vec![];
     for s in sentences.as_array().into_iter().flatten() {
-        open(&s["claim"], s.get("when").and_then(Value::as_str).into_iter().collect(), false, &mut out);
+        let when = s.get("when").and_then(Value::as_str);
+        let may = s.get("may").and_then(Value::as_bool) == Some(true);
+        open(&s["claim"], when, may, &mut out);
+        for extra in s.get("also").and_then(Value::as_array).into_iter().flatten() {
+            open(extra, when, may, &mut out);
+        }
     }
     out
 }
@@ -104,9 +99,20 @@ fn names(v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(o) if o.contains_key("text") => {
             let text = o["text"].as_str().unwrap_or("");
-            // ("the value inside Some": the words don't say whose, the data does: some part of it.)
+            let is_deref_proj = o.get("place")
+                .and_then(|p| p.get("projection"))
+                .and_then(Value::as_array)
+                .is_some_and(|p| p.first() == Some(&Value::String("deref".into())));
+            // ("the value inside Some": the words don't say whose, the data does: some part of it;
+            //  "the value inside b" with projection ["deref"] is `*b` of a Box.)
             match o.get("var").and_then(Value::as_str) {
-                Some(var) if text.contains(" inside ") => if !text.contains(" points to") && !text.contains(" behind ") { out.push(format!("{var}.?")) },
+                Some(var) if text.contains(" inside ") && !text.contains(" points to") && !text.contains(" behind ") => {
+                    if is_deref_proj && o["place"]["projection"].as_array().is_some_and(|p| p.len() == 1) {
+                        out.push(format!("*{var}"));
+                    } else {
+                        out.push(format!("{var}.?"));
+                    }
+                }
                 _ => out.push(text.to_owned()),
             }
         }
@@ -116,40 +122,103 @@ fn names(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// Whether a claim's name means this place: `s from L3` is `s`, and what is
-/// said of `the value inside s` is said of a part of `s`.
-fn is(name: &str, place: &str) -> bool {
-    let bare = |n: &str| {
-        // (`x₂` is the second `x` of the page; the text calls it `x from L4`. The mark says which.)
-        // (`the field 0 of the value inside p`, `an element of v`: a part of the last name.)
-        // (`the Vec behind v`, `what v points to`, `the String in b`: `*v`, `*b`.)
-        let n = [" behind ", " in "].iter().find_map(|w| n.strip_prefix("the ").and_then(|n| n.split_once(w)).map(|x| x.1)).unwrap_or(n);
-        let n = n.strip_prefix("what ").and_then(|n| n.strip_suffix(" points to").or(n.strip_suffix(" holds"))).unwrap_or(n);
-        let n = n.split(" from L").next().unwrap_or(n).trim_end_matches(|c| ('₀'..='₉').contains(&c));
-        n.rsplit(" of ").next().unwrap_or(n).trim_start_matches("the value inside ").trim_start_matches("the ").to_owned()
-    };
-    let (name, place) = (bare(&name.replace('’', "'")), bare(place));
-    if let Some(root) = name.strip_suffix(".?") { return place.trim_start_matches('*').split(['.', '[']).next() == Some(root); }
-    place.is_empty() || name == place || name.trim_start_matches('*') == place.trim_start_matches('*')
+/// Parse a claim name into `(is_deref, is_elem, bare_place)`.
+fn parse_name(raw: &str) -> (bool, bool, String) {
+    let owned = raw.replace('’', "'");
+    let mut s = owned.trim();
+    let mut deref = false;
+    let mut elem = false;
+    loop {
+        let prev = s;
+        if let Some(rest) = s.strip_prefix('*') {
+            deref = true;
+            s = rest;
+        }
+        if let Some(inner) = s
+            .strip_prefix("what ").or_else(|| s.strip_prefix("What "))
+            .and_then(|s| {
+                s.strip_suffix(" transitively points to")
+                    .or_else(|| s.strip_suffix(" points to"))
+                    .or_else(|| s.strip_suffix(" holds"))
+            })
+        {
+            deref = true;
+            s = inner;
+        }
+        if let Some(after) = [" behind ", " in "]
+            .iter()
+            .find_map(|w| s.strip_prefix("the ").or_else(|| s.strip_prefix("The ")).and_then(|s| s.split_once(w)).map(|x| x.1))
+        {
+            deref = true;
+            s = after;
+        }
+        for prefix in ["an element of ", "An element of ", "a slice of ", "A slice of "] {
+            if let Some(rest) = s.strip_prefix(prefix) {
+                elem = true;
+                s = rest;
+            }
+        }
+        for prefix in ["the value inside ", "The value inside "] {
+            if let Some(rest) = s.strip_prefix(prefix) {
+                s = rest;
+            }
+        }
+        if let Some((before, after)) = s.rsplit_once(" of ") {
+            if before.contains("element") || before.contains("slice") {
+                elem = true;
+            }
+            s = after;
+        }
+        if s == prev { break; }
+    }
+    let s = s.split(" from L").next().unwrap_or(s).trim_end_matches(|c| ('₀'..='₉').contains(&c));
+    let s = s.strip_prefix("the ").unwrap_or(s);
+    (deref, elem, s.to_owned())
 }
 
+/// Whether a claim's name means this place.
+/// When `allow_elem` is false, `"an element of v"` does not match `"v"` (e.g. copying `v[0]` doesn't copy `v`).
+/// When `name` is behind a reference (`what r points to`), it only matches a `*` place (e.g. `*r`, `**b`), never `r` itself.
+fn is_match(name: &str, place: &str, allow_elem: bool) -> bool {
+    if place.is_empty() { return true; }
+    let (n_deref, n_elem, n_bare) = parse_name(name);
+    let (p_deref, p_elem, p_bare) = parse_name(place);
+    if let Some(root) = n_bare.strip_suffix(".?") {
+        return n_deref == p_deref && p_bare.split(['.', '[']).next() == Some(root);
+    }
+    if n_deref != p_deref { return false; }
+    if n_elem && !p_elem && !allow_elem { return false; }
+    n_bare == p_bare
+}
+
+fn is(name: &str, place: &str) -> bool { is_match(name, place, false) }
+fn is_or_elem(name: &str, place: &str) -> bool { is_match(name, place, true) }
+
 impl Said<'_> {
-    /// One of the names in this field.
     fn has(&self, field: &str, place: &str) -> bool {
         let mut all = vec![];
         names(&self.of[field], &mut all);
         all.iter().any(|n| is(n, place)) || place.is_empty() && !self.of[field].is_null()
     }
+    fn has_or_elem(&self, field: &str, place: &str) -> bool {
+        let mut all = vec![];
+        names(&self.of[field], &mut all);
+        all.iter().any(|n| is_or_elem(n, place)) || place.is_empty() && !self.of[field].is_null()
+    }
     fn how(&self, how: How) -> bool {
         match how { Either => true, Shared => self.of["how"] == "Shared", Mutable => self.of["how"] == "Mutable" }
+    }
+    fn how_val(v: &Value, how: How) -> bool {
+        match how { Either => true, Shared => v == "Shared", Mutable => v == "Mutable" }
     }
     /// The part of a sum type: `{"to": {"Place": …}}` or `{"to": "Caller"}`.
     fn variant(&self, field: &str) -> &str {
         match &self.of[field] { Value::String(s) => s, Value::Object(o) => o.keys().next().map_or("", String::as_str), _ => "" }
     }
-    /// Where something goes: a place, a function, or the caller.
-    fn goes(&self, to: &str) -> bool {
-        // (Without the variable the data adds to a name.)
+    /// Where something goes: a place, a function, a closure/async block, or the caller.
+    /// When the mark is an arrow to `to_col`, `To::New` ("the new array/User") and
+    /// `To::Capture` ("the closure"/"the async block") name that arrow's destination.
+    fn goes(&self, to: &str, to_col: Option<&str>) -> bool {
         fn plain(v: &Value) -> Value {
             match v {
                 Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| *k != "var").map(|(k, v)| (k.clone(), plain(v))).collect()),
@@ -157,186 +226,283 @@ impl Said<'_> {
                 v => v.clone(),
             }
         }
+        if to.is_empty() { return true; }
+        if self.has("to", to) { return true; }
         let text = plain(&self.of["to"]).to_string();
-        to.is_empty() || self.has("to", to) || to == "drop" && matches!(self.variant("to"), "Drop" | "DropHere") || text.contains(&format!("\"{to}\"")) || to == "caller" && (matches!(self.variant("to"), "New" | "Out") || self.kind == "CopiedIntoNew" || self.variant("to").ends_with("Caller") || self.kind.contains("ToCaller"))
+        if to == "drop" && self.of["to"]["Into"] == "drop" { return true; }
+        if text.contains(&format!("\"{to}\"")) { return true; }
+        if to == "caller" && (self.variant("to") == "Caller" || self.of["to_caller"] == true || self.kind == "CopiedIntoNew") {
+            return true;
+        }
+        if let Some(dest) = to_col {
+            if is(dest, to) && (self.variant("to") == "New"
+                || matches!(self.of["to"]["Into"].as_str(), Some("the closure" | "the async block"))
+                || self.kind == "CopiedIntoNew")
+            {
+                return true;
+            }
+        }
+        false
     }
+    /// Whether this sentence is qualified ("may" or a fixed introduction).
+    fn qualified(&self) -> bool { self.may || self.when.is_some() }
 }
 
-/// Whether a mark's sentences say it.
-pub fn holds(sentences: &Value, fact: &Fact) -> bool {
+/// Whether a mark's sentences say `fact` (without knowing the mark's column).
+pub fn holds(sentences: &Value, fact: &Fact) -> bool { holds_on(None, None, sentences, fact) }
+
+/// Whether a mark on column `col` (and arrow destination `to_col`, if any) states `fact`.
+pub fn holds_on(col: Option<&str>, to_col: Option<&str>, sentences: &Value, fact: &Fact) -> bool {
     let all = said(sentences);
-    if let On(cond, inner) = fact {
-        // (Behind a guard, and where ways have met again, the text says "may" and no condition.)
-        let on: Vec<&Said> = all.iter().filter(|s| s.when.iter().any(|w| *w == "may" || w.starts_with("In this arm") || w.replace('’', "'").contains(cond))).collect();
-        return any(&on, inner) || perhaps(&all, inner);
+    if let Sometimes(inner) = fact {
+        let qual: Vec<&Said> = all.iter().filter(|s| s.qualified()).collect();
+        return any(col, to_col, &qual, inner, true) || perhaps(col, to_col, &all, inner);
     }
-    if let Sometimes(inner) = fact { return any(&all.iter().filter(|s| !s.when.is_empty()).collect::<Vec<_>>(), inner) || perhaps(&all, inner); }
-    any(&all.iter().collect::<Vec<_>>(), fact)
+    any(col, to_col, &all.iter().collect::<Vec<_>>(), fact, false)
 }
 
-/// The claims that say "may" themselves.
-fn perhaps(all: &[Said], fact: &Fact) -> bool {
+/// The claims that express "may" / conditional semantics themselves.
+fn perhaps(col: Option<&str>, to_col: Option<&str>, all: &[Said], fact: &Fact) -> bool {
     let all: Vec<&Said> = all.iter().collect();
     match *fact {
-        Drops(x) => any(&all, &MayDrop(x)),
-        Ends(x, how) => all.iter().any(|s| s.kind == "MayEnd" && s.has("of", x) && s.how(how)),
-        NoUse(x) => any(&all, &MayBeGone(x)),
+        Drops(x) => any(col, to_col, &all, &MayDrop(x), false),
+        Ends(x, how) => all.iter().any(|s| s.kind == "BorrowEnds" && s.may && s.has_or_elem("of", x) && s.how(how)),
+        NoUse(x) => any(col, to_col, &all, &MayBeGone(x), false),
         _ => false,
     }
 }
 
-fn any(all: &[&Said], fact: &Fact) -> bool {
-    // A sentence without a name goes on about the one before it.
-    // ("You can't use s here.", and nobody has borrowed it: it moved, or may have, or has no value yet.)
-    let gone = |s: &Said, x: &str| s.kind == "Restricted" && s.variant("limits") == "NoUse" && s.has("what", x) && !all.iter().any(|b| b.kind == "Borrowed");
-    let about = |i: usize, x: &str| all[..=i].iter().rev().find_map(|s| ["what", "whole"].iter().find(|f| !s.of[**f].is_null()).map(|f| s.has(f, x))).unwrap_or(false);
+/// For drop/scope consequences without their own `what` (`ItsDropped`, `DroppedIfThere`, `ItMovedOut`):
+/// determine if the consequence at index `i` is about `x`.
+/// On a part column (e.g. `user1.email`), `OutOfScope` names the whole local (`user1`),
+/// while `ItsDropped` on that dot drops the part (`user1.email`), not the whole.
+fn drop_about(col: Option<&str>, all: &[&Said], i: usize, x: &str) -> bool {
+    if x.is_empty() { return true; }
+    let prior_root = all[..=i].iter().rev().find_map(|s| {
+        if s.kind == "OutOfScope" {
+            let mut v = vec![];
+            names(&s.of["what"], &mut v);
+            v.into_iter().next()
+        } else {
+            None
+        }
+    });
+    if let Some(c) = col {
+        let col_bare = parse_name(c).2;
+        if let Some(root) = &prior_root {
+            let root_bare = parse_name(root).2;
+            if col_bare.starts_with(&format!("{root_bare}.")) || col_bare.starts_with(&format!("{root_bare}[")) {
+                return is(c, x);
+            }
+        } else {
+            return is(c, x);
+        }
+    }
+    if let Some(root) = prior_root {
+        return is(&root, x);
+    }
+    all[..=i].iter().rev().find_map(|s| {
+        ["what", "whole"].iter().find(|f| !s.of[**f].is_null()).map(|f| s.has(f, x))
+    }).unwrap_or(false)
+}
+
+fn any(col: Option<&str>, to_col: Option<&str>, all: &[&Said], fact: &Fact, in_sometimes: bool) -> bool {
+    // HoldsMutRef requires BOTH PassingMutable (it is a &mut) AND NotMut (it has no `mut`).
+    if let HoldsMutRef(x) = *fact {
+        return all.iter().any(|s| s.kind == "PassingMutable" && s.has("what", x))
+            && all.iter().any(|s| s.kind == "NotMut" && s.has("what", x));
+    }
     all.iter().enumerate().any(|(i, s)| match *fact {
         Ends(x, how) => match s.kind {
-            "BorrowEnds" => s.has("of", x) && s.how(how),
-            "NotBorrowedAfter" | "MayEnd" => s.has("of", x),
-            // ("value and rest borrow list. Neither is used after this line, so both borrows end here.")
-            "AllEnd" => i > 0 && all[i - 1].kind == "BorrowMade" && all[i - 1].has("what", x) && all[i - 1].how(how),
-            // (Made and over on one line.)
-            "BorrowMade" => s.has("what", x) && s.how(how) && matches!(s.variant("then"), "OnlyHere" | "ForLoop" | "ResultKeeps" | "ResultOver"),
-            // (Its line says from here on what an owner can do again.)
-            "Holds" | "IsReference" | "Is" | "IsBorrowing" | "HoldsBorrowing" | "NotUsedAnyMore" => s.from && s.has("what", x),
-            // (The value that held it ends, and with it the reference itself.)
-            "NotUsedAfter" => x.starts_with('*') && s.has("what", x),
+            "BorrowEnds" => s.has_or_elem("of", x) && s.how(how),
+            "BorrowMade" => s.has_or_elem("what", x) && s.how(how) && s.variant("then") == "OnlyHere",
             _ => false,
         },
         Borrows(x, how) => match s.kind {
-            "BorrowMade" | "LoopKeeps" | "ForResult" | "ResultBorrows" | "ResultInto" | "ClosureBorrows" => s.has("what", x) && s.how(how),
-            "ArmGets" => s.has("what", x),
-            "CallerGetsFrom" => s.has("from", x),
-            "CallerGetsRef" => s.has("to", x),
-            "ItBorrows" => s.has("borrows", x) || s.has("what", x),
-            "HolderBorrows" | "StillBorrows" | "IsBorrowing" | "HoldsBorrowing" => s.has("borrows", x),
-            "HoldsClosure" => s.has("catches", x),
-            "ItCatches" | "KeepsBorrowed" | "StaysBorrowed" => s.has("what", x),
+            "BorrowMade" | "Reserved" | "UntilDrop" => s.has_or_elem("what", x) && s.how(how),
+            "GetsNew" => s.of["supply"].get("Reference").is_some_and(|r| {
+                let mut ns = vec![];
+                names(&r["lenders"], &mut ns);
+                Said::how_val(&r["how"], how) && (x.is_empty() || ns.iter().any(|n| is_or_elem(n, x)))
+            }),
+            "Capture" => s.of["mode"].get("Reference").is_some_and(|h| Said::how_val(h, how) && s.has_or_elem("place", x)),
+            "IsBorrowing" => matches!(how, Either) && s.has_or_elem("borrows", x),
+            "Signature" => matches!(how, Either) && s.has_or_elem("inputs", x),
             _ => false,
         },
-        Lent(x, how) => s.kind == "Borrowed" && s.has("what", x) && s.how(how) || s.kind == "Restricted" && s.has("what", x) && matches!(how, Either),
+        Lent(x, how) => match s.kind {
+            "Borrowed" | "Reserved" | "UntilDrop" => s.has_or_elem("what", x) && s.how(how),
+            _ => false,
+        },
         NoUse(x) => match s.kind {
-            "Restricted" => s.has("what", x) && s.variant("limits") == "NoUse" || s.has("limits", x) && s.variant("limits") == "NoUse",
-            "MovedOut" => s.has("what", x) || s.has("whole", x),
-            "CantUseAfter" | "CantUse" | "MayLack" | "NoValue" | "DeadCodeCounts" | "Barred" | "NotInScope" => s.has("what", x),
-            "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
-            // (What a move means for its source, or for the whole it is a part of.)
-            "Moves" => s.has("what", x) || { let mut all = vec![]; names(&s.of["what"], &mut all); all.iter().any(|n| n.starts_with(&format!("{x}."))) },
+            "Borrowed" => s.has_or_elem("what", x) && s.how(Mutable),
+            "MovedOut" => s.has_or_elem("what", x) || s.has("whole", x),
+            "NoValue" => s.has("what", x),
+            "Moves" => s.has("what", x) || {
+                let mut ns = vec![];
+                names(&s.of["what"], &mut ns);
+                ns.iter().any(|n| n.starts_with(&format!("{x}.")))
+            },
+            "Capture" => s.of["mode"].get("Value").is_some_and(|v| v == "Move") && s.has("place", x),
             _ => false,
         },
         NoChange(x) => match s.kind {
-            "Restricted" => s.has("what", x) || s.has("limits", x),
-            "NotMut" => s.has("what", x),
-            "OnlyReads" => about(i, x),
+            "Borrowed" | "NotMut" | "Guard" => s.has_or_elem("what", x),
+            "Declared" => (s.variant("rule") == "ImmutableReference" && (s.has("what", x) || s.has("rule", x)))
+                || (s.variant("rule") == "AlreadyAssigned" && s.has("what", x)),
             _ => false,
         },
         Moves(x, to) => match s.kind {
-            // (`pair[0]`: a part of pair without a column of its own.)
-            "Moves" => (s.has("what", x) || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && w.starts_with(&format!("{x}[")))) && s.goes(to),
-            // (A field into its new struct, a value into a pattern's variable: told on the side that gets it.)
-            "OwnsNow" => x.is_empty() || s.has("who", to) && !to.is_empty(),
-            "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == false,
-            "GoesAlong" => (s.has("what", x) || s.has("from", x)) && (to.is_empty() || s.has("whole", to)) && s.of["copied"] == false,
-            "GoesWithIt" | "PartMoves" => s.has("what", x),
-            // (The variable that gets it says from whom.)
-            "Gets" => s.of["copied"] == false && s.has("from", x) && (to.is_empty() || s.has("what", to)),
-            "ClosureDoes" => s.has("what", x) && to.is_empty() && matches!(s.variant("does"), "Moves" | "Returns"),
-            "Arrives" => s.of["copied"] == false && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
-            "NextMoves" => x.is_empty() && s.goes(to),
+            "Moves" => (s.has("what", x) || (!to.is_empty() && s.has_or_elem("what", x))
+                || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && w.starts_with(&format!("{x}["))))
+                && s.goes(to, to_col),
+            "Capture" => s.of["mode"].get("Value").is_some_and(|v| v == "Move")
+                && s.has("place", x) && (to.is_empty() || s.has("by", to)),
             _ => false,
         },
         Copies(x, to) => match s.kind {
-            // (`v[1]`: an element of v.)
-            "CopiedTo" | "CopiedToCaller" | "CopiedToCallerBorrowed" | "CopiedIntoNew" | "CopiedIntoClosure" => (s.has("what", x) || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && !to.is_empty() && w.starts_with(&format!("{x}[")))) && s.goes(to),
-            "Reads" => s.has("what", x),
-            "Gets" => s.of["copied"] == true && s.has("from", x) && (to.is_empty() || s.has("what", to)),
-            // ("longest now points to the same text as *word".)
-            "SameReference" => s.has("like", x) && (to.is_empty() || s.has("who", to)),
-            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "OnlyReads" | "Borrows"),
-            "Goes" => s.has("what", x) && s.goes(to) && s.of["copied"] == true,
-            "Arrives" => s.of["copied"] == true && s.goes(to) && s.of["inside"].as_str().is_some_and(|n| is(n, x)),
-            "CopiedFromInside" => s.has("of", x) && s.goes(to),
+            "CopiedTo" | "CopiedIntoNew" => (s.has("what", x)
+                || (!to.is_empty() && s.has_or_elem("what", x))
+                || s.of["what"]["text"].as_str().is_some_and(|w| !x.is_empty() && !to.is_empty() && w.starts_with(&format!("{x}["))))
+                && s.goes(to, to_col),
+            "Reads" => to.is_empty() && s.of["discriminant"] != true && s.has("what", x),
+            "Capture" => s.of["mode"].get("Value").is_some_and(|v| v == "Copy")
+                && s.has("place", x) && (to.is_empty() || s.has("by", to)),
             _ => false,
         },
         Gets(x) => match s.kind {
-            "ComesFromOneOf" | "Gets" | "GetsNew" | "GetsNext" | "GetsResult" | "GetsFromResult" | "GetsValueOf" | "GetsAsPart" | "HoldsNow" | "HoldsClosure" | "PointsTo" | "NewReference" | "NextElement" | "OneMore"
-                | "Completed" | "ClosureAt" | "Changes" | "ChangesInside" | "ChangesThrough" => s.has("what", x),
-            // (What the body of a closure does, told on the variable around it.)
-            "ClosureDoes" => s.has("what", x) && matches!(s.variant("does"), "Changes" | "CanChange"),
-            "OwnsNow" | "SameReference" | "HolderBorrows" | "MayComeFrom" | "ArmGets" | "IfMatches" => s.has("who", x),
-            "BorrowMade" => s.has("by", x) || s.has("then", x),
-            "ChangesBehind" => s.has("through", x),
-            "Arrives" | "Passed" | "CopiedTo" | "Goes" | "NextMoves" | "WaitsForLet" | "ResultMovesInto" | "CopiedFromInside" | "Moves" => s.has("to", x),
-            "GoesAlong" => s.has("whole", x) || s.has("what", x),
+            "GetsNew" | "Changes" | "ChangesThrough" | "RawPointer" => s.has("what", x),
+            "CallerGetsThis" => x.is_empty() || x == "caller",
+            "ResultIsTemporary" => x.is_empty() || x.starts_with('('),
+            "Passed" => s.has("to", x),
+            "Moves" => s.of["to"].get("Place").is_some() && s.has("to", x),
+            "CopiedTo" => s.of["into"] != true && s.of["to_caller"] != true && s.has("to", x),
+            "BorrowMade" => (matches!(s.variant("by"), "Holder" | "Closure" | "AsyncBlock") && s.has("by", x))
+                || (s.variant("then") == "For" && s.has("then", x)),
             _ => false,
         },
         Drops(x) => match s.kind {
-            "Moves" => s.has("what", x) && (matches!(s.variant("to"), "Drop" | "DropHere") || s.of["to"]["Into"] == "drop"),
-            // (Behind a reference: that one isn't dropped.)
-            "OldDropped" => about(i, x) && !all[..i].iter().rev().find(|s| !s.of["what"].is_null()).is_some_and(|s| s.of["what"].to_string().contains(" behind ")),
-            "Old" => matches!(s.of.as_str(), Some("Dropped" | "Then" | "Rest" | "Value")) && about(i, x),
-            "RestDropped" => s.has("of", x) || s.has("of", x.split(['.', '[']).next().unwrap_or(x)),
-            // (A new value takes the place of the whole one: the old one is dropped with it.)
-            "GetsAsPart" => s.of["new"] == true && s.has("what", x),
-            // ("p.a moved before, so only the rest of it is dropped here.": every other part of it.)
-            "LeftDropped" => about(i, x) || about(i, x.split(['.', '[']).next().unwrap_or(x)) && !s.has("moved", x) && s.of["moved"].as_array().is_some_and(|m| !m.is_empty()),
-            "ItsDropped" => about(i, x),
-            "PartDropped" => matches!(s.of["left"].as_str(), None | Some("All" | "Rest")) && s.has("what", x),
-            "TemporaryDropped" => x.is_empty() || x.starts_with('('),
-            "Happens" | "BorrowEnds" => s.of.to_string().contains("\"Dropped\"") && { let mut all = vec![]; names(s.of, &mut all); all.iter().any(|n| is(n, x)) },
+            "Moves" => (in_sometimes || !s.may) && s.has("what", x) && s.of["to"]["Into"] == "drop",
+            "OldDropped" => (in_sometimes || !s.may) && s.of["conditional"] != true && s.has("of", x),
+            "ItsDropped" => (in_sometimes || !s.may) && drop_about(col, all, i, x),
             _ => false,
         },
         MayDrop(x) => match s.kind {
-            // (Its scope ends, and it isn't said that anything is dropped: the hollow triangle says perhaps.)
-            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().any(|n| matches!(n.kind, "ItsDropped" | "ItMovedOut")),
-            "DroppedIfThere" | "DroppedIfNeeded" | "LeftDroppedIfAny" | "RestDropped" => about(i, x),
-            "IfScopeEnds" => s.has("what", x),
-            "TemporaryMaybe" | "TemporaryLeft" => x.is_empty() || x.starts_with('('),
-            // (Told with the way it happens on.)
-            "ItsDropped" => !s.when.is_empty() && about(i, x),
-            "PartDropped" => (!s.when.is_empty() || matches!(s.of["left"].as_str(), Some("IfAny" | "RestIfAny"))) && s.has("what", x),
-            "Old" => matches!(s.of.as_str(), Some("IfAny" | "Rest")) && about(i, x),
-            "TemporaryDropped" => !s.of["when"].is_null(),
+            "DroppedIfThere" => drop_about(col, all, i, x),
+            "OldDropped" => (s.of["conditional"] == true || s.qualified()) && s.has("of", x),
+            "ItsDropped" => s.qualified() && drop_about(col, all, i, x),
+            "Moves" => s.qualified() && s.has("what", x) && s.of["to"]["Into"] == "drop",
             _ => false,
         },
         NoDrop(x) => match s.kind {
-            // (Its scope ends, and no sentence behind that says that something is dropped.)
-            "OutOfScope" => s.has("what", x) && !all[i + 1..].iter().take_while(|n| n.kind != "OutOfScope").any(|n| matches!(n.kind, "ItsDropped" | "LeftDropped" | "DroppedIfThere" | "LeftDroppedIfAny")),
-            "PartOutOfScope" | "PartMovedBefore" | "BelongsTo" => s.has("what", x),
-            "ItMovedOut" => about(i, x),
-            "Old" => matches!(s.of.as_str(), Some("HadNone" | "NoNeed" | "WasEmpty")) || s.variant_of("MovedOut") || s.variant_of("PartsMoved"),
+            "OutOfScope" => {
+                let matches_subj = s.has("what", x) || col.is_some_and(|c| {
+                    let cb = parse_name(c).2;
+                    let mut v = vec![];
+                    names(&s.of["what"], &mut v);
+                    v.first().is_some_and(|r| {
+                        let rb = parse_name(r).2;
+                        (cb.starts_with(&format!("{rb}.")) || cb.starts_with(&format!("{rb}["))) && is(c, x)
+                    })
+                });
+                matches_subj && !all[i + 1..].iter().take_while(|n| n.kind != "OutOfScope")
+                    .any(|n| matches!(n.kind, "ItsDropped" | "DroppedIfThere"))
+            }
+            "ItMovedOut" => drop_about(col, all, i, x),
+            "PartMoved" => s.has("what", x),
             _ => false,
         },
-        Scope(x) => matches!(s.kind, "OutOfScope" | "IfScopeEnds" | "PartOutOfScope" | "OnlyThisEnds" | "BelongsTo") && (s.has("what", x) || s.has("drops", x)),
+        Scope(x) => s.kind == "OutOfScope" && s.has("what", x),
         Gone(x) => match s.kind {
-            "MovedOut" => s.of["may"] != true && (s.has("what", x) || s.has("whole", x)),
-            "PartMovedBefore" => s.has("what", x),
-            "LeftDropped" => s.has("moved", x),
-            "PartsMovedOut" => s.has("whole", x) || s.has("parts", x),
-            "MovedBefore" => s.has("moved", x) || about(i, x),
-            "ItMovedOut" => about(i, x),
-            // (On every way something of it is missing, not the same.)
-            "MayLack" => s.of["surely"] == true && s.has("what", x),
-            "Restricted" => gone(s, x),
+            "MovedOut" => !s.may && (s.has("what", x) || s.has("whole", x)),
+            "NoValue" => !s.may && s.has("what", x),
+            "ItMovedOut" => drop_about(col, all, i, x),
+            "PartMoved" => s.has("what", x),
             _ => false,
         },
-        MayBeGone(x) => gone(s, x) || s.kind == "MovedOut" && s.of["may"] == true && (s.has("what", x) || s.has("whole", x)) || s.kind == "MayLack" && (s.has("what", x) || s.has("ways", x)) || matches!(s.kind, "DroppedIfThere" | "LeftDroppedIfAny") && about(i, x),
-        StillUsable(x) => s.kind == "StillUsable" && s.has("what", x),
+        MayBeGone(x) => match s.kind {
+            "MovedOut" => s.may && (s.has("what", x) || s.has("whole", x)),
+            "NoValue" => s.may && s.has("what", x),
+            "DroppedIfThere" => drop_about(col, all, i, x),
+            _ => false,
+        },
         CopyType(x) => s.kind == "Assigning" && s.of["copies"] == true && s.has("what", x),
-        MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "LetMoves") && s.has("what", x),
-        CantMoveOut(x) => s.kind == "StaysIn" && s.has("what", x),
-        MustBeMut(x, line) => s.kind == "MustBeMut" && s.has("what", x) && (line == 0 || s.of["line"] == line),
-        NotMut(x) => matches!(s.kind, "IsntMut" | "OnlyHoldsMut") && s.has("what", x),
-        HoldsMutRef(x) => s.kind == "OnlyHoldsMut" && s.has("what", x),
+        MoveType(x) => (s.kind == "Assigning" && s.of["copies"] == false || s.kind == "PassingMutable") && s.has("what", x),
+        CantMoveOut(x) => s.kind == "Declared"
+            && matches!(s.variant("rule"), "BehindReference" | "ThroughIndex" | "HasDrop")
+            && (s.has("what", x) || s.has("rule", x)),
+        NotMut(x) => s.kind == "NotMut" && s.has("what", x),
+        HoldsMutRef(_) => unreachable!(),
         Anything => true,
-        On(_, inner) | Sometimes(inner) => any(&[*s], inner),
+        Sometimes(inner) => any(col, to_col, &[*s], inner, true),
     })
-}
-
-impl Said<'_> {
-    fn variant_of(&self, name: &str) -> bool { self.of.get(name).is_some() }
 }
 
 /// The kinds of all sentences of a mark.
 pub fn kinds(sentences: &Value) -> Vec<String> { said(sentences).iter().map(|s| s.kind.to_owned()).collect() }
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn deref_and_element_names_stay_distinct_from_owner() {
+        let reborrow = json!([{"claim": {"BorrowMade": {
+            "by": {"Call": "push"}, "what": {"text": "what an element of k points to"},
+            "how": "Mutable", "then": "OnlyHere", "reborrow": true
+        }}}]);
+        assert!(!holds(&reborrow, &Borrows("k", Mutable)));
+        assert!(holds(&reborrow, &Borrows("*k", Mutable)));
+
+        let trans = json!([{"claim": {"BorrowMade": {
+            "by": {"Call": "println!"}, "what": {"text": "what b transitively points to"},
+            "how": "Shared", "then": "OnlyHere", "reborrow": true
+        }}}]);
+        assert!(holds(&trans, &Borrows("**b", Shared)));
+        assert!(!holds(&trans, &Borrows("b", Shared)));
+
+        let copy_elem = json!([{"claim": {"CopiedTo": {
+            "what": {"text": "an element of v"}, "to": {"text": "the caller"},
+            "into": false, "to_caller": true
+        }}}]);
+        assert!(!holds(&copy_elem, &Copies("v", "")));
+        assert!(holds(&copy_elem, &Copies("v", "caller")));
+    }
+
+    #[test]
+    fn holds_mut_ref_requires_both_passing_mutable_and_not_mut() {
+        let mut_binding = json!([{"claim": {"PassingMutable": {"what": {"text": "r"}}}}]);
+        assert!(!holds(&mut_binding, &HoldsMutRef("r")));
+        assert!(holds(&mut_binding, &MoveType("r")));
+
+        let immut_binding = json!([
+            {"claim": {"PassingMutable": {"what": {"text": "r"}}}},
+            {"claim": {"NotMut": {"what": {"text": "r"}}}},
+        ]);
+        assert!(holds(&immut_binding, &HoldsMutRef("r")));
+    }
+
+    #[test]
+    fn part_drop_attributes_to_part_column_not_whole() {
+        let field_drop = json!([
+            {"claim": {"OutOfScope": {"what": {"text": "user1"}}}},
+            {"claim": {"ItsDropped": {"noun": "String"}}},
+        ]);
+        assert!(holds_on(Some("user1.email"), None, &field_drop, &Drops("user1.email")));
+        assert!(!holds_on(Some("user1.email"), None, &field_drop, &Drops("user1")));
+        assert!(!holds_on(Some("user1.email"), None, &field_drop, &Drops("user1.username")));
+        assert!(holds_on(Some("user1"), None, &field_drop, &Drops("user1")));
+    }
+
+    #[test]
+    fn conditional_drop_is_not_unconditional_drops() {
+        let may_drop = json!([
+            {"may": true, "claim": {"OutOfScope": {"what": {"text": "s"}}}},
+            {"may": true, "claim": {"ItsDropped": {"noun": "String"}}},
+        ]);
+        assert!(!holds(&may_drop, &Drops("s")));
+        assert!(holds(&may_drop, &MayDrop("s")));
+        assert!(holds(&may_drop, &Sometimes(&Drops("s"))));
+    }
+}

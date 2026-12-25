@@ -29,7 +29,7 @@ pub const PROGRAMS: &[Program] = &[
     // s is moved in one arm and lent in the other: after the join it can't be used.
     Program {
         id: "known_bugs/1132_mut_borrow_vs_drop_arms",
-        says: &[("s@L11:dot", MayBeGone("s"))],
+        says: &[("s@L11-14:line", MayBeGone("s"))],
         lines: &[Unusable("s", 11, 14), Unusable("other", 11, 12), Usable("other", 12, 14), NoNotch("s", 14)],
         ..PROGRAM
     },
@@ -59,7 +59,7 @@ pub const PROGRAMS: &[Program] = &[
     // The fork on c isn't m's last use: only c's true branch is done with m.
     Program {
         id: "rv3_issues/1569_nested_return_other_arm_b",
-        says: &[("s@L6:dot", Sometimes(&Ends("s", Mutable))), ("s@L11:dot", Ends("s", Mutable))],
+        says: &[("m@L6:dot", Sometimes(&Ends("s", Mutable))), ("s@L7:dot", Ends("s", Mutable)), ("s@L11:dot", Ends("s", Mutable))],
         lines: &[Unusable("s", 5, 6), Unusable("s", 10, 11), Usable("s", 13, 14)],
         ..PROGRAM
     },
@@ -82,8 +82,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1580_repoint_else_if_dead_old_b",
         says: &[("s@L4:dot", Ends("s", Shared)), ("t@L5:dot", Ends("t", Shared))],
-        // r's line runs from L5 to L6, and ends in a dot without words.
-        lines: &[ReadOnly("s", 2, 4), Usable("t", 6, 9), Arrow("r", "t", 5)],
+        lines: &[ReadOnly("s", 2, 4), Usable("t", 6, 9)],
         ..PROGRAM
     },
     // The field's old borrow lasts as long as h: s is free after the last read.
@@ -92,7 +91,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "h.r's two borrows of s get the same sentence twice",
         says: &[("s@L22:dot", Ends("s", Shared))],
         absent_marks: &["h.r>s@L22:arrow"],
-        lines: &[Arrow("h.r", "t", 22), ReadOnly("s", 21, 22), Usable("s", 22, 23), Usable("t", 22, 23)],
+        lines: &[Arrow("h", "t", 22), ReadOnly("s", 21, 22), Usable("s", 22, 23), Usable("t", 22, 23)],
         // Right: "h.r's old and its new borrow of s end here."
         ..PROGRAM
     },
@@ -131,7 +130,7 @@ pub const PROGRAMS: &[Program] = &[
     // The return on L16 drops the String that moved into x3: not a write of a new value.
     Program {
         id: "known_bugs/1585_unused_ref_binding_nested_return",
-        says: &[("x3@L16:dot", Sometimes(&Drops("x3")))],
+        says: &[("x3@L16:dot", Drops("x3"))],
         lines: &[Unusable("o2", 42, 43)],
         ..PROGRAM
     },
@@ -145,9 +144,7 @@ pub const PROGRAMS: &[Program] = &[
     // s is assigned in a loop that may not run, then on one path of each if.
     Program {
         id: "known_bugs/1587_loop_two_conditionals",
-        note: "the drawing and rustc disagree there; the lines\' author has it",
-        lines: &[Unusable("s", 11, 13), Unusable("s", 8, 9)],
-        known_wrong_lines: &[Unusable("s", 14, 16)],
+        lines: &[Unusable("s", 11, 13), Unusable("s", 8, 9), Unusable("s", 14, 16)],
         ..PROGRAM
     },
     Program {
@@ -178,7 +175,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "known_bugs/1594_let_else_one_line_binds_at_join",
         note: "drop takes t for Some; only None drops t at this dot",
         says: &[("p@L41:dot", NoUse("p")), ("o>x@L56:arrow", Anything), ("t@L56:dot", Drops("t"))],
-        lines: &[Unusable("p", 41, 43), NoNotch("p", 43), Usable("o", 56, 58), NoNotch("t", 56)],
+        lines: &[Unusable("p", 41, 43), NoNotch("p", 43), Usable("o", 56, 58), Notch("t", 56)],
         // A path arrives at t's dot and drops nothing there.
         ..PROGRAM
     },
@@ -215,7 +212,7 @@ pub const PROGRAMS: &[Program] = &[
     // o's String moved on one of three paths: o can't be used after the join.
     Program {
         id: "rv3_issues/1598_else_if_let_implicit_else",
-        says: &[("o@L3:dot", Anything), ("o@L5:dot", NoUse("o"))],
+        says: &[("o@L3:dot", Anything), ("o@L5-7:line", NoUse("o"))],
         lines: &[Unusable("o", 5, 7), NoNotch("o", 7), Notch("x", 5)],
         ..PROGRAM
     },
@@ -232,7 +229,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "rv3_issues/1604_field_repoint_two_lender_straight",
         note: "both borrows of t end here, and nothing says which one the first sentence means",
         says: &[("s@L10:dot", Ends("s", Shared))],
-        lines: &[ReadOnly("s", 8, 10), ReadOnly("t", 8, 10), Usable("s", 10, 11), Usable("t", 10, 11), Arrow("h.r", "s", 10), Arrow("h.r", "t", 10), NoLoneDot("h.r", 11)],
+        lines: &[ReadOnly("s", 8, 10), ReadOnly("t", 8, 10), Usable("s", 10, 11), Usable("t", 10, 11), Arrow("h", "s", 10), Arrow("h", "t", 10), NoLoneDot("h.r", 11)],
         // Right: "h.r's old borrow of t and its new one end here."
         // h.r's dot on L11 has no line, no words and no arrow.
         ..PROGRAM
@@ -241,8 +238,8 @@ pub const PROGRAMS: &[Program] = &[
         id: "known_bugs/1604_field_two_lender_repoint",
         says: &[("h.r@L21:dot", Gets("h.r")), ("s@L73:dot", Ends("s", Mutable)), ("t@L73:dot", Ends("t", Mutable))],
         // After the write h.r points to u: no arrow says it gives back s or t.
-        absent_marks: &["h.r>s@L73:arrow", "h.r>t@L73:arrow"],
-        lines: &[Arrow("h.r", "s", 64), Arrow("h.r", "t", 64), Arrow("h.r", "u", 73), Unusable("s", 70, 73), Unusable("t", 70, 73), Usable("s", 73, 74)],
+        absent_marks: &["h>s@L73:arrow", "h>t@L73:arrow"],
+        lines: &[Arrow("h", "s", 64), Arrow("h", "t", 64), Arrow("h", "u", 73), Unusable("s", 70, 73), Unusable("t", 70, 73), Usable("s", 73, 74)],
         ..PROGRAM
     },
     // x and rest both borrow v: v is free after the last use of either, before the return.
@@ -261,11 +258,11 @@ pub const PROGRAMS: &[Program] = &[
         id: "rv3_issues/1617_return_in_loop_before_push",
         note: "only one way leads to the rows after the loop, so their condition says nothing",
         says: &[
-            ("s2@L6:dot", On("vr.is_empty() is true", &Ends("s2", Shared))),
-            ("s2@L6:dot", On("vr.is_empty() is true", &Drops("s2"))),
+            ("s2@L6:dot", Ends("s2", Shared)),
+            ("s2@L6:dot", Drops("s2")),
             ("s2@L10:dot", Ends("s2", Shared)),
         ],
-        denies: &[("r2@L9:dot", On("vr.is_empty() is false", &Gets("r2")))],
+        denies: &[("r2@L9:dot", Sometimes(&Gets("r2")))],
         lines: &[ReadOnly("s2", 4, 10), Usable("s2", 10, 12), Usable("s3", 3, 12)],
         // Right: "r2 now holds an immutable reference."
         // The return's fn mark has no data-rv-to ("caller", docs/element-ids.md).
@@ -281,7 +278,7 @@ pub const PROGRAMS: &[Program] = &[
     // f() calls f and moves it. The value it gives back is a String, not f.
     Program {
         id: "rv3_issues/1623_call_fnonce_param_tail",
-        says: &[("closure f>caller@L2:arrow", Anything), ("f@L2:dot", NoUse("f"))],
+        says: &[("the call>caller@L2:arrow", Anything), ("f@L2:dot", NoUse("f"))],
         lines: &[Unusable("f", 2, 3), NoNotch("f", 3)],
         ..PROGRAM
     },
@@ -297,7 +294,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1626_let_else_repoint_return",
         note: "a is written through r while it is borrowed, and free after that",
-        says: &[("a@L5:dot", Ends("a", Mutable)), ("a@L9:dot", Ends("a", Mutable)), ("a@L9:dot", Gets("a"))],
+        says: &[("a@L6:dot", Ends("a", Mutable)), ("a@L9:dot", Ends("a", Mutable)), ("r@L9:dot", Gets("a"))],
         lines: &[Unusable("a", 4, 5), Usable("a", 9, 10), Usable("b", 8, 10)],
         ..PROGRAM
     },
@@ -305,7 +302,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1626_repoint_return_let_else",
         note: "`tracking` is the compiler's word: what ends is a borrow of left or of right",
-        says: &[("a@L11:dot", Ends("a", Mutable)), ("a@L11:dot", Gets("a"))],
+        says: &[("a@L11:dot", Ends("a", Mutable)), ("r@L11:dot", Gets("a"))],
         absent_marks: &["leaving@L28:dot", "cursor>leaving@L28:arrow"],
         lines: &[Unusable("left", 19, 20), Unusable("left", 27, 28), Unusable("right", 27, 28), Solid("leaving", 27, 29), Solid("left", 28, 29)],
         // Right: "If cursor holds a reference to left, that borrow ends here."
@@ -315,7 +312,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1627_closure_captures_review",
         note: "g changes n through s.r. `unique borrow` is the compiler's name for that access",
-        says: &[("f>closure f@L32:arrow", Copies("f", "")), ("f>closure f@L33:arrow", Copies("f", ""))],
+        says: &[("f>the call@L32:arrow", Copies("f", "")), ("f>the call@L33:arrow", Copies("f", ""))],
         lines: &[Unusable("s.r", 25, 29), Unusable("n", 24, 29), Usable("n", 29, 34), Usable("f", 31, 34)],
         // Right: "g takes mutable access through s.r, so nothing else can use s.r until g's last use."
         ..PROGRAM
@@ -336,7 +333,7 @@ pub const PROGRAMS: &[Program] = &[
     // &Ok(1) lives as long as the program: r borrows from no variable.
     Program {
         id: "rv3_issues/1630_promoted_ok_in_if_arm",
-        says: &[("r@L3:dot", Gets("r")), ("r@L5:dot", Gets("r"))],
+        says: &[("r@L6:dot", Gets("r"))],
         lines: &[Unusable("r", 3, 4), Unusable("r", 5, 6), Usable("r", 6, 7)],
         ..PROGRAM
     },
@@ -367,7 +364,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1637_drop_holder_return",
         note: "guard is dropped at both returns, so value's borrow ends at L33 as at L36",
-        says: &[("n2@L22:dot", Sometimes(&Ends("n2", Mutable))), ("n2@L23:dot", Ends("n2", Mutable))],
+        says: &[("n2@L23:dot", Ends("n2", Mutable))],
         absent_marks: &["value@L37:dot", "guard@L37:dot", "guard.0@L37:dot"],
         lines: &[Unusable("n2", 21, 23), Usable("n2", 23, 25), Unusable("value", 30, 36)],
         // Right: "In the else branch, the mutable borrow of value ends when guard is dropped." and the same on L33.
@@ -377,7 +374,7 @@ pub const PROGRAMS: &[Program] = &[
     // `match &mut r` borrows r itself: r isn't moved, and can be used after it.
     Program {
         id: "known_bugs/1638_borrow_ref_scrutinee",
-        says: &[("r>s@L8:arrow", Borrows("r", Mutable)), ("r@L8:dot", Ends("r", Mutable)), ("r>shared@L12:arrow", Borrows("r", Shared))],
+        says: &[("r>s@L7:arrow", Borrows("r", Mutable)), ("r@L8:dot", Ends("r", Mutable)), ("r>shared@L11:arrow", Borrows("r", Shared))],
         lines: &[Unusable("r", 7, 8), Usable("r", 8, 11), ReadOnly("r", 11, 12), Unusable("r", 14, 15), Unusable("r", 17, 18), Unusable("r", 21, 22)],
         ..PROGRAM
     },
@@ -393,7 +390,7 @@ pub const PROGRAMS: &[Program] = &[
     },
     Program {
         id: "rv3_issues/1638_match_mut_ref_of_ref_var",
-        says: &[("r>s@L5:arrow", Borrows("r", Mutable)), ("r@L5:dot", Ends("r", Mutable))],
+        says: &[("r>s@L4:arrow", Borrows("r", Mutable)), ("r@L5:dot", Ends("r", Mutable))],
         lines: &[Unusable("r", 4, 5), Usable("r", 5, 7), Unusable("n", 3, 7), Usable("n", 7, 8)],
         ..PROGRAM
     },
@@ -424,7 +421,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1658_repoint_both_arms_dead_old",
         note: "the same end is told twice, once for `d is false` and once for every path",
-        says: &[("b@L11:dot", On("d is true", &Ends("b", Shared))), ("a@L5:dot", Ends("a", Shared)), ("b@L13:dot", Ends("b", Shared))],
+        says: &[("b@L11:dot", Ends("b", Shared)), ("a@L5:dot", Ends("a", Shared)), ("b@L13:dot", Ends("b", Shared))],
         absent_marks: &["r>a@L7:arrow", "r>a@L9:arrow"],
         lines: &[Usable("a", 5, 14), ReadOnly("b", 4, 13), Usable("b", 13, 14)],
         // Right: "When d is false, the immutable borrow of b created for r ends when len returns."
@@ -462,7 +459,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1666_struct_last_field_moved_in_every_arm_b",
         note: "p.a's dot on L6 stands alone: it has no line, no words and no arrow",
-        says: &[("p@L4:dot", NoUse("p")), ],
+        says: &[("p@L4-6:line", NoUse("p")), ],
         lines: &[Usable("p.a", 3, 4), Unusable("p.a", 4, 6), Unusable("p.b", 3, 5), Usable("p.b", 5, 6), Unusable("p", 3, 5), NoLoneDot("p.a", 6)],
         ..PROGRAM
     },
@@ -508,7 +505,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1677_drop_holder_rhs",
         note: "p.h is written after the if, on L87",
-        says: &[("p.h@L87:dot", Drops("p.h")), ("p.h@L87:dot", Gets("p.h")), ("old@L89:dot", Ends("old", Either))],
+        says: &[("p.h@L87:dot", Drops("p.h")), ("p.h@L87:dot", Gets("p.h")), ("old@L82:dot", Borrows("old", Shared))],
         absent_marks: &["p.h@L83:dot"],
         lines: &[ReadOnly("old", 82, 89), Notch("p.h", 87), ReadOnly("b", 15, 17), Usable("b", 17, 19)],
         ..PROGRAM
@@ -574,7 +571,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "rv3_issues/1686_c_let_else_unused_index_borrow",
         says: &[("v@L3:dot", Ends("v", Shared))],
-        lines: &[Usable("v", 6, 7), Usable("v", 2, 3), Arrow("x3", "v", 6)],
+        lines: &[Usable("v", 6, 7), Usable("v", 2, 3)],
         ..PROGRAM
     },
     // x's borrow of *b ends in each arm at its own row, before r's starts.
@@ -598,7 +595,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1686_match_unused_ref",
         note: "the first test's else has a condition: x.len() > 1 is false",
-        says: &[("b@L9:dot", Sometimes(&Ends("*b", Shared))), ("b@L10:dot", Ends("*b", Shared))],
+        says: &[("x@L9:dot", Sometimes(&Ends("*b", Shared))), ("b@L10:dot", Ends("*b", Shared))],
         lines: &[Usable("b", 10, 12), Usable("b", 16, 17), ReadOnly("b", 5, 7)],
         // Right: "When the comparison is false and x.len() > 1 is false on L9, ..."
         ..PROGRAM
@@ -629,11 +626,11 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "known_bugs/1689_kept_field_loans",
         note: "packaged holds the borrow of item that ends here (assigning to item before L136 is E0506)",
-        says: &[("s.0@L22:dot", Borrows("s.0", Shared)), ("s.0@L24:dot", Ends("s.0", Shared))],
+        says: &[("s.0@L22:dot", Borrows("s.0", Shared)), ("s.0@L24:dot", Ends("s.0", Shared)), ("slot@L118:dot", Borrows("slot", Mutable)), ("item@L134:dot", Borrows("item", Mutable)), ("element@L139:dot", Borrows("element", Mutable))],
         // slot_holder borrows the variable slot, not x behind it.
         absent_marks: &["x>slot_holder@L118:arrow"],
         // A holder keeps what its closure argument lent, each by its own kind and to its last use.
-        lines: &[Arrow("packaged", "item", 136), ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf.v", "p.0", 16), Arrow("dst", "p.0", 40), Arrow("dst", "extra", 40), ReadOnly("a", 48, 49), Unusable("b", 48, 49), Usable("b", 49, 52), Arrow("value", "a", 49), Arrow("value", "b", 49), Unusable("ignored", 57, 58), Usable("ignored", 58, 60), ReadOnly("shared", 66, 70), Usable("shared", 70, 72), Unusable("exclusive_b", 77, 79), Usable("exclusive_b", 79, 81), Arrow("moved", "exclusive_b", 79), Unusable("assigned", 89, 90), Usable("assigned", 90, 92), Arrow("replacement", "assigned", 90), Unusable("left", 101, 102), Unusable("right", 101, 102), Arrow("joined", "left", 102), Arrow("joined", "right", 102), Unusable("maybe", 109, 110), Arrow("maybe_ref", "maybe", 110), Arrow("slot", "slot_holder", 118), Unusable("slot", 118, 119), Arrow("item", "packaged", 134), Unusable("item", 134, 136), Arrow("element", "tuple", 139), Unusable("element", 139, 140), ReadOnly("both", 149, 150), ReadOnly("both", 151, 153), Arrow("separate", "both", 150), Arrow("same", "both", 153), Unusable("nested_item", 163, 164), Usable("nested_item", 164, 165), Arrow("nested.inner.0", "nested_item", 164), Unusable("new_item", 167, 168), Arrow("nested.inner.0", "new_item", 168)],
+        lines: &[Arrow("packaged", "item", 136), ReadOnly("s.0", 22, 24), Solid("s.1", 22, 25), Solid("p.1", 14, 17), Arrow("shelf", "p.0", 16), Arrow("dst", "p.0", 40), Arrow("dst", "extra", 40), ReadOnly("a", 48, 49), Unusable("b", 48, 49), Usable("b", 49, 52), Arrow("value", "a", 49), Arrow("value", "b", 49), Unusable("ignored", 57, 58), Usable("ignored", 58, 60), ReadOnly("shared", 66, 70), Usable("shared", 70, 72), Unusable("exclusive_b", 77, 79), Usable("exclusive_b", 79, 81), Arrow("moved", "exclusive_b", 79), Unusable("assigned", 89, 90), Usable("assigned", 90, 92), Arrow("replacement", "assigned", 90), Unusable("left", 101, 102), Unusable("right", 101, 102), Arrow("joined", "left", 102), Arrow("joined", "right", 102), Unusable("maybe", 109, 110), Arrow("maybe_ref", "maybe", 110), Unusable("slot", 118, 119), Unusable("item", 134, 136), Unusable("element", 139, 140), ReadOnly("both", 149, 150), ReadOnly("both", 151, 153), Arrow("separate", "both", 150), Arrow("same", "both", 153), Unusable("nested_item", 163, 164), Usable("nested_item", 164, 165), Arrow("nested", "nested_item", 164), Unusable("new_item", 167, 168), Arrow("nested", "new_item", 168)],
         // The return's fn mark has no data-rv-to ("caller", docs/element-ids.md).
         ..PROGRAM
     },

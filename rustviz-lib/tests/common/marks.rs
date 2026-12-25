@@ -352,7 +352,20 @@ pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
         return Some(marks(svg).into_iter().filter(|m| m.kind == "header" && m.label == var).collect());
     }
     let (head, rest) = prefix.split_once("@L")?;
-    let (var, to) = match head.split_once('>') {
+    // Split `from>to` at the first `>` outside `<...>` generic arguments.
+    fn split_arrow(s: &str) -> Option<(&str, &str)> {
+        let mut depth = 0usize;
+        for (i, c) in s.char_indices() {
+            match c {
+                '<' => depth += 1,
+                '>' if depth > 0 => depth -= 1,
+                '>' => return Some((&s[..i], &s[i + 1..])),
+                _ => {}
+            }
+        }
+        None
+    }
+    let (var, to) = match split_arrow(head) {
         Some((v, t)) if !t.is_empty() => (v, Some(t)),
         _ => (head, None),
     };

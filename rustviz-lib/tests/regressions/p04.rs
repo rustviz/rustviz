@@ -272,7 +272,7 @@ pub const PROGRAMS: &[Program] = &[
         says: &[("s@L20:dot", Anything), ("w@L83:dot", Anything), ("p.name@L68:dot", Anything)],
         lines: &[
             Unusable("s", 18, 20), Unusable("u", 29, 30), Unusable("a", 41, 43), Unusable("e", 54, 56), Unusable("p.name", 66, 68),
-            Usable("p.bio", 59, 68), Unusable("w", 79, 83), Unusable("n", 99, 101), Unusable("b", 110, 114), NoNotch("b", 114),
+            Notch("p", 68), Unusable("w", 79, 83), Unusable("n", 99, 101), Unusable("b", 110, 114), NoNotch("b", 114),
         ],
         ..PROGRAM
     },
@@ -488,7 +488,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "borrow_made_in_arm_else",
         says: &[("x@L4-6:line", Lent("x", Either))],
         denies: &[("y@L7:dot", Borrows("y", Either))],
-        lines: &[Usable("x", 3, 11), Usable("y", 2, 11), ReadOnly("c", 4, 6)],
+        lines: &[Usable("x", 3, 11), Usable("y", 2, 11), Usable("c", 4, 6)],
         ..PROGRAM
     },
     // c still points to x only in the arm that reads it; the other arms give it a
@@ -497,7 +497,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "borrow_made_in_arm_match",
         says: &[("x@L5-7:line", Lent("x", Either))],
         denies: &[("y@L10:dot", Borrows("y", Either)), ("z@L8:dot", Borrows("z", Either))],
-        lines: &[Usable("x", 4, 12), Usable("y", 2, 12), Usable("z", 3, 12), ReadOnly("c", 5, 7)],
+        lines: &[Usable("x", 4, 12), Usable("y", 2, 12), Usable("z", 3, 12), Usable("c", 5, 7)],
         ..PROGRAM
     },
     // `let z = y` moves the mutable reference and `let b = a` copies the shared
@@ -536,7 +536,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "borrow_read_in_arm_repoint_else",
         says: &[("x@L7-9:line", Lent("x", Either))],
         denies: &[("y@L10:dot", Borrows("y", Either))],
-        lines: &[Usable("x", 6, 14), Usable("y", 5, 14), ReadOnly("c", 7, 9)],
+        lines: &[Usable("x", 6, 14), Usable("y", 5, 14), Usable("c", 7, 9)],
         ..PROGRAM
     },
     // point, set and put may store their second argument, by their signatures: it
@@ -638,7 +638,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "borrow_struct_moved_over",
         says: &[("b@L15-17:line", Lent("b", Either)), ("other@L15:dot", Moves("other", ""))],
         denies: &[("b@L15:dot", Ends("b", Either))],
-        lines: &[Solid("a", 11, 18), Unusable("other", 15, 18), ReadOnly("hold.r", 15, 17)],
+        lines: &[Solid("a", 11, 18), Unusable("other", 15, 18), Usable("hold.r", 15, 17)],
         ..PROGRAM
     },
     // Overwriting the whole struct drops the old value and its reference: s, a, c
@@ -855,7 +855,7 @@ pub const PROGRAMS: &[Program] = &[
         id: "box_deref_reborrow_holders",
         says: &[
             ("b@L13-14:line", Lent("b", Either)),
-            ("b@L20-21:line", Lent("b", Either)),
+            ("b@L20-21:line", Lent("*b", Either)),
             ("c@L27-28:line", Lent("c", Either)),
             ("d@L33-34:line", Lent("d", Either)),
             ("s@L13-14:line", Lent("s", Either)),

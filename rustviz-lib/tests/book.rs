@@ -50,7 +50,6 @@ const BOOK: &[Program] = &[
         id: "c4_06_nll_shared_then_mut",
         says: &[
             ("s:name", MoveType("s")),
-            ("s:name", MustBeMut("s", 6)),
             ("r1:name", CopyType("r1")),
             ("r1:name", NotMut("r1")),
             ("r3:name", MoveType("r3")),
@@ -70,7 +69,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c4_08_string_slices",
-        says: &[("s:name", MoveType("s")), ("s:name", NotMut("s")), ("hello:name", CopyType("hello")), ("s>hello@L3:arrow", Gets("hello")), ("s>world@L4:arrow", Gets("world"))],
+        says: &[("s:name", MoveType("s")), ("s:name", NotMut("s")), ("hello:name", CopyType("hello")), ("[]>hello@L3:arrow", Gets("hello")), ("[]>world@L4:arrow", Gets("world"))],
         ..PROGRAM
     },
     Program {
@@ -79,7 +78,7 @@ const BOOK: &[Program] = &[
             ("s:name", CopyType("s")),
             ("s:name", NotMut("s")),
             ("my_string:name", MoveType("my_string")),
-            ("s>caller@L8:arrow", Anything),
+            ("[]>caller@L8:arrow", Anything),
             ("s@L1:dot", Gets("s")),
             ("word>my_string@L14:arrow", Ends("my_string", Shared)),
             ("my_string@L15:dot", Drops("my_string")),
@@ -93,12 +92,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c4_11_array_slice",
-        says: &[("a:name", CopyType("a")), ("a:name", NotMut("a")), ("a>slice@L3:arrow", Gets("slice")), ],
+        says: &[("a:name", CopyType("a")), ("a:name", NotMut("a")), ("[]>slice@L3:arrow", Gets("slice"))],
         ..PROGRAM
     },
     Program {
         id: "c4_12_move_then_reassign",
-        says: &[("s:name", MoveType("s")), ("s:name", MustBeMut("s", 8)), ("s@L1:dot", Gets("s")), ("s>takes@L7:arrow", Moves("s", "takes")), ("s@L10:dot", Drops("s"))],
+        says: &[("s:name", MoveType("s")), ("s@L1:dot", Gets("s")), ("s>takes@L7:arrow", Moves("s", "takes")), ("s@L10:dot", Drops("s"))],
         ..PROGRAM
     },
     Program {
@@ -107,7 +106,6 @@ const BOOK: &[Program] = &[
             ("some_string:name", MoveType("some_string")),
             ("some_string:name", HoldsMutRef("some_string")),
             ("s:name", MoveType("s")),
-            ("s:name", MustBeMut("s", 7)),
             ("some_string@L1:dot", Gets("some_string")),
             ("some_string@L2:dot", Borrows("*some_string", Mutable)),
             ("s@L7:dot", Borrows("s", Mutable)),
@@ -122,7 +120,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c4_15_mutate_copy_int",
-        says: &[("x:name", CopyType("x")), ("x:name", MustBeMut("x", 2)), ("a:name", NotMut("a")), ("x>caller@L3:arrow", Copies("x", "")), ("a>add_one@L8:arrow", Copies("a", "")), ("add_one>b@L8:arrow", Gets("b"))],
+        says: &[("x:name", CopyType("x")), ("a:name", NotMut("a")), ("x>caller@L3:arrow", Copies("x", "")), ("a>add_one@L8:arrow", Copies("a", "")), ("add_one>b@L8:arrow", Gets("b"))],
         ..PROGRAM
     },
     // Chapter 5: structs and methods
@@ -135,7 +133,6 @@ const BOOK: &[Program] = &[
         id: "c5_02_struct_field_assign",
         says: &[
             ("user1:name", MoveType("user1")),
-            ("user1:name", MustBeMut("user1", 11)),
             ("user1.email@L11:dot", Drops("user1.email")),
             ("user1.username@L13:dot", Drops("user1.username")),
             ("user1.email@L13:dot", Drops("user1.email")),
@@ -165,9 +162,7 @@ const BOOK: &[Program] = &[
             ("user1.active:name", CopyType("user1.active")),
             ("user2.username@L18:dot", Drops("user2.username")),
             ("user1.email@L18:dot", Drops("user1.email")),
-            ("user2.email@L18:dot", Drops("user2.email")),
-            
-            
+            ("user2@L18:dot", Drops("user2")),
         ],
         ..PROGRAM
     },
@@ -178,12 +173,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c5_06_method_mut_self",
-        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.n:name", CopyType("self.n")), ("c:name", MoveType("c")), ("c:name", MustBeMut("c", 13)), ("self.n@L7:dot", Gets("self.n")), ("self@L6:dot", Gets("self")), ("c@L13:dot", Borrows("c", Mutable)), ],
+        says: &[("self:name", MoveType("self")), ("self:name", HoldsMutRef("self")), ("self.n:name", CopyType("self.n")), ("c:name", MoveType("c")), ("self.n@L7:dot", Gets("self.n")), ("self@L6:dot", Gets("self")), ("c@L13:dot", Borrows("c", Mutable)), ],
         ..PROGRAM
     },
     Program {
         id: "c5_07_method_self_consume",
-        says: &[("n:name", MoveType("n")), ("n:name", NotMut("n")), ("self@L6:dot", Gets("self")), ("self.name>caller@L7:arrow", Moves("self.name", "caller")), ("self@L7:dot", NoUse("self"))],
+        says: &[("n:name", MoveType("n")), ("n:name", NotMut("n")), ("self@L6:dot", Gets("self")), ("self.name>caller@L7:arrow", Moves("self.name", "caller")), ("self.name@L7:dot", NoUse("self.name"))],
         denies: &[("p@L15:dot", Drops("p"))],
         ..PROGRAM
     },
@@ -272,7 +267,7 @@ const BOOK: &[Program] = &[
         says: &[
             ("s:name", MoveType("s")),
             ("s:name", NotMut("s")),
-            ("s>x@L4:arrow", Anything),
+            ("s>x@L2:arrow", Anything),
             ("x>caller@L5:arrow", Moves("x", "caller")),
             ("describe>d@L9:arrow", Gets("d")),
             ("d@L11:dot", Drops("d")),
@@ -298,44 +293,44 @@ const BOOK: &[Program] = &[
     // Chapter 8: collections
     Program {
         id: "c8_01_vec_new_push",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("Vec::new>v@L2:arrow", Gets("v")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L6:dot", Drops("v"))],
+        says: &[("v:name", MoveType("v")), ("Vec::new>v@L2:arrow", Gets("v")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L6:dot", Drops("v"))],
         ..PROGRAM
     },
     Program {
         id: "c8_02_vec_index_ref",
-        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("third:name", CopyType("third")), ("v>third@L3:arrow", Gets("third"))],
+        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("third:name", CopyType("third")), ("[]>third@L3:arrow", Gets("third"))],
         ..PROGRAM
     },
     Program {
         id: "c8_03_vec_get_match",
-        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("v>third@L3:arrow", Borrows("v", Shared)), ("v@L8:dot", Drops("v"))],
+        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("v@L3:dot", Borrows("v", Shared)), ("v@L8:dot", Drops("v"))],
         ..PROGRAM
     },
     Program {
         id: "c8_04_vec_for_ref",
-        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("i:name", CopyType("i")), ("v>i@L3:arrow", Gets("i")), ("v@L5:dot", Ends("v", Shared)), ("v@L6:dot", Drops("v"))],
+        says: &[("v:name", MoveType("v")), ("v:name", NotMut("v")), ("i:name", CopyType("i")), ("i@L3:dot", Gets("i")), ("v@L5:dot", Ends("v", Shared)), ("v@L6:dot", Drops("v"))],
         ..PROGRAM
     },
     // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c8_05_vec_for_mut",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("v>i@L3:arrow", Gets("i"))],
+        says: &[("v:name", MoveType("v")), ("i:name", MoveType("i")), ("i:name", HoldsMutRef("i")), ("i@L3:dot", Gets("i"))],
         ..PROGRAM
     },
     Program {
         id: "c8_06_vec_push_string",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 4)), ("s:name", NotMut("s")), ("s>push@L4:arrow", Moves("s", "push")), ("v@L4:dot", Borrows("v", Mutable)), ("v@L6:dot", Drops("v"))],
+        says: &[("v:name", MoveType("v")), ("s:name", NotMut("s")), ("s>push@L4:arrow", Moves("s", "push")), ("v@L4:dot", Borrows("v", Mutable)), ("v@L6:dot", Drops("v"))],
         denies: &[("s@L6:dot", Drops("s"))],
         ..PROGRAM
     },
     Program {
         id: "c8_07_vec_index_copy",
-        says: &[("v:name", MoveType("v")), ("v:name", MustBeMut("v", 4)), ("first:name", CopyType("first")), ("first:name", NotMut("first")), ("v@L4:dot", Borrows("v", Mutable)), ],
+        says: &[("v:name", MoveType("v")), ("first:name", CopyType("first")), ("first:name", NotMut("first")), ("v@L4:dot", Borrows("v", Mutable)), ],
         ..PROGRAM
     },
     Program {
         id: "c8_08_string_push_char",
-        says: &[("s:name", MoveType("s")), ("s:name", MustBeMut("s", 3)), ("s@L3:dot", Borrows("s", Mutable)), ("s@L5:dot", Drops("s"))],
+        says: &[("s:name", MoveType("s")), ("s@L3:dot", Borrows("s", Mutable)), ("s@L5:dot", Drops("s"))],
         ..PROGRAM
     },
     Program {
@@ -358,7 +353,6 @@ const BOOK: &[Program] = &[
         id: "c8_12_hashmap_insert_get",
         says: &[
             ("scores:name", MoveType("scores")),
-            ("scores:name", MustBeMut("scores", 5)),
             ("team_name:name", NotMut("team_name")),
             ("score:name", CopyType("score")),
             ("scores@L5:dot", Borrows("scores", Mutable)),
@@ -372,7 +366,6 @@ const BOOK: &[Program] = &[
         says: &[
             ("field_name:name", MoveType("field_name")),
             ("field_name:name", NotMut("field_name")),
-            ("map:name", MustBeMut("map", 7)),
             ("field_name>insert@L7:arrow", Moves("field_name", "insert")),
             ("field_value>insert@L7:arrow", Moves("field_value", "insert")),
             ("map@L9:dot", Drops("map")),
@@ -382,7 +375,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c8_14_hashmap_entry",
-        says: &[("text:name", CopyType("text")), ("text:name", NotMut("text")), ("map:name", MoveType("map")), ("map:name", MustBeMut("map", 7)), ("count:name", MoveType("count")), ("count:name", HoldsMutRef("count")), ("map@L11:dot", Drops("map"))],
+        says: &[("text:name", CopyType("text")), ("text:name", NotMut("text")), ("map:name", MoveType("map")), ("count:name", MoveType("count")), ("count:name", HoldsMutRef("count")), ("map@L11:dot", Drops("map"))],
         ..PROGRAM
     },
     Program {
@@ -393,7 +386,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c8_16_as_str",
-        says: &[("s:name", MoveType("s")), ("s:name", NotMut("s")), ("t:name", CopyType("t")), ("s>t@L3:arrow", Borrows("s", Shared)), ("t>s@L4:arrow", Ends("s", Shared))],
+        says: &[("s:name", MoveType("s")), ("s:name", NotMut("s")), ("t:name", CopyType("t")), ("as_str>t@L3:arrow", Borrows("s", Shared)), ("t>s@L4:arrow", Ends("s", Shared))],
         ..PROGRAM
     },
     // Chapter 9: errors
@@ -447,7 +440,6 @@ const BOOK: &[Program] = &[
         says: &[
             ("list:name", CopyType("list")),
             ("list:name", NotMut("list")),
-            ("largest:name", MustBeMut("largest", 5)),
             ("number_list:name", MoveType("number_list")),
             ("largest@L5:dot", Gets("largest")),
             ("list>largest@L2:arrow", Gets("largest")),
@@ -464,7 +456,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c10_03_trait_impl",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.username:name", CantMoveOut("self.username")), ("t:name", MoveType("t")), ("self@L11:dot", Gets("self")), ("t@L18:dot", Ends("t", Shared)), ("t.username@L19:dot", Drops("t.username"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.username:name", CantMoveOut("self.username")), ("t:name", MoveType("t")), ("self@L11:dot", Gets("self")), ("t@L18:dot", Ends("t", Shared)), ("t@L19:dot", Drops("t"))],
         ..PROGRAM
     },
     Program {
@@ -503,7 +495,7 @@ const BOOK: &[Program] = &[
     // Chapter 13: closures and iterators
     Program {
         id: "c13_01_closure_param",
-        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("closure add_one>y@L3:arrow", Gets("y"))],
+        says: &[("add_one:name", CopyType("add_one")), ("add_one:name", NotMut("add_one")), ("add_one@L2:dot", Gets("add_one")), ("the call>y@L3:arrow", Gets("y"))],
         ..PROGRAM
     },
     Program {
@@ -514,7 +506,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c13_03_fnmut_counter",
-        says: &[("count:name", CopyType("count")), ("count:name", MustBeMut("count", 3)), ("inc:name", MoveType("inc")), ("inc:name", MustBeMut("inc", 4)), ("inc>count@L5:arrow", Ends("count", Mutable))],
+        says: &[("count:name", CopyType("count")), ("inc:name", MoveType("inc")), ("inc>count@L5:arrow", Ends("count", Mutable))],
         ..PROGRAM
     },
     Program {
@@ -542,7 +534,7 @@ const BOOK: &[Program] = &[
     // The write goes behind the reference: what it borrows from stays known.
     Program {
         id: "c13_08_iter_mut",
-        says: &[("x@L4:dot", Gets("v")), ("v:name", MoveType("v")), ("v:name", MustBeMut("v", 3)), ("x:name", MoveType("x")), ("x:name", HoldsMutRef("x")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L5:dot", Ends("v", Mutable)), ("v@L7:dot", Drops("v"))],
+        says: &[("x@L4:dot", Gets("*x")), ("v:name", MoveType("v")), ("x:name", MoveType("x")), ("x:name", HoldsMutRef("x")), ("v@L3:dot", Borrows("v", Mutable)), ("v@L5:dot", Ends("v", Mutable)), ("v@L7:dot", Drops("v"))],
         ..PROGRAM
     },
     Program {
@@ -555,9 +547,8 @@ const BOOK: &[Program] = &[
         says: &[
             ("v1:name", MoveType("v1")),
             ("v1:name", NotMut("v1")),
-            ("v1_iter:name", MustBeMut("v1_iter", 4)),
             ("v1_iter>v1@L5:arrow", Ends("v1", Shared)),
-            ("v1>v1_iter@L3:arrow", Borrows("v1", Shared)),
+            ("v1@L3:dot", Borrows("v1", Shared)),
             ("v1_iter@L4:dot", Borrows("v1_iter", Mutable)),
         ],
         ..PROGRAM
@@ -566,8 +557,6 @@ const BOOK: &[Program] = &[
         id: "c13_11_sort_by_key_fnmut",
         says: &[
             ("list:name", CopyType("list")),
-            ("list:name", MustBeMut("list", 4)),
-            ("num_sort_operations:name", MustBeMut("num_sort_operations", 4)),
             ("r:name", NotMut("r")),
             ("num_sort_operations@L4:dot", Borrows("num_sort_operations", Mutable)),
             ("list@L4:dot", Borrows("list", Mutable)),
@@ -599,7 +588,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "c15_04_mybox_deref_coercion",
-        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.0:name", CantMoveOut("self.0")), ("m:name", MoveType("m")), ("self@L7:dot", Gets("self")), ("name@L12:dot", Gets("name")), ("m@L18:dot", Ends("m", Shared)), ("m.0@L19:dot", Drops("m.0"))],
+        says: &[("self:name", CopyType("self")), ("self:name", NotMut("self")), ("self.0:name", CantMoveOut("self.0")), ("m:name", MoveType("m")), ("self@L7:dot", Gets("self")), ("name@L12:dot", Gets("name")), ("m@L18:dot", Ends("m", Shared)), ("m@L19:dot", Drops("m"))],
         ..PROGRAM
     },
     Program {
@@ -667,12 +656,12 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "m_04_loop_break_string",
-        says: &[("counter:name", CopyType("counter")), ("counter:name", MustBeMut("counter", 4)), ("s:name", MoveType("s")), ("s:name", NotMut("s")), ("counter@L2:dot", Gets("counter")), ("s@L10:dot", Drops("s"))],
+        says: &[("counter:name", CopyType("counter")), ("s:name", MoveType("s")), ("s:name", NotMut("s")), ("counter@L2:dot", Gets("counter")), ("s@L10:dot", Drops("s"))],
         ..PROGRAM
     },
     Program {
         id: "m_05_while_let_pop",
-        says: &[("stack:name", MoveType("stack")), ("stack:name", MustBeMut("stack", 3)), ("top:name", CopyType("top")), ("top:name", NotMut("top")), ("stack@L3:dot", Borrows("stack", Mutable)), ("stack@L6:dot", Drops("stack"))],
+        says: &[("stack:name", MoveType("stack")), ("top:name", CopyType("top")), ("top:name", NotMut("top")), ("stack@L3:dot", Borrows("stack", Mutable)), ("stack@L6:dot", Drops("stack"))],
         ..PROGRAM
     },
     Program {
@@ -733,7 +722,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "m_14_while_counter",
-        says: &[("number:name", CopyType("number")), ("number:name", MustBeMut("number", 5)), ("number@L2:dot", Gets("number"))],
+        says: &[("number:name", CopyType("number")), ("number@L2:dot", Gets("number"))],
         ..PROGRAM
     },
     Program {
@@ -745,9 +734,8 @@ const BOOK: &[Program] = &[
             ("x:name", CopyType("x")),
             ("x:name", NotMut("x")),
             ("s:name", MoveType("s")),
-            ("s:name", MustBeMut("s", 13)),
             ("self@L6:dot", Gets("self")),
-            ("s.items@L13:dot", Ends("s", Mutable)),
+            ("s@L13:dot", Ends("s", Mutable)),
             ("s.items@L14:dot", Ends("s.items", Shared)),
             ("s.items@L15:dot", Drops("s.items")),
         ],
@@ -760,7 +748,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "m_17_borrow_mut_then_read",
-        says: &[("x:name", CopyType("x")), ("x:name", MustBeMut("x", 3)), ("r:name", MoveType("r")), ("r:name", HoldsMutRef("r")), ("y:name", NotMut("y")), ("x>r@L3:arrow", Gets("r")), ("r>x@L4:arrow", Ends("x", Mutable)), ("x>y@L5:arrow", Copies("x", ""))],
+        says: &[("x:name", CopyType("x")), ("r:name", MoveType("r")), ("r:name", HoldsMutRef("r")), ("y:name", NotMut("y")), ("x>r@L3:arrow", Gets("r")), ("r>x@L4:arrow", Ends("x", Mutable)), ("x>y@L5:arrow", Copies("x", ""))],
         ..PROGRAM
     },
     Program {
@@ -771,7 +759,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "x01_field_compound_assign_main",
-        says: &[("c:name", MoveType("c")), ("c:name", MustBeMut("c", 7)), ("c.n:name", CopyType("c.n")), ("c.n@L6:dot", Gets("c.n")), ("c.n@L7:dot", Gets("c.n"))],
+        says: &[("c:name", MoveType("c")), ("c.n:name", CopyType("c.n")), ("c.n@L6:dot", Gets("c.n")), ("c.n@L7:dot", Gets("c.n"))],
         ..PROGRAM
     },
     Program {
@@ -781,10 +769,9 @@ const BOOK: &[Program] = &[
             ("self:name", HoldsMutRef("self")),
             ("self.n:name", CopyType("self.n")),
             ("c:name", MoveType("c")),
-            ("c:name", MustBeMut("c", 13)),
             ("self.n@L7:dot", Gets("self.n")),
             ("self@L6:dot", Gets("self")),
-            ("c.n@L13:dot", Ends("c", Mutable)),
+            ("c@L13:dot", Ends("c", Mutable)),
             ("c@L13:dot", Borrows("c", Mutable)),
             ("c.n@L14:call", Borrows("c.n", Shared)),
         ],
@@ -792,7 +779,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "x03_free_fn_mut_ref_field_compound",
-        says: &[("c:name", MoveType("c")), ("c:name", MustBeMut("c", 11)), ("c.n@L6:dot", Gets("c.n")), ("c@L5:dot", Gets("c")), ("c.n@L11:dot", Ends("c", Mutable)), ("c@L11:dot", Borrows("c", Mutable))],
+        says: &[("c:name", MoveType("c")), ("c.n@L6:dot", Gets("c.n")), ("c@L5:dot", Gets("c")), ("c@L11:dot", Ends("c", Mutable)), ("c@L11:dot", Borrows("c", Mutable))],
         ..PROGRAM
     },
     Program {
@@ -824,7 +811,7 @@ const BOOK: &[Program] = &[
     },
     Program {
         id: "x08_mut_ref_deref_compound_main",
-        says: &[("n:name", CopyType("n")), ("n:name", MustBeMut("n", 3)), ("r:name", MoveType("r")), ("r:name", HoldsMutRef("r")), ("n>r@L3:arrow", Gets("r")), ("r>n@L4:arrow", Ends("n", Mutable))],
+        says: &[("n:name", CopyType("n")), ("r:name", MoveType("r")), ("r:name", HoldsMutRef("r")), ("n>r@L3:arrow", Gets("r")), ("r>n@L4:arrow", Ends("n", Mutable))],
         ..PROGRAM
     },
     Program {

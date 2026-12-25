@@ -235,12 +235,9 @@ pub fn palette_problems(svg: &str) -> Vec<String> {
 /// 370px panel.
 pub fn off_canvas_ys(svg: &str) -> Vec<String> {
     let num = |v: &str| v.trim_end_matches("px").parse::<f64>().ok();
-    let root = &svg[..svg.find('>').unwrap_or(svg.len())];
-    let height = match root
-        .split("height=\"")
-        .nth(1)
-        .and_then(|r| r.split('"').next())
-        .and_then(num)
+    let height = match roxmltree::Document::parse(svg)
+        .ok()
+        .and_then(|doc| doc.root_element().attribute("height").and_then(num))
     {
         Some(h) => h,
         None => return vec!["<svg> has no height".to_string()],

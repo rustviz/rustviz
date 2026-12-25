@@ -12,7 +12,7 @@ pub const PROGRAMS: &[Program] = &[
     // *b2 = o, b2.0 has a new String, which is dropped with b2.
     Program {
         id: "box_deref_write_1345",
-        says: &[("u>b@L12:arrow", Anything), ("o>b2@L18:arrow", Anything), ("b@L12:dot", Drops("b"))],
+        says: &[("u>b@L12:arrow", Anything), ("o>b2@L18:arrow", Anything), ("b@L12:dot", Drops("*b"))],
         lines: &[Notch("b", 12), Notch("b3", 14), Notch("b4", 21), NoNotch("b2", 18), Unusable("b2.0", 16, 18), Usable("b2.0", 18, 23), Notch("b2", 23), NoNotch("o", 23)],
         ..PROGRAM
     },
@@ -24,36 +24,36 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Usable("b", 8, 10), Notch("b", 10)],
         ..PROGRAM
     },
-    // Only b.name moves out of the Box: b.tag and the Box are dropped at the end.
+    // Only b.name moves out of the Box: b.tag is dropped on b's dot at scope end.
     Program {
         id: "box_field_move",
-        says: &[("b.name>take@L5:arrow", Anything)],
-        denies: &[("b@L6:dot", Drops("othing"))],
-        lines: &[Usable("b.tag", 4, 6), Unusable("b.name", 5, 6), Notch("b", 6), Notch("b.tag", 6)],
+        says: &[("b.name>take@L5:arrow", Anything), ("b@L6:dot", Drops("b.tag"))],
+        denies: &[("b@L6:dot", Drops("b"))],
+        lines: &[Unusable("b.name", 5, 6), Notch("b", 6)],
         ..PROGRAM
     },
-    // The only field moved out, but the Box itself is still dropped.
+    // The only field moved out: emptied Box has no drop mark at scope end.
     Program {
         id: "box_field_move_all",
         says: &[("b.name>take@L5:arrow", Anything)],
-        denies: &[("b@L6:dot", Drops("othing"))],
-        lines: &[Unusable("b", 5, 6), Unusable("b.name", 5, 6)],
+        denies: &[("b@L6:dot", Drops("b"))],
+        lines: &[Unusable("b", 5, 6), Unusable("b.name", 5, 6), NoNotch("b", 6)],
         ..PROGRAM
     },
     // b.name is dropped at the end only when the if body didn't move it;
-    // b.tag and the Box are dropped either way.
+    // b.tag is dropped either way on b's dot.
     Program {
         id: "box_field_move_branch",
-        says: &[("b@L8-9:line", Anything)],
-        lines: &[Unusable("b.name", 8, 9), NoNotch("b.name", 9), Notch("b.tag", 9), Notch("b", 9), Usable("b.tag", 4, 9)],
+        says: &[("b@L8-9:line", Anything), ("b@L9:dot", Drops("b.tag")), ("b.name@L9:dot", MayDrop("b.name"))],
+        lines: &[Unusable("b.name", 8, 9), NoNotch("b.name", 9), Notch("b", 9)],
         ..PROGRAM
     },
-    // The same for a Box parameter: one arrow for the move, and f drops the Box.
+    // The same for a Box parameter: emptied Box has no drop mark at scope end.
     Program {
         id: "box_field_move_param",
         says: &[("b.name>take@L4:arrow", Anything)],
-        denies: &[("b@L5:dot", Drops("othing"))],
-        lines: &[Arrow("b.name", "take", 4), Unusable("b", 4, 5), NoNotch("b.name", 5)],
+        denies: &[("b@L5:dot", Drops("b"))],
+        lines: &[Arrow("b.name", "take", 4), Unusable("b", 4, 5), NoNotch("b.name", 5), NoNotch("b", 5)],
         ..PROGRAM
     },
     // push writes to the String through the reference in the Box: k1 needn't
@@ -65,46 +65,46 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Unusable("s1", 12, 15), Usable("s1", 15, 16), Usable("s2", 22, 24), ReadOnly("s3", 29, 30), Unusable("s4", 36, 39), Unusable("s6", 46, 48), Unusable("s8", 66, 68), Notch("k1", 16), Notch("k5", 41), NoNotch("k4", 41), Notch("k7", 59)],
         ..PROGRAM
     },
-    // On each pass n.next moves back to cur; n.val and the Box are dropped.
+    // On each pass n.next moves back to cur; n.val is dropped on its own column,
+    // and the emptied Box n has no drop mark.
     Program {
         id: "box_list_while_let_2018",
         says: &[("n.next>cur@L10:arrow", Anything)],
-        denies: &[("n@L11:dot", Drops("othing"))],
-        lines: &[Unusable("cur", 8, 10), Usable("cur", 10, 12), Usable("n.val", 8, 11), Notch("n", 11), Notch("n.val", 11), NoNotch("cur", 10), NoNotch("cur", 12)],
+        denies: &[("n@L11:dot", Drops("n"))],
+        lines: &[Unusable("cur", 8, 10), Usable("cur", 10, 12), Usable("n.val", 8, 11), NoNotch("n", 11), Notch("n.val", 11), NoNotch("cur", 10), NoNotch("cur", 12)],
         ..PROGRAM
     },
-    // Without other fields only the emptied Box is dropped on each pass.
+    // Without other fields the emptied Box has no drop mark on each pass.
     Program {
         id: "box_list_while_let_link_only_2018",
         says: &[("n.next>cur@L6:arrow", Anything)],
-        denies: &[("n@L7:dot", Drops("othing"))],
-        lines: &[Unusable("cur", 5, 6), Usable("cur", 6, 8), Unusable("n", 6, 7), NoNotch("cur", 6)],
+        denies: &[("n@L7:dot", Drops("n"))],
+        lines: &[Unusable("cur", 5, 6), Usable("cur", 6, 8), Unusable("n", 6, 7), NoNotch("cur", 6), NoNotch("n", 7)],
         ..PROGRAM
     },
-    // The String may have moved out of the Box; the Box is dropped either way.
+    // The String may have moved out of the Box: conditional drop at scope end.
     Program {
         id: "box_maybe_moved_branch",
-        says: &[("b>take@L11:arrow", Anything), ("b@L14-15:line", Anything)],
-        denies: &[("b@L15:dot", Drops("othing"))],
+        says: &[("b>take@L11:arrow", Anything), ("b@L14-15:line", Anything), ("b@L15:dot", MayDrop("b"))],
+        denies: &[("b@L15:dot", Drops("b"))],
         lines: &[Unusable("b", 14, 15), Usable("b", 8, 10)],
         ..PROGRAM
     },
     // A pattern on *b2 moves the String and copies the i32. What the pattern
-    // leaves in the Box (bp.b) is dropped with it.
+    // leaves in the Box (bp.b) is dropped by name on bp's dot.
     Program {
         id: "box_partial_move_890",
-        says: &[("b2.0>s@L22:arrow", Anything), ("b2.1>n@L22:arrow", Anything), ("bo.pair.0>s3@L38:arrow", Anything)],
-        denies: &[("b2@L40:dot", Drops("othing"))],
-        lines: &[Usable("b2.1", 21, 40), Unusable("b2.0", 22, 40), Usable("bp.b", 25, 40), Unusable("b4", 34, 40), Usable("bo.k", 37, 40), Notch("bp", 40), Notch("bp.b", 40), NoNotch("b2.1", 40)],
+        says: &[("b2.0>s@L22:arrow", Anything), ("b2.1>n@L22:arrow", Anything), ("bo.pair.0>s3@L38:arrow", Anything), ("bp@L40:dot", Drops("bp.b"))],
+        denies: &[("b2@L40:dot", Drops("b2"))],
+        lines: &[Usable("b2.1", 21, 40), Unusable("b2.0", 22, 40), Unusable("b4", 34, 40), Usable("bo.k", 37, 40), Notch("bp", 40), NoNotch("b2.1", 40), NoNotch("b2", 40)],
         ..PROGRAM
     },
     // The same in if let and match: both arms move b3.0, so it is gone after L26.
     Program {
         id: "box_partial_move_match_892",
-        says: &[("b7.0>s7@L13:arrow", Anything), ("b7.1>n7@L13:arrow", Anything), ("bq.a>r@L34:arrow", Anything)],
-        denies: &[("b7@L37:dot", Drops("othing"))],
-        absent_marks: &["b7.0@L37", "b2.0@L37", "b3.0@L37"],
-        lines: &[Usable("b7.1", 12, 37), Unusable("b3.0", 26, 37), Usable("bp.b", 28, 37), Notch("bp.b", 37), Notch("bq.a", 37), NoNotch("r", 36)],
+        says: &[("b7.0>s7@L13:arrow", Anything), ("b7.1>n7@L13:arrow", Anything), ("bq.a>r@L34:arrow", Anything), ("bp@L37:dot", Drops("bp.b"))],
+        denies: &[("b7@L37:dot", Drops("b7")), ("b7.0@L37:dot", Drops("b7.0")), ("b2.0@L37:dot", Drops("b2.0")), ("b3.0@L37:dot", Drops("b3.0"))],
+        lines: &[Usable("b7.1", 12, 37), Unusable("b3.0", 26, 37), Notch("bp", 37), Notch("bq.a", 37), NoNotch("r", 36), NoNotch("b7", 37)],
         ..PROGRAM
     },
     // After s2 = bm.0, *bm = (..) fills the Box again: the new String is
@@ -115,14 +115,13 @@ pub const PROGRAMS: &[Program] = &[
         lines: &[Unusable("bm.0", 17, 18), Usable("bm.0", 18, 36), Usable("bp.b", 32, 36), NoNotch("bm", 18), NoNotch("bp.a", 34), Notch("bp.b", 34), Notch("bm", 36), Notch("bm.0", 36), Notch("b2.0", 36), Notch("b3.0", 36), Notch("bp.a", 36), NoNotch("o", 36)],
         ..PROGRAM
     },
-    // Every way moves b1.0 (alone, or with *b1), so only b1's Box is dropped
-    // at the end. In b2's match the _ arm moves nothing: b2.0 may be left.
+    // Every way moves b1.0 (alone, or with *b1), so emptied b1 has no drop mark
+    // at scope end. In b2's match the _ arm moves nothing: b2.0 may be left.
     Program {
         id: "box_payload_whole_move_898",
         says: &[("b1>x@L13:arrow", Anything), ("b1.0>s@L12:arrow", Anything), ("b4>take@L38:arrow", Anything)],
-        denies: &[("b1@L40:dot", Drops("othing"))],
-        absent_marks: &["b1.0@L40", "b3.0@L40", "b4.0@L40"],
-        lines: &[Unusable("b1.0", 14, 40), Unusable("b1", 14, 40), Unusable("b1.1", 14, 40), Unusable("b2.0", 21, 40), NoNotch("b2.0", 40)],
+        denies: &[("b1@L40:dot", Drops("b1")), ("b1.0@L40:dot", Drops("b1.0")), ("b3.0@L40:dot", Drops("b3.0")), ("b4.0@L40:dot", Drops("b4.0"))],
+        lines: &[Unusable("b1.0", 14, 40), Unusable("b1", 14, 40), Unusable("b1.1", 14, 40), Unusable("b2.0", 21, 40), NoNotch("b2.0", 40), NoNotch("b1", 40)],
         ..PROGRAM
     },
     // **rb = .. replaces the String in bx's Box and drops the old String; bx
@@ -153,17 +152,17 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "box_rebox_contents_1423",
         says: &[("b>Box::new@L6:arrow", Anything)],
-        denies: &[("b@L6:dot", Drops("othing")), ("s@L9:dot", Drops("s"))],
+        denies: &[("s@L9:dot", Drops("s"))],
         lines: &[Usable("b", 5, 9), Unusable("s", 5, 9), Notch("b", 9), NoNotch("s", 9)],
         ..PROGRAM
     },
     // The new Box is whole again: moved away (a, d), nothing is left at the
-    // end; emptied again (b), the Box is; and f may have either Box.
+    // end; emptied again (b), no drop mark at scope end; f may have its String.
     Program {
         id: "box_reboxed_after_deref_move_1145",
         says: &[("a>_s@L13:arrow", Anything), ("d>e@L29:arrow", Anything)],
-        denies: &[("b@L23:dot", Drops("othing"))],
-        lines: &[NoNotch("a", 16), NoNotch("d", 31), Notch("e", 31), Unusable("f", 39, 40), Usable("g", 45, 47), Notch("g", 47)],
+        denies: &[("b@L23:dot", Drops("b"))],
+        lines: &[NoNotch("a", 16), NoNotch("b", 23), NoNotch("d", 31), Notch("e", 31), Unusable("f", 39, 40), Usable("g", 45, 47), Notch("g", 47)],
         ..PROGRAM
     },
     // A Box<String> is one owner, not the fields inside the type Box.
@@ -262,7 +261,8 @@ pub const PROGRAMS: &[Program] = &[
     // each such borrow until the holder's last use.
     Program {
         id: "branch_holder_1435",
-        lines: &[Arrow("s", "a", 27), Arrow("u", "a", 27), Arrow("s", "v", 35), Arrow("u", "v", 37), ReadOnly("s", 20, 21), ReadOnly("u", 48, 49), ReadOnly("s", 125, 126), Usable("s", 126, 127), Notch("v", 40), NoNotch("t", 22)],
+        says: &[("s@L35:dot", Borrows("s", Shared)), ("u@L37:dot", Borrows("u", Shared))],
+        lines: &[Arrow("s", "a", 27), Arrow("u", "a", 27), Arrow("vec!", "v", 35), Arrow("vec!", "v", 37), ReadOnly("s", 20, 21), ReadOnly("u", 48, 49), ReadOnly("s", 125, 126), Usable("s", 126, 127), Notch("v", 40), NoNotch("t", 22)],
         ..PROGRAM
     },
     // Both Strings stay borrowed until the holder's last use. d.a refers to m1
@@ -296,7 +296,7 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "branch_local_ref_value_1453",
         absent_marks: &["r>s", "r1>s", "r2>s", "p>s", "q>s", "t>s"],
-        lines: &[Arrow("s1", "r", 12), Arrow("s2", "r", 16), Arrow("r", "y", 13), ReadOnly("s1", 19, 20), ReadOnly("s2", 19, 20), ReadOnly("s1", 42, 43), ReadOnly("s2", 63, 64), Usable("s1", 7, 65), NoNotch("y", 65)],
+        lines: &[Arrow("s1", "r", 12), Arrow("s2", "r₂", 16), Arrow("r", "y", 13), ReadOnly("s1", 19, 20), ReadOnly("s2", 19, 20), ReadOnly("s1", 42, 43), ReadOnly("s2", 63, 64), Usable("s1", 7, 65), NoNotch("y", 65)],
         ..PROGRAM
     },
     // Lent on one way and moved on the other: s, t and w can't be used after
@@ -345,8 +345,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "break_field_out_1280",
         note: "p.name's use is told as ending before L60",
-        denies: &[("l.name@L15:dot", Drops("othing")), ("b@L60:dot", Gets("b"))],
-        lines: &[Notch("l", 15), Notch("k", 23), NoNotch("k", 22), NoNotch("p", 59), Notch("p", 61), NoNotch("b", 60), Notch("j", 70), Notch("b", 85), Usable("p.name", 57, 61), NoNotch("r", 17)],
+        denies: &[("b@L60:dot", Gets("b"))],
+        lines: &[Notch("l", 15), Notch("k", 23), NoNotch("k", 22), NoNotch("p", 59), Notch("p.name", 61), NoNotch("b", 60), Notch("j", 70), Notch("b", 85), Usable("p.name", 57, 61), NoNotch("r", 17)],
         ..PROGRAM
     },
     // _guard's drop ends its borrow of text. text may have moved on the way
@@ -356,8 +356,7 @@ pub const PROGRAMS: &[Program] = &[
         note: "the drawing and rustc disagree there; the lines\' author has it",
         says: &[("text@L16-17:line", NoUse("text")), ("text>drop@L28:arrow", Drops("text"))],
         denies: &[("text@L35:dot", Drops("text"))],
-        lines: &[Notch("_guard", 17), NoNotch("text", 35), Solid("text", 38, 52), NoNotch("text", 53)],
-        known_wrong_lines: &[Unusable("text", 34, 35)],
+        lines: &[Notch("_guard", 17), Unusable("text", 34, 35), NoNotch("text", 35), Solid("text", 38, 52), NoNotch("text", 53)],
         ..PROGRAM
     },
     // A pass that doesn't break moves k into take, so nothing is left at the
@@ -376,10 +375,10 @@ pub const PROGRAMS: &[Program] = &[
     // return is dropped on that line; the closing line has no dot for it.
     Program {
         id: "breakless_loop_return_1041",
-        says: &[("t@L12:dot", Drops("t")), ("g@L12:dot", Drops("g")), ("a@L35:dot", Drops("a")), ("v>(temporary)@L63:arrow", Anything)],
-        denies: &[("t@L12:dot", Drops("othing"))],
+        says: &[("t@L12:dot", Drops("t")), ("g@L12:dot", Drops("g")), ("a@L35:dot", Drops("a")), ("v>the loop@L63:arrow", Anything)],
+        denies: &[("t@L12:dot", NoDrop("t"))],
         absent_marks: &["t@L13", "g@L14", "a@L36", "a@L37", "u@L82", "u@L84"],
-        lines: &[Notch("g", 12), Notch("t", 12), Notch("v", 21), Notch("g", 21), Notch("g", 23), Notch("a", 35), Notch("(temporary)", 35), Notch("b", 46), Notch("b", 49), Notch("h", 55), Notch("h", 59), Notch("e", 72), Notch("(temporary)", 82), Notch("f", 84), ReadOnly("v", 20, 21)],
+        lines: &[Notch("g", 12), Notch("t", 12), Notch("v", 21), Notch("g", 21), Notch("g", 23), Notch("a", 35), Notch("the temporary String", 35), Notch("b", 46), Notch("b", 49), Notch("h", 55), Notch("h", 59), Notch("e", 72), Notch("f", 84), ReadOnly("v", 20, 21)],
         ..PROGRAM
     },
     // largest refers into list's elements; only when item is larger does it
@@ -397,28 +396,27 @@ pub const PROGRAMS: &[Program] = &[
         says: &[
             ("self.username@L12:dot", Borrows("self.username", Either)),
             ("self.content@L12:dot", Borrows("self.content", Either)),
-            ("self@L12:dot", Anything),
             ("t@L18:call", Borrows("t", Either)),
-            ("(temporary)@L18:dot", Drops("(temporary)")),
+            ("the temporary String@L18:dot", Drops("the temporary String")),
         ],
         denies: &[("self.username@L12:dot", Moves("self.username", ""))],
-        lines: &[Notch("(temporary)", 18), Notch("t", 19), Notch("t.username", 19), Usable("t", 17, 19), NoNotch("self", 13)],
+        lines: &[Notch("the temporary String", 18), Notch("t", 19), Usable("t", 17, 19), NoNotch("self", 13)],
         ..PROGRAM
     },
     // The result may come from x or from y, so by the signature result refers
     // to string1's text or to the literal; only string1 is borrowed for it.
     Program {
         id: "book/c10_06_longest",
-        says: &[("longest>result@L8:arrow", Anything)],
+        says: &[("longest>result@L8:arrow", Anything), ("string1@L8:dot", Borrows("string1", Shared))],
         absent_marks: &["result>string2", "as_str>longest"],
-        lines: &[Arrow("x", "caller", 2), Arrow("y", "caller", 2), Arrow("string1", "result", 8), ReadOnly("string1", 8, 9), Usable("string2", 7, 8), Notch("string1", 10), NoNotch("string2", 10)],
+        lines: &[Arrow("x", "caller", 2), Arrow("y", "caller", 2), Arrow("longest", "result", 8), ReadOnly("string1", 8, 9), Usable("string2", 7, 8), Notch("string1", 10), NoNotch("string2", 10)],
         ..PROGRAM
     },
     // The result may refer to either String: both stay borrowed until L10.
     Program {
         id: "book/c10_07_longest_inner_scope",
-        says: &[("result@L9:dot", Anything)],
-        lines: &[Arrow("string1", "result", 9), Arrow("string2", "result", 9), ReadOnly("string1", 9, 10), ReadOnly("string2", 9, 10), Notch("string2", 11), Notch("string1", 12), Usable("string1", 10, 12)],
+        says: &[("result@L9:dot", Anything), ("string1@L9:dot", Borrows("string1", Shared)), ("string2@L9:dot", Borrows("string2", Shared))],
+        lines: &[Arrow("longest", "result", 9), ReadOnly("string1", 9, 10), ReadOnly("string2", 9, 10), Notch("string2", 11), Notch("string1", 12), Usable("string1", 10, 12)],
         ..PROGRAM
     },
     // show takes a String the first time and a copy of an i32 the second: a T
@@ -426,14 +424,14 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "book/c10_08_generic_by_value",
         says: &[("s>show@L9:arrow", Anything), ("n>show@L11:arrow", Anything)],
-        denies: &[("t@L5:dot", Drops("t")), ("n@L11:dot", NoUse("n"))],
+        denies: &[("n@L11:dot", NoUse("n"))],
         lines: &[Unusable("s", 9, 13), Usable("n", 10, 13), NoNotch("s", 13), NoNotch("n", 13)],
         ..PROGRAM
     },
     // Calling add_one borrows it for the call; y gets what the call returns.
     Program {
         id: "book/c13_01_closure_param",
-        says: &[("closure add_one>y@L3:arrow", Anything), ("add_one@L2:dot", Anything)],
+        says: &[("the call>y@L3:arrow", Anything), ("add_one@L2:dot", Anything)],
         lines: &[Usable("add_one", 2, 5), Usable("y", 3, 5), NoNotch("add_one", 5)],
         ..PROGRAM
     },
@@ -441,7 +439,7 @@ pub const PROGRAMS: &[Program] = &[
     // the String to t, which drops it.
     Program {
         id: "book/c13_02_fnonce_move_return",
-        says: &[("s>f@L3:arrow", Anything), ("closure f>t@L4:arrow", Anything), ("f@L3-4:line", Anything), ("f@L4:dot", NoUse("f"))],
+        says: &[("s>f@L3:arrow", Anything), ("the call>t@L4:arrow", Anything), ("f@L3-4:line", Anything), ("f@L4:dot", NoUse("f"))],
         lines: &[Unusable("s", 3, 6), Unusable("f", 4, 6), Usable("t", 4, 6), Notch("t", 6), NoNotch("s", 6), NoNotch("f", 6)],
         ..PROGRAM
     },
@@ -511,7 +509,7 @@ pub const PROGRAMS: &[Program] = &[
     // until then, and x can be read all the time.
     Program {
         id: "book/c15_03_ref_deref",
-        says: &[("x@L4:call", Anything)],
+        says: &[("x@L4:dot", Anything)],
         lines: &[Arrow("x", "y", 3), Arrow("y", "x", 5), ReadOnly("x", 3, 5), Usable("x", 2, 6), Usable("y", 3, 5)],
         ..PROGRAM
     },
@@ -520,23 +518,23 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "book/c15_04_mybox_deref_coercion",
         says: &[("m@L18:call", Anything), ("self.0>caller@L8:arrow", Anything)],
-        lines: &[Arrow("self.0", "caller", 8), Usable("m", 17, 19), Usable("m.0", 17, 19), Notch("m", 19), Notch("m.0", 19), NoNotch("self", 9)],
+        lines: &[Arrow("self.0", "caller", 8), Usable("m", 17, 19), Notch("m", 19), NoNotch("self", 9)],
         ..PROGRAM
     },
     // borrow_mut and borrow only borrow c immutably; c needn't be mut. The
     // guard each returns is a temporary value, dropped on the same line.
     Program {
         id: "book/c15_07_refcell_borrow_mut",
-        says: &[("c@L5:call", Anything), ("c@L6:call", Anything), ("(temporary)@L5:dot", Anything)],
-        lines: &[Usable("c", 4, 7), Notch("(temporary)", 5), Notch("c", 7), NoNotch("c", 5)],
+        says: &[("c@L5:call", Anything), ("c@L6:call", Anything), ("the temporary RefMut<'_, Vec<i32>>@L5:dot", Anything)],
+        lines: &[Usable("c", 4, 7), Notch("the temporary RefMut<'_, Vec<i32>>", 5), Notch("c", 7), NoNotch("c", 5)],
         ..PROGRAM
     },
     // clone makes a second Rc for the same RefCell. The write on L7 goes
     // through a temporary RefMut and drops no Rc.
     Program {
         id: "book/c15_08_rc_refcell",
-        says: &[("value@L6:call", Anything), ("Rc::clone>a@L6:arrow", Anything), ("(temporary)@L7:dot", Anything)],
-        lines: &[Usable("value", 5, 9), Usable("a", 6, 9), Notch("(temporary)", 7), Notch("value", 9), Notch("a", 9), NoNotch("value", 7)],
+        says: &[("value@L6:call", Anything), ("Rc::clone>a@L6:arrow", Anything), ("the temporary RefMut<'_, i32>@L7:dot", Anything)],
+        lines: &[Usable("value", 5, 9), Usable("a", 6, 9), Notch("the temporary RefMut<'_, i32>", 7), Notch("value", 9), Notch("a", 9), NoNotch("value", 7)],
         ..PROGRAM
     },
     // A tuple of numbers is copied: p can still be used, and nothing is dropped.
@@ -567,8 +565,8 @@ pub const PROGRAMS: &[Program] = &[
     // until L14. i is only read for the index.
     Program {
         id: "book/c4_09_first_word_str",
-        says: &[("s@L8:dot", Anything), ("first_word>word@L13:arrow", Anything), ("i>index@L5:arrow", Anything)],
-        lines: &[Arrow("s", "caller", 5), Arrow("s", "caller", 8), Usable("s", 1, 8), ReadOnly("my_string", 13, 14), Usable("word", 13, 14), Notch("my_string", 15), NoNotch("word", 15)],
+        says: &[("s@L5:dot", Borrows("*s", Shared)), ("s@L8:dot", Borrows("*s", Shared)), ("first_word>word@L13:arrow", Anything), ("i>[]@L5:arrow", Anything)],
+        lines: &[Arrow("[]", "caller", 5), Arrow("[]", "caller", 8), Usable("s", 1, 8), ReadOnly("my_string", 13, 14), Usable("word", 13, 14), Notch("my_string", 15), NoNotch("word", 15)],
         ..PROGRAM
     },
     // s and t both refer to the literal: no variable is borrowed, no borrow ends.
@@ -627,8 +625,8 @@ pub const PROGRAMS: &[Program] = &[
     Program {
         id: "book/c5_04_struct_update",
         says: &[
-            ("user1.username>user2.username@L16:arrow", Anything),
-            ("user1.active>user2.active@L16:arrow", Anything),
+            ("user1.username>user2.username@L14:arrow", Anything),
+            ("user1.active>user2.active@L14:arrow", Anything),
             ("user1@L18:dot", Anything),
         ],
         denies: &[("user1.active@L16:dot", NoUse("user1.active"))],
@@ -656,7 +654,7 @@ pub const PROGRAMS: &[Program] = &[
     // can_hold borrows both rectangles for the call only.
     Program {
         id: "book/c5_09_can_hold",
-        says: &[("rect1@L15:call", Anything), ("rect2@L15:call", Anything), ("self@L8:dot", Anything), ("other@L8:dot", Anything)],
+        says: &[("rect1@L15:call", Anything), ("rect2@L15:call", Anything), ("self.width@L8:dot", Anything), ("other.width@L8:dot", Anything)],
         lines: &[Usable("self", 7, 8), Usable("other", 7, 8), Usable("rect1", 13, 16), Usable("rect2", 14, 16), NoNotch("rect1", 16), NoNotch("rect2", 16)],
         ..PROGRAM
     },

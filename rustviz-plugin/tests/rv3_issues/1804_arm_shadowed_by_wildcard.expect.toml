@@ -4,12 +4,8 @@ title = "Found by Codex review of #1855: a match arm shadowed by an earlier `_` 
 fn = "f"
 note = "The arm `1 => { drop(s); }` follows `_ => {}` and never runs (rustc warns: unreachable pattern); borrowck still reaches it through an imaginary edge. Its rows (5-7) are only on borrowck's paths: what runs is not read there (the runtime dataflow has no state in blocks that don't run)."
 
-[[state]]
-row = 6
-place = "s"
-is = "moved"
-src = "issue"
-why = "borrowck's view inside the arm that never runs: after `drop(s)` s is moved"
+# Unreachable row 6 (`1 => { drop(s); }`) is placed in `off_graph` with no `values`
+# in `Inventory`; the page's marks are checked in `rv3_issues_page_marks`.
 
 [[state]]
 row = 8
