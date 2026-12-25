@@ -50,3 +50,5 @@ The [cross-column findings](scope/neighbours.json) stayed identical on all four 
 ### A test that does not reach the assertions
 
 With `RV3_ISSUES_STRICT=1`, the [14 affected issue cases](scope/issue-report.txt) stop in `load_facts`. That test expects versions 1 through 6 of the old fact format. The plugin writes the checker's inventory and the column identities without a version. Zero assertions ran in this strict invocation. The coordinator's round on `8f55f5301` reports the suite green. I have asked about the difference and left the shared tests intact.
+
+Running the same strict check with the previous build, `03256c4a3`, produced the identical error report. I saved both sets with `RV3_FACTS_SAVE`. Each pair of files is byte-for-byte identical. [The sizes and SHA-256 hashes](scope/issue-inventories.json) cover all 14 pairs.
