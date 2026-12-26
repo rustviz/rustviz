@@ -1,0 +1,48 @@
+{
+ "counts": {
+  "no survivor on one pass": 4,
+  "two survivors on one pass": 4,
+  "one landing omitted": 4,
+  "lost one cause": 4,
+  "lost link": 4,
+  "uncertain cause": 4,
+  "lost claim": 4,
+  "wrong type": 4,
+  "no triangle": 4,
+  "hollow with solid attribute": 4
+ },
+ "checked": [
+  [
+   "d2_projected_drop_outcomes",
+   "values@b16_p1@L46:dot:owner_go_out_of_scope",
+   [
+    4,
+    5
+   ]
+  ],
+  [
+   "inline__geometry_routes_array_fallback_has_one_dot_for_copy_and_move",
+   "rows@L6:dot:owner_go_out_of_scope",
+   [
+    3,
+    4
+   ]
+  ],
+  [
+   "or_pattern_join_review",
+   "the_temporary_(bool,_(String,_String),_(String,_String))@L39:dot:owner_go_out_of_scope",
+   [
+    8,
+    9
+   ]
+  ],
+  [
+   "slice_patterns_all_elems_1302",
+   "am@L47:dot:owner_go_out_of_scope",
+   [
+    4,
+    5
+   ]
+  ]
+ ]
+}

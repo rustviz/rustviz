@@ -1,0 +1,74 @@
+[
+ {
+  "case": "drop uses s",
+  "tall": true,
+  "point": 2,
+  "source": "struct G<'a>(&'a mut String);\n impl Drop for G<'_>{\nfn drop(&mut self){\nself.0.clear();\n}} fn f(s:&mut String,t:&mut String,c:bool){\n {\nlet v=[G(s),G(t)];\n if c {\nlet [x,_]=v;\ndrop(x);\ns.clear();\n} else {\nlet [_,y]=v;\ndrop(y);\n} }}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*s` as mutable more than once at a time",
+    185,
+    186,
+    "s"
+   ]
+  ],
+  "ok": false
+ },
+ {
+  "case": "drop uses s",
+  "tall": false,
+  "point": 2,
+  "source": "struct G<'a>(&'a mut String); impl Drop for G<'_>{fn drop(&mut self){self.0.clear();}} fn f(s:&mut String,t:&mut String,c:bool){ {let v=[G(s),G(t)]; if c {let [x,_]=v;drop(x);s.clear();} else {let [_,y]=v;drop(y);} }}",
+  "inserted": "s.clear();",
+  "expected": null,
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*s` as mutable more than once at a time",
+    175,
+    176,
+    "s"
+   ]
+  ],
+  "ok": false
+ },
+ {
+  "case": "drop uses t",
+  "tall": true,
+  "point": 3,
+  "source": "struct G<'a>(&'a mut String);\n impl Drop for G<'_>{\nfn drop(&mut self){\nself.0.clear();\n}} fn f(s:&mut String,t:&mut String,c:bool){\n {\nlet v=[G(s),G(t)];\n if c {\nlet [x,_]=v;\ndrop(x);\n} else {\nlet [_,y]=v;\ndrop(y);\nt.clear();\n} }}",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*t` as mutable more than once at a time",
+    216,
+    217,
+    "t"
+   ]
+  ],
+  "ok": false
+ },
+ {
+  "case": "drop uses t",
+  "tall": false,
+  "point": 3,
+  "source": "struct G<'a>(&'a mut String); impl Drop for G<'_>{fn drop(&mut self){self.0.clear();}} fn f(s:&mut String,t:&mut String,c:bool){ {let v=[G(s),G(t)]; if c {let [x,_]=v;drop(x);} else {let [_,y]=v;drop(y);t.clear();} }}",
+  "inserted": "t.clear();",
+  "expected": null,
+  "observed": [
+   [
+    "E0499",
+    "cannot borrow `*t` as mutable more than once at a time",
+    203,
+    204,
+    "t"
+   ]
+  ],
+  "ok": false
+ }
+]

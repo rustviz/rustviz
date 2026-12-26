@@ -1,0 +1,14 @@
+{
+ "stats": {
+  "groups": 657,
+  "members": 825,
+  "multiple": 151,
+  "with conditional member": 280,
+  "hidden members": 37,
+  "one survivor of same type": 13,
+  "solid": 4,
+  "affected groups": 21,
+  "all hidden": 13,
+  "empty path possible": 13
+ }
+}

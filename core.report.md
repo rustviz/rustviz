@@ -146,6 +146,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Marked helper bindings](core.artifacts/round5/skipped/README.md) stay in the source without columns or colors. The comparison accounts for all 189 removals on 12 main pages, including 35 colored words and seven drop marks. The reverse count of missing drop marks rises from 21 to 28. The seven additional omissions are the exact marked locals. The other end of each move and borrow keeps its explanation. Both targeted repository checks, all 404 active library tests and 228 compiler trials passed.
 
+[One surviving field](core.artifacts/round5/joint/README.md) now gets a drop triangle and the type of the surviving value even when different arms take different fields. The reverse check found four main groups in which a drop was inevitable and every member hidden. All four are explained. Three controls still lack a general sentence for different types or multiple survivors. All 90 planted errors were caught, 1,342 compiler checks agreed and 406 active tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

@@ -541,30 +541,40 @@ impl Table {
 }
 
 impl Flow {
-    /// If the flags of two parts differ on even one predecessor,
-    /// their common owner cannot speak for both. For a mixed input
-    /// follow every predecessor until the flags are definite. Within
-    /// a block each write either fixes a flag or leaves it unchanged.
-    pub(super) fn together(&self,g:&Graph,source:&BodySource,slots:&[Slot],inputs:&[At])->bool {
+    /// Count surviving parts together, keeping the correlation between
+    /// move paths. A block fixes a flag or leaves it alone. At a mixed
+    /// input only the flags still in doubt need predecessors. In particular
+    /// a write in this block must not be undone while resolving a sibling.
+    pub(super) fn part_counts(&self,g:&Graph,source:&BodySource,slots:&[Slot],inputs:&[At])->Option<BTreeSet<usize>> {
         let mut todo=vec![];
-        let mut visited=BTreeSet::new();
-        let mut compare=|bb:usize,v:&Values,todo:&mut Vec<usize>| {
-            let status=|s| {let r=self.status(s,v);(r.present,r.absent,r.partial)};
-            let value=status(slots[0]);
-            if !slots.iter().all(|&s|status(s)==value) || value.2 {return false;}
-            if value.0 && value.1 && visited.insert(bb) {todo.push(bb);}
-            true
-        };
         for &at in inputs {
-            let n=match at {At::Before(n)=>n,At::Along(e)=>g.edges[e].from,At::Entering(..)=>return false};
-            if !compare(g.at(n).block.index(),self.values(g,at),&mut todo) {return false;}
+            let n=match at {At::Before(n)=>n,At::Along(e)=>g.edges[e].from,At::Entering(..)=>return None};
+            todo.push((g.at(n).block.index(),self.values(g,at),slots.to_vec(),0));
         }
-        while let Some(bb)=todo.pop() {
-            budget::Work::Graph.charge(1);
-            for &prev in &source.forks.incoming[bb] {
-                if !compare(prev,&self.after[&prev].values,&mut todo) {return false;}
+        let mut counts=BTreeSet::new();
+        let mut visited=BTreeSet::new();
+        while let Some((bb,v,check,mut present))=todo.pop() {
+            budget::Work::Graph.charge(check.len());
+            let mut mixed=vec![];
+            for slot in check {
+                let r=self.status(slot,v);
+                if r.partial {return None}
+                match (r.present,r.absent) {
+                    (true,false)=>present+=1,
+                    (false,true)=>{}
+                    (true,true)=>mixed.push(slot),
+                    _=>return None,
+                }
+            }
+            if mixed.is_empty() {counts.insert(present);}
+            else if visited.insert((bb,mixed.clone(),present)) {
+                let inputs=&source.forks.incoming[bb];
+                if inputs.is_empty() {return None}
+                for &prev in inputs {
+                    todo.push((prev,&self.after[&prev].values,mixed.clone(),present));
+                }
             }
         }
-        true
+        (!counts.is_empty()).then_some(counts)
     }
 }

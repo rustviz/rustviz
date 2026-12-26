@@ -1,0 +1,1760 @@
+{
+ "stats": {
+  "groups": 12,
+  "members": 25,
+  "multiple": 10,
+  "with conditional member": 11,
+  "hidden members": 22,
+  "affected groups": 10,
+  "all hidden": 9,
+  "drop unavoidable and hidden": 8,
+  "one survivor of same type": 5,
+  "empty path possible": 1
+ },
+ "pages": {
+  "groups": 3,
+  "members": 3,
+  "multiple": 3,
+  "with conditional member": 3,
+  "hidden members": 3,
+  "affected groups": 3,
+  "all hidden": 3,
+  "drop unavoidable and hidden": 3,
+  "one survivor of same type": 3,
+  "empty path possible": 1
+ },
+ "cases": {
+  "guards": [
+   {
+    "body": "hold",
+    "node": 47,
+    "jump": null,
+    "point": [
+     9,
+     1
+    ],
+    "ids": [
+     4,
+     5
+    ],
+    "hidden": [
+     4,
+     5
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 4,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 4,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "Watch<'_>",
+     "12": "Watch<'_>"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b9_p0@L14:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 4,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 4,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 4,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "different",
+    "node": 24,
+    "jump": null,
+    "point": [
+     7,
+     1
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [
+     2,
+     3
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::vec::Vec<u8>",
+     "12": "std::string::String"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b15_p1@L24:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": false
+   }
+  ],
+  "lists": [
+   {
+    "body": "three",
+    "node": 75,
+    "jump": null,
+    "point": [
+     21,
+     0
+    ],
+    "ids": [
+     12,
+     13,
+     14
+    ],
+    "hidden": [
+     12,
+     13,
+     14
+    ],
+    "blocks": [
+     15,
+     17,
+     18
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 1
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 2
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "17": "std::string::String",
+     "18": "std::string::String",
+     "15": "std::string::String"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      15
+     ],
+     [
+      17
+     ],
+     [
+      18
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b3_p0@L7:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        12,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        13,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        14,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "maybe",
+    "node": 53,
+    "jump": null,
+    "point": [
+     15,
+     0
+    ],
+    "ids": [
+     6,
+     7
+    ],
+    "hidden": [
+     6,
+     7
+    ],
+    "blocks": [
+     13,
+     14
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "13": "std::string::String",
+     "14": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      13
+     ],
+     [
+      14
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b5_p1@L15:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        6,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        7,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "intact_or_pair",
+    "node": 30,
+    "jump": null,
+    "point": [
+     7,
+     1
+    ],
+    "ids": [
+     2,
+     3,
+     4
+    ],
+    "hidden": [
+     2,
+     3
+    ],
+    "blocks": [
+     5,
+     13,
+     15
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 1
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "subslice": {
+         "from": 2,
+         "from_end": false,
+         "to": 3
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "5": "[std::string::String; 1]",
+     "13": "std::string::String",
+     "15": "std::string::String"
+    },
+    "counts": [
+     2
+    ],
+    "ways": [
+     [
+      5,
+      13
+     ],
+     [
+      5,
+      15
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b7_p2@L25:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "ItsDropped": {
+          "noun": "[String; 1]"
+         }
+        }
+       },
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Destruction": {
+            "Part": {
+             "frequency": "Always",
+             "noun": "[String; 1]",
+             "of": {
+              "place": {
+               "local": 1,
+               "projection": [
+                {
+                 "subslice": {
+                  "from": 2,
+                  "from_end": false,
+                  "to": 3
+                 }
+                }
+               ]
+              },
+              "text": "part of t",
+              "var": "t"
+             }
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "The [String; 1] it owns is dropped here.",
+        "pieces": [
+         1
+        ]
+       },
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "true",
+      "triangles": [
+       "fill: var(--rv-drop-notch); stroke: none; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": false
+   },
+   {
+    "body": "many",
+    "node": 39,
+    "jump": null,
+    "point": [
+     12,
+     0
+    ],
+    "ids": [
+     3,
+     4,
+     5
+    ],
+    "hidden": [
+     3,
+     4,
+     5
+    ],
+    "blocks": [
+     15,
+     17,
+     18
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 2
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 3,
+         "offset": 1
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "17": "std::string::String",
+     "18": "std::string::String",
+     "15": "std::string::String"
+    },
+    "counts": [
+     2
+    ],
+    "ways": [
+     [
+      17,
+      15
+     ],
+     [
+      18,
+      15
+     ],
+     [
+      18,
+      17
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b9_p3@L33:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "sometimes_both",
+    "node": 6,
+    "jump": null,
+    "point": [
+     10,
+     0
+    ],
+    "ids": [
+     0,
+     1
+    ],
+    "hidden": [
+     0,
+     1
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 0
+        }
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "constant_index": {
+         "from_end": false,
+         "min_length": 2,
+         "offset": 1
+        }
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "std::string::String"
+    },
+    "counts": [
+     1,
+     2
+    ],
+    "ways": [
+     [
+      11
+     ],
+     [
+      12
+     ],
+     [
+      12,
+      11
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "t@b11_p4@L41:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "t",
+           "var": "t"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        0,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        1,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "array",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "t",
+             "var": "t"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "t goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   }
+  ],
+  "swapped": [
+   {
+    "body": "sides",
+    "node": 30,
+    "jump": null,
+    "point": [
+     7,
+     1
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [
+     2,
+     3
+    ],
+    "blocks": [
+     11,
+     12
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "11": "std::string::String",
+     "12": "std::string::String"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      11
+     ],
+     [
+      12
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b7_p0@L11:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "none_possible",
+    "node": 38,
+    "jump": null,
+    "point": [
+     10,
+     1
+    ],
+    "ids": [
+     4
+    ],
+    "hidden": [],
+    "blocks": [
+     8
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     }
+    ],
+    "types": {
+     "8": "std::string::String"
+    },
+    "counts": [
+     0,
+     1
+    ],
+    "ways": [
+     [],
+     [
+      8
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b9_p2@L31:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       },
+       {
+        "claim": {
+         "DroppedIfThere": {
+          "noun": "E"
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "IfPresent",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope. If it still owns an E, that is dropped here.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": "maybe",
+      "triangles": [
+       "fill: none; stroke: var(--rv-drop-notch); stroke-width: 1.2px; pointer-events: none;"
+      ]
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "rejoin",
+    "node": 37,
+    "jump": 35,
+    "point": [
+     8,
+     2
+    ],
+    "ids": [
+     2,
+     3
+    ],
+    "hidden": [
+     2,
+     3
+    ],
+    "blocks": [
+     13,
+     14
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "13": "std::string::String",
+     "14": "std::string::String"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      13
+     ],
+     [
+      14
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b10_p3@L41:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        2,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        3,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   },
+   {
+    "body": "rejoin",
+    "node": 40,
+    "jump": null,
+    "point": [
+     9,
+     2
+    ],
+    "ids": [
+     4,
+     5
+    ],
+    "hidden": [
+     4,
+     5
+    ],
+    "blocks": [
+     18,
+     19
+    ],
+    "places": [
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 0
+       }
+      ]
+     },
+     {
+      "local": 1,
+      "projection": [
+       {
+        "downcast": 0
+       },
+       {
+        "field": 1
+       }
+      ]
+     }
+    ],
+    "types": {
+     "18": "std::string::String",
+     "19": "std::string::String"
+    },
+    "counts": [
+     1
+    ],
+    "ways": [
+     [
+      18
+     ],
+     [
+      19
+     ]
+    ],
+    "dots": [
+     {
+      "mid": "v@b10_p3@L42:dot:owner_go_out_of_scope",
+      "claims": [
+       {
+        "claim": {
+         "OutOfScope": {
+          "what": {
+           "place": {
+            "local": 1,
+            "projection": []
+           },
+           "text": "v",
+           "var": "v"
+          }
+         }
+        }
+       }
+      ],
+      "anchors": [
+       [
+        4,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ],
+       [
+        5,
+        {
+         "Event": {
+          "may": false,
+          "what": {
+           "Leaves": {
+            "noun": "E",
+            "part": null,
+            "then": "None",
+            "what": {
+             "place": {
+              "local": 1,
+              "projection": []
+             },
+             "text": "v",
+             "var": "v"
+            }
+           }
+          },
+          "when": null
+         }
+        }
+       ]
+      ],
+      "items": [
+       {
+        "text": "v goes out of scope.",
+        "pieces": [
+         1
+        ]
+       }
+      ],
+      "drop": null,
+      "triangles": []
+     }
+    ],
+    "same": true
+   }
+  ]
+ }
+}

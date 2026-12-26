@@ -1,0 +1,74 @@
+{
+ "all Drop": [
+  72,
+  4
+ ],
+ "unwind Drop": [
+  41,
+  4
+ ],
+ "normal Drop": [
+  31,
+  4
+ ],
+ "place projection": [
+  25,
+  3
+ ],
+ "conditional part without column": [
+  22,
+  3
+ ],
+ "hidden conditional part": [
+  22,
+  3
+ ],
+ "hidden conditional part / projection": [
+  22,
+  3
+ ],
+ "said": [
+  7,
+  3
+ ],
+ "rejected empty claim": [
+  7,
+  3
+ ],
+ "rejected empty hover": [
+  7,
+  3
+ ],
+ "rejected other place": [
+  7,
+  3
+ ],
+ "place argument": [
+  6,
+  1
+ ],
+ "said / argument": [
+  4,
+  1
+ ],
+ "said / projection": [
+  3,
+  2
+ ],
+ "mark without explanation": [
+  1,
+  1
+ ],
+ "mark without explanation / argument": [
+  1,
+  1
+ ],
+ "missing mark": [
+  1,
+  1
+ ],
+ "missing mark / argument": [
+  1,
+  1
+ ]
+}

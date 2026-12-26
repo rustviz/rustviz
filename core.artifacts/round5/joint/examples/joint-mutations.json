@@ -1,0 +1,57 @@
+{
+ "counts": {
+  "no survivor on one pass": 5,
+  "two survivors on one pass": 5,
+  "one landing omitted": 5,
+  "lost one cause": 5,
+  "lost link": 5,
+  "uncertain cause": 5,
+  "lost claim": 5,
+  "wrong type": 5,
+  "no triangle": 5,
+  "hollow with solid attribute": 5
+ },
+ "checked": [
+  [
+   "guards",
+   "v@b9_p0@L14:dot:owner_go_out_of_scope",
+   [
+    4,
+    5
+   ]
+  ],
+  [
+   "lists",
+   "t@b3_p0@L7:dot:owner_go_out_of_scope",
+   [
+    12,
+    13,
+    14
+   ]
+  ],
+  [
+   "swapped",
+   "v@b7_p0@L11:dot:owner_go_out_of_scope",
+   [
+    2,
+    3
+   ]
+  ],
+  [
+   "swapped",
+   "v@b10_p3@L41:dot:owner_go_out_of_scope",
+   [
+    2,
+    3
+   ]
+  ],
+  [
+   "swapped",
+   "v@b10_p3@L42:dot:owner_go_out_of_scope",
+   [
+    4,
+    5
+   ]
+  ]
+ ]
+}

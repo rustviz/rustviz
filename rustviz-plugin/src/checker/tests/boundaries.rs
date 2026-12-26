@@ -2460,6 +2460,54 @@ fn an_unmentioned_part_drops_on_its_parent() {
 }
 
 #[test]
+fn a_different_survivor_on_each_way_can_still_be_one_definite_drop() {
+    use crate::drawing::{Key,graph_lines::lines::Falls};
+    for (fixture,body,owner,row,noun,parts) in [
+        ("d2_projected_drop_outcomes","array_parts","values",46,"Watch",2),
+        ("inline/geometry_routes_array_fallback_has_one_dot_for_copy_and_move","inspect","rows",6,"String",2),
+        ("../../core.artifacts/round5/joint/lists","three","t",7,"String",3),
+        ("../../core.artifacts/round5/joint/swapped","sides","v",11,"String",2),
+        ("../../core.artifacts/round5/joint/swapped","rejoin","v",41,"String",2),
+        ("../../core.artifacts/round5/joint/swapped","rejoin","v",42,"String",2),
+    ] {
+        in_body(fixture,body,move |t| {
+            let pic=crate::drawing::project(t).draw(t).unwrap();
+            let col=pic.columns.iter().find(|c|c.slot==var(t,owner)).unwrap();
+            let dots=col.drawn.dots.iter().zip(&col.dots).filter(|(d,_)|d.row==row).collect::<Vec<_>>();
+            assert_eq!(dots.len(),1,"{body}");
+            let (dot,m)=dots[0];
+            assert_eq!(dot.falls,Falls::Always,"{body}");
+            assert_eq!(m.text().words(),format!("{owner} goes out of scope. The {noun} it owns is dropped here."));
+            let witnesses=m.causes.iter().filter_map(|r|match r.fact {
+                Key::Cleanup(id) if t.cleanup[id].member=>Some(id),
+                _=>None,
+            }).collect::<BTreeSet<_>>();
+            assert_eq!(witnesses.len(),parts,"{body}");
+            for i in witnesses {
+                assert_eq!(t.cleanup[i].frequency,Frequency::Sometimes);
+                assert!(!m.omitted.contains(&Key::Cleanup(i)));
+            }
+        });
+    }
+}
+
+#[test]
+fn a_third_arm_can_leave_nothing_for_the_common_drop() {
+    use crate::drawing::graph_lines::lines::Falls;
+    in_body("../../core.artifacts/round5/joint/lists","maybe",|t| {
+        let pic=crate::drawing::project(t).draw(t).unwrap();
+        let col=pic.columns.iter().find(|c|c.slot==var(t,"t")).unwrap();
+        let (dot,m)=col.drawn.dots.iter().zip(&col.dots).find(|(d,_)|d.row==15).unwrap();
+        assert_ne!(dot.falls,Falls::Always);
+        assert!(!m.text().words().contains("The String it owns is dropped here."));
+        let parts=t.cleanup.iter().filter(|c|c.member).collect::<Vec<_>>();
+        assert_eq!(parts.len(),2);
+        let slots=parts.iter().map(|c|c.place).collect::<Vec<_>>();
+        assert_eq!(t.flow.part_counts(&t.graph,&t.source,&slots,&parts[0].inputs),Some(BTreeSet::from([0,1])));
+    });
+}
+
+#[test]
 fn a_conditional_part_gets_the_only_hollow_triangle() {
     use crate::drawing::graph_lines::lines::Falls;
     in_body("rare/conditional_part_drop","run",|t| {

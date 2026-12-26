@@ -694,9 +694,10 @@ impl ExitProof {
 
 impl Table {
     /// A conditional payload need not be mentioned twice. Where
-    /// several unnamed parts remain they must agree on each checked
-    /// path, not merely both be classified as "sometimes".
-    pub fn common_fate(&self,columns:&BTreeSet<Slot>)->BTreeSet<usize> {
+    /// several parts can remain, the owner can speak for the whole
+    /// group only with a proof covering every entrance.
+    pub fn common_fate(&self,columns:&BTreeSet<Slot>)->BTreeMap<usize,rustviz_words::ScopeDrop> {
+        use rustviz_words::{ScopeDrop as Effect,Frequency as Rate};
         let mut groups=BTreeMap::<(Point,Option<Point>),Vec<usize>>::new();
         for (id,c) in self.cleanup.iter().enumerate() {
             let (part,_)=c.member_value();
@@ -705,7 +706,7 @@ impl Table {
                 groups.entry((c.at,c.jump)).or_default().push(id);
             }
         }
-        let mut joint=BTreeSet::new();
+        let mut joint=BTreeMap::new();
         for mut ids in groups.into_values() {
             // A definite unnamed field can state its type with the
             // scope. A conditional one cannot speak for the owner
@@ -714,15 +715,27 @@ impl Table {
             ids.retain(|&id|!self.vars[self.cleanup[id].member_value().0].named_field());
             let Some(&id)=ids.first() else {continue};
             let first=&self.cleanup[id];
-            if ids.len()==1 {
-                if total==1 || first.member_value().1==Frequency::Always {joint.insert(id);}
-                continue;
-            }
-            if ids.len()!=total {continue}
-            if ids.iter().any(|&id|self.cleanup[id].member_value().1!=Frequency::Sometimes) {continue;}
-            let slots=ids.iter().map(|&id|self.cleanup[id].member_value().0).collect::<Vec<_>>();
-            if self.flow.together(&self.graph,&self.source,&slots,&first.inputs) {
-                joint.extend(ids);
+            let single=if ids.len()==1 {
+                if total!=1 && first.member_value().1!=Frequency::Always {continue}
+                false
+            } else {
+                if ids.len()!=total || ids.iter().any(|&id|self.cleanup[id].member_value().1!=Frequency::Sometimes) {continue}
+                let slots=ids.iter().map(|&id|self.cleanup[id].member_value().0).collect::<Vec<_>>();
+                let Some(counts)=self.flow.part_counts(&self.graph,&self.source,&slots,&first.inputs) else {continue};
+                if counts.iter().all(|&n|n==0 || n==slots.len()) {false}
+                else if counts==BTreeSet::from([1]) &&
+                    ids.iter().all(|&i|self.cleanup[i].tested.iter().all(|(_,_,tags)|tags.len()==1)) &&
+                    slots.iter().all(|&s|self.vars[s].ty.spelling==self.vars[slots[0]].ty.spelling) {true}
+                else {continue}
+            };
+            for id in ids {
+                let c=&self.cleanup[id];
+                let Ok(Outcome::InParts(Some(rate)))=c.outcome else {continue};
+                let then=match rate {
+                    Rate::Conditional(f) if !single=>Effect::IfPresent(f),
+                    _=>Effect::Dropped {noun:self.vars[c.member_value().0].ty.spelling.clone()},
+                };
+                joint.insert(id,then);
             }
         }
         joint

@@ -350,7 +350,7 @@ fn store(t:&Table,n:Point,s:Slot,e:&mut Entry) {
     } else {received(t,e);}
 }
 
-fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry {
+fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:Option<ScopeDrop>) -> Entry {
     let s=c.subject().0;
     let d=&t.destruction[&c.at];
     let mut e=Entry::new(Key::Cleanup(id),c.at,s);
@@ -358,12 +358,10 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
     let frequency=match answer {
         Outcome::Whole(rate)=>rate,
         Outcome::InParts(None) if d.replaced=>return e,
-        Outcome::InParts(rate) if joint=>{
-            e.includes.push(Key::Member(id));
-            rate
-        }
         Outcome::InParts(_)=> {
-            e.event(t,Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),then:ScopeDrop::None});
+            if joint.is_some() {e.includes.push(Key::Member(id));}
+            e.event(t,Event::Leaves {part:None,what:t.scope_name(s).unwrap(),noun:noun(v),
+                then:joint.unwrap_or(ScopeDrop::None)});
             return e
         }
     };
@@ -373,9 +371,7 @@ fn destruction(t:&Table,id:usize,c:&Cleanup,answer:Outcome,joint:bool) -> Entry 
         Event::Destruction(Disposal::Old {of:name(t,s),noun:noun(value),frequency})
     } else {
         let then=match frequency {
-            Some(Rate::Always)=>ScopeDrop::Dropped {
-                noun:if joint {t.vars[c.member_value().0].ty.spelling.clone()} else {noun(v)},
-            },
+            Some(Rate::Always)=>ScopeDrop::Dropped {noun:noun(v)},
             Some(Rate::Conditional(f))=>ScopeDrop::IfPresent(f),
             None=>{
                 let (value,lost)=c.contents_of(s).map_or((s,&c.lost),|v|(v.slot,&v.moved));
@@ -534,9 +530,10 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
             noun:term,then});
         entries.push(e);
     }
-    let shared=t.common_fate(&members);
+    let mut shared=t.common_fate(&members);
     for (id,c) in t.cleanup.iter().enumerate() {
-        let joint=shared.contains(&id) && !assigned.contains(&id);
+        let joint=shared.remove(&id).filter(|_|!assigned.contains(&id));
+        let covered=joint.is_some() || assigned.contains(&id);
         let outcome=c.outcome?;
         let mut cleanup=destruction(t,id,c,outcome,joint);
         let drop=&t.destruction[&c.at];
@@ -546,7 +543,7 @@ pub(super) fn collect(t:&Table) -> Result<Ledger<Complete>,UnprovedDrop> {
             cleanup.slot=drop.place;
         }
         entries.push(cleanup);
-        if joint || assigned.contains(&id) {continue;}
+        if covered {continue;}
         if let Outcome::InParts(Some(frequency))=outcome {
             let s=c.member_value().0;
             let column=if members.contains(&s) || t.vars[s].captured==Some(s) {s} else {c.subject().0};

@@ -1,0 +1,14 @@
+{
+ "programs": 1,
+ "stats": {
+  "checked only": 3,
+  "checked only Line State": 3,
+  "checked only unique": 3,
+  "duplicate caught": 32,
+  "extra edge caught": 6,
+  "real": 32,
+  "real Dot Leaves": 12,
+  "real Line State": 20,
+  "real unique": 13
+ }
+}
