@@ -902,7 +902,7 @@ fn collect_headers(layout: &BTreeMap<u64, TimelineColumnData>, vd: &Visualizatio
             Some(&line) => (get_y_axis_pos(line) - LINE_SPACE * header_rows_up(&vd.raised_headers, hash)) as f64,
             None => (FIRST_ROW_Y - 20) as f64,
         };
-        out.push(super::arrow_layout::Rect::new(col.x_val as f64 - half, y_base - 8.5, col.x_val as f64 + half, y_base + 8.5));
+        out.push(super::arrow_layout::Rect::label(col.x_val as f64, y_base, half));
     }
     out
 }

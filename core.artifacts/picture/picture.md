@@ -1,5 +1,20 @@
 # What the reader sees
 
+## 03:18 UTC · 44 · The full sign and the full name need room
+
+The header was measured as if its y value were its centre. It is the alphabetic baseline. Checking the shrunken ink of the italic f and allowing two more pixels of overlap left both targets active on the same pixels. A sign on the previous function's last row can land above or below its dot. Besides the raised borrowing calls in main this affects free-standing function results, including `combinations__src__c0034_pair_option_owned_param_guard_flag`. The separate sign-row change e53245b88 addresses which row an event belongs to.
+
+Measure the ascent, descent and stroke of a name separately from the space for arrow shafts. Keep that space above and below the baseline. A candidate sign, including one tried in the gutter or on a less preferred side of a dot, must clear the name with its full target. `signs` compares the browser's extents for every sign and header across the whole page and tests shared integer points with `elementsFromPoint`.
+
+| Sign on name | Main before | Rare before | Generated before | After on all three |
+|---|---:|---:|---:|---:|
+| Intersecting boxes | 6 (6) | 0 | 75 (71) | 0 |
+| Both targets at a pixel | 6 (6) | 0 | 48 (48) | 0 |
+
+Measured 40,303 / 506 / 55,460 signs, 637,190 / 8,472 / 1,069,179 pairs. Deliberately moving each kind across a name must fail both tests on the same pair. Rejected 4,176 / 50 / 4,502 borrowing calls and 4,205 / 66 / 4,510 other signs. No change of words.
+
+The separate comparison with the archived drawing checker retained the exact findings for main and rare and rejected all 7,200 planted drawing faults. On generated pages the different routes added 260 individual findings and removed 233, including 150 added and 137 removed for arrows close to a head. These count the full messages, including measured distances. Four more signs reached beyond the bottom and one ceased to do so. See j9432 f36b62c7c for bottom sizing. The first prototype had instead added 6,903 arrow proximity warnings. The measured clearance and different route checks both matter. A separate browser check of actual head centres on this draw found 21 / 1 / 86 blocked, still to deal with.
+
 ## 02:38 UTC · 58 · Give each use of one spelling the ink of its own column
 
 A cycle of twelve colours allowed the `x` still on loan and the new `x` in `drop(x)` to look identical. The label in the header can have a subscript that the source has no room for. A field name in source can also be shorter than its column label. The old checks compared identities, spellings and theme contrast separately. This affects captures, a loop body (`shared_iter_loop_1081` L45), and `try_beside_closure` L3. It does not make all of these programs examples of a shadowed move.

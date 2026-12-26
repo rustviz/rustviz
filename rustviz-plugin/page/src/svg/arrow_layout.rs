@@ -60,6 +60,17 @@ pub(crate) struct Rect { pub left: f64, pub top: f64, pub right: f64, pub bottom
 
 impl Rect {
     pub(crate) fn new(left: f64, top: f64, right: f64, bottom: f64) -> Self { Self { left, top, right, bottom } }
+    /// Keep the routing margin on both sides of the baseline. A shaft
+    /// under the name needs room even below the descenders.
+    pub(crate) fn label(x: f64, baseline: f64, half: f64) -> Self {
+        Self::new(x - half, baseline - 8.5, x + half, baseline + 8.5)
+    }
+    /// The target of a 14px name reaches 14px above the alphabetic
+    /// baseline and 4px below it, with another half pixel of stroke.
+    fn lettering(self) -> Self {
+        let y = self.middle().1;
+        Self::new(self.left, y - 14.5, self.right, y + 4.5)
+    }
     fn shrunk(self, dx: f64, dy: f64) -> Self { Self { left: self.left + dx, top: self.top + dy, right: self.right - dx, bottom: self.bottom - dy } }
     fn middle(self) -> P { ((self.left + self.right) * 0.5, (self.top + self.bottom) * 0.5) }
     fn has(self, p: P) -> bool { p.0 >= self.left && p.0 <= self.right && p.1 >= self.top && p.1 <= self.bottom }
@@ -76,6 +87,22 @@ pub(crate) struct SignObstacle { pub area: Rect, pub beside: bool }
 impl SignObstacle {
     pub(crate) fn on_call(x: f64, y: f64) -> Self { Self { area: Rect::new(x - 5.5, y - 9.5, x + 5.5, y + 9.5), beside: false } }
     pub(crate) fn beside_fn(x: f64, y_base: f64) -> Self { Self { area: Rect::new(x - 2.0, y_base - 14.0, x + 11.0, y_base + 5.0), beside: true } }
+    // A pointer can hit more than the dark strokes of the italic f.
+    // The call icon uses a central baseline and a radius-7 target. The
+    // free-standing sign is a 20px label on an alphabetic baseline.
+    fn covers_name(self, headers: &[Rect]) -> bool {
+        let r = self.area;
+        let target = if self.beside {
+            Rect::new(r.left, r.top - 5.0, r.right + 2.0, r.bottom + 1.0)
+        } else {
+            let (x, y) = r.middle();
+            Rect::new(x - 8.0, y - 12.0, x + 8.0, y + 13.0)
+        };
+        headers.iter().any(|h| {
+            let (w, t) = h.lettering().shares(&target);
+            w > 0.0 && t > 0.0
+        })
+    }
     fn ink(self) -> Rect { if self.beside { self.area.shrunk(2.0, 3.0) } else { self.area.shrunk(1.0, 2.0) } }
 }
 
@@ -1948,10 +1975,11 @@ fn dot_clearance_for_sign(d: P, obs: &Obstacles) -> f64 {
     if obs.hollow_dots.iter().any(|&h| dist(h, d) < 1.0) { SIGN_HOLLOW_DOT_MIN } else { SIGN_DOT_MIN }
 }
 
-fn verify_logo_sign(r: Rect, dot: P, obs: &Obstacles) -> bool {
+fn verify_logo_sign(sg: SignObstacle, dot: P, obs: &Obstacles) -> bool {
+    let r = sg.area;
     if r.left < 3.0 || r.top < 3.0 { return false; }
-    let ink = r.shrunk(2.0, 3.0);
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { return false; }
+    let ink = sg.ink();
+    if sg.covers_name(&obs.headers) { return false; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { return false; }
     // Property (k): every beside sign keeps >= 2 px clear background to every dot (including its own!).
     if r.off_seg((dot, dot)) < dot_clearance_for_sign(dot, obs)
@@ -1974,7 +2002,7 @@ fn verify_raised_call(pos: P, own_dot: P, obs: &Obstacles) -> bool {
     let r = sg.area;
     let ink = sg.ink();
     if r.left < 3.0 || r.top < 3.0 { return false; }
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { return false; }
+    if sg.covers_name(&obs.headers) { return false; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { return false; }
     if r.off_seg((own_dot, own_dot)) < dot_clearance_for_sign(own_dot, obs)
         || obs.dots.iter().any(|&d| r.off_seg((d, d)) < dot_clearance_for_sign(d, obs))
@@ -2037,9 +2065,8 @@ fn place_raised_call(dot: P, obs: &Obstacles, between: &[Between]) -> P {
     for p in cands {
         let sg = SignObstacle::on_call(p.0, p.1);
         let r = sg.area;
-        let ink = sg.ink();
         if r.left >= 3.0 && r.top >= 3.0
-            && !obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 })
+            && !sg.covers_name(&obs.headers)
             && !obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 })
             && r.off_seg((dot, dot)) >= dot_clearance_for_sign(dot, obs)
             && obs.dots.iter().all(|&d| r.off_seg((d, d)) >= dot_clearance_for_sign(d, obs))
@@ -2077,11 +2104,12 @@ fn least_cost_side<T: Copy, S: Copy>(
     (best.1, 0, best.0.max(1))
 }
 
-fn sign_fault_cost(r: Rect, dot: P, obs: &Obstacles) -> u32 {
+fn sign_fault_cost(sg: SignObstacle, dot: P, obs: &Obstacles) -> u32 {
+    let r = sg.area;
     let mut cost = 0u32;
     if r.left < 3.0 || r.top < 3.0 { cost += 500; }
-    let ink = r.shrunk(2.0, 3.0);
-    if obs.headers.iter().any(|h| { let (w, t) = h.shares(&ink); w > 0.0 && t > 2.0 }) { cost += 250; }
+    let ink = sg.ink();
+    if sg.covers_name(&obs.headers) { cost += 250; }
     if obs.signs.iter().any(|o| { let (w, h) = r.shares(&o.area); w > 3.5 && h > 5.5 }) { cost += 200; }
     if r.off_seg((dot, dot)) < dot_clearance_for_sign(dot, obs)
         || obs.dots.iter().any(|&d| r.off_seg((d, d)) < dot_clearance_for_sign(d, obs))
@@ -2182,7 +2210,7 @@ fn place_side(
                 let y2 = (s.dot.1 + dy).round();
                 let (tail, head, lx, gap, pull) = logo_geom(right, s.base_ext + ext_add, y2);
                 let sign = SignObstacle::beside_fn(lx, y2 + 5.0);
-                if !verify_logo_sign(sign.area, s.dot, obs_u) { continue; }
+                if !verify_logo_sign(sign, s.dot, obs_u) { continue; }
                 let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: tail, head_dot: head, allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false };
                 if let Some(route) = Route::verify(vec![tail, head], obs_u, spec) {
                     let lc = line_crosses(&route, obs_u);
@@ -2210,7 +2238,7 @@ fn place_side(
                 let y2 = (cy + dy).round();
                 let (tail, head, lx, gap, pull) = logo_geom(right, s.base_ext + ext_add, y2);
                 let sign = SignObstacle::beside_fn(lx, y2 + 5.0);
-                if !verify_logo_sign(sign.area, s.dot, obs_u) { continue; }
+                if !verify_logo_sign(sign, s.dot, obs_u) { continue; }
                 let spec = VerifySpec { gap, tail_pullback: pull, tail_dot: tail, head_dot: head, allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false };
                 let dir = if right { 1.0 } else { -1.0 };
                 let max_off = (s.base_ext + ext_add - 4.0).max(0.0);
@@ -2248,7 +2276,7 @@ fn place_side(
                 allow_below_row: None, check_ceiling: false, allow_hops: false, tail_is_sign: false,
             };
             let (route, cost) = Route::score_shaft(&[tail, head], obs, spec, None);
-            let total = cost + sign_fault_cost(sign.area, s.dot, obs);
+            let total = cost + sign_fault_cost(sign, s.dot, obs);
             let arrow = route.as_placed(tail, head);
             let logo = PlacedLogo { x, y_base: y + 5., route };
             (total, SidePlaced { caller: None, logo: Some(logo), sign: Some(sign), arrow })
@@ -2275,7 +2303,7 @@ pub(crate) fn place_apart_sign(
             || dots.iter().any(|p| (p.0 - x).abs() < 16.0 && (p.1 - y).abs() < 16.0)
             || lines.iter().any(|&l| r.off_seg(l) < 2.0)
             || brackets.iter().any(|&b| r.off_seg(b) < 2.0)
-            || headers.iter().any(|h| { let (w, t) = h.shares(&r); w > 0.0 && t > 1.0 })
+            || SignObstacle::beside_fn(x - 5.0, y + 5.0).covers_name(headers)
     };
     let passed = |x: f64| ends_info.iter().filter(|&&(head, tail)| {
         (tail.1 - y).abs() < 1.0 || (head.1 - y).abs() < 1.0
@@ -2436,8 +2464,9 @@ fn lay_inner(
         let cur_pcs = [((sx, gi.row_y), (bx, gi.row_y)), ((bx, gi.row_y), (bx, hey))];
         let hits = obs.headers.iter().any(|h| cur_pcs.iter().any(|&s| h.off_seg(s) < SHAFT_HDR_MIN) || tri_rect_dist(cur_head, h) < HEAD_HDR_MIN)
             || (gi.has_logo && {
-                let sr = SignObstacle::beside_fn(gi.logo_x, gi.row_y + 5.0).area;
-                obs.dots.iter().any(|&d| sr.off_seg((d, d)) < dot_clearance_for_sign(d, &obs))
+                let sign = SignObstacle::beside_fn(gi.logo_x, gi.row_y + 5.0);
+                sign.covers_name(&obs.headers)
+                    || obs.dots.iter().any(|&d| sign.area.off_seg((d, d)) < dot_clearance_for_sign(d, &obs))
             });
         if !hits { continue; }
         let old_arr = obs.arrows.iter().position(|a| dist(a.tip, cur_head[1]) <= 0.5 && dist(a.tail_dot, (sx, gi.row_y)) <= 0.5).map(|i| obs.arrows.remove(i));
@@ -2448,7 +2477,7 @@ fn lay_inner(
             for &lx in &[gi.logo_x, 8.0, 4.0, gi.logo_x - 8.0, gi.logo_x + 46.0, gi.logo_x + 92.0] {
                 if lx < 4.0 { continue; }
                 let (bx2, sx2, y) = (lx + 30.0, if gi.has_logo { lx + 16.0 } else { lx + 4.0 }, gi.row_y + dy as f64);
-                if gi.has_logo && !verify_logo_sign(SignObstacle::beside_fn(lx, y + 5.0).area, (sx2, y), &obs) { continue; }
+                if gi.has_logo && !verify_logo_sign(SignObstacle::beside_fn(lx, y + 5.0), (sx2, y), &obs) { continue; }
                 if let Some(route) = Route::verify_caller_l(vec![(sx2, y), (bx2, y), (bx2, y - CALLER_NECK)], &obs, (sx2, y), Some(y + 4.0)) {
                     placed = Some((lx, dy, route));
                     break 'g;
@@ -2897,6 +2926,19 @@ mod tests {
         assert_eq!(laid.routes.len(), 4);
         let heads: Vec<[P; 3]> = laid.routes.values().map(Route::head).collect();
         for i in 0..4 { for j in (i + 1)..4 { assert!(tri_overlap_area(heads[i], heads[j]) <= HEAD_OVERLAP_MAX); } }
+    }
+
+    #[test]
+    fn column_names_clear_both_kinds_of_function_sign() {
+        let lower = Rect::label(80.0, 95.0, 24.0);
+        let upper = Rect::label(80.0, 35.0, 24.0);
+        let obs = Obstacles { headers: vec![upper, lower], ..Default::default() };
+        let dot = (94.0, 65.0);
+        assert!(!verify_raised_call((80.0, 79.0), dot, &obs));
+        let (x, y) = place_raised_call(dot, &obs, &[]);
+        assert!(!SignObstacle::on_call(x, y).covers_name(&obs.headers));
+        assert!(!verify_logo_sign(SignObstacle::beside_fn(77.0, 55.0), dot, &obs));
+        assert!(verify_logo_sign(SignObstacle::beside_fn(116.0, 55.0), dot, &obs));
     }
 
     #[test]
