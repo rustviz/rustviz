@@ -1,0 +1,91 @@
+{
+  "counts": {
+    "dots": 111655,
+    "multi": 14873,
+    "pages": 4706,
+    "preceding use": 897,
+    "repetition": 241,
+    "repetition changed": 3,
+    "same with intervening action": 176
+  },
+  "sets": {
+    "guard alias": {
+      "all": {
+        "cases": 136,
+        "dots": 136,
+        "pages": 114,
+        "tags": {
+          "GetsNew": 79,
+          "Moves": 57
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "preceding use": {
+      "all": {
+        "cases": 897,
+        "dots": 897,
+        "pages": 587,
+        "tags": {
+          "BorrowMade": 2,
+          "GetsNew": 793,
+          "Moves": 102
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "repetition": {
+      "all": {
+        "cases": 241,
+        "dots": 236,
+        "pages": 180,
+        "tags": {
+          "BorrowEnds": 10,
+          "BorrowMade": 96,
+          "CopiedIntoNew": 1,
+          "CopiedTo": 30,
+          "GetsNew": 5,
+          "Moves": 11,
+          "Reads": 88
+        }
+      },
+      "changed": {
+        "cases": 3,
+        "dots": 3,
+        "pages": 3,
+        "tags": {
+          "BorrowMade": 2,
+          "CopiedTo": 1
+        }
+      }
+    },
+    "without guard alias": {
+      "all": {
+        "cases": 761,
+        "dots": 761,
+        "pages": 488,
+        "tags": {
+          "BorrowMade": 2,
+          "GetsNew": 714,
+          "Moves": 45
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    }
+  }
+}

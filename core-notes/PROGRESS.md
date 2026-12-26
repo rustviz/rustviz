@@ -8384,3 +8384,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T00:39:23Z Merge pattern arrows and joint holders with the ordered ledger
 2026-12-26T00:39:23Z 0f78977adbaa5cd4571d0afbaeb09a9bc45b29cf Merge pattern arrows and joint holders with the ordered ledger
 2026-12-26T00:47:43Z Underline the actual operand within a call, including macro arguments
+2026-12-26T00:47:43Z bbfbc7ea73d46ae30c5c4188c3a1145558f6cd9e Underline the actual operand within a call, including macro arguments
+2026-12-26T00:57:13Z Combine consecutive uses of a place after matching each occurrence across arms

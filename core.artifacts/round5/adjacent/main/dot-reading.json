@@ -1,0 +1,83 @@
+{
+  "counts": {
+    "dots": 6696,
+    "multi": 1001,
+    "pages": 180,
+    "preceding use": 24,
+    "repetition": 52,
+    "same with intervening action": 21
+  },
+  "sets": {
+    "guard alias": {
+      "all": {
+        "cases": 5,
+        "dots": 5,
+        "pages": 4,
+        "tags": {
+          "GetsNew": 3,
+          "Moves": 2
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "preceding use": {
+      "all": {
+        "cases": 24,
+        "dots": 24,
+        "pages": 23,
+        "tags": {
+          "GetsNew": 22,
+          "Moves": 2
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "repetition": {
+      "all": {
+        "cases": 52,
+        "dots": 50,
+        "pages": 44,
+        "tags": {
+          "BorrowEnds": 10,
+          "BorrowMade": 20,
+          "CopiedTo": 1,
+          "GetsNew": 5,
+          "Moves": 11,
+          "Reads": 5
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "without guard alias": {
+      "all": {
+        "cases": 19,
+        "dots": 19,
+        "pages": 19,
+        "tags": {
+          "GetsNew": 19
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    }
+  }
+}

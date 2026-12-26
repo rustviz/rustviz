@@ -1,0 +1,42 @@
+{
+  "counts": {
+    "dots": 161,
+    "multi": 23,
+    "pages": 4,
+    "preceding use": 1
+  },
+  "sets": {
+    "preceding use": {
+      "all": {
+        "cases": 1,
+        "dots": 1,
+        "pages": 1,
+        "tags": {
+          "GetsNew": 1
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    },
+    "without guard alias": {
+      "all": {
+        "cases": 1,
+        "dots": 1,
+        "pages": 1,
+        "tags": {
+          "GetsNew": 1
+        }
+      },
+      "changed": {
+        "cases": 0,
+        "dots": 0,
+        "pages": 0,
+        "tags": {}
+      }
+    }
+  }
+}

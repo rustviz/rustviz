@@ -94,6 +94,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Call inputs](core.artifacts/round5/arguments/README.md) now have separate highlights within a larger call. On main 107 dots where one input covered another became zero. The comparison with raw argument ranges flagged 13,258 dot inputs and 1,101 arrow inputs before, none after. Three indexed expressions now have repeated explanations on distinct pieces. 370 active library tests passed.
 
+[Consecutive uses](core.artifacts/round5/adjacent/README.md) of the same place now share one sentence with all the source pieces and loans. This combined 189 of 241 equal neighbouring pairs on the main pages. The other 52 include moves, replacements, separate releases and places that still sound alike.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

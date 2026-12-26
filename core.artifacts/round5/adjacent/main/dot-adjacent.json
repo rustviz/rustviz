@@ -1,0 +1,20 @@
+{
+ "adjacent BorrowEnds": 10,
+ "adjacent BorrowMade": 96,
+ "adjacent CopiedIntoNew": 1,
+ "adjacent CopiedTo": 30,
+ "adjacent GetsNew": 5,
+ "adjacent Moves": 11,
+ "adjacent Reads": 88,
+ "affected dots": 186,
+ "affected pages": 140,
+ "combine BorrowMade": 76,
+ "combine CopiedIntoNew": 1,
+ "combine CopiedTo": 29,
+ "combine Reads": 83,
+ "combined": 189,
+ "dots": 6696,
+ "errors": 0,
+ "items": 8121,
+ "pages": 180
+}

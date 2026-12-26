@@ -264,6 +264,23 @@ impl Statement {
             }
     }
 
+    /// Consecutive uses of the same place can point at several
+    /// operands. Keep each loan id in the explanation. A change of
+    /// value or a release must keep its own position.
+    fn repeated_use(&self,other:&Self)->bool {
+        let a=&self.first.sentence;
+        let b=&other.first.sentence;
+        if a.when!=b.when || a.may!=b.may {return false}
+        let same=|c:&Claim|match (&a.claim,c) {
+            (Claim::Reads{..}|Claim::CopiedTo{..}|Claim::CopiedIntoNew{..},_)=>a.claim==*c,
+            (Claim::BorrowMade{loan:x,by,then,reborrow},
+             Claim::BorrowMade{loan:y,by:r,then:t,reborrow:q})=>
+                x.what()==y.what() && x.how()==y.how() && by==r && then==t && reborrow==q,
+            _=>false,
+        };
+        same(&b.claim) && self.first.also.iter().chain(&other.first.also).all(same)
+    }
+
     fn merge(&mut self, other:Self) {
         self.first.merge(other.first);
         if let (Some(a),Some(b))=(&mut self.outcome,other.outcome) { a.merge(b); }
@@ -343,12 +360,22 @@ impl Following {
         }
     }
 
-    fn caption(self,mut order:Vec<(usize,Statement)>)->Caption {
+    fn caption(self,ordered:Vec<(usize,Statement)>)->Caption {
+        // First complete the evidence for each occurrence across its
+        // alternatives. Then collect successive uses in that order.
+        let mut order=Vec::<Statement>::with_capacity(ordered.len());
+        for (_,s) in ordered {
+            if let Some(last)=order.last_mut().filter(|p|p.repeated_use(&s)) {
+                last.merge(s);
+            } else {
+                order.push(s);
+            }
+        }
         if !self.0.is_empty() {
             // Each input has a known position after grouping. A release
             // that names several places finishes at its last subject.
             let mut position=std::collections::BTreeMap::new();
-            for (i,(_,s)) in order.iter().enumerate() {
+            for (i,s) in order.iter().enumerate() {
                 for &input in &s.first.inputs {position.insert(input,i);}
             }
             let mut after=self.0.into_iter().map(|e|{
@@ -357,10 +384,10 @@ impl Following {
             }).collect::<Vec<_>>();
             after.sort_by_key(|&(last,_)|last);
             for (last,first) in after.into_iter().rev() {
-                order.insert(last+1,(0,Statement {first,outcome:None}));
+                order.insert(last+1,Statement {first,outcome:None});
             }
         }
-        Caption(order.into_iter().flat_map(|(_,s)|std::iter::once(s.first).chain(s.outcome)).collect())
+        Caption(order.into_iter().flat_map(|s|std::iter::once(s.first).chain(s.outcome)).collect())
     }
 }
 
@@ -566,6 +593,13 @@ mod tests {
         assert_eq!(wire[0]["claim"]["BorrowMade"]["loan"],1);
         assert_eq!(wire[0]["also"][0]["BorrowMade"]["loan"],3);
         assert_eq!(wire[0]["also"].as_array().unwrap().len(),1);
+
+        let uses=[lend(1),lend(3),lend(4),lend(5)];
+        let c=with_steps(uses.iter().enumerate().map(|(i,r)|(i,r,None,i%2)));
+        // Occurrences 1 and 2 on either path each have two witnesses.
+        assert_eq!(c.len(),1);
+        assert_eq!(c.bullets()[0].inputs,[0,1,2,3]);
+        assert_eq!(serde_json::to_value(c).unwrap()[0]["also"].as_array().unwrap().len(),3);
     }
     #[test]
     fn one_line_one_state_without_a_condition() {

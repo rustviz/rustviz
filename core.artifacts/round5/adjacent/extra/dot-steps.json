@@ -1,0 +1,35 @@
+{
+ "counts": {
+  "causes": 231,
+  "dots": 161,
+  "forward": 34,
+  "merged": 31,
+  "multiple causes": 55,
+  "multiple sentences": 47,
+  "pairs": 92,
+  "represented": 231,
+  "same": 25,
+  "sentences": 211,
+  "separate": 2
+ },
+ "inputs": 4,
+ "pages": {
+  "causes": 4,
+  "dots": 4,
+  "forward": 4,
+  "merged": 4,
+  "multiple causes": 4,
+  "multiple sentences": 4,
+  "pairs": 4,
+  "represented": 4,
+  "same": 3,
+  "sentences": 4,
+  "separate": 1
+ },
+ "patterns": {
+  "merged Inspect Inspect": 2,
+  "merged Leaves Leaves": 25,
+  "merged Lend Lend": 4
+ },
+ "review": 4
+}

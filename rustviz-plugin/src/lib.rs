@@ -865,6 +865,22 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn repeated_uses_retain_the_pieces_on_every_way() {
+    let tuple = explanation("../../core.artifacts/round5/order/controls/assign", "x@L9:dot:");
+    assert_eq!(tuple["items"], serde_json::json!([
+      {"text":"x is copied into the new tuple.","pieces":[1,2,3,4]}
+    ]));
+    let call = "../../core.artifacts/round5/arguments/operands";
+    for (mark, text) in [
+      ("index@L7:dot:", "index is copied into show."),
+      ("s@b14_p2@L28:dot:", "two borrows s immutably until it returns."),
+    ] {
+      let tip=explanation(call,mark);
+      assert_eq!(tip["items"],serde_json::json!([{"text":text,"pieces":[1,2]}]));
+    }
+  }
+
+  #[test]
   fn the_continuing_restriction_follows_all_its_releases() {
     let tip = explanation("repoint_review", "s@b23_p2@L109:dot:");
     let items = tip["items"].as_array().unwrap();
