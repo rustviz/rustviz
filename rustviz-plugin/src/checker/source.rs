@@ -407,6 +407,11 @@ impl BodySource {
     pub fn graph_rows(&self)->impl Iterator<Item=(Point,usize,Position,usize,bool)>+'_ {
         self.sites.iter().enumerate().map(|(n,s)|(n,s.row,s.position,s.loop_end,s.jump.is_some()))
     }
+    pub fn column_span(&self,v:&Variable)->Span {
+        let base=self.bindings.get(&v.root()).map_or(v.span,|b|b.span);
+        self.tokens.selected(base,&v.key.projection)
+    }
+
     pub fn heading(&self,v:&Variable)->usize {v.row}
     pub fn visible_from(&self,v:&Variable)->usize {
         self.bindings.get(&v.root()).map_or(0,|b|b.visible_from)

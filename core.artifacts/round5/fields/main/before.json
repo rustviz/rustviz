@@ -1,0 +1,1805 @@
+{
+ "stats": {
+  "all": 36999,
+  "fields": 4191,
+  "no written suffix": 3867,
+  "no piece": 255,
+  "silent": 46,
+  "Line root only": 89,
+  "root only": 11,
+  "full": 8,
+  "from static": 6
+ },
+ "cases": {
+  "branch_extended_temp_1397": [
+   {
+    "mark": "hdr:the_temporary_U.name",
+    "root": "make_u()",
+    "projection": "make_u().name",
+    "expected": [
+     3415,
+     3428
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_U.name@L154-157:line:full_privilege_gray",
+      [
+       [
+        3415,
+        3423
+       ]
+      ]
+     ],
+     [
+      "the_temporary_U.name@L155-158:branch_line:full_privilege_gray",
+      [
+       [
+        3415,
+        3423
+       ]
+      ]
+     ],
+     [
+      "the_temporary_U.name@L157-158:line:full_privilege_uninit",
+      [
+       [
+        3415,
+        3423
+       ]
+      ]
+     ],
+     [
+      "the_temporary_U.name@L158-160:line:full_privilege_uninit",
+      [
+       [
+        3415,
+        3423
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "call_result_len_and_tuple_field": [
+   {
+    "mark": "hdr:the_temporary_(String,_i32).1",
+    "root": "(u, 1)",
+    "projection": "(u, 1).1",
+    "expected": [
+     305,
+     313
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "cn1_census_producers": [
+   {
+    "mark": "hdr:the_temporary_(String,_String).0",
+    "root": "(left, right)",
+    "projection": "(left, right).0",
+    "expected": [
+     876,
+     891
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "ext_temp_in_some_or_array_1357": [
+   {
+    "mark": "hdr:the_temporary_User@b4_p0.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     550,
+     566
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User@b4_p0.name@L13-15:line:partial_privilege",
+      [
+       [
+        550,
+        561
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b4_p0.name@L15-16:line:partial_privilege",
+      [
+       [
+        550,
+        561
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2082.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     583,
+     599
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2082.name@L14-15:line:partial_privilege",
+      [
+       [
+        583,
+        594
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2082.name@L15-16:line:partial_privilege",
+      [
+       [
+        583,
+        594
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User@b6_p1.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     839,
+     855
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User@b6_p1.name@L24-25:line:partial_privilege",
+      [
+       [
+        839,
+        850
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b6_p1.name@L25-26:line:partial_privilege",
+      [
+       [
+        839,
+        850
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User@b7_p2.age",
+    "root": "make_user()",
+    "projection": "make_user().age",
+    "expected": [
+     931,
+     946
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User@b7_p2.age@L28-29:line:revoked_privilege",
+      [
+       [
+        931,
+        942
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b7_p2.age@L29-31:line:full_privilege_gray",
+      [
+       [
+        931,
+        942
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b7_p2.age@L29-30:branch_line:revoked_privilege",
+      [
+       [
+        931,
+        942
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b7_p2.age@L30-31:branch_line:full_privilege",
+      [
+       [
+        931,
+        942
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User@b7_p2.age@L31-32:line:full_privilege",
+      [
+       [
+        931,
+        942
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "extended_temp_projection_1165": [
+   {
+    "mark": "hdr:the_temporary_User.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     283,
+     299
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User.name@L8-9:line:partial_privilege",
+      [
+       [
+        283,
+        294
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User.name@L9-19:line:partial_privilege",
+      [
+       [
+        283,
+        294
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2082.age",
+    "root": "make_user()",
+    "projection": "make_user().age",
+    "expected": [
+     346,
+     361
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2082.age@L10-18:line:revoked_privilege",
+      [
+       [
+        346,
+        357
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2082.age@L18-19:line:full_privilege",
+      [
+       [
+        346,
+        357
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2083.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     420,
+     436
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2083.name@L13-18:line:partial_privilege",
+      [
+       [
+        420,
+        431
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2083.name@L18-19:line:partial_privilege",
+      [
+       [
+        420,
+        431
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "inline__constructed_members_a_tuple_in_the_second_slot_reaches_its_own_visible_3": [
+   {
+    "mark": "hdr:the_temporary_(Guard,_Guard).0",
+    "root": "(Guard(6), Guard(7))",
+    "projection": "(Guard(6), Guard(7)).0",
+    "expected": [
+     86,
+     108
+    ],
+    "actual": [
+     [
+      86,
+      106
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "the_temporary_(Guard,_Guard).0@L4-6:line:partial_privilege",
+      [
+       [
+        86,
+        106
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard,_Guard).0@L6-7:line:partial_privilege",
+      [
+       [
+        86,
+        106
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "inline__drop_glyphs_a_return_with_its_own_mark_is_no_arrival_at_the_brace": [
+   {
+    "mark": "hdr:the_temporary_Card.bio",
+    "root": "pick(true)",
+    "projection": "pick(true).bio",
+    "expected": [
+     296,
+     310
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "inline__drop_glyphs_two_fields_of_a_tuple_remain": [
+   {
+    "mark": "hdr:the_temporary_(String,_String,_String).1",
+    "root": "(y, x, z)",
+    "projection": "(y, x, z).1",
+    "expected": [
+     216,
+     227
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "inline__drop_order_a_generic_field_may_need_no_drop_glue_after_substitution": [
+   {
+    "mark": "hdr:target(c).0",
+    "root": "target(c)",
+    "projection": "target(c).0",
+    "expected": [
+     101,
+     112
+    ],
+    "actual": [
+     [
+      101,
+      112
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_a_nested_projection_is_not_a_single_field": [
+   {
+    "mark": "hdr:slot(&mut_a).1.0",
+    "root": "slot(&mut a)",
+    "projection": "slot(&mut a).1.0",
+    "expected": [
+     153,
+     169
+    ],
+    "actual": [
+     [
+      153,
+      169
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_a_reassigned_source_cannot_name_the_first_call": [
+   {
+    "mark": "hdr:slot(&mut_a).1",
+    "root": "slot(&mut a)",
+    "projection": "slot(&mut a).1",
+    "expected": [
+     123,
+     137
+    ],
+    "actual": [
+     [
+      123,
+      137
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_a_returned_reference_does_not_identify_either_argument": [
+   {
+    "mark": "hdr:choose(c,_d,_yes).1",
+    "root": "choose(c, d, yes)",
+    "projection": "choose(c, d, yes).1",
+    "expected": [
+     231,
+     250
+    ],
+    "actual": [
+     [
+      231,
+      250
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_a_type_parameter_can_be_instantiated_without_drop_glue": [
+   {
+    "mark": "hdr:get(c).1",
+    "root": "get(c)",
+    "projection": "get(c).1",
+    "expected": [
+     92,
+     100
+    ],
+    "actual": [
+     [
+      92,
+      100
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_early_exit_destroys_the_rhs_temporary": [
+   {
+    "mark": "hdr:fetch(c,_flag)?.1",
+    "root": "fetch(c, flag)?",
+    "projection": "fetch(c, flag)?.1",
+    "expected": [
+     185,
+     202
+    ],
+    "actual": [
+     [
+      185,
+      202
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_replacing_a_box_field_names_the_old_box": [
+   {
+    "mark": "hdr:pair(c).1",
+    "root": "pair(c)",
+    "projection": "pair(c).1",
+    "expected": [
+     117,
+     126
+    ],
+    "actual": [
+     [
+      117,
+      126
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__drop_order_returned_reference_can_select_either_caller_place": [
+   {
+    "mark": "hdr:whichever(one,_two,_c).0",
+    "root": "whichever(one, two, c)",
+    "projection": "whichever(one, two, c).0",
+    "expected": [
+     229,
+     253
+    ],
+    "actual": [
+     [
+      229,
+      253
+     ]
+    ],
+    "status": "full",
+    "related": []
+   }
+  ],
+  "inline__geometry_routes_continuation_aggregate_receipt_precedes_dispatch": [
+   {
+    "mark": "hdr:the_temporary_Record\u2082.right",
+    "root": "record()",
+    "projection": "record().right",
+    "expected": [
+     349,
+     363
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Record\u2082.right@L10-11:line:full_privilege_uninit",
+      [
+       [
+        349,
+        357
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Record\u2082.right@L11-12:line:full_privilege_uninit",
+      [
+       [
+        349,
+        357
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Record\u2082.right@L12-13:line:full_privilege_uninit",
+      [
+       [
+        349,
+        357
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "inline__temporary_receipts_staging_preserves_each_row_of_a_multiline_tuple": [
+   {
+    "mark": "hdr:the_temporary_(String,_String,_String).1",
+    "root": "(\n        left,\n        right,\n        String::new(),\n    )",
+    "projection": "(\n        left,\n        right,\n        String::new(),\n    ).1",
+    "expected": [
+     51,
+     112
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_(String,_String,_String).1@L5-6:line:full_privilege_uninit",
+      [
+       [
+        51,
+        110
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "nested_ext_temp_field_1346": [
+   {
+    "mark": "hdr:the_temporary_User.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     467,
+     483
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User.name@L11-18:line:partial_privilege",
+      [
+       [
+        467,
+        478
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User.name@L18-19:line:partial_privilege",
+      [
+       [
+        467,
+        478
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2082.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     501,
+     517
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2082.name@L12-18:line:partial_privilege",
+      [
+       [
+        501,
+        512
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2082.name@L18-19:line:partial_privilege",
+      [
+       [
+        501,
+        512
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2083.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     541,
+     557
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2083.name@L13-18:line:partial_privilege",
+      [
+       [
+        541,
+        552
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2083.name@L18-19:line:partial_privilege",
+      [
+       [
+        541,
+        552
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2084.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     574,
+     590
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2084.name@L14-18:line:partial_privilege",
+      [
+       [
+        574,
+        585
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2084.name@L18-19:line:partial_privilege",
+      [
+       [
+        574,
+        585
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2085.age",
+    "root": "make_user()",
+    "projection": "make_user().age",
+    "expected": [
+     617,
+     632
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2085.age@L15-18:line:revoked_privilege",
+      [
+       [
+        617,
+        628
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2085.age@L18-19:line:full_privilege",
+      [
+       [
+        617,
+        628
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_User\u2086.name",
+    "root": "make_user()",
+    "projection": "make_user().name",
+    "expected": [
+     665,
+     681
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_User\u2086.name@L16-18:line:partial_privilege",
+      [
+       [
+        665,
+        676
+       ]
+      ]
+     ],
+     [
+      "the_temporary_User\u2086.name@L18-19:line:partial_privilege",
+      [
+       [
+        665,
+        676
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "no_crash__arrows_many_on_a_line": [
+   {
+    "mark": "hdr:the_temporary_(String,_i32)\u2083.0",
+    "root": "temp()",
+    "projection": "temp().0",
+    "expected": [
+     254,
+     262
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_(String,_i32)\u2083.0@L10-15:line:partial_privilege",
+      [
+       [
+        254,
+        260
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2083.0@L15-16:line:partial_privilege",
+      [
+       [
+        254,
+        260
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2083.0@L16-17:line:partial_privilege",
+      [
+       [
+        254,
+        260
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2083.0@L17-18:line:partial_privilege",
+      [
+       [
+        254,
+        260
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2083.0@L18-19:line:partial_privilege",
+      [
+       [
+        254,
+        260
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_(String,_i32)\u2084.0",
+    "root": "temp()",
+    "projection": "temp().0",
+    "expected": [
+     277,
+     285
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_(String,_i32)\u2084.0@L11-15:line:partial_privilege",
+      [
+       [
+        277,
+        283
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2084.0@L15-16:line:partial_privilege",
+      [
+       [
+        277,
+        283
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2084.0@L16-17:line:partial_privilege",
+      [
+       [
+        277,
+        283
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2084.0@L17-18:line:partial_privilege",
+      [
+       [
+        277,
+        283
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2084.0@L18-19:line:partial_privilege",
+      [
+       [
+        277,
+        283
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_(String,_i32)\u2085.0",
+    "root": "temp()",
+    "projection": "temp().0",
+    "expected": [
+     306,
+     314
+    ],
+    "actual": [
+     [
+      306,
+      312
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "the_temporary_(String,_i32)\u2085.0@L12-15:line:partial_privilege",
+      [
+       [
+        306,
+        312
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2085.0@L15-16:line:partial_privilege",
+      [
+       [
+        306,
+        312
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2085.0@L16-17:line:partial_privilege",
+      [
+       [
+        306,
+        312
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2085.0@L17-18:line:partial_privilege",
+      [
+       [
+        306,
+        312
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_i32)\u2085.0@L18-19:line:partial_privilege",
+      [
+       [
+        306,
+        312
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "return_element_copy": [
+   {
+    "mark": "hdr:ORIGIN@b14_p1.x",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.x",
+    "expected": [
+     697,
+     705
+    ],
+    "actual": [
+     [
+      697,
+      703
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b14_p1.x@L35-36:line:partial_privilege",
+      [
+       [
+        697,
+        703
+       ]
+      ]
+     ],
+     [
+      "ORIGIN@b14_p1.x@L36-37:line:partial_privilege",
+      [
+       [
+        697,
+        703
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ORIGIN@b15_p2.y",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.y",
+    "expected": [
+     851,
+     859
+    ],
+    "actual": [
+     [
+      851,
+      857
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b15_p2.y@L39-42:line:partial_privilege",
+      [
+       [
+        851,
+        857
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "return_static_ref": [
+   {
+    "mark": "hdr:ORIGIN@b14_p1.x",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.x",
+    "expected": [
+     508,
+     516
+    ],
+    "actual": [
+     [
+      508,
+      514
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b14_p1.x@L18-19:line:partial_privilege",
+      [
+       [
+        508,
+        514
+       ]
+      ]
+     ],
+     [
+      "ORIGIN@b14_p1.x@L19-20:line:partial_privilege",
+      [
+       [
+        508,
+        514
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ORIGIN@b16_p2.y",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.y",
+    "expected": [
+     690,
+     698
+    ],
+    "actual": [
+     [
+      690,
+      696
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b16_p2.y@L26-28:line:partial_privilege",
+      [
+       [
+        690,
+        696
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "rv3_call_result_projections": [
+   {
+    "mark": "hdr:the_temporary_Pair@b9_p0.count",
+    "root": "pair()",
+    "projection": "pair().count",
+    "expected": [
+     485,
+     497
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_Pair@b12_p1.count",
+    "root": "pair()",
+    "projection": "pair().count",
+    "expected": [
+     751,
+     763
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "rv3_facts_review_1833": [
+   {
+    "mark": "hdr:the_temporary_(String,_String).0",
+    "root": "make_pair()",
+    "projection": "make_pair().0",
+    "expected": [
+     3999,
+     4012
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_(String,_String).0@L247-248:line:partial_privilege",
+      [
+       [
+        3999,
+        4010
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_String).0@L248-249:line:partial_privilege",
+      [
+       [
+        3999,
+        4010
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "rv3_review_value_arguments": [
+   {
+    "mark": "hdr:the_temporary_(String,_String).0",
+    "root": "(left, right)",
+    "projection": "(left, right).0",
+    "expected": [
+     522,
+     537
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "rv3_temporary_places": [
+   {
+    "mark": "hdr:the_temporary_(Part,_Vec<Part>).1",
+    "root": "items()",
+    "projection": "items().1",
+    "expected": [
+     692,
+     701
+    ],
+    "actual": [
+     [
+      692,
+      699
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "the_temporary_(Part,_Vec<Part>).1@L30-33:line:full_privilege_uninit",
+      [
+       [
+        692,
+        699
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "scrutinee_literal_temps_954": [
+   {
+    "mark": "hdr:the_temporary_Q.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     476,
+     489
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Q.name@L27-29:branch_line:full_privilege_gray",
+      [
+       [
+        476,
+        484
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q.name@L27-29:line:full_privilege_uninit",
+      [
+       [
+        476,
+        484
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_Q\u2082.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     616,
+     629
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Q\u2082.name@L33-34:line:full_privilege_uninit",
+      [
+       [
+        616,
+        624
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q\u2082.name@L34-35:line:full_privilege_uninit",
+      [
+       [
+        616,
+        624
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q\u2082.name@L35-36:line:full_privilege_uninit",
+      [
+       [
+        616,
+        624
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "shapes__cxrt1_f4_guard_reference": [
+   {
+    "mark": "hdr:the_temporary_(String,_String).0",
+    "root": "cell.into_inner()",
+    "projection": "cell.into_inner().0",
+    "expected": [
+     416,
+     435
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "static_column": [
+   {
+    "mark": "hdr:ORIGIN@b17_p1.x",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.x",
+    "expected": [
+     761,
+     769
+    ],
+    "actual": [
+     [
+      761,
+      767
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b17_p1.x@L21-31:line:partial_privilege",
+      [
+       [
+        761,
+        767
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ORIGIN@b17_p1.y",
+    "root": "ORIGIN",
+    "projection": "ORIGIN.y",
+    "expected": [
+     920,
+     928
+    ],
+    "actual": [
+     [
+      920,
+      926
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ORIGIN@b17_p1.y@L21-31:line:partial_privilege",
+      [
+       [
+        920,
+        926
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "straight_display_windows_1966": [
+   {
+    "mark": "hdr:the_temporary_(String,_String)@b25_p2.1",
+    "root": "pair()",
+    "projection": "pair().1",
+    "expected": [
+     2396,
+     2404
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_(String,_String)@b25_p2.1@L126-127:line:partial_privilege",
+      [
+       [
+        2396,
+        2402
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(String,_String)@b25_p2.1@L127-128:line:partial_privilege",
+      [
+       [
+        2396,
+        2402
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_(Guard<'_>,_i32).0",
+    "root": "(Guard(&trace, 1), 0)",
+    "projection": "(Guard(&trace, 1), 0).0",
+    "expected": [
+     2716,
+     2739
+    ],
+    "actual": [
+     [
+      2716,
+      2737
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "the_temporary_(Guard<'_>,_i32).0@L141-144:line:full_privilege_gray",
+      [
+       [
+        2716,
+        2737
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard<'_>,_i32).0@L142-145:branch_line:full_privilege_gray",
+      [
+       [
+        2716,
+        2737
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard<'_>,_i32).0@L144-145:line:full_privilege_uninit",
+      [
+       [
+        2716,
+        2737
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard<'_>,_i32).0@L145-146:line:full_privilege_uninit",
+      [
+       [
+        2716,
+        2737
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_(Guard<'_>,_i32)\u2082.0",
+    "root": "(Guard(&trace, 2), 0)",
+    "projection": "(Guard(&trace, 2), 0).0",
+    "expected": [
+     2770,
+     2793
+    ],
+    "actual": [
+     [
+      2770,
+      2791
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "the_temporary_(Guard<'_>,_i32)\u2082.0@L141-145:line:full_privilege_gray",
+      [
+       [
+        2770,
+        2791
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard<'_>,_i32)\u2082.0@L144-145:branch_line:partial_privilege",
+      [
+       [
+        2770,
+        2791
+       ]
+      ]
+     ],
+     [
+      "the_temporary_(Guard<'_>,_i32)\u2082.0@L145-146:line:full_privilege_uninit",
+      [
+       [
+        2770,
+        2791
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "temporary_drop_macros_literals": [
+   {
+    "mark": "hdr:the_temporary_P\u2082.n",
+    "root": "P { name: make(), n: 2 }",
+    "projection": "P { name: make(), n: 2 }.n",
+    "expected": [
+     456,
+     482
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_(String,_i32).1",
+    "root": "(make(), 3)",
+    "projection": "(make(), 3).1",
+    "expected": [
+     540,
+     553
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "temporary_field_moved_out": [
+   {
+    "mark": "hdr:the_temporary_Q.a",
+    "root": "make_q()",
+    "projection": "make_q().a",
+    "expected": [
+     501,
+     511
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_Q\u2082.b",
+    "root": "make_q()",
+    "projection": "make_q().b",
+    "expected": [
+     522,
+     532
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_(String,_String).0",
+    "root": "pair()",
+    "projection": "pair().0",
+    "expected": [
+     551,
+     559
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_Q\u2083.a",
+    "root": "make_q()",
+    "projection": "make_q().a",
+    "expected": [
+     600,
+     610
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "temporary_let_else_update_matched_field": [
+   {
+    "mark": "hdr:the_temporary_O.opt",
+    "root": "make_o()",
+    "projection": "make_o().opt",
+    "expected": [
+     1502,
+     1514
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   },
+   {
+    "mark": "hdr:the_temporary_P\u2082.name",
+    "root": "make_p()",
+    "projection": "make_p().name",
+    "expected": [
+     1824,
+     1837
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_P\u2082.name@L79-80:line:full_privilege",
+      [
+       [
+        1824,
+        1832
+       ]
+      ]
+     ],
+     [
+      "the_temporary_P\u2082.name@L80-81:line:full_privilege_uninit",
+      [
+       [
+        1824,
+        1832
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_O\u2082.opt",
+    "root": "make_o()",
+    "projection": "make_o().opt",
+    "expected": [
+     1899,
+     1911
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_O\u2082.opt@L82-84:branch_line:full_privilege_gray",
+      [
+       [
+        1899,
+        1907
+       ]
+      ]
+     ],
+     [
+      "the_temporary_O\u2082.opt@L82-84:line:full_privilege_uninit",
+      [
+       [
+        1899,
+        1907
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "temporary_moves_variable": [
+   {
+    "mark": "hdr:the_temporary_(String,_i32).1",
+    "root": "(u, 1)",
+    "projection": "(u, 1).1",
+    "expected": [
+     429,
+     437
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "tuple_scrutinee_call_field_1350": [
+   {
+    "mark": "hdr:the_temporary_Q.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     501,
+     514
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Q.name@L10-12:line:full_privilege_uninit",
+      [
+       [
+        501,
+        509
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_Q\u2082.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     608,
+     621
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Q\u2082.name@L14-15:line:full_privilege_uninit",
+      [
+       [
+        608,
+        616
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q\u2082.name@L15-16:line:full_privilege_uninit",
+      [
+       [
+        608,
+        616
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q\u2082.name@L16-17:line:full_privilege_uninit",
+      [
+       [
+        608,
+        616
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:the_temporary_Q\u2083.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     732,
+     745
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "tuple_scrutinee_field_bind_976": [
+   {
+    "mark": "hdr:the_temporary_Q.name",
+    "root": "make_q()",
+    "projection": "make_q().name",
+    "expected": [
+     208,
+     221
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": [
+     [
+      "the_temporary_Q.name@L12-14:branch_line:full_privilege_gray",
+      [
+       [
+        208,
+        216
+       ]
+      ]
+     ],
+     [
+      "the_temporary_Q.name@L12-14:line:full_privilege_uninit",
+      [
+       [
+        208,
+        216
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "vfix2_list_append_cursor": [
+   {
+    "mark": "hdr:the_temporary_Box<List>.val",
+    "root": "head.unwrap()",
+    "projection": "head.unwrap().val",
+    "expected": [
+     535,
+     552
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ],
+  "vfix2_loop_cursor_insert": [
+   {
+    "mark": "hdr:the_temporary_Box<Node>.val",
+    "root": "root.unwrap()",
+    "projection": "root.unwrap().val",
+    "expected": [
+     713,
+     730
+    ],
+    "actual": [],
+    "status": "silent",
+    "related": []
+   }
+  ]
+ }
+}

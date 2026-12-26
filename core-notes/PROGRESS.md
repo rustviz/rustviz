@@ -8418,3 +8418,5 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T03:34:07Z Distinguish a static initializer, a constant and an actual return
 2026-12-26T03:34:07Z bc9076555b886eaa203b6f729e5e54d7911d4b8c Distinguish a static initializer, a constant and an actual return
 2026-12-26T03:43:50Z Explain which static fields can be copied and which cannot move
+2026-12-26T03:43:50Z 3f863efb3155dec02e0d52297ad2388283612756 Explain which static fields can be copied and which cannot move
+2026-12-26T03:54:57Z Underline the selected field at the column’s own source occurrence

@@ -122,6 +122,8 @@ A [decomposed accent](core.artifacts/round5/unicode/README.md) could remove a bi
 
 [Static fields and Copy reads](core.artifacts/round5/static-fields/README.md) now have their own restrictions. The 30 unknown outcomes are gone. Of the 35 reports still returned by the independent check, 21 include the correct restriction and the matching rustc refusal. The other 14 are on disjoint elements. 19 more headers crossed the word limit.
 
+[The field under the pointer](core.artifacts/round5/fields/README.md) now includes the selected fields of a static or temporary. The redraw changed the evidence on 11 headers and 89 lines, including 77 visible hovers. All 582,237 other marks stayed identical. All 389 active unit tests passed.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

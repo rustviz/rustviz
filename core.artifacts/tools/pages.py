@@ -34,7 +34,10 @@ for sub in [a.suite,a.readers]:
             assert tag not in programs,tag
             programs[tag]=src.resolve()
 def write(tag,doc):
-    (d/'pages'/(tag+'.json.gz')).write_bytes(gzip.compress(json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode(),compresslevel=1,mtime=0))
+    dst=d/'pages'/(tag+'.json.gz')
+    pending=dst.with_suffix('.writing')
+    pending.write_bytes(gzip.compress(json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode(),compresslevel=1,mtime=0))
+    pending.replace(dst)
 def one(pair):
     tag,src=pair
     dst=d/'pages'/(tag+'.json.gz')

@@ -912,6 +912,30 @@ mod render_ctx_tests {
   }
 
   #[test]
+  fn column_pieces_follow_the_field_selection_at_the_anchor() {
+    let f="../../core.artifacts/round5/static-fields/controls/access";
+    for id in ["hdr:TABLE@b7_p1.count","TABLE@b7_p1.count@L3-7:line:"] {
+      assert_eq!(explanation(f,id)["pieces"],serde_json::json!([[[4,10,21]]]),"{id}");
+    }
+
+    let f="../../core.artifacts/round5/fields/controls/columns";
+    for (id,row,start,end) in [
+      ("hdr:ROOT@b11_p1",6,4,8),
+      ("hdr:ROOT@b11_p1.left.a",6,4,15),
+      ("hdr:ROOT@b11_p1.right.b",6,22,34),
+      ("hdr:ROOT@b12_p2.left",9,11,20),
+      ("hdr:ROOT@b12_p2.left.b",10,14,25),
+      ("ROOT@b12_p2.left.b@L8-10:line:",10,14,25),
+      ("hdr:p.left",12,5,6),
+      ("hdr:p.left.b",12,5,6),
+      ("hdr:T@b15_p1.0",14,20,23),
+      ("hdr:T@b15_p1.1",14,30,33),
+    ] {
+      assert_eq!(explanation(f,id)["pieces"],serde_json::json!([[[row,start,end]]]),"{id}");
+    }
+  }
+
+  #[test]
   fn a_copy_call_result_and_its_container_have_separate_receipts() {
     let f="../../core.artifacts/round5/components/controls/component";
     let tuple="len copies a usize into the new tuple.";

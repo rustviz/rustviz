@@ -14,8 +14,7 @@ fn written(t:&Table,key:Key,n:Point)->Option<rustviz_page::plan::Piece> {
     let site=&src.sites[n];
     let (span,end)=match key {
         Key::Entry(s)|Key::Header(s)|Key::Strand {slot:s,..}|Key::Line(s,_)=>{
-            let v=&t.vars[s];
-            (src.bindings.get(&v.root()).map_or(v.span,|b|b.span),false)
+            (src.column_span(&t.vars[s]),false)
         }
         Key::Issue(i) if t.internal_guard(i)=>(t.graph.nodes[n].span,false),
         Key::Field(_,s)=>{

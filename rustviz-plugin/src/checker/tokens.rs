@@ -76,9 +76,27 @@ enum Token {
 #[derive(Default)]
 pub(super) struct Tokens {
     uses: Vec<Token>,
+    projections: HashMap<(BytePos,BytePos,usize), Span>,
     captures: BTreeMap<Slot, Access>,
 }
 impl Tokens {
+    /// Extend the column's own anchor through actual HIR field
+    /// selections at that occurrence. A separate binding or use
+    /// elsewhere cannot contribute a range.
+    pub(super) fn selected(&self, mut anchor:Span, path:&[Part]) -> Span {
+        for part in path {
+            match part {
+                Part::Deref => continue,
+                Part::Field(i) => {
+                    let Some(&field)=self.projections.get(&(anchor.lo(),anchor.hi(),*i)) else {break};
+                    anchor=field;
+                }
+                _ => break,
+            }
+        }
+        anchor
+    }
+
     /// Resolve a binding, capture or static and its fields once by
     /// identity. The code panel and written destinations use the same
     /// keys even if a second binding has the same spelling.
@@ -165,6 +183,7 @@ impl Tokens {
                 let Some(index) = tc.opt_field_index(e.hir_id) else {
                     return;
                 };
+                self.projections.insert((base.span.lo(),base.span.hi(),index.index()),e.span);
                 let target = Access::expression(tc, e);
                 let def = tc
                     .expr_ty_adjusted(base)

@@ -1,0 +1,302 @@
+{
+ "stats": {
+  "all": 41,
+  "fields": 12,
+  "from static": 9,
+  "root only": 9,
+  "Line root only": 14,
+  "no written suffix": 3
+ },
+ "cases": {
+  "access": [
+   {
+    "mark": "hdr:TABLE@b7_p1.count",
+    "root": "TABLE",
+    "projection": "TABLE.count",
+    "expected": [
+     110,
+     121
+    ],
+    "actual": [
+     [
+      110,
+      115
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "TABLE@b7_p1.count@L3-7:line:partial_privilege",
+      [
+       [
+        110,
+        115
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:TABLE@b7_p1.label",
+    "root": "TABLE",
+    "projection": "TABLE.label",
+    "expected": [
+     134,
+     145
+    ],
+    "actual": [
+     [
+      134,
+      139
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "TABLE@b7_p1.label@L3-5:line:partial_privilege",
+      [
+       [
+        134,
+        139
+       ]
+      ]
+     ],
+     [
+      "TABLE@b7_p1.label@L5-6:line:partial_privilege",
+      [
+       [
+        134,
+        139
+       ]
+      ]
+     ],
+     [
+      "TABLE@b7_p1.label@L6-7:line:partial_privilege",
+      [
+       [
+        134,
+        139
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:CELL@b22_p1.label",
+    "root": "CELL",
+    "projection": "CELL.label",
+    "expected": [
+     705,
+     715
+    ],
+    "actual": [
+     [
+      705,
+      709
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "CELL@b22_p1.label@L29-31:line:full_privilege",
+      [
+       [
+        705,
+        709
+       ]
+      ]
+     ]
+    ]
+   }
+  ],
+  "columns": [
+   {
+    "mark": "hdr:ROOT@b11_p1.left.a",
+    "root": "ROOT",
+    "projection": "ROOT.left.a",
+    "expected": [
+     210,
+     221
+    ],
+    "actual": [
+     [
+      210,
+      214
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ROOT@b11_p1.left.a@L5-6:line:partial_privilege",
+      [
+       [
+        210,
+        214
+       ]
+      ]
+     ],
+     [
+      "ROOT@b11_p1.left.a@L6-7:line:partial_privilege",
+      [
+       [
+        210,
+        214
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ROOT@b11_p1.right.b",
+    "root": "ROOT",
+    "projection": "ROOT.right.b",
+    "expected": [
+     228,
+     240
+    ],
+    "actual": [
+     [
+      228,
+      232
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ROOT@b11_p1.right.b@L5-6:line:partial_privilege",
+      [
+       [
+        228,
+        232
+       ]
+      ]
+     ],
+     [
+      "ROOT@b11_p1.right.b@L6-7:line:partial_privilege",
+      [
+       [
+        228,
+        232
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ROOT@b12_p2.left",
+    "root": "ROOT",
+    "projection": "ROOT.left",
+    "expected": [
+     276,
+     285
+    ],
+    "actual": [
+     [
+      276,
+      280
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ROOT@b12_p2.left@L8-9:line:partial_privilege",
+      [
+       [
+        276,
+        280
+       ]
+      ]
+     ],
+     [
+      "ROOT@b12_p2.left@L9-10:line:partial_privilege",
+      [
+       [
+        276,
+        280
+       ]
+      ]
+     ],
+     [
+      "ROOT@b12_p2.left@L10-11:line:partial_privilege",
+      [
+       [
+        276,
+        280
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:ROOT@b12_p2.left.b",
+    "root": "ROOT",
+    "projection": "ROOT.left.b",
+    "expected": [
+     301,
+     312
+    ],
+    "actual": [
+     [
+      301,
+      305
+     ]
+    ],
+    "status": "root only",
+    "related": [
+     [
+      "ROOT@b12_p2.left.b@L8-10:line:partial_privilege",
+      [
+       [
+        301,
+        305
+       ]
+      ]
+     ],
+     [
+      "ROOT@b12_p2.left.b@L10-11:line:partial_privilege",
+      [
+       [
+        301,
+        305
+       ]
+      ]
+     ]
+    ]
+   },
+   {
+    "mark": "hdr:T@b15_p1.0",
+    "root": "T",
+    "projection": "T.0",
+    "expected": [
+     431,
+     434
+    ],
+    "actual": [
+     [
+      431,
+      432
+     ]
+    ],
+    "status": "root only",
+    "related": []
+   },
+   {
+    "mark": "hdr:T@b15_p1.1",
+    "root": "T",
+    "projection": "T.1",
+    "expected": [
+     441,
+     444
+    ],
+    "actual": [
+     [
+      441,
+      442
+     ]
+    ],
+    "status": "root only",
+    "related": []
+   }
+  ]
+ }
+}
