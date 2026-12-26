@@ -80,6 +80,7 @@ pub(crate) struct Call {
     #[serde(skip)] pub callee: Option<DefId>,
     pub generated: bool,
     pub operator: bool,
+    pub deref: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

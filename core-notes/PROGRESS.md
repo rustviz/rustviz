@@ -8396,3 +8396,6 @@ planted and caught 27178 {'written call destination / wrong row': [2718, 491], '
 2026-12-26T01:31:02Z 103a. All 394 probes including original disputed cases, 2 controls and 73 extra drawn with no missing target rule. Main running.
 2026-12-26T01:35:00Z Header restrictions done, see round5/targets. 103d. 25 guard diagnostics checked using exact replay.
 2026-12-26T01:35:00Z Separate the move rule behind a reference from copying it or an indexed element
+2026-12-26T01:35:00Z ed226315b586f37d129733a3babcb72015627b73 Separate the move rule behind a reference from copying it or an indexed element
+2026-12-26T01:48:30Z 104/c targeted 24/24 main, 21/21 controls, 2/2 extra overloaded Deref rules traced to actual receiver. 106 index classification reported.
+2026-12-26T01:54:42Z Carry the move restriction of an overloaded dereference back to the written receiver

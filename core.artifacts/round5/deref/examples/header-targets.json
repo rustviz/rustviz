@@ -1,0 +1,23 @@
+{
+ "both required": 1,
+ "errors": 0,
+ "headers": 75,
+ "mut noncopy": 5,
+ "pages": 2,
+ "pages missing BehindReference": 0,
+ "pages missing ImmutableReference": 0,
+ "pages missing ThroughIndex": 0,
+ "pages with errors": 0,
+ "projections": 0,
+ "refused extra ImmutableReference": 5,
+ "refused omission BehindReference": 29,
+ "refused omission ImmutableReference": 24,
+ "refused omission ThroughIndex": 2,
+ "required BehindReference": 29,
+ "required ImmutableReference": 24,
+ "required ThroughIndex": 2,
+ "rule through parent": 4,
+ "shared noncopy": 24,
+ "slice noncopy": 1,
+ "vec noncopy": 1
+}

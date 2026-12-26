@@ -1,0 +1,3610 @@
+[
+ {
+  "case": "Deref W<U>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<U>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<U>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<U>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<U>` as mutable",
+    171,
+    178,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    171,
+    173,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    172,
+    174,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<U>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    172,
+    175,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<U>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    176,
+    178,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<U>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    176,
+    179,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<U>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<U>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<U>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    176,
+    179,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<U>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<U>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<U>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    174,
+    177,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<T>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<T>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<T>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<T>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<T>` as mutable",
+    171,
+    178,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    172,
+    174,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<T>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<T>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    176,
+    178,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<T>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<T>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<T>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<T>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<T>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<T>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<T>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<i32>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<i32>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<i32>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<i32>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<i32>` as mutable",
+    173,
+    180,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    174,
+    176,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<i32>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<i32>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    178,
+    180,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<i32>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<i32>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<i32>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<i32>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<i32>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<i32>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<i32>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<String>` as mutable",
+    176,
+    183,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    176,
+    178,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    177,
+    179,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    177,
+    180,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    181,
+    183,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    181,
+    184,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    181,
+    184,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    179,
+    182,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Vec<String>>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Vec<String>>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Vec<String>>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Vec<String>>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<Vec<String>>` as mutable",
+    181,
+    188,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    181,
+    183,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    182,
+    184,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<Vec<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    182,
+    185,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<Vec<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    186,
+    188,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<Vec<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    186,
+    189,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<Vec<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    186,
+    189,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<Vec<String>>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<Vec<String>>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    184,
+    187,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<&String>` as mutable",
+    185,
+    192,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    186,
+    188,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    190,
+    192,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<&'static String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<&'static String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static mut String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static mut String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static mut String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static mut String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<&mut String>` as mutable",
+    189,
+    196,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    189,
+    191,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    190,
+    192,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static mut String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    190,
+    193,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<&'static mut String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    194,
+    196,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static mut String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    194,
+    197,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<&'static mut String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    194,
+    197,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<&'static mut String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<&'static mut String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    192,
+    195,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<(String,i32)>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<(String,i32)>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<(String,i32)>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<(String,i32)>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<(String, i32)>` as mutable",
+    182,
+    189,
+    "&mut *s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    182,
+    184,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    183,
+    185,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<(String,i32)>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    183,
+    186,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &W<(String,i32)>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    187,
+    189,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<(String,i32)>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    187,
+    190,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref &mut W<(String,i32)>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    187,
+    190,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<W<(String,i32)>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<(String,i32)>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    185,
+    188,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.name; }",
+  "inserted": "let taken = s.name;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Data>`",
+    207,
+    213,
+    "s.name"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "s.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.n; }",
+  "inserted": "let taken = s.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "s.0.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.0.name; }",
+  "inserted": "let taken = s.0.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "s.0.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.0.n; }",
+  "inserted": "let taken = s.0.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "&s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = &s.name; }",
+  "inserted": "let taken = &s.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref W<Data>",
+  "tall": false,
+  "point": "&mut s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = &mut s.name; }",
+  "inserted": "let taken = &mut s.name;",
+  "expected": "E0596",
+  "observed": [
+   [
+    "E0596",
+    "cannot borrow data in dereference of `W<Data>` as mutable",
+    207,
+    218,
+    "&mut s.name"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<Data>",
+  "tall": false,
+  "point": "s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:Box<Data>) { let taken = s.name; }",
+  "inserted": "let taken = s.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "Deref Box<Data>",
+  "tall": false,
+  "point": "s.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:Box<Data>) { let taken = s.n; }",
+  "inserted": "let taken = s.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<U>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<U>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<U>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<U>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    253,
+    255,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    254,
+    256,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<U>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    254,
+    257,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<U>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<U>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    258,
+    260,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<U>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    258,
+    261,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<U>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<U>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<U>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<U>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    258,
+    261,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<U>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<U>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<U>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<U>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<U>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<U>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<U>`",
+    256,
+    259,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<T>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<T>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<T>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<T>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    254,
+    256,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<T>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<T>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<T>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    258,
+    260,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<T>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<T>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<T>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<T>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<T>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<T>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<T>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<T>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<T>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<T>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<T>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<i32>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<i32>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<i32>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<i32>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    256,
+    258,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<i32>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<i32>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<i32>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    260,
+    262,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<i32>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<i32>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<i32>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<i32>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<i32>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<i32>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<i32>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<i32>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<i32>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    258,
+    260,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    259,
+    261,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    259,
+    262,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    263,
+    265,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    263,
+    266,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    263,
+    266,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<String>`",
+    261,
+    264,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Vec<String>>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Vec<String>>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Vec<String>>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Vec<String>>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    263,
+    265,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    264,
+    266,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<Vec<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    264,
+    267,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<Vec<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<Vec<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    268,
+    270,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<Vec<String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    268,
+    271,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<Vec<String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<Vec<String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    268,
+    271,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<Vec<String>>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<Vec<String>>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<Vec<String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<Vec<String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<Vec<String>>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<Vec<String>>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Vec<String>>`",
+    266,
+    269,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    268,
+    270,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    272,
+    274,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<&'static String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<&'static String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<&'static String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<&'static String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static mut String>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static mut String>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static mut String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static mut String>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    271,
+    273,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    272,
+    274,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static mut String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    272,
+    275,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<&'static mut String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<&'static mut String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    276,
+    278,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static mut String>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    276,
+    279,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<&'static mut String>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<&'static mut String>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    276,
+    279,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<&'static mut String>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<&'static mut String>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<&'static mut String>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<&'static mut String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<&'static mut String>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<&'static mut String>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<&mut String>`",
+    274,
+    277,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<(String,i32)>",
+  "tall": false,
+  "point": "s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = s; }",
+  "inserted": "let taken = s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<(String,i32)>",
+  "tall": false,
+  "point": "s.0",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = s.0; }",
+  "inserted": "let taken = s.0;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<(String,i32)>",
+  "tall": false,
+  "point": "&*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<(String,i32)>",
+  "tall": false,
+  "point": "&mut *s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = &mut *s; }",
+  "inserted": "let taken = &mut *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    264,
+    266,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a shared reference",
+    265,
+    267,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<(String,i32)>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    265,
+    268,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &W<(String,i32)>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&W<(String,i32)>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of `*s` which is behind a mutable reference",
+    269,
+    271,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<(String,i32)>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    269,
+    272,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut &mut W<(String,i32)>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:&mut W<(String,i32)>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    269,
+    272,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<W<(String,i32)>>",
+  "tall": false,
+  "point": "&**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<W<(String,i32)>>) { let taken = &**s; }",
+  "inserted": "let taken = &**s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<(String,i32)>",
+  "tall": false,
+  "point": "*s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:Box<(String,i32)>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<W<(String,i32)>>",
+  "tall": false,
+  "point": "**s",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nfn f<U,T:Copy>(mut s:W<W<(String,i32)>>) { let taken = **s; }",
+  "inserted": "let taken = **s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<(String, i32)>`",
+    267,
+    270,
+    "**s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.name; }",
+  "inserted": "let taken = s.name;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `W<Data>`",
+    289,
+    295,
+    "s.name"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "s.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.n; }",
+  "inserted": "let taken = s.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "s.0.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.0.name; }",
+  "inserted": "let taken = s.0.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "s.0.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = s.0.n; }",
+  "inserted": "let taken = s.0.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "&s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = &s.name; }",
+  "inserted": "let taken = &s.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut W<Data>",
+  "tall": false,
+  "point": "&mut s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:W<Data>) { let taken = &mut s.name; }",
+  "inserted": "let taken = &mut s.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<Data>",
+  "tall": false,
+  "point": "s.name",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:Box<Data>) { let taken = s.name; }",
+  "inserted": "let taken = s.name;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut Box<Data>",
+  "tall": false,
+  "point": "s.n",
+  "source": "use std::ops::{Deref,DerefMut};\nstruct W<T>(T);\nimpl<T> Deref for W<T> {\n    type Target=T;\n    fn deref(&self)->&T { &self.0 }\n}\nimpl<T> DerefMut for W<T> {\n    fn deref_mut(&mut self)->&mut T { &mut self.0 }\n}\nstruct Data { name:String,n:i32 }fn f<U,T:Copy>(mut s:Box<Data>) { let taken = s.n; }",
+  "inserted": "let taken = s.n;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::rc::Rc<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::rc::Rc<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of an `Rc`",
+    56,
+    58,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::rc::Rc<String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::rc::Rc<String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::rc::Rc<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::rc::Rc<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::rc::Rc<i32>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::rc::Rc<i32>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::sync::Arc<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::sync::Arc<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of an `Arc`",
+    59,
+    61,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::sync::Arc<String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::sync::Arc<String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::sync::Arc<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::sync::Arc<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::sync::Arc<i32>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::sync::Arc<i32>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::mem::ManuallyDrop<String>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::mem::ManuallyDrop<String>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": "E0507",
+  "observed": [
+   [
+    "E0507",
+    "cannot move out of dereference of `ManuallyDrop<String>`",
+    67,
+    69,
+    "*s"
+   ]
+  ],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::mem::ManuallyDrop<String>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::mem::ManuallyDrop<String>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::mem::ManuallyDrop<i32>",
+  "tall": false,
+  "point": "*s",
+  "source": "fn f<U,T:Copy>(mut s:std::mem::ManuallyDrop<i32>) { let taken = *s; }",
+  "inserted": "let taken = *s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ },
+ {
+  "case": "DerefMut std::mem::ManuallyDrop<i32>",
+  "tall": false,
+  "point": "&*s",
+  "source": "fn f<U,T:Copy>(mut s:std::mem::ManuallyDrop<i32>) { let taken = &*s; }",
+  "inserted": "let taken = &*s;",
+  "expected": null,
+  "observed": [],
+  "ok": true
+ }
+]

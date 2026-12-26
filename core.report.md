@@ -102,6 +102,8 @@ The coordinator’s full round on `8f55f5301` passed shapes, units and clippy. T
 
 [Header checks](core.artifacts/round5/targets/README.md) now separate copying the reference, taking its target and taking an element. They found 5,089 missing rules on shared references and 1,606 missing index rules across 2,306 pages. All are present after the change. Rustc confirmed the correction of four existing expectations among 394 compiler trials.
 
+[Overloaded dereferences](core.artifacts/round5/deref/README.md) now carry the move restriction of their hidden reference result back to the written receiver. All 24 new main restrictions matched the selected places. One unnamed call result has no column. All 284 compiler trials matched.
+
 ## How to follow one mark
 
 1. `rustviz-plugin/src/checker` reads the body, its borrow set, constraints, dataflow, types and source. It relates a use of a place to its MIR point, operand number and incoming edge. It follows a reference through a store and asks about drops after rustc elaborates them. Each body gets one table.

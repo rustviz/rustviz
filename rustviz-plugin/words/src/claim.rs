@@ -122,6 +122,7 @@ pub enum Then { Made, OnlyHere, For(Vec<Keeper>) }
 pub enum Declaration {
     ImmutableReference { target: Name },
     BehindReference { target: Name },
+    ThroughDeref { depth: usize },
     ThroughIndex { index: String },
     HasDrop { noun: TypeName },
     AlreadyAssigned,
@@ -381,6 +382,16 @@ impl Claim {
                 Declaration::AlreadyAssigned => fill!(W::AlreadyAssigned,"x"=what),
                 Declaration::ImmutableReference { target } => fill!(W::ImmutableReference,"r"=what,"place"=target),
                 Declaration::BehindReference { target } => fill!(W::BehindReference,"r"=what,"place"=target),
+                Declaration::ThroughDeref { depth } => {
+                    let target=if what.var.is_some() {
+                        format!("{}{}","*".repeat(*depth),what.text)
+                    } else if *depth==1 {
+                        what.pointed_to().text
+                    } else {
+                        what.transitively_pointed_to().text
+                    };
+                    fill!(W::BehindReference,"r"=what,"place"=target)
+                }
                 Declaration::ThroughIndex { index } => fill!(W::Index,"v"=what,"i"=index),
                 Declaration::HasDrop { noun } => fill!(W::HasDrop,"T"=noun.label()),
             },

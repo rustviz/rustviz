@@ -113,6 +113,9 @@ pub(super) fn header(t:&Table,s:Slot) -> Vec<Rule> {
     if v.ty.reference.is_some() && !v.ty.pointee_copy {
         add(Declaration::BehindReference { target:point_to(v) });
     }
+    for &depth in t.routes.borrowed_derefs.get(&s).into_iter().flatten() {
+        add(Declaration::ThroughDeref { depth });
+    }
     if v.ty.indexed_noncopy { add(Declaration::ThroughIndex { index:"i".into() }); }
     if v.ty.nameable_parts && v.ty.has_destructor && !v.ty.is_box { add(Declaration::HasDrop { noun:noun(v) }); }
     rules

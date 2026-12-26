@@ -4406,6 +4406,54 @@ fn moving_a_target_and_copying_an_element_have_separate_rules() {
 }
 
 #[test]
+fn the_deref_operator_uses_its_receiver_even_when_the_reference_is_anonymous() {
+    // A named field can select a method result via multiple built-in
+    // and overloaded dereferences. Both hidden addresses bar moving.
+    in_body("inline/corpus_txfix24_intermediate_deref_receiver","lengths",|t| {
+        let h=header_for(t,var(t,"pair"));
+        for depth in ["**","***"] {
+            let expected=format!("{depth}pair can’t be moved out through pair.");
+            assert_eq!(h.split_inclusive('.').filter(|s|s.trim()==expected).count(),1,"{h}");
+        }
+    });
+    in_body("inline/corpus_txfix26_contained_target_projected_receiver","length",|t| {
+        let h=header_for(t,var(t,"pair"));
+        assert!(h.contains("**pair can’t be moved out through pair."),"{h}");
+        assert!(!h.contains("***pair"),"{h}");
+    });
+    with("learner/refcell_swap_through_guards",|t| {
+        for name in ["a","b"] {
+            let h=header_for(t,var(t,name));
+            assert!(h.contains(&format!("*{name} can’t be moved out through {name}.")),"{h}");
+        }
+    });
+    with("rare/written_signs",|t| {
+        for same_type in ["a","b"] {
+            assert!(!header_for(t,var(t,same_type)).contains("moved out through"));
+        }
+    });
+    with("learner/box_own_deref",|t| {
+        assert!(!header_for(t,var(t,"number")).contains("moved out through"));
+    });
+}
+
+#[test]
+fn the_guard_reference_does_not_add_a_star_to_an_overloaded_dereference() {
+    with("no_crash/caption_dropped_string",|t| {
+        let mut checked=0;
+        let picture=crate::drawing::project(t).draw(t).unwrap();
+        for column in picture.columns.iter().filter(|c|t.vars[c.slot].label=="name") {
+            let name=&t.vars[column.slot].name.text;
+            let h=column.header.text().words();
+            assert!(h.contains(&format!("**{name} can’t be moved out through {name}.")),"{h}");
+            assert!(!h.contains("***"),"{h}");
+            checked+=1;
+        }
+        assert_eq!(checked,2);
+    });
+}
+
+#[test]
 fn non_movable_places_explain_why_they_cannot_move_instead_of_claiming_a_move() {
     in_body("book/c10_03_trait_impl","<Tweet as Summary>::summarize",|t| {
         let u=var(t,"self.username");

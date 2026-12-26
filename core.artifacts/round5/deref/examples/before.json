@@ -1,0 +1,21 @@
+{
+ "auto other named": 1,
+ "calls mut": 4,
+ "calls shared": 26,
+ "correct star": 3,
+ "field other named": 8,
+ "hidden mut": 4,
+ "hidden shared": 26,
+ "index other named": 1,
+ "issues": 25,
+ "matched rules": 0,
+ "pages": 2,
+ "pages with issues": 2,
+ "pages with rules": 0,
+ "review index": 1,
+ "rules": 0,
+ "star copy named": 3,
+ "star other named": 15,
+ "star slice named": 1,
+ "star str named": 1
+}

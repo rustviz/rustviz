@@ -54,6 +54,9 @@ pub(crate) enum Supplier {
 #[derive(Debug, Serialize)]
 pub(crate) struct Routes {
     pub uses: Vec<Uses>,
+    /// For a named base, the stars that select a non-Copy target through
+    /// the hidden result of Deref or DerefMut.
+    pub borrowed_derefs:BTreeMap<Slot,BTreeSet<usize>>,
     pub paths: BTreeMap<Input,Vec<Route>>,
     /// A pending operand can survive a nested block in a later
     /// argument. Each resumption identifies its store and its gap.
@@ -209,6 +212,35 @@ impl Track {
 }
 
 impl Index<'_> {
+    /// Read each compiler-generated address from its unique store. Stop
+    /// at a written receiver, even if it is itself a reference. In a
+    /// chain, only cross another anonymous operator result.
+    fn deref_base(&self,mut n:Point)->Option<(Slot,usize)> {
+        let mut depth=1;
+        let mut visited=BTreeSet::new();
+        while visited.insert(n) {
+            let arg=self.steps[n].inputs().next()?.slot;
+            let [issued]=self.uses[arg].stores[..] else {return None};
+            let place=self.steps[issued].uses.iter().find(|u|u.op==Operation::Borrow)?.slot;
+            // RefForGuard inserts a star before the source binding.
+            let mut base=self.vars[place].written.unwrap_or(place);
+            while self.vars[base].captured!=Some(base) && !self.vars[base].static_item() &&
+                self.vars[base].key.projection.last()==Some(&Part::Deref) {
+                base=self.vars[base].parent?;
+                depth+=1;
+            }
+            let v=&self.vars[base];
+            if let [prior]=self.uses[base].stores[..] {
+                if v.temporary() && self.steps[prior].call.as_ref().is_some_and(|call|call.deref) {
+                    n=prior;
+                    continue;
+                }
+            }
+            return Some((v.written.unwrap_or(base),depth))
+        }
+        None
+    }
+
     /// A value routed into a struct can still have a terminal
     /// place of its own. The MIR component indexes survive nested
     /// aggregates and forwarding through a temporary.
@@ -611,5 +643,14 @@ pub(super) fn analyze(g:&Graph,ops:&Operations,flow:&Flow,vars: &[Variable], ste
         });
         !uncovered
     });
-    Routes { uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
+    let mut borrowed_derefs=BTreeMap::<_,BTreeSet<_>>::new();
+    for (n,step) in steps.iter().enumerate() {
+        if !step.call.as_ref().is_some_and(|call|call.deref) {continue}
+        let Some(dst)=step.dest() else {continue};
+        if vars[dst].ty.pointee_copy {continue}
+        if let Some((base,depth))=idx.deref_base(n) {
+            borrowed_derefs.entry(base).or_default().insert(depth);
+        }
+    }
+    Routes { borrowed_derefs, uses:idx.uses, paths, pending, result, destination, forwarded, reborrowed,fields,supplied }
 }

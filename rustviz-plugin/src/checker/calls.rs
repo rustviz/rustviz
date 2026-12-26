@@ -12,7 +12,8 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Calls {
     explicit: HashMap<Span, WrittenCall>,
-    adjustments: std::collections::HashSet<(Span, DefId)>,
+    /// Does the adjustment select a place in the written expression?
+    adjustments: HashMap<(Span, DefId),bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -217,8 +218,9 @@ impl Calls {
     ) {
         for a in tc.expr_adjustments(e) {
             if let Adjust::Deref(DerefAdjustKind::Overloaded(deref)) = a.kind {
-                self.adjustments
-                    .insert((deref.span, deref.method_call(tcx)));
+                let place=matches!(tcx.parent_hir_node(e.hir_id),rustc_hir::Node::Expr(parent)
+                    if matches!(parent.kind,E::Field(base,_)|E::Index(base,..) if base.hir_id==e.hir_id));
+                self.adjustments.insert((deref.span,deref.method_call(tcx)),place);
             }
         }
         if let Some(call) = syntax(tcx, tc, e) {
@@ -235,7 +237,14 @@ impl Calls {
     ) -> Call {
         let callee = f.const_fn_def().map(|v| v.0);
         let signature = callee.map_or_else(Vec::new, |d| signature::read(tcx, d));
-        let written = if callee.is_some_and(|d| self.adjustments.contains(&(span, d))) {
+        let adjustment=callee.and_then(|d|self.adjustments.get(&(span,d)));
+        // A method receiver can also need a hidden Deref. Only an operator
+        // or a projected field denotes a written place behind that address.
+        let deref=operator && adjustment.copied().unwrap_or(true) &&
+            callee.and_then(|d|tcx.trait_of_assoc(d)).is_some_and(|id|
+                tcx.is_lang_item(id,rustc_hir::LangItem::Deref) ||
+                tcx.is_lang_item(id,rustc_hir::LangItem::DerefMut));
+        let written = if adjustment.is_some() {
             None
         } else if let Some(call) = self.explicit.get(&span) {
             Some(call.clone())
@@ -254,6 +263,7 @@ impl Calls {
             callee,
             generated: span.from_expansion(),
             operator,
+            deref,
             #[cfg(test)]
             name: callee
                 .and_then(|d| tcx.opt_item_name(d))
